@@ -5,6 +5,11 @@
 import json, re, os, subprocess, sys, html as H
 
 APPS = {
+ 'rikkahub-backup': dict(title='RikkaHub', up='rikkahub/rikkahub', group=False),
+ 'kelivo-backup': dict(title='Kelivo', up='Chevey339/kelivo', group=False),
+ 'conduit-backup': dict(title='Conduit', up='cogwheel0/conduit', group=False),
+ 'gpt_mobile-backup': dict(title='GPT Mobile', up='Taewan-P/gpt_mobile', group=False),
+ 'agora-backup': dict(title='Agora', up='newo-ether/Agora', group=False),
  'Android-AI-gateway': dict(title='AI 聚合网关', up='alarmedvine/Android-AI-gateway', group=False),
  'sii-browser-backup': dict(title='Sii 浏览器', up='wanwuwww/Sii-Browser', group=False),
  'dsh-go-backup': dict(title='DSH Go', up='ccch1mneyyy/dsh-Go', group=False),
