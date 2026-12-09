@@ -185,10 +185,11 @@ jobs:
               if printf '%s\n' "${ours_assets}" | grep -qxF "${name}"; then
                 continue
               fi
-              if ! gh release download "${tag}" --repo "${up}" --pattern "${name}" --dir "${tmp}/dl"; then
+              # 同一文件名会在不同版本重复（如 app-release.apk），按版本建目录，避免 gh 拒绝覆盖
+              if ! mkdir -p "${tmp}/dl/${tag}" || ! gh release download "${tag}" --repo "${up}" --pattern "${name}" --dir "${tmp}/dl/${tag}" --clobber; then
                 echo "::warning::${name} 下载失败，下次运行重试"; continue
               fi
-              gh release upload "${tag}" "${tmp}/dl/${name}" --repo "${ours}" \
+              gh release upload "${tag}" "${tmp}/dl/${tag}/${name}" --repo "${ours}" --clobber \
                 || echo "::warning::${name} 上传失败，下次运行重试"
             done
           done
