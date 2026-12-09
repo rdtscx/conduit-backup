@@ -100,7 +100,10 @@ def vkey(t): return tuple(int(n) for n in re.findall(r'\d+', t or ''))
 
 def releases(repo):
     full = repo if '/' in repo else 'rdtscx/' + repo
-    data = json.loads(subprocess.check_output(['gh', 'api', 'repos/%s/releases?per_page=100' % full]))
+    # 分页拉全量：超过 100 个版本时必须 --paginate，否则页面只显示前 100 个
+    out = subprocess.check_output(['gh', 'api', 'repos/%s/releases?per_page=100' % full,
+                                   '--paginate', '--jq', '.[]']).decode()
+    data = [json.loads(line) for line in out.splitlines() if line.strip()]
     out = []
     for r in data:
         if r.get('draft') or r.get('prerelease'): continue
