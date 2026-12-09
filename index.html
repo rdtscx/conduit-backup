@@ -72,6 +72,71 @@ footer a{color:var(--muted)}
   <p>本站为个人镜像备份站：源码每日从上游同步（只增不删），安装包镜像到本仓库 Releases，下载直链全部指向本仓库，上游仓库删除后依然可用。</p>
 
 <!-- DLX:START -->
+<style>
+.dlx{margin:34px 0 8px;color:var(--dlx-text,#1e2733)}
+.dlx *{box-sizing:border-box}
+.dlx-head{display:flex;align-items:baseline;gap:9px;margin:0 0 10px}
+.dlx-head h2{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em;color:inherit}
+.dlx-head .dlx-count{font-size:11px;color:#8d97a5;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.dlx-note{margin:0 0 14px;font-size:12px;color:#5f6b7a}
+.dlx-list{border:1px solid var(--dlx-line,#e6e9ef);border-radius:12px;overflow:hidden;
+  background:var(--dlx-panel,#fff);box-shadow:0 1px 2px rgba(31,45,66,.03)}
+.dlx-item{border-top:1px solid var(--dlx-line2,#eef1f5);animation:dlxRise .34s cubic-bezier(.22,.9,.3,1) both;
+  animation-delay:calc(var(--i,0) * 24ms)}
+.dlx-item:first-child{border-top:0}
+.dlx-sum{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 16px;
+  cursor:pointer;list-style:none;transition:background .16s}
+.dlx-sum::-webkit-details-marker{display:none}
+.dlx-sum:hover{background:var(--dlx-panel2,#fbfcfd)}
+.dlx-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.dlx-ver{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;font-weight:700;color:inherit}
+.dlx-badge{font-size:9.5px;font-weight:600;color:#3f6fd8;background:#eef3fd;border-radius:999px;padding:1px 7px;white-space:nowrap}
+.dlx-date{font-size:11px;color:#8d97a5;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.dlx-right{display:flex;align-items:center;gap:10px;flex-shrink:0;font-size:11px;color:#8d97a5}
+.dlx-arrow{width:6px;height:6px;border-top:1.5px solid #8d97a5;border-right:1.5px solid #8d97a5;
+  transform:rotate(45deg);transition:transform .2s}
+details[open] .dlx-arrow{transform:rotate(135deg)}
+.dlx-files{display:flex;flex-wrap:wrap;gap:6px;padding:2px 16px 14px}
+.dlx-f{display:inline-flex;flex-direction:column;gap:1px;max-width:280px;text-decoration:none;
+  border:1px solid var(--dlx-line,#e6e9ef);border-radius:8px;padding:5px 9px;background:#fff;
+  transition:border-color .15s,background .15s,transform .12s}
+.dlx-f:hover{border-color:#3f6fd8;background:#eef3fd;transform:translateY(-1px)}
+.dlx-f b{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;font-weight:600;
+  color:#1e2733;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.dlx-f span{font-size:10px;color:#8d97a5}
+.dlx-foot{margin-top:12px;font-size:11px;color:#8d97a5}
+.dlx-foot a{color:#3f6fd8;text-decoration:none}
+@media (prefers-color-scheme:dark){
+  .dlx{--dlx-text:#e6ebf2;--dlx-panel:#151b23;--dlx-panel2:#1a212b;--dlx-line:#232b36;--dlx-line2:#1e2631}
+  .dlx-head h2{color:#e6ebf2}
+  .dlx .dlx-ver{color:#e6ebf2}
+  .dlx-f{background:#1a212b;border-color:#232b36}
+  .dlx-f:hover{background:#1f2a3d;border-color:#7aa2f7}
+  .dlx-f b{color:#e6ebf2}
+  .dlx-badge{color:#7aa2f7;background:rgba(122,162,247,.14)}
+  .dlx-foot a,.dlx-f:hover b{color:#7aa2f7}
+  .dlx-note,.dlx-date,.dlx-right,.dlx-foot{color:#9aa7b8}
+}
+@keyframes dlxRise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.dlx-item{animation:none!important}}
+.dlx-notes{margin:0 16px 12px;padding:10px 12px;border-left:2px solid #3f6fd8;background:var(--dlx-panel2,#fbfcfd);
+  border-radius:0 8px 8px 0;font-size:12px;line-height:1.7;color:#5f6b7a;white-space:pre-wrap}
+.dlx-notes span{display:block;margin-top:6px;font-size:11px}
+@media (prefers-color-scheme:dark){.dlx-notes{background:#1a212b;color:#9aa7b8}}
+</style>
+
+<div class="dlx" id="download">
+  <div class="dlx-head"><h2>下载</h2><span class="dlx-count">2 个版本 · 5 个文件</span></div>
+  <p class="dlx-note">下面的安装包全部托管在本仓库 Releases：按版本排列，最新版本默认展开。</p>
+  <div class="dlx-list"><div class="dlx-item" style="--i:0"><div class="dlx-sum"><span class="dlx-left"><span class="dlx-ver">v4.3.4</span><span class="dlx-badge">最新</span><span class="dlx-date" title="本站收录该版本的时间">收录 2026-12-09</span></span><span class="dlx-right">4 个文件 · 382.6 MB<span class="dlx-arrow"></span></span></div><div class="dlx-files"><a class="dlx-f" href="https://github.com/rdtscx/conduit-backup/releases/download/v4.3.4/app-arm64-v8a-foss-release.apk" download title="app-arm64-v8a-foss-release.apk"><b>app-arm64-v8a-foss-release.apk</b><span>100.7 MB</span></a><a class="dlx-f" href="https://github.com/rdtscx/conduit-backup/releases/download/v4.3.4/app-arm64-v8a-release.apk" download title="app-arm64-v8a-release.apk"><b>app-arm64-v8a-release.apk</b><span>101.3 MB</span></a><a class="dlx-f" href="https://github.com/rdtscx/conduit-backup/releases/download/v4.3.4/app-armeabi-v7a-foss-release.apk" download title="app-armeabi-v7a-foss-release.apk"><b>app-armeabi-v7a-foss-release.apk</b><span>90.0 MB</span></a><a class="dlx-f" href="https://github.com/rdtscx/conduit-backup/releases/download/v4.3.4/app-armeabi-v7a-release.apk" download title="app-armeabi-v7a-release.apk"><b>app-armeabi-v7a-release.apk</b><span>90.6 MB</span></a></div><div class="dlx-notes">Highlights
+· Open WebUI 0.14.0 is supported. Replies, Stop, titles, scheduled tasks, reply notifications and channel replies work with the routes and events the server renamed. Before this, every reply on a 0.14.0 server came back empty.
+· Deleting a folder keeps what&#x27;s in it. The sidebar&#x27;s Delete Folder used to delete every chat and note in the folder, and in its subfolders, on the server.
+· Signing out of one accou…<span>完整更新记录见 <a href="https://github.com/rdtscx/conduit-backup/releases/tag/v4.3.4">本仓库 Release</a></span></div></div><details class="dlx-item" style="--i:1"><summary class="dlx-sum"><span class="dlx-left"><span class="dlx-ver">v4.1.7</span><span class="dlx-date" title="本站收录该版本的时间">收录 2026-12-09</span></span><span class="dlx-right">1 个文件 · 79.8 MB<span class="dlx-arrow"></span></span></summary><div class="dlx-files"><a class="dlx-f" href="https://github.com/rdtscx/conduit-backup/releases/download/v4.1.7/app-x86_64-release.apk" download title="app-x86_64-release.apk"><b>app-x86_64-release.apk</b><span>79.8 MB</span></a></div><div class="dlx-notes">What&#x27;s Changed
+· Add iOS native Barge in toggle by @cogwheel0 in https://github.com/cogwheel0/conduit/pull/737
+· Support Open WebUI 0.11.4 and fix user-settings clears by @cogwheel0 in https://github.com/cogwheel0/conduit/pull/748
+· Fix native dropdown crash, composer overflow artifact, and stale streaming state by @cogwheel0 in https://github.com/cogwheel0/conduit/pull/749<span>完整更新记录见 <a href="https://github.com/rdtscx/conduit-backup/releases/tag/v4.1.7">本仓库 Release</a></span></div></details></div>
+  <p class="dlx-foot">仓库：<a href="https://github.com/rdtscx/conduit-backup">rdtscx/conduit-backup</a> · 上游：<a href="https://github.com/cogwheel0/conduit">cogwheel0/conduit</a></p>
+</div>
 <!-- DLX:END -->
 </main>
 <footer>
