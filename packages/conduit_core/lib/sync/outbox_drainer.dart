@@ -1,0 +1,632 @@
+import 'dart:async';
+
+import 'package:riverpod/riverpod.dart' show Provider;
+
+import 'package:conduit_core/database/app_database.dart';
+import 'package:conduit_core/database/daos/outbox_dao.dart';
+
+import 'package:conduit_core/utils/debug_logger.dart';
+
+import 'package:conduit_core/sync/backoff.dart';
+import 'package:conduit_core/sync/clock.dart';
+
+import 'package:conduit_core/sync/sync_api_client.dart';
+
+import 'package:conduit_core/sync/sync_entity_adapter.dart';
+
+/// Completion seam (Wiring D). The concrete `RequestCompletionRunner` (in
+/// features/chat, touching the streaming providers) implements this. Rebuilds
+/// the completion request from rows at drain time — never snapshots — so
+/// mid-flight edits are reflected. NOT held under the chat lock for the whole
+/// stream; only the placeholder/finalize writes are.
+abstract interface class RequestCompletionRunner {
+  Future<void> run({
+    required String chatId,
+    required Map<String, dynamic> payload,
+  });
+}
+
+/// Marker for temporary conditions that mean an op did not actually attempt
+/// network work and therefore must not burn retry/parking budget.
+abstract interface class OutboxDeferralException implements Exception {}
+
+/// Classifies a push error as a terminal (non-retryable) server response so
+/// the drainer can park/handle it instead of retrying forever (A7, §B5).
+/// Returns the HTTP status code for a terminal server error (401/403, and a
+/// modelled 404), or null when the error is transient and should be retried.
+///
+/// The default ([OutboxDrainer._defaultTerminal]) treats every
+/// [SyncTerminalException] as terminal (the §B5 contract: `SyncApiClient`
+/// write methods throw it for 401/403). Tests override it to simulate
+/// per-status outcomes without constructing HTTP errors.
+typedef TerminalErrorClassifier = int? Function(Object error);
+
+/// Drains the outbox in seq order per chat, independent chats concurrently
+/// (pool of 2) — CDT-RFC-001 §7.2, A7. Constructor injection only; NO Riverpod
+/// inside (mirrors `PullSync`/`PushSync`).
+/// For tests only: what every outbox drain waits for before it claims, locks
+/// or sends anything. Both outboxes take it: the Open WebUI account's
+/// (`SyncEngine`) and the LibreChat account's (`LibreChatSyncEngine`); the
+/// device's own store keeps no outbox. A test that must decide when this
+/// device's changes reach the server (a chat made here, and so the moment it
+/// moves to the server's id) overrides it with a gate it opens itself;
+/// otherwise the outbox drains whenever a sync cycle, a send or a pull asks
+/// it to. Null in the app and the daemon.
+final outboxDrainGateProvider = Provider<Future<void> Function()?>(
+  (ref) => null,
+);
+
+class OutboxDrainer {
+  OutboxDrainer({
+    required AppDatabase db,
+    required SyncClock clock,
+    required Backoff backoff,
+    required bool Function() isOnline,
+    required RequestCompletionRunner completion,
+    required List<SyncEntityAdapter> adapters,
+    TerminalErrorClassifier? terminalClassifier,
+    Future<void> Function()? testGate,
+  }) : _db = db,
+       _testGate = testGate,
+       _clock = clock,
+       _backoff = backoff,
+       _isOnline = isOnline,
+       _completion = completion,
+       _adapters = adapters,
+       _isTerminal = terminalClassifier ?? _defaultTerminal;
+
+  /// §7.2 pool of 2, matching legacy parallelism.
+  static const int kPoolSize = 2;
+
+  /// N=5 (§7.2): requestCompletion parks after this many failed attempts.
+  static const int kCompletionMaxAttempts = 5;
+
+  /// How many times a re-arm of parked ops whose checks could not tell is
+  /// repeated, each on a later drain after a backoff. Past it they wait for
+  /// the connection to return, or for the next drainer.
+  static const int kParkedRecheckLimit = 5;
+
+  /// Short retry window for a sync op that failed only because we were
+  /// offline (pure sync ops retry indefinitely; this just paces re-checks).
+  static const int _offlineRetrySeconds = 5;
+
+  final AppDatabase _db;
+
+  /// Entity adapters that own outbox kinds (chat + note). The drainer routes
+  /// each op to `adapters.firstWhere((a) => a.ownsKind(kind))` instead of a
+  /// hardcoded per-kind switch. requestCompletion is the lone chat-only kind
+  /// with no adapter pushOp; it is dispatched to [_completion] directly.
+  final List<SyncEntityAdapter> _adapters;
+  final SyncClock _clock;
+  final Backoff _backoff;
+  final bool Function() _isOnline;
+  final RequestCompletionRunner _completion;
+  final TerminalErrorClassifier _isTerminal;
+
+  /// A test's hold on this drainer ([outboxDrainGateProvider]); null in the
+  /// app and the daemon, where nothing waits.
+  final Future<void> Function()? _testGate;
+
+  /// Queue-domain keys currently held by a worker. Claims are serialized through
+  /// [_claimTail] so a returned op is reserved in this set before any other
+  /// worker can claim.
+  final Set<String> _busy = <String>{};
+
+  /// Queue domains whose op met an ended session in this drain
+  /// ([_endedSession]): not claimed again until the next drain.
+  final Set<String> _heldThisDrain = <String>{};
+  Future<void> _claimTail = Future<void>.value();
+
+  bool _draining = false;
+  bool _rerun = false;
+
+  /// Completes as the running drain ends.
+  Completer<void>? _drained;
+
+  /// The ops whose attempt is under way, and those of them that were as the
+  /// connection came back ([onConnectivityRegained]): the backoff reset
+  /// passed them by, so one whose attempt fails goes again at once.
+  final Set<int> _underWay = <int>{};
+  final Set<int> _dueOnFailure = <int>{};
+
+  /// Completed by a drain asked for while one waits on a re-arm.
+  Completer<void>? _rerunAsked;
+
+  /// Whether a drain was asked for since the last pass looked whether a
+  /// recheck of parked ops is due ([_recheckParkedIfDue]).
+  bool _drainAsked = false;
+
+  bool get isDraining => _draining;
+
+  /// Completes as the running drain ends; null while none runs.
+  Future<void>? get whenDrained => _drained?.future;
+
+  /// Stranded-`inFlight` recovery runs exactly once per process, before the
+  /// first claim of the first drain (§7.2/§11 crash recovery). Guarded so a
+  /// rerun mid-session never re-reclaims an op a live worker just flipped to
+  /// `inFlight`.
+  bool _recovered = false;
+
+  /// The repeats of an undecided re-arm so far ([kParkedRecheckLimit]), and
+  /// when the next is due: null when none is.
+  int _parkedRechecks = 0;
+  int? _parkedRecheckAt;
+
+  /// The re-arm running now, whether another was asked for meanwhile, and
+  /// whether a worker parked an op that may recover meanwhile.
+  Future<void>? _rearm;
+  bool _rearmAgain = false;
+  bool _parkedWhileRearming = false;
+
+  /// §B5: `SyncApiClient` write methods throw [SyncTerminalException] for
+  /// 401/403 (not owner / no perm). Treat those as terminal; everything else
+  /// is transient and retried with backoff.
+  static int? _defaultTerminal(Object error) =>
+      error is SyncTerminalException ? (error.statusCode ?? 403) : null;
+
+  /// One drain: spins up to [kPoolSize] workers, each claiming + running ops
+  /// until `claimNextRunnable` returns null. Single-flight — overlapping
+  /// triggers collapse to at most one queued rerun (mirrors
+  /// `SyncEngine._startCycle`). A re-arm of parked ops runs beside the
+  /// workers, and the drain lasts until it ends, so what it re-arms is sent.
+  Future<void> drain() async {
+    // Before anything is claimed, locked or sent: a drain held here leaves
+    // the chats it would touch free for everything else.
+    if (_testGate case final gate?) await gate();
+    _drainAsked = true;
+    if (_draining) {
+      _askRerun();
+      return;
+    }
+    _draining = true;
+    _heldThisDrain.clear();
+    final drained = _drained = Completer<void>();
+    try {
+      await _recoverStrandedOnce();
+      while (true) {
+        _rerun = false;
+        // A drain asked for while this one runs is a rerun of it. The rerun a
+        // re-arm asks for repeats no recheck. One asked for while a re-arm
+        // runs looks once it ends, since an op parked meanwhile leaves a
+        // recheck that came due in place.
+        if (_drainAsked && _rearm == null) {
+          _drainAsked = false;
+          _recheckParkedIfDue();
+        }
+        await _runPass();
+        if (_rerun) continue;
+        final rearm = _rearm;
+        if (rearm == null) break;
+        final asked = _rerunAsked = Completer<void>();
+        await Future.any([rearm, asked.future]);
+        _rerunAsked = null;
+      }
+    } catch (_) {
+      // A worker failed. A re-arm still running writes parked ops, and the
+      // drain is not over until it has.
+      final rearm = _rearm;
+      if (rearm != null) await rearm.catchError((Object _) {});
+      rethrow;
+    } finally {
+      _draining = false;
+      _drained = null;
+      drained.complete();
+    }
+  }
+
+  /// When an attempt of [op] that did not go through is next due: [later],
+  /// or now, once, if the connection came back while it was under way, as
+  /// the reset made every op that was waiting.
+  int _retryAt(OutboxOp op, int later) =>
+      _dueOnFailure.remove(op.seq) ? _clock.nowEpochSeconds() : later;
+
+  void _askRerun() {
+    _rerun = true;
+    _rerunAsked?.complete();
+    _rerunAsked = null;
+  }
+
+  /// Reclaims ops left `inFlight` by a previous process that was killed
+  /// mid-push, flipping them back to `pending` so they re-run and stop blocking
+  /// their chat head (§7.2/§11). Runs at most once per [OutboxDrainer] instance,
+  /// before the first claim. Safe to invoke from [drain] because the guard +
+  /// single-threaded event loop ensure no worker is mid-push the first time.
+  Future<void> _recoverStrandedOnce() async {
+    if (_recovered) return;
+    final reclaimed = await _db.outboxDao.resetInFlightToPending();
+    _recovered = true;
+    if (reclaimed > 0) {
+      DebugLogger.log(
+        'reclaimed stranded inFlight ops',
+        scope: 'outbox/drain',
+        data: {'count': reclaimed},
+      );
+    }
+    _requestRearm();
+  }
+
+  /// Connectivity regained: reset backoff on every pending op (next attempt =
+  /// now) so they re-run immediately, re-arm the parked ops that can go
+  /// again, then drain (A6/A7).
+  Future<void> onConnectivityRegained() async {
+    await resetBackoff();
+    _parkedRechecks = 0;
+    // A first drain re-arms them itself. A re-arm running now may have asked
+    // before the connection returned, so another follows it.
+    if (_recovered) _requestRearm(again: true);
+    await drain();
+  }
+
+  /// The connection is back: every op waiting out a retry delay is due now,
+  /// and one whose attempt is under way goes again at once if that attempt
+  /// does not go through. For a host that drains this outbox its own way
+  /// once the reset is done.
+  Future<void> resetBackoff() async {
+    _dueOnFailure.addAll(_underWay);
+    await _db.outboxDao.resetBackoffForPending(
+      nowEpochSeconds: _clock.nowEpochSeconds(),
+    );
+  }
+
+  void _recheckParkedIfDue() {
+    final due = _parkedRecheckAt;
+    if (due == null || _clock.nowEpochSeconds() < due) return;
+    _requestRearm();
+  }
+
+  /// Starts [_rearmRecoverableParked] unless it runs already; [again] then
+  /// has it go once more after. A drain waits for it only once its workers
+  /// are out of work.
+  void _requestRearm({bool again = false}) {
+    if (_rearm != null) {
+      _rearmAgain |= again;
+      return;
+    }
+    _rearm = () async {
+      try {
+        do {
+          _rearmAgain = false;
+          await _rearmRecoverableParked();
+        } while (_rearmAgain);
+      } finally {
+        _rearm = null;
+        // The workers may have run out of work before what it re-armed was
+        // runnable, and the drain then no longer waits for it.
+        if (_draining) _askRerun();
+      }
+    }();
+  }
+
+  /// Asks each adapter that can ([ParkedOpRecovery]) to re-arm its parked ops
+  /// that can go again. Runs on a drainer's first drain, whenever the
+  /// connection returns, and on a later drain after a worker parks an op on a
+  /// check that could not tell. When one could not tell, or failed, it runs
+  /// again on a later drain after a backoff, at most [kParkedRecheckLimit]
+  /// times.
+  Future<void> _rearmRecoverableParked() async {
+    _parkedWhileRearming = false;
+    var undecided = false;
+    for (final adapter in _adapters) {
+      if (adapter is! ParkedOpRecovery) continue;
+      try {
+        if (await (adapter as ParkedOpRecovery).rearmRecoverable(
+          nowEpochSeconds: _clock.nowEpochSeconds(),
+        )) {
+          undecided = true;
+        }
+      } catch (error, stack) {
+        undecided = true;
+        DebugLogger.error(
+          'parked ops not re-armed',
+          scope: 'outbox/drain',
+          error: error,
+          stackTrace: stack,
+        );
+      }
+    }
+    // An op parked meanwhile may not have been asked about: the rechecks it
+    // started stand.
+    if (_parkedWhileRearming) return;
+    if (!undecided) {
+      _parkedRechecks = 0;
+      _parkedRecheckAt = null;
+    } else if (_parkedRechecks < kParkedRecheckLimit) {
+      _scheduleParkedRecheck();
+    } else {
+      _parkedRecheckAt = null;
+    }
+  }
+
+  /// An op a worker parked on a check that could not tell
+  /// ([SyncTerminalException.mayRecover]) starts the rechecks afresh, keeping
+  /// one already due.
+  void _startParkedRechecks() {
+    _parkedWhileRearming = true;
+    _parkedRechecks = 0;
+    if (_parkedRecheckAt == null) _scheduleParkedRecheck();
+  }
+
+  void _scheduleParkedRecheck() {
+    final delayMs = _backoff.delayMsForAttempt(_parkedRechecks);
+    _parkedRechecks++;
+    // At least a second: the drain that follows a re-arm never repeats it.
+    final delaySeconds = (delayMs / 1000).ceil();
+    _parkedRecheckAt =
+        _clock.nowEpochSeconds() + (delaySeconds < 1 ? 1 : delaySeconds);
+  }
+
+  Future<void> _runPass() async {
+    await Future.wait([for (var i = 0; i < kPoolSize; i++) _worker()]);
+  }
+
+  Future<void> _worker() async {
+    while (true) {
+      final op = await _claimNextReserved();
+      if (op == null) return;
+
+      final busyKey = OutboxDao.busyKeyFor(op);
+      _underWay.add(op.seq);
+      try {
+        await _process(op);
+      } finally {
+        _underWay.remove(op.seq);
+        _dueOnFailure.remove(op.seq);
+        _busy.remove(busyKey);
+      }
+    }
+  }
+
+  Future<OutboxOp?> _claimNextReserved() {
+    final previous = _claimTail;
+    final release = Completer<void>();
+    _claimTail = release.future;
+
+    return previous.then((_) async {
+      try {
+        final op = await _db.outboxDao.claimNextRunnable(
+          nowEpochSeconds: _clock.nowEpochSeconds(),
+          busyChatIds: {..._busy, ..._heldThisDrain},
+        );
+        if (op != null) {
+          _busy.add(OutboxDao.busyKeyFor(op));
+        }
+        return op;
+      } finally {
+        release.complete();
+      }
+    });
+  }
+
+  Future<void> _process(OutboxOp op) async {
+    final kind = OutboxKind.fromName(op.kind);
+    if (kind == null) {
+      // Unknown/legacy kind: log and SKIP — do not crash, do not mark done
+      // (A1). Park it so it never blocks the chat head forever.
+      DebugLogger.error(
+        'unknown outbox kind, parking',
+        scope: 'outbox/drain',
+        data: {'seq': op.seq, 'kind': op.kind},
+      );
+      await _db.outboxDao.markParked(op.seq, error: 'unknown kind ${op.kind}');
+      return;
+    }
+
+    final now = _clock.nowEpochSeconds();
+
+    if (!_isOnline()) {
+      // Offline: never park (even requestCompletion) and never burn the N=5
+      // budget (§7.2). markOfflineDeferred re-paces without bumping attempts so
+      // only true online failures count toward parking; pure sync ops retry
+      // indefinitely regardless.
+      await _db.outboxDao.markOfflineDeferred(
+        op.seq,
+        nextAttemptAt: now + _offlineRetrySeconds,
+      );
+      return;
+    }
+
+    if (kind == OutboxKind.requestCompletion && op.chatId == null) {
+      const message = 'malformed requestCompletion op: missing chatId';
+      DebugLogger.error(
+        'malformed requestCompletion op, parking',
+        scope: 'outbox/drain',
+        data: {'seq': op.seq},
+      );
+      await _db.outboxDao.markParked(op.seq, error: message);
+      return;
+    }
+
+    try {
+      final executed = await _execute(op, kind);
+      if (executed) {
+        await _db.outboxDao.markDone(op.seq);
+      }
+    } catch (error, stack) {
+      await _handleFailure(op, kind, error, stack);
+    }
+  }
+
+  /// Whether a Stop marked [op] while its attempt ran (it failed or was
+  /// deferred meanwhile): the runner settles its answer as stopped from the
+  /// mark, and the op is done. A marked op never sends again, so a settle
+  /// that fails is deferred: retried without spending a send's attempts, and
+  /// never parked behind the failure of the attempt the Stop ended.
+  Future<bool> _handledAsStopped(OutboxOp op) async {
+    final stored = await _db.outboxDao.opBySeq(op.seq);
+    final chatId = op.chatId;
+    if (stored == null || chatId == null) return false;
+    final payload = decodeOutboxPayload(stored.payload);
+    if (payload['stopped'] != true) return false;
+    try {
+      await _completion.run(chatId: chatId, payload: payload);
+    } catch (error, stack) {
+      DebugLogger.error(
+        'stopped completion not settled',
+        scope: 'outbox/drain',
+        error: error,
+        stackTrace: stack,
+        data: {'seq': op.seq},
+      );
+      await _db.outboxDao.markDeferred(
+        op.seq,
+        error: error.toString(),
+        nextAttemptAt: _retryAt(op, _clock.nowEpochSeconds() + 1),
+      );
+      return true;
+    }
+    await _db.outboxDao.markDone(op.seq);
+    return true;
+  }
+
+  Future<bool> _execute(OutboxOp op, OutboxKind kind) async {
+    // requestCompletion must be consumed here before the adapter loop. The
+    // ChatAdapter owns the kind for FIFO partitioning, but its pushOp
+    // intentionally throws for requestCompletion; falling through is a bug.
+    if (kind == OutboxKind.requestCompletion) {
+      final chatId = op.chatId;
+      if (chatId == null) {
+        throw StateError('requestCompletion missing chatId after validation');
+      }
+      await _completion.run(
+        chatId: chatId,
+        payload: decodeOutboxPayload(op.payload),
+      );
+      return true;
+    }
+    // Ownership dispatch (CDT-RFC-001 Phase 5 seam): the chat + note adapters
+    // partition every remaining kind, so exactly one owns it. The busy-key /
+    // per-id FIFO / crash-recovery / backoff machinery above is entity-agnostic
+    // and unchanged — note ids share the chat_id column but are distinct UUIDs,
+    // so a note op never blocks a chat op.
+    for (final adapter in _adapters) {
+      if (adapter.ownsKind(kind)) {
+        await adapter.pushOp(op);
+        return true;
+      }
+    }
+    // No owner: should be unreachable (the enum is fully partitioned), but never
+    // crash the drain — park it so it can't block its id's head forever.
+    DebugLogger.error(
+      'no adapter owns kind, parking',
+      scope: 'outbox/drain',
+      data: {'seq': op.seq, 'kind': kind.name},
+    );
+    await _db.outboxDao.markParked(
+      op.seq,
+      error: 'no adapter for ${kind.name}',
+    );
+    return false;
+  }
+
+  Future<void> _handleFailure(
+    OutboxOp op,
+    OutboxKind kind,
+    Object error,
+    StackTrace stack,
+  ) async {
+    if (kind == OutboxKind.requestCompletion && await _handledAsStopped(op)) {
+      return;
+    }
+    final message = error.toString();
+    if (error is OutboxDeferralException) {
+      DebugLogger.error(
+        'outbox op deferred without attempt',
+        scope: 'outbox/drain',
+        error: error,
+        stackTrace: stack,
+        data: {'seq': op.seq, 'kind': kind.name, 'attempts': op.attempts},
+      );
+      await _db.outboxDao.markDeferred(
+        op.seq,
+        error: message,
+        nextAttemptAt: _retryAt(op, _clock.nowEpochSeconds() + 1),
+      );
+      return;
+    }
+
+    if (_endedSession(kind, error)) {
+      DebugLogger.error(
+        'outbox op met an ended session',
+        scope: 'outbox/drain',
+        data: {'seq': op.seq, 'kind': kind.name},
+      );
+      _heldThisDrain.add(OutboxDao.busyKeyFor(op));
+      await _db.outboxDao.markDeferred(
+        op.seq,
+        error: message,
+        nextAttemptAt: _clock.nowEpochSeconds(),
+      );
+      return;
+    }
+
+    final newAttempts = op.attempts + 1;
+
+    DebugLogger.error(
+      'outbox op failed',
+      scope: 'outbox/drain',
+      error: error,
+      stackTrace: stack,
+      data: {'seq': op.seq, 'kind': kind.name, 'attempts': newAttempts},
+    );
+
+    if (kind == OutboxKind.requestCompletion &&
+        newAttempts >= kCompletionMaxAttempts) {
+      // Parked-failure: surfaced via watchParkedForChat for manual retry.
+      await _db.outboxDao.markParked(op.seq, error: message);
+      return;
+    }
+
+    final terminalStatus = _isTerminal(error);
+    if (terminalStatus != null) {
+      await _handleTerminal(op, kind, terminalStatus, message);
+      if (error is SyncTerminalException && error.mayRecover) {
+        _startParkedRechecks();
+      }
+      return;
+    }
+
+    final delayMs = _backoff.delayMsForAttempt(newAttempts - 1);
+    // At LEAST 1s in the future: full jitter can legitimately return 0, but a
+    // nextAttemptAt of `now` would make this same op re-claimable inside the
+    // current drain pass (a busy-loop for non-parking sync ops). Pushing it a
+    // whole second forward guarantees forward progress out of this pass while
+    // still honoring the schedule (the op waits until the clock advances).
+    final delaySeconds = (delayMs / 1000).ceil();
+    final nextAttemptAt = _retryAt(
+      op,
+      _clock.nowEpochSeconds() + (delaySeconds < 1 ? 1 : delaySeconds),
+    );
+    await _db.outboxDao.markFailedRetryable(
+      op.seq,
+      error: message,
+      nextAttemptAt: nextAttemptAt,
+    );
+  }
+
+  /// Open WebUI's note and folder routes answer 401 when the session has
+  /// ended (its token revoked or expired), not to refuse the change. The op
+  /// keeps its place and its attempts, waits out the rest of this drain, and
+  /// goes with the next one, which a sign-in asks for. Chat routes also
+  /// answer 401 for a chat that is gone, so chat kinds keep their rules.
+  static bool _endedSession(OutboxKind kind, Object error) =>
+      error is SyncTerminalException &&
+      error.statusCode == 401 &&
+      (kind.isNoteKind || kind.isFolderKind);
+
+  /// Per-kind terminal (non-retryable) server-error handling (A7, §B).
+  /// Delete 404s are absorbed inside [SyncApiClient] delete methods as
+  /// already-gone success; terminal errors that reach the drainer are parked.
+  Future<void> _handleTerminal(
+    OutboxOp op,
+    OutboxKind kind,
+    int status,
+    String message,
+  ) async {
+    DebugLogger.error(
+      'outbox op parked on terminal server error',
+      scope: 'outbox/drain',
+      data: {'seq': op.seq, 'kind': kind.name, 'status': status},
+    );
+    await _db.outboxDao.markParked(op.seq, error: message);
+  }
+}

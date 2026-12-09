@@ -1,0 +1,431 @@
+{
+  "notes": [
+    {
+      "version": "4.1.0",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Hermes peut utiliser une Desktop Gateway, et les bots vivent dans la barre latérale. J'ai aussi refait les listes et les panneaux, et corrigé quelques bugs qui traînaient trop longtemps.",
+      "bullets": [
+        {
+          "text": "Hermes Bot Mode : connectez une Desktop Gateway, choisissez un bot dans la barre latérale, et les réponses d'affilée partagent un seul en-tête.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Listes groupées natives, verre sur iOS 26, polices système, et une barre latérale tablette dont vous pouvez changer la largeur.",
+          "icon": "polish"
+        },
+        {
+          "text": "Le défilement saccade moins pendant le streaming. LaTeX s'affiche vraiment. La voix ne se répond plus à elle-même. Le polonais est dans la liste des langues.",
+          "icon": "direct"
+        }
+      ]
+    },
+    {
+      "version": "4.1.2",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Apple On-Device tourne sur le téléphone. Utilisez-le dans les Direct chats, ou dans les chats Open WebUI quand vous êtes hors ligne. Les appels vocaux sortent du haut-parleur et disent la réponse, pas le raisonnement. Hermes revient après une pause, et j'ai nettoyé quelques bugs de chat.",
+      "bullets": [
+        {
+          "text": "Apple On-Device : Direct chats en local, et chats Open WebUI hors ligne.",
+          "icon": "direct"
+        },
+        {
+          "text": "Appels vocaux : démarrent sur le haut-parleur si rien n'est branché. Ils sautent le raisonnement et disent toute la réponse.",
+          "icon": "polish"
+        },
+        {
+          "text": "Hermes : récupère les exécutions terminées après une pause et accepte les PDF. Les skills s'autocomplètent. Les liens de citation, les listes dans les notes et Open WebUI 0.11.1 fonctionnent.",
+          "icon": "hermes"
+        }
+      ]
+    },
+    {
+      "version": "4.1.3",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Les Direct chats peuvent appeler des serveurs MCP depuis le téléphone. Vous approuvez chaque outil. Sur Mac, il y a des raccourcis clavier et des barres de défilement dans le chat. J'ai aussi corrigé les approbations Hermes et les citations Markdown.",
+      "bullets": [
+        {
+          "text": "Serveurs MCP : ajoutez-les pour les Direct chats, y compris Apple On-Device. Approuvez les outils une fois, pour la session, ou toujours. Insérez des prompts et des ressources dans le chat.",
+          "icon": "direct"
+        },
+        {
+          "text": "Mac : raccourcis clavier, survol de la barre latérale et menus clic droit. Les chats ont des barres de défilement. Les citations Markdown s'affichent comme des citations.",
+          "icon": "polish"
+        },
+        {
+          "text": "Hermes : les appels d'outils en streaming s'affichent en blocs. Les approbations restent sur la bonne exécution. Rouvrez une session Desktop en cours, et le spinner est encore là.",
+          "icon": "hermes"
+        }
+      ]
+    },
+    {
+      "version": "4.1.4",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Open WebUI 0.11.3 fonctionne. J'ai déplacé l'avertissement pour les serveurs qu'on ne prend pas encore en charge sur l'écran de nouveau chat, pour qu'il arrête d'interrompre les conversations déjà commencées.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.11.2 et 0.11.3 : pas d'avertissement de compatibilité.",
+          "icon": "direct"
+        },
+        {
+          "text": "Avertissement serveur non pris en charge : seulement sur un nouveau chat. Les conversations existantes ne l'affichent plus.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.1.5",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Les dossiers partagés d'Open WebUI apparaissent dans la barre latérale. Le raisonnement s'affiche pendant que le modèle réfléchit, et l'écran reste allumé jusqu'à la fin de la réponse. Les longs chats Hermes se chargent à nouveau. J'ai aussi corrigé le haut-parleur Android et la barre d'outils iOS.",
+      "bullets": [
+        {
+          "text": "Dossiers partagés : ils apparaissent dans la barre latérale. Les chats d'une autre personne sont en lecture seule. Avec un accès en écriture, vous pouvez y démarrer un nouveau chat.",
+          "icon": "direct"
+        },
+        {
+          "text": "Raisonnement : il s'affiche pendant que le modèle réfléchit. L'en-tête indique combien de secondes le modèle a réfléchi. L'effort que vous choisissez pour un modèle est envoyé avec la requête. Les Direct chats Ollama envoient le raisonnement précédent au tour suivant.",
+          "icon": "polish"
+        },
+        {
+          "text": "Hermes : les longues sessions Telegram se chargent même si la reconnexion échoue. Les sessions trop grandes ou introuvables ont leur propre erreur. Vous pouvez fermer l'avertissement de version du serveur.",
+          "icon": "hermes"
+        }
+      ]
+    },
+    {
+      "version": "4.1.6",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Le raisonnement reste dans son propre bloc pendant qu'il s'affiche. Les balises think n'apparaissent plus dans la réponse. Les PDF arrivent de nouveau au modèle. La voix est transcrite quand vous arrêtez de parler, et le bouton haut-parleur fonctionne. La barre de défilement du chat ne saute plus.",
+      "bullets": [
+        {
+          "text": "Raisonnement : il reste dans son propre bloc pendant que le modèle écrit. Les balises think n'apparaissent plus dans la réponse. Les blocs d'outils restent au bon endroit.",
+          "icon": "polish"
+        },
+        {
+          "text": "Voix et fichiers : quand vous arrêtez de parler, Transcription s'affiche. Sur Android, la reconnaissance sur l'appareil utilise n'importe quel moteur installé. Le bouton haut-parleur arrête la réponse déjà en cours. Les pièces jointes PDF sont renvoyées au modèle. Les citations peuvent afficher le titre de la page. Si une session proxy expire, vous pouvez vous reconnecter sans vous déconnecter.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes : à la configuration, vous pouvez vérifier le Desktop Gateway même si l'interrupteur est encore éteint.",
+          "icon": "hermes"
+        }
+      ]
+    },
+    {
+      "version": "4.1.7",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Apple Private Cloud Compute apparaît dans la liste des modèles et répond. Sur iPhone, Interruption permet de couper l'assistant pendant qu'il parle. Open WebUI 0.11.4 fonctionne, et effacer le prompt système ou le modèle par défaut efface la valeur enregistrée. Les listes système ne plantent plus, le bloc noir à côté du micro a disparu, et une réponse terminée ne revient plus comme si elle était encore en cours.",
+      "bullets": [
+        {
+          "text": "Apple Private Cloud Compute : il apparaît dans la liste des modèles et répond. Apple On-Device et Private Cloud Compute utilisent le symbole d'Apple.",
+          "icon": "direct"
+        },
+        {
+          "text": "Interruption : les réglages vocaux de l'iPhone l'incluent. L'assistant continue d'écouter pendant qu'il parle, et vous pouvez le couper. Choisir une option dans une liste système ne plante plus l'app. Le bloc noir à côté du micro disparaît quand la ligne tient à l'écran. Une réponse terminée reste terminée après une actualisation, et Arrêter la génération ne revient pas.",
+          "icon": "polish"
+        },
+        {
+          "text": "Open WebUI 0.11.4 : pas d'avertissement de compatibilité. Effacer le prompt système ou le modèle par défaut efface la valeur enregistrée.",
+          "icon": "direct"
+        }
+      ]
+    },
+    {
+      "version": "4.1.8",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Les réponses d’Open WebUI s’affichent plus fluidement, les appels d’outils sont lisibles et les listes de tâches gardent leur progression. Les appels vocaux restent sur le haut-parleur choisi. Le partage et les raccourcis rouvrent les discussions sans compte Open WebUI. J’ai aussi rafraîchi le chat et les réglages.",
+      "bullets": [
+        {
+          "text": "Open WebUI : les réponses continuent de s’actualiser après du code ou du raisonnement. Les appels d’outils s’affichent en blocs plutôt qu’en balisage brut, et les listes de tâches gardent leur progression quand tu rouvres une discussion.",
+          "icon": "direct"
+        },
+        {
+          "text": "Voix : les appels restent sur le haut-parleur choisi. Ensuite, les autres sons retrouvent leur sortie normale. Le bouton du haut-parleur indique la sortie que tu entends réellement.",
+          "icon": "polish"
+        },
+        {
+          "text": "Partage et raccourcis : les widgets, raccourcis de l’app, Siri et l’Assistant Android ouvrent des discussions Direct ou Hermes sans compte Open WebUI. Les fichiers partagés gardent leur nom ; la reconnaissance vocale et le clavier Android se rétablissent plus sûrement.",
+          "icon": "direct"
+        },
+        {
+          "text": "Chat et réglages : zone de saisie, barre latérale et actions des messages plus claires. Les icônes de la barre d’outils et les réglages suivent les couleurs du thème choisi, avec un meilleur contraste et des libellés pour les lecteurs d’écran.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.1.9",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Les discussions Direct peuvent chercher sur le web depuis ton appareil, et les images s’ouvrent dans une galerie à parcourir d’un glissement. Tu peux passer d’une réponse régénérée à l’autre juste sous la réponse. J’ai aussi corrigé la configuration d’Hermes, la reconnaissance vocale d’Android et plusieurs bugs du chat et des réglages.",
+      "bullets": [
+        {
+          "text": "Recherche web : les modèles Direct sans recherche intégrée peuvent chercher et lire des pages depuis ton appareil, y compris les modèles Ollama et Apple qui prennent en charge les outils. Choisis le moteur de recherche, le filtre de recherche sécurisée et la région dans les réglages. Les modèles Direct affichent aussi le logo de leur créateur.",
+          "icon": "direct"
+        },
+        {
+          "text": "Images : parcours les pièces jointes des discussions et des canaux d’un glissement, zoome et partage-les. iOS utilise Quick Look pour les images compatibles ; Android permet de les enregistrer dans Pictures/Conduit.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chat et canaux : passe d’une réponse régénérée à l’autre avec les flèches sous la réponse. Les discussions Direct conservent les anciennes versions à la réouverture, et les messages modifiés sont renvoyés correctement. Les cases à cocher Markdown s’affichent. Les fils des canaux affichent les réponses, modifications, suppressions et réactions en direct.",
+          "icon": "polish"
+        },
+        {
+          "text": "Hermes et voix : la connexion et les tests du Desktop Gateway fonctionnent pendant la configuration, et les réponses ne se terminent plus avant l’arrivée du premier texte. La reconnaissance vocale d’Android réessaie avec une variante compatible de la langue choisie. La dictée des notes suit ton réglage de reconnaissance vocale.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Réglages et comptes : les réglages natifs d’iOS utilisent ta langue, les détails de l’espace de travail s’actualisent après l’enregistrement, et toucher une notification ouvre la bonne discussion. La déconnexion efface les connexions Direct et Hermes ; conserver les détails du serveur fonctionne. Les boîtes de dialogue et les listes de tâches des notes fonctionnent à nouveau sur iOS.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.2.0",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Vous pouvez garder plusieurs comptes Open WebUI connectés et passer de l’un à l’autre, et enregistrer plusieurs connexions Hermes. Les appels peuvent parler avec une voix en temps réel que vous pouvez interrompre. Open WebUI 0.12 fonctionne, y compris la connexion en deux étapes, et d’autres fonctions d’Open WebUI ne nécessitent plus Avancé.",
+      "bullets": [
+        {
+          "text": "Comptes : gardez plusieurs comptes Open WebUI connectés, sur un ou plusieurs serveurs, et changez depuis votre profil ou la nouvelle page Comptes en haut des Réglages. Ajoutez n’importe quel compte ou connexion depuis une seule feuille. Un serveur peut avoir plusieurs adresses, comme le réseau local, Tailscale et un proxy public ; l’app utilise la première qui répond.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes : enregistrez plusieurs connexions nommées, comme Maison et Recherche, et passez de l’une à l’autre depuis la barre latérale, les réglages ou Comptes. Une discussion dont la session appartient à une autre connexion propose d’y basculer.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Appels en temps réel : sur Open WebUI 0.12, Direct et le Hermes Desktop Gateway, les appels peuvent parler avec une voix en temps réel d’OpenAI, et parler par-dessus l’arrête. Choisissez un Fournisseur vocal dans les réglages audio pour les discussions Direct et Apple. La transcription et la synthèse vocale du serveur suivent le backend de chaque discussion.",
+          "icon": "direct"
+        },
+        {
+          "text": "Open WebUI 0.12 : l’app fonctionne sans avertissement de compatibilité. La vérification en deux étapes à la connexion fonctionne, y compris la configuration et les codes de récupération. L’export des compétences, le partage de dossiers, les discussions temporaires imposées et l’approbation des outils suivent la version 0.12.",
+          "icon": "direct"
+        },
+        {
+          "text": "Fonctions d’Open WebUI : la file de brouillons, l’interpréteur de code, les branches, l’audience des discussions, les dossiers de projet, le partage, les membres des canaux et le calendrier ne nécessitent plus Avancé. Avancé ajoute la comparaison de modèles, les tâches planifiées, les webhooks et les contrôles des données. Les grandes discussions ne sont plus retéléchargées à chaque ouverture, et le niveau de raisonnement choisi est conservé.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.2.1",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Open WebUI 0.12.2 fonctionne, et les canaux affichent les applications qui y répondent et peuvent vous notifier uniquement pour les mentions. Les appels vocaux continuent malgré le bruit de fond et les gestes de l’avatar, et le bouton haut-parleur fonctionne dès le début des appels sur Android.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.12.2 : l’app fonctionne sans avertissement de compatibilité. Les discussions lancées par un appel en temps réel reçoivent un titre et des tags générés, selon vos réglages de titres et de tags.",
+          "icon": "direct"
+        },
+        {
+          "text": "Canaux : les messages des applications affichent le nom de l’application, des cartes, des boutons et des liens. Appuyer sur un bouton l’envoie à l’application, et les réponses visibles uniquement par vous apparaissent sous le message jusqu’à ce que vous les ignoriez. Réglez un canal ou un message direct sur Mentions uniquement pour éviter badges et notifications, sauf si l’on vous mentionne.",
+          "icon": "direct"
+        },
+        {
+          "text": "Appels vocaux : le bruit de fond ne coupe plus la voix en temps réel en pleine phrase ; elle se met en pause et reprend si rien n’a été dit. Les gestes de l’avatar ne retardent plus les réponses de trois secondes. Sur Android, le bouton haut-parleur fonctionne dès le début de l’appel, et un appel ne bloque plus vos propres appels téléphoniques pendant ses deux premières minutes.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.2.2",
+      "title": "Nouveautés",
+      "intro": "Salut ! Open WebUI 0.12.4 fonctionne, et vous pouvez partager des réponses, marquer des chats comme non lus et lire les vidéos du chat d'un toucher. La dictée par le serveur garde chaque mot, le partage vers Conduit sur iOS apporte le vrai fichier, et le retour sur Android mène à la liste des chats.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.12.4 : l'app fonctionne sans avertissement de compatibilité, et une phrase coupée par une pause pendant un appel en temps réel n'obtient qu'une seule réponse. Les dossiers restent ouverts ou fermés comme vous les avez laissés, ici et sur le web. Marquez un chat comme non lu depuis la liste des chats, et les chats marqués non lus sur le web le sont aussi ici. Les filtres prévus pour démarrer activés le sont dans les nouveaux chats, les images des outils MCP se chargent, chaque modèle propose le sélecteur d'effort de raisonnement, et une fonction peut proposer de passer le chat à un autre modèle.",
+          "icon": "direct"
+        },
+        {
+          "text": "Chats : les vidéos affichent une carte et ne se chargent que lorsque vous touchez Lire. « Partager… » dans le menu ⋯ d'une réponse partage son texte, et Copier comme Partager prennent la version affichée. Sur iOS, un appui long sur un long message garde Modifier, Copier et Supprimer visibles, et un long message de canal ne repousse plus les réponses de son fil hors de l'écran.",
+          "icon": "direct"
+        },
+        {
+          "text": "Partage et dictée : sur iOS, les captures d'écran, les documents de Fichiers et les images de Safari arrivent comme le vrai fichier, et le chat s'affiche même si les Réglages étaient ouverts. La dictée par le serveur garde tout ce que vous avez dit, jusqu'au dernier mot, même si vous touchez Arrêter tôt ou parlez plus de 90 secondes.",
+          "icon": "polish"
+        },
+        {
+          "text": "Android et comptes : le retour mène à la liste des chats, et l'assistant ouvre un nouveau chat prêt et continue de fonctionner après un redémarrage. Un serveur ou une connexion Hermes modifiés prennent le nom de leur nouvelle adresse, et les fournisseurs Direct restent accessibles à côté de Hermes.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.0",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Open WebUI 0.13 et 0.12.5 fonctionnent : les apps MCP s'ouvrent dans le chat, les terminaux se mettent à jour en direct et affichent les ports dans l'app, et les notes peuvent avoir des pages. Écouter une réponse ouvre un lecteur que vous pouvez mettre en pause et faire avancer, les brouillons non envoyés survivent à un redémarrage, et une nouvelle barre latérale coulissante vous attend dans les réglages Apparence.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.13 : l'app fonctionne sans avertissement de compatibilité, et les chats temporaires fonctionnent et continuent de répondre après une reconnexion. L'app d'un outil MCP s'ouvre directement dans le chat et vous demande avant chaque outil qu'elle lance. Les chats qui attendent l'approbation d'un outil affichent une main levée dans la liste des chats. Activez ou désactivez les outils de l'espace de travail, et les envois vers une base de connaissances respectent les limites de fichiers du serveur et disent pourquoi l'un a été refusé ; le propriétaire d'une base peut fixer ses propres Limites de fichiers. Les webhooks enregistrés sous 0.12 se modifient de nouveau.",
+          "icon": "direct"
+        },
+        {
+          "text": "Terminal : avec Open WebUI 0.13, les fichiers et les ports se mettent à jour dès qu'ils changent. Un port s'ouvre dans une page de Conduit avec précédent, suivant, actualiser et Ouvrir dans le navigateur, et ses liens fonctionnent. Sur iOS, les aperçus passent aussi un proxy de connexion placé devant Open WebUI.",
+          "icon": "direct"
+        },
+        {
+          "text": "Open WebUI 0.12.5 : l'app fonctionne sans avertissement de compatibilité. Le modèle choisi dans un chat est enregistré avec lui, et changer de modèle garde les outils et filtres que vous avez activés ou désactivés. Les réponses coupées par un redémarrage du serveur ne semblent plus en cours d'écriture. Les fichiers qu'un modèle affiche et les images qu'il crée via la Responses API apparaissent dans la réponse, et l'utilisation compte chaque étape d'une réponse et signale quand les chiffres peuvent être sous-estimés. Déplacer un chat dans un dossier garde sa date, et dans un chat partagé, Arrêter n'est proposé que pour votre propre réponse.",
+          "icon": "direct"
+        },
+        {
+          "text": "Notes : avec Open WebUI 0.12.5, une note peut avoir plusieurs pages. Touchez le nom de la page sous le titre, ou Pages dans le menu, pour en changer ; les modifications sont enregistrées sur la page affichée. Les fichiers joints apparaissent comme des cartes dans le texte, et un nouvel enregistrement s'insère là où se trouve le curseur. Les pages s'ajoutent, se renomment et se déplacent sur le web.",
+          "icon": "direct"
+        },
+        {
+          "text": "Barre latérale coulissante : activez-la dans les réglages Apparence. Le chat glisse sur le côté pour montrer votre historique, avec les onglets des backends en bas à côté de Nouveau chat, et Notes, Terminal et Canaux s'ouvrent à la place du chat avec un bouton Retour. Sur iOS, les menus, interrupteurs, alertes, bannières, la sélection de texte et la loupe sont désormais ceux du système.",
+          "icon": "polish"
+        },
+        {
+          "text": "Écoute et brouillons : Écouter sur une réponse ouvre un lecteur pour mettre en pause, arrêter et sauter de 15 secondes en arrière ou en avant, avec les voix du serveur comme celles de l'appareil, et la liste des voix se filtre par langue. Le texte et les enregistrements non envoyés restent avec chaque chat après un redémarrage, et un enregistrement récupéré peut être transcrit, exporté ou supprimé. Sur iOS, l'écran verrouillé affiche un enregistrement en cours avec un bouton Arrêter.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chats et réglages : Générer un titre dans le menu d'un chat Open WebUI le nomme d'après la conversation. Choisissez et ordonnez les actions sous une réponse avec Actions sur les messages dans les réglages Discussion. Les réglages Apparence peuvent masquer le bouton Notes de la zone de saisie et l'arrière-plan des citations. Une icône de nuage s'affiche quand les mises à jour en direct d'un chat sont coupées, avec les détails et Réessayer, et les longs brouillons gardent les boutons de la zone de saisie visibles.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.1",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! LibreChat arrive en bêta : connectez-vous, discutez avec ses modèles et ses agents, et gardez son historique dans l'onglet Discussions. Hermes 0.23 fonctionne, avec les Salons, les chats épinglés et masqués, et une feuille Contexte et utilisation. Open WebUI 0.13.3 propose les agents de programmation de ses terminaux comme modèles, et Ordinateur ouvre le bureau d'un terminal depuis l'en-tête du chat.",
+      "bullets": [
+        {
+          "text": "LibreChat (Bêta) : connectez-vous à un serveur LibreChat par e-mail ou LDAP, vérification en deux étapes ou authentification unique, et basculez entre LibreChat et Open WebUI dans Comptes. Ses chats remplissent l'onglet Discussions et restent lisibles hors ligne. Choisissez ses spécifications de modèle, ses agents et ses modèles, joignez des fichiers, activez la recherche web, l'exécution de code, la recherche de fichiers et les serveurs MCP, répondez aux demandes d'approbation des outils, et insérez ses prompts avec /. Les réponses continuent pendant que vous êtes dans un autre chat. Les liens de partage, les branches, Dupliquer la discussion, les voix du serveur et les mémoires dans Personnalisation fonctionnent aussi.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes 0.23 : les chats via Desktop Gateway et via le serveur API fonctionnent, et vous pouvez vous connecter à l'écouteur Webapp propre à une passerelle. Les approbations et les questions s'affichent de nouveau, et toutes les questions d'un échange arrivent dans un seul formulaire. Un chat commencé dans une autre app Hermes propose Continuer dans une copie, une exécution interrompue par un redémarrage reprend, et la réponse à un message que Hermes a enregistré pendant son redémarrage apparaît dès qu'elle est prête. Conduit demande votre accord avant qu'une connexion envoie des identifiants en HTTP non chiffré, et avant de passer à un modèle que Hermes veut vous faire confirmer.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Chats Hermes : épinglez, archivez ou masquez un chat, créez une branche depuis n'importe quelle réponse, ou annulez le dernier échange. Dans un chat Desktop Gateway, modifier ou régénérer poursuit la même session, avec son contexte. Contexte et utilisation montre le remplissage de la fenêtre de contexte et les limites de votre abonnement, et compacte le chat. Une pastille au-dessus de la zone de saisie liste les sous-agents et processus en cours, à orienter, arrêter ou terminer. Un échange en échec affiche une carte qui indique ce qui n'a pas fonctionné et propose une correction, les fichiers modifiés apparaissent dans une carte de diff, les outils payants affichent leur prix, et le plan de l'agent reste au-dessus de la zone de saisie.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Salons et tâches Hermes : les connexions Desktop Gateway obtiennent les Salons, des chats de groupe réunissant de deux à six de vos bots. Leurs tâches planifiées peuvent être arrêtées en cours d'exécution ; vous choisissez quoi faire des Exécutions manquées, et Livrer à propose les applications de messagerie, les Chats des bots et les Chats de groupe. Les tâches du serveur API peuvent être modifiées, et l'effort de raisonnement que vous choisissez s'y applique désormais. Les serveurs MCP du catalogue demandent leurs clés quand vous les ajoutez, et avec plusieurs connexions, vous en changez depuis le nom en haut de la barre latérale.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Open WebUI 0.13.2 et 0.13.3 : l'app fonctionne sans avertissement de compatibilité. Sélectionnez un terminal dans un chat enregistré, et ses agents de programmation, comme Codex et Claude Code, apparaissent sous Agents de programmation dans le sélecteur de modèle. Ordinateur, dans l'en-tête du chat, ouvre le Bureau ou le Navigateur du terminal en plein écran : regardez pendant qu'une réponse est en cours, ou utilisez Prendre le contrôle pour taper, cliquer et naviguer. Désactivez-le dans Réglages > Discussion. Les rappels de mémoire et les listes de compétences que le serveur masque ne s'affichent plus comme des blocs d'outil.",
+          "icon": "direct"
+        },
+        {
+          "text": "Direct : les appels d'outils ne s'arrêtent plus après 8 tours. Le nouveau réglage Images par requête (10 par défaut) et le budget de documents s'appliquent désormais à chaque requête, si bien que les pièces jointes plus anciennes sont écartées au lieu de faire échouer tous les échanges suivants. La limite de contexte que vous choisissez pour un modèle Ollama local est envoyée à Ollama. Les étapes de raisonnement et d'outils restent quand vous rouvrez un chat, le remplissage du contexte dans l'utilisation est mesuré correctement, et les serveurs qui envoient des champs vides ne cassent plus le streaming.",
+          "icon": "direct"
+        },
+        {
+          "text": "iOS : sur iOS 26, les menus, alertes, feuilles et champs de recherche sont ceux du système, et les Réglages sont regroupés comme dans l'app Réglages. La voix et la lecture à voix haute flottent sur des îlots de verre : touchez la barre de lecture pour vous déplacer, sautez de 15 secondes et suivez le mot surligné. Les chats et les notes sont classés par date, l'utilisation d'une réponse s'ouvre dans une fenêtre contextuelle avec le remplissage du contexte, l'éditeur de notes a une barre d'outils en bas, et les pages de réglages se floutent sous la barre quand vous faites défiler.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chats : les longs chats défilent sans que la barre de défilement saute, sur Android vous pouvez la faire glisser, et le chat reste en place pendant que vous ouvrez la barre latérale en la faisant glisser. Les longues lignes des blocs de code passent à la ligne, les colonnes des tableaux s'ajustent à leur contenu, les suggestions de suivi s'affichent en lignes complètes, et une réponse affiche Réflexion… avec le temps d'attente. Une seule vitesse règle désormais les voix cloud et celles de l'appareil, la connexion au tableau de bord Hermes ne devient plus blanche derrière le clavier, et toucher deux fois votre profil n'ouvre plus deux fois les Réglages.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.2",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Les notifications push arrivent : les réponses terminées, les messages des canaux et les tâches Hermes parviennent à votre téléphone quand Conduit est fermé, chiffrés sur votre propre serveur pour que personne en chemin ne puisse les lire. L'authentification unique peut utiliser des clés d'accès via le navigateur du système, Open WebUI 0.13.4 fonctionne, et chaque page de réglages s'ouvre désormais dans les Réglages eux-mêmes.",
+      "bullets": [
+        {
+          "text": "Notifications push : activez-les dans Réglages > Notifications > Notifications push. Sur Open WebUI 0.11 ou plus récent, un admin installe une fois la fonction open source Conduit Push avec Configurer, ou vous pouvez utiliser Demander à l'admin. Recevez les réponses terminées et en échec, des Chats lancés dans Conduit ou de Tous mes chats, ainsi que les messages des canaux. Chaque compte affiche son état, une correction en un toucher et une notification de test, et Android peut utiliser Google ou UnifiedPush. Un toucher ouvre le bon compte, et l'option Rappels d'agenda vous prévient de vos événements Open WebUI même app fermée.",
+          "icon": "direct"
+        },
+        {
+          "text": "Connexion : l'authentification unique d'Open WebUI peut passer par le navigateur du système, pour que les clés d'accès et les clés de sécurité fonctionnent. Configurez-la dans les réglages avancés en ajoutant un serveur, ou depuis la page du serveur dans Comptes. Il faut Open WebUI 0.8 ou plus récent et un client que votre admin enregistre pour Conduit, et la session se renouvelle toute seule. La connexion indique désormais quand le serveur est injoignable ou met trop de temps à répondre, et sur Android, Conduit fait confiance à un serveur dont le certificat vient d'une autorité que vous avez installée.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes : installez le plugin Conduit en un toucher depuis le tableau de bord Hermes, ou copiez sa commande, pour recevoir des notifications push de vos réponses, et activez M'avertir sur une tâche planifiée pour savoir quand elle livre. La connexion à un Desktop Gateway vous ramène dans Conduit et se renouvelle d'elle-même. Désactivez Afficher les exécutions planifiées dans les réglages Hermes pour que les exécutions ne remplissent plus votre liste de chats. Les photos fonctionnent tout de suite dans un nouveau chat, et Annuler le dernier échange, Régénérer et Modifier fonctionnent après Garder le modèle actuel.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Open WebUI 0.13.4 : l'app fonctionne sans avertissement de compatibilité, et les chats n'échouent plus avec les fournisseurs stricts. Les modèles, outils et terminaux que vos appareils proposent via Tether sont signalés, et Connexions personnelles indique ce qui y a été déplacé. Les agents de programmation affichent le vrai nom de leur modèle et posent de nouveau leurs questions, les terminaux créés par chat ou par modèle fonctionnent, et les vidéos générées restent telles que le serveur les a enregistrées. Les épinglages et archivages faits ailleurs arrivent dans Conduit, et un message envoyé pendant la réponse d'un autre appareil l'attend au lieu de recevoir une réponse vide.",
+          "icon": "direct"
+        },
+        {
+          "text": "Redémarrages du serveur et hors ligne : si Open WebUI s'arrête au milieu d'une réponse, la réponse se fige avec son texte, Arrêter le conserve, et le serveur reçoit la réponse terminée dès son retour. Un message envoyé entre-temps s'affiche en file d'attente, Arrêter fonctionne pour les comptes standard pendant qu'une réponse attend sa connexion, et un serveur disparu est vérifié toutes les 30 secondes au lieu de toutes les 2 minutes. Les serveurs qui n'autorisent que le polling diffusent les réponses en direct. Un message tout juste envoyé ne disparaît plus, un chat supprimé juste après l'envoi reste supprimé, et les suppressions en masse sur le web atteignent l'app.",
+          "icon": "direct"
+        },
+        {
+          "text": "Réglages : chaque page s'ouvre désormais dans les Réglages, dont Espace de travail, Agent Hermes, Connexions directes, Tâches planifiées, la mémoire, les webhooks et le push, et sur iOS le calendrier. Les Réglages d'Android ont les mêmes pages, lignes et ordre que sur iOS. Sur iPad et tablettes Android, les Réglages affichent leur liste à côté de la page ouverte, comme l'app Réglages de l'iPad. Les écrans encore en anglais dans d'autres langues, comme Espace de travail, les serveurs MCP et les réglages Hermes, sont traduits.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chats : choisissez Toute la base de connaissances sous # pour joindre une base entière, et envoyez une pièce jointe sans rien écrire. Sur Android, les images gardent leur qualité au lieu de devenir des JPEG flous. Afficher le nom du modèle dans la zone de message, dans les réglages Discussion, met le nom du modèle dans la zone de message vide. Les suggestions de suivi touchées gardent les outils du chat, un chat enregistré avec beaucoup d'images s'envoie sans longue attente, les apps MCP s'affichent dans le chat sur toute leur hauteur, et l'audio et la vidéo qu'un outil lie sur votre serveur se lisent dans l'app. Les chats directs avec OpenAI peuvent utiliser des outils avec un niveau de raisonnement.",
+          "icon": "polish"
+        },
+        {
+          "text": "Voix et raccourcis : les voix de l'appareil sur Android parlent à la vitesse choisie, de 0,25× à 2×, sans longues pauses en lecture à voix haute. Sur Android, un appel sur haut-parleur ne s'interrompt plus lui-même et le bouton du haut-parleur montre où passe vraiment l'appel. Sur iOS, les réponses d'un appel sont jouées à un volume normal, et Conduit n'apparaît plus dans le menu d'appel de la fiche contact. Android gagne des vignettes dans les Réglages rapides pour un nouveau chat et un appel vocal, et un clavier sur iPad ou iPhone gagne ⌘N, ⌘K, ⌘1 à ⌘5, ⌘, et Échap.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.3",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Open WebUI 0.13.5 est pris en charge, la liste des chats montre les chats de chaque service pendant qu'ils répondent, et un chat lu reste lu sur vos autres appareils. Les réponses des connexions directes contenant du code s'affichent désormais en continu, et de nombreuses petites corrections arrivent pour la synchronisation, les chats et Hermes.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.13.5 : l'app fonctionne sans avertissement de compatibilité, et les terminaux, les agents de programmation, les tâches planifiées et la machine par défaut d'un modèle continuent de fonctionner. Un chat dans un dossier lié à une machine s'exécute sur cette machine, et le choix du terminal l'indique. Les citations numérotées sur toute la conversation ouvrent la bonne source, même celle d'un échange précédent, et un message envoyé pendant qu'une réponse est encore en cours l'attend au lieu d'en lancer une deuxième.",
+          "icon": "direct"
+        },
+        {
+          "text": "Liste des chats : les chats auxquels répondent LibreChat, une connexion directe, un modèle Apple ou Hermes dans Open WebUI indiquent qu'ils répondent, et un chat LibreChat en pause indique qu'il attend votre approbation. Le chat à l'écran reste lu ici et sur vos autres appareils, marquer un chat comme lu ou non lu ne revient plus en arrière un instant, renommer un chat LibreChat ne le marque plus comme non lu, et le compteur de non-lus d'un canal continue d'augmenter avec les notifications désactivées.",
+          "icon": "direct"
+        },
+        {
+          "text": "Synchronisation : changer de mot de passe n'efface plus les brouillons, les notes non synchronisées ni les modifications pas encore envoyées de cet appareil. Une modification de note faite au moment où votre session prenait fin est envoyée après votre prochaine connexion, au lieu d'arrêter la synchronisation de cette note. Renommer un chat n'est plus annulé par un enregistrement déjà en route, et les mises à jour en direct reviennent après une coupure réseau sans redémarrer l'app. Un message vers un service déconnecté ou non configuré indique quoi faire et garde votre brouillon.",
+          "icon": "direct"
+        },
+        {
+          "text": "Chats : Nouveau chat n'arrête plus une réponse qu'une connexion directe, un modèle Apple ou Hermes est encore en train d'écrire, elle se termine dans son propre chat. Sous un onglet de Comparer des modèles, Régénérer refait cette colonne avec son propre modèle. Les chats issus d'importations ou d'autres apps répondent à vos messages et les affichent tout de suite, une première question supprimée reste supprimée, et annuler le dernier échange d'un chat ne laisse plus un écran vide. Un modèle direct ou Hermes que vous avez choisi le reste quand vous changez de compte Open WebUI.",
+          "icon": "polish"
+        },
+        {
+          "text": "Connexions directes : une longue réponse avec du code s'affiche en continu au lieu de se figer jusqu'à doubler de longueur. Les modèles qui envoient une réflexion structurée, comme Mistral Large 4, n'échouent plus, et une erreur de validation du fournisseur indique le champ refusé. Dans les chats directs, Apple et Hermes, ce que vous envoyez quitte aussitôt la zone de message.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes : les chats affichent le titre que leur donne la passerelle et suivent un renommage, et la notification d'une réponse terminée utilise ce titre, ou le nom du bot pour un chat de bot. Les fichiers destinés à un modèle Hermes ne vont que dans ses propres chats, et ne finissent donc jamais sur un serveur Open WebUI. Avec Hermes 0.23 et ultérieur, les chats de bots actifs sont de nouveau mis en évidence, et l'ouverture de l'un d'eux indique pourquoi elle échoue. Sur un Desktop Gateway, un prompt avec un fichier garde son texte et sa pastille de fichier, et annuler le seul échange d'un chat le vide.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Langues et voix : les appels d'outils dans les réponses et les aperçus de contenu web intégré sont dans votre langue au lieu de l'anglais. La détection de la voix pendant la dictée et les appels vocaux travaille beaucoup moins à chaque trame audio, si bien que les longs appels utilisent moins de mémoire.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.4",
+      "title": "Nouveautés",
+      "intro": "Bonjour ! Open WebUI 0.14.0 est pris en charge. Supprimer un dossier garde désormais les chats et les notes qu'il contient, et se déconnecter d'un compte ne déconnecte plus les autres. Les longs chats Hermes s'ouvrent sur leurs messages les plus récents, les appels vocaux ont un bouton Arrêter de parler, et l'app démarre plus vite.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.14.0 : l'app fonctionne sans avertissement de compatibilité. Les réponses, Arrêter, les titres, les tags et les listes de tâches fonctionnent avec les nouvelles routes du serveur, les tâches planifiées peuvent de nouveau être créées et modifiées, et la réponse d'un modèle dans un canal s'affiche au fur et à mesure qu'elle s'écrit. Les notifications de réponse nécessitent la dernière fonction Conduit Push, que les réglages push proposent en mise à jour à votre admin. Les calendriers abonnés sont en lecture seule, comme le veut le serveur.",
+          "icon": "direct"
+        },
+        {
+          "text": "Dossiers et partage : supprimer un dossier depuis la barre latérale garde maintenant les chats et les notes qu'il contient, alors qu'avant ils étaient aussi supprimés sur le serveur. Un chat écrit dans un dossier supprimé avant son envoi arrive sur le serveur hors de tout dossier. Ouverte depuis la barre latérale, la feuille de partage affiche le lien existant d'un chat, et Copier le lien ne le met plus à jour sans le dire. Les chats Open WebUI ont Dupliquer la discussion dans leurs menus.",
+          "icon": "direct"
+        },
+        {
+          "text": "Comptes et mémoire : la déconnexion efface d'abord le compte de cet appareil, si bien que changer de compte ou ajouter un serveur pendant ce temps ne déconnecte plus vos autres comptes, et le compte quitté reste déconnecté. La mémoire suit le réglage par défaut du serveur tant que vous n'avez pas choisi, et la page Mémoire indique quand le serveur a désactivé les mémoires au lieu de charger sans fin. Un compte LibreChat garde son onglet Discussions quand Hermes est aussi configuré.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes : les longs chats s'ouvrent sur leurs messages les plus récents, avec Afficher les précédents pour les plus anciens, et un chat de bot dont le dernier échange est long s'ouvre sans longue attente. La recherche dans l'onglet Hermes trouve maintenant les chats et indique quand seuls les titres peuvent être recherchés. Une réponse qui se termine pendant l'ouverture de son chat s'affiche au lieu de Réflexion… avec Arrêter, et une passerelle injoignable est signalée tout de suite. Une connexion qui se connecte via le tableau de bord peut Passer à Se connecter avec Hermes sans être supprimée.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Voix : les appels ont un bouton Arrêter de parler pendant que l'assistant parle, et sur Android, les appels avec la reconnaissance vocale du serveur continuent d'écouter après le premier échange. Interruption est désactivée avec la reconnaissance vocale du serveur et indique qu'elle nécessite la reconnaissance sur l'appareil. Android marque chaque voix de l'appareil Sur l'appareil ou Nécessite le réseau, et un appel indique quand le mode Économie d'énergie peut bloquer la reconnaissance vocale.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chats : l'app démarre plus vite, et les longues réponses demandent moins de calcul pendant leur diffusion et à la fin. Un prompt que vous partagez ou envoyez depuis Raccourcis va dans le nouveau chat au lieu de remplacer le brouillon d'un autre chat. Les connexions directes attendent jusqu'à 30 minutes qu'un modèle local lent commence à répondre. Le texte de la feuille de raisonnement (A réfléchi pendant …) peut être sélectionné et copié. Sur iPhone, le panneau de pièces jointes est aussi haut que le clavier et ses lignes restent lisibles, et sur certains iPhone comme le 13 mini, la barre latérale ne laisse plus d'espace vide à côté de votre avatar. Sur Android, le bouton de profil continue d'ouvrir les Réglages.",
+          "icon": "polish"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,431 @@
+{
+  "notes": [
+    {
+      "version": "4.1.0",
+      "title": "Nieuw",
+      "intro": "Hoi! Hermes kan nu een Desktop Gateway gebruiken, en bots staan in de zijbalk. Ik heb lijsten en schermen opnieuw gebouwd, en een paar bugs weggewerkt die te lang hadden liggen wachten.",
+      "bullets": [
+        {
+          "text": "Hermes Bot Mode: koppel een Desktop Gateway, kies een bot in de zijbalk, en opeenvolgende antwoorden delen één kop.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Native gegroepeerde lijsten, glas op iOS 26, systeemfonts, en een tablet-zijbalk waarvan je de breedte kunt slepen.",
+          "icon": "polish"
+        },
+        {
+          "text": "Minder haperen tijdens streamen. LaTeX tekent nu echt. Stem antwoordt zichzelf niet meer. Pools staat in de talenlijst.",
+          "icon": "direct"
+        }
+      ]
+    },
+    {
+      "version": "4.1.2",
+      "title": "Nieuw",
+      "intro": "Hoi! Apple On-Device draait op de telefoon. Gebruik het in Direct chats, of in Open WebUI-chats als je offline bent. Spraakgesprekken komen uit de speaker en zeggen het antwoord, niet het nadenken. Hermes komt terug na stilzitten, en ik heb een paar chatbugs weggewerkt.",
+      "bullets": [
+        {
+          "text": "Apple On-Device: Direct chats lokaal, en Open WebUI-chats als je offline bent.",
+          "icon": "direct"
+        },
+        {
+          "text": "Spraakgesprekken: starten op de speaker als er niets is aangesloten. Ze slaan het nadenken over en zeggen het hele antwoord.",
+          "icon": "polish"
+        },
+        {
+          "text": "Hermes: haalt afgeronde runs na stilzitten terug en accepteert pdf's. Skills vullen zich aan. Citatielinks, checklists in notities en Open WebUI 0.11.1 werken.",
+          "icon": "hermes"
+        }
+      ]
+    },
+    {
+      "version": "4.1.3",
+      "title": "Nieuw",
+      "intro": "Hoi! Direct chats kunnen MCP-servers vanaf de telefoon aanroepen. Jij keurt elk tool goed. Op de Mac krijg je toetsenbordsnelkoppelingen en chat-scrollbalken. Ik heb ook Hermes-goedkeuringen en Markdown-citaten gerepareerd.",
+      "bullets": [
+        {
+          "text": "MCP-servers: voeg ze toe voor Direct chats, inclusief Apple On-Device. Keur tools eenmalig goed, voor de sessie, of altijd. Voeg prompts en resources in de chat in.",
+          "icon": "direct"
+        },
+        {
+          "text": "Mac: toetsenbordsnelkoppelingen, aanwijzen in de zijbalk en rechtermuisklikmenu's. Chats krijgen scrollbalken. Blockquotes worden als citaten weergegeven.",
+          "icon": "polish"
+        },
+        {
+          "text": "Hermes: gestreamde tool-aanroepen worden blokken. Goedkeuringen blijven bij de juiste run. Open een draaiende Desktop-sessie opnieuw en de spinner staat er nog.",
+          "icon": "hermes"
+        }
+      ]
+    },
+    {
+      "version": "4.1.4",
+      "title": "Nieuw",
+      "intro": "Hoi! Open WebUI 0.11.3 werkt. Ik heb de waarschuwing voor servers die we nog niet ondersteunen naar het nieuwe-chatscherm verplaatst, zodat hij gesprekken niet meer onderbreekt die je al was begonnen.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.11.2 en 0.11.3: geen compatibiliteitswaarschuwing.",
+          "icon": "direct"
+        },
+        {
+          "text": "Waarschuwing voor een niet-ondersteunde server: alleen bij een nieuwe chat. Bestaande gesprekken tonen hem niet meer.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.1.5",
+      "title": "Nieuw",
+      "intro": "Hoi! Gedeelde mappen van Open WebUI verschijnen in de zijbalk. Het redeneren streamt terwijl het model denkt, en het scherm blijft aan tot het antwoord klaar is. Lange Hermes-chats laden weer. Ik heb ook de Android-luidspreker en de iOS-werkbalk gerepareerd.",
+      "bullets": [
+        {
+          "text": "Gedeelde mappen: ze verschijnen in de zijbalk. Chats van iemand anders zijn alleen-lezen. Met schrijfrechten kun je daar een nieuwe chat starten.",
+          "icon": "direct"
+        },
+        {
+          "text": "Redeneren: het streamt terwijl het model denkt. De kop toont hoeveel seconden het model dacht. Het redeneerniveau dat je voor een model kiest, wordt meegestuurd met het verzoek. Direct Ollama-chats sturen het vorige denken mee naar de volgende beurt.",
+          "icon": "polish"
+        },
+        {
+          "text": "Hermes: lange Telegram-sessies laden ook als opnieuw verbinden mislukt. Te grote en ontbrekende sessies krijgen hun eigen fout. Je kunt de waarschuwing over de serverversie sluiten.",
+          "icon": "hermes"
+        }
+      ]
+    },
+    {
+      "version": "4.1.6",
+      "title": "Nieuw",
+      "intro": "Hoi! Het redeneren blijft in zijn eigen blok terwijl het streamt. Think-tags verschijnen niet meer in het antwoord. PDF's komen weer bij het model aan. Spraak wordt omgezet in tekst als je stopt met praten, en de luidsprekerknop werkt. De chat-scrollbar springt niet meer.",
+      "bullets": [
+        {
+          "text": "Redeneren: het blijft in zijn eigen blok terwijl het model schrijft. Think-tags verschijnen niet meer in het antwoord. Toolblokken blijven op de juiste plek.",
+          "icon": "polish"
+        },
+        {
+          "text": "Spraak en bestanden: als je stopt met praten, verschijnt Transcriberen. Android-apparaatherkenning gebruikt elke geïnstalleerde herkenner. De luidsprekerknop stopt het antwoord dat al speelt. PDF-bijlagen gaan weer naar het model. Citaten kunnen paginatitels tonen. Als een proxy-sessie verloopt, kun je opnieuw inloggen zonder uit te loggen.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes: tijdens het instellen kun je de Desktop Gateway controleren, ook als de schakelaar nog uit staat.",
+          "icon": "hermes"
+        }
+      ]
+    },
+    {
+      "version": "4.1.7",
+      "title": "Nieuw",
+      "intro": "Hoi! Apple Private Cloud Compute staat in de modellijst en antwoordt. Op de iPhone kun je met Onderbreken de assistent onderbreken terwijl die praat. Open WebUI 0.11.4 werkt, en als je de systeemprompt of het standaardmodel wist, is de opgeslagen waarde weg. Systeemlijsten crashen niet meer, het zwarte blok naast de microfoon is weg, en een afgerond antwoord lijkt na verversen niet meer alsof het nog streamt.",
+      "bullets": [
+        {
+          "text": "Apple Private Cloud Compute: staat in de modellijst en antwoordt. Apple On-Device en Private Cloud Compute gebruiken het symbool van Apple.",
+          "icon": "direct"
+        },
+        {
+          "text": "Onderbreken: het spraakscherm op de iPhone heeft de schakelaar. De assistent blijft luisteren terwijl die praat, en je kunt hem onderbreken. Een optie kiezen in een systeemlijst crasht de app niet meer. Het zwarte blok naast de microfoon is weg als de rij past. Een afgerond antwoord blijft afgerond na verversen, en Stop met genereren blijft weg.",
+          "icon": "polish"
+        },
+        {
+          "text": "Open WebUI 0.11.4: geen compatibiliteitswaarschuwing. Als je de systeemprompt of het standaardmodel wist, is de opgeslagen waarde weg.",
+          "icon": "direct"
+        }
+      ]
+    },
+    {
+      "version": "4.1.8",
+      "title": "Nieuw",
+      "intro": "Hoi! Antwoorden van Open WebUI verschijnen vloeiender, toolaanroepen zijn leesbaar en takenlijsten onthouden hun voortgang. Spraakoproepen blijven op de gekozen luidspreker. Delen en snelkoppelingen openen weer chats zonder Open WebUI-account. Ik heb ook de chat en instellingen opgefrist.",
+      "bullets": [
+        {
+          "text": "Open WebUI: antwoorden blijven na code of redenering bijgewerkt worden. Toolaanroepen verschijnen als blokken in plaats van ruwe opmaak, en takenlijsten onthouden hun voortgang als je een chat opnieuw opent.",
+          "icon": "direct"
+        },
+        {
+          "text": "Spraak: oproepen blijven op de gekozen luidspreker. Daarna gebruikt ander geluid weer de normale uitvoer. De luidsprekerknop laat zien waar je het geluid echt hoort.",
+          "icon": "polish"
+        },
+        {
+          "text": "Delen en snelkoppelingen: widgets, app-snelkoppelingen, Siri en de Android Assistent openen Direct- of Hermes-chats zonder Open WebUI-account. Gedeelde bestanden behouden hun naam; spraakherkenning en toetsenbordindeling op Android herstellen betrouwbaarder.",
+          "icon": "direct"
+        },
+        {
+          "text": "Chat en instellingen: overzichtelijker invoerveld, zijbalk en berichtacties. Werkbalkpictogrammen en instellingen volgen de kleuren van je thema, met beter contrast en labels voor schermlezers.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.1.9",
+      "title": "Nieuw",
+      "intro": "Hoi! Direct-chats kunnen vanaf je apparaat op het web zoeken, en afbeeldingen openen in een galerij waar je doorheen kunt vegen. Je kunt direct onder het antwoord tussen opnieuw gegenereerde antwoorden wisselen. Ik heb ook de Hermes-configuratie, Android-spraakherkenning en een aantal fouten in chat en instellingen verholpen.",
+      "bullets": [
+        {
+          "text": "Webzoeken: Direct-modellen zonder eigen zoekfunctie kunnen vanaf je apparaat zoeken en pagina’s lezen, ook Ollama- en Apple-modellen die tools ondersteunen. Kies de zoekmachine, het filter voor veilig zoeken en de regio in de instellingen. Direct-modellen tonen ook het logo van hun maker.",
+          "icon": "direct"
+        },
+        {
+          "text": "Afbeeldingen: veeg door bijlagen in chats en kanalen, zoom in en deel ze. iOS gebruikt Quick Look voor ondersteunde afbeeldingen; Android kan ze opslaan in Pictures/Conduit.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chat en kanalen: wissel tussen opnieuw gegenereerde antwoorden met de pijlen onder het antwoord. Direct-chats bewaren eerdere versies als je ze opnieuw opent, en bewerkte berichten worden correct opnieuw verzonden. Markdown-selectievakjes worden weergegeven. Kanaalthreads tonen antwoorden, bewerkingen, verwijderingen en reacties direct.",
+          "icon": "polish"
+        },
+        {
+          "text": "Hermes en spraak: aanmelden en verbindingstests voor de Desktop Gateway werken tijdens het instellen, en antwoorden stoppen niet meer voordat de eerste tekst verschijnt. Android-spraakherkenning probeert een ondersteunde variant van je gekozen taal. Notities dicteren volgt je instelling voor spraak naar tekst.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Instellingen en accounts: de native iOS-instellingen gebruiken je taal, werkruimtedetails worden na het opslaan bijgewerkt, en tikken op een melding opent het juiste gesprek. Afmelden wist Direct- en Hermes-verbindingen; servergegevens bewaren werkt. iOS-dialogen en takenlijsten in notities werken weer.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.2.0",
+      "title": "Nieuw",
+      "intro": "Hoi! Je kunt meerdere Open WebUI-accounts ingelogd houden en ertussen wisselen, en meerdere Hermes-verbindingen bewaren. Gesprekken kunnen praten met een realtime stem die je kunt onderbreken. Open WebUI 0.12 werkt, inclusief inloggen in twee stappen, en meer Open WebUI-functies hebben Geavanceerd niet meer nodig.",
+      "bullets": [
+        {
+          "text": "Accounts: houd meerdere Open WebUI-accounts ingelogd, op één of meer servers, en wissel via je profiel of de nieuwe pagina Accounts bovenaan Instellingen. Voeg elk account of elke verbinding toe vanuit één venster. Een server kan meerdere adressen hebben, zoals LAN, Tailscale en een openbare proxy; de app gebruikt het eerste dat antwoordt.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes: bewaar meerdere verbindingen met een naam, zoals Thuis en Onderzoek, en wissel ertussen via de zijbalk, de instellingen of Accounts. Een chat waarvan de sessie bij een andere verbinding hoort, biedt aan daarnaar over te schakelen.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Realtime gesprekken: met Open WebUI 0.12, Direct en de Hermes Desktop Gateway kunnen gesprekken praten met een realtime stem van OpenAI, en door erdoorheen te praten stopt hij. Kies een Spraakprovider in de audio-instellingen voor Direct- en Apple-chats. Spraak-naar-tekst en tekst-naar-spraak via de server volgen de backend van elke chat.",
+          "icon": "direct"
+        },
+        {
+          "text": "Open WebUI 0.12: de app werkt zonder compatibiliteitswaarschuwing. Verificatie in twee stappen bij het inloggen werkt, inclusief instellen en herstelcodes. Vaardigheden exporteren, mappen delen, verplichte tijdelijke chats en goedkeuring van tools volgen 0.12.",
+          "icon": "direct"
+        },
+        {
+          "text": "Open WebUI-functies: de conceptwachtrij, code-interpreter, vertakkingen, chatpubliek, projectmappen, delen, kanaalleden en agenda hebben Geavanceerd niet meer nodig. Geavanceerd voegt modelvergelijking, geplande taken, webhooks en gegevensbeheer toe. Grote chats worden niet meer bij elke opening opnieuw gedownload, en het gekozen redeneerniveau blijft bewaard.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.2.1",
+      "title": "Nieuw",
+      "intro": "Hoi! Open WebUI 0.12.2 werkt, en kanalen tonen de apps die erin antwoorden en kunnen je alleen bij vermeldingen een melding sturen. Spraakgesprekken gaan door ondanks achtergrondgeluid en avatargebaren, en de luidsprekerknop werkt vanaf het begin van Android-gesprekken.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.12.2: de app werkt zonder compatibiliteitswaarschuwing. Chats die een realtime gesprek start, krijgen een gegenereerde titel en tags, volgens je instellingen voor titels en tags.",
+          "icon": "direct"
+        },
+        {
+          "text": "Kanalen: berichten van apps tonen de naam van de app, kaarten, knoppen en links. Een knop indrukken stuurt die naar de app, en antwoorden die alleen jij ziet verschijnen onder het bericht tot je ze sluit. Zet een kanaal of direct bericht op Alleen vermeldingen om badges en meldingen over te slaan, tenzij je wordt vermeld.",
+          "icon": "direct"
+        },
+        {
+          "text": "Spraakgesprekken: achtergrondgeluid kapt de realtime stem niet meer midden in een zin af; hij pauzeert en gaat verder als er niets is gezegd. Avatargebaren houden antwoorden niet meer drie seconden op. Op Android werkt de luidsprekerknop vanaf het begin van een gesprek, en een gesprek blokkeert de eerste twee minuten niet meer je eigen telefoongesprekken.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.2.2",
+      "title": "Nieuw",
+      "intro": "Hoi! Open WebUI 0.12.4 werkt, en je kunt antwoorden delen, chats als ongelezen markeren en video's in de chat met een tik afspelen. Dicteren via de server houdt elk woord, delen naar Conduit op iOS brengt het echte bestand, en terug op Android gaat naar de chatlijst.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.12.4: de app werkt zonder compatibiliteitswaarschuwing, en een zin die een pauze in een realtime gesprek opsplitst, krijgt maar één antwoord. Mappen blijven open of dicht zoals je ze achterliet, hier en op het web. Markeer een chat als ongelezen vanuit de chatlijst, en chats die op het web als ongelezen zijn gemarkeerd, staan hier ook ongelezen. Filters die in nieuwe chats ingeschakeld starten, staan aan, afbeeldingen van MCP-tools laden, elk model biedt de keuze voor het redeneerniveau, en een functie kan voorstellen de chat naar een ander model te verplaatsen.",
+          "icon": "direct"
+        },
+        {
+          "text": "Chats: video's tonen een kaart en laden pas als je op Afspelen tikt. ‘Delen…’ in het ⋯-menu van een antwoord deelt de tekst, en Kopiëren en Delen nemen allebei de versie op het scherm. Op iOS blijven Wijzigen, Kopiëren en Verwijderen in beeld als je een lang bericht lang indrukt, en een lang kanaalbericht duwt de antwoorden in de thread niet meer van het scherm.",
+          "icon": "direct"
+        },
+        {
+          "text": "Delen en dicteren: op iOS komen schermafbeeldingen, documenten uit Bestanden en afbeeldingen uit Safari aan als het echte bestand, en de chat verschijnt ook als Instellingen open stond. Dicteren via de server houdt alles wat je zei, tot het laatste woord, ook als je vroeg op stop tikt of langer dan 90 seconden praat.",
+          "icon": "polish"
+        },
+        {
+          "text": "Android en accounts: terug gaat naar de chatlijst, en de assistent opent een klaarstaande nieuwe chat en blijft werken na een herstart. Een bewerkte server of Hermes-verbinding krijgt de naam van het nieuwe adres, en Direct-providers blijven bereikbaar naast Hermes.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.0",
+      "title": "Nieuw",
+      "intro": "Hoi! Open WebUI 0.13 en 0.12.5 werken: MCP-apps openen in de chat, terminals werken live bij en tonen poorten in de app, en notities kunnen pagina's hebben. Luisteren naar een antwoord opent een speler die je kunt pauzeren en doorspoelen, niet-verstuurde concepten overleven een herstart, en in de weergave-instellingen staat een nieuwe uitschuifbare zijbalk klaar.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.13: de app werkt zonder compatibiliteitswaarschuwing, en tijdelijke chats werken en blijven antwoorden na een nieuwe verbinding. De app van een MCP-tool opent direct in de chat en vraagt het je voor elke tool die hij uitvoert. Chats die wachten op goedkeuring van een tool tonen een opgestoken hand in de chatlijst. Zet tools in de werkruimte uit en aan, en uploads naar een kennisbank volgen de bestandslimieten van de server en zeggen waarom er een werd geweigerd; de eigenaar van een kennisbank kan eigen Bestandslimieten instellen. Webhooks die op 0.12 zijn opgeslagen, kun je weer bewerken.",
+          "icon": "direct"
+        },
+        {
+          "text": "Terminal: met Open WebUI 0.13 werken bestanden en poorten bij zodra ze veranderen. Een poort opent in een eigen pagina van Conduit met terug, vooruit, herladen en Openen in browser, en de links erop werken. Op iOS komen voorbeelden ook door een inlogproxy vóór Open WebUI.",
+          "icon": "direct"
+        },
+        {
+          "text": "Open WebUI 0.12.5: de app werkt zonder compatibiliteitswaarschuwing. Het model dat je in een chat kiest, wordt met de chat opgeslagen, en bij een ander model blijven de tools en filters die je aan- of uitzette zoals ze waren. Antwoorden die een herstart van de server afbrak, lijken niet meer eindeloos bezig. Bestanden die een model toont en afbeeldingen die het via de Responses API maakt, verschijnen in het antwoord, en het gebruik telt elke stap van een antwoord en meldt wanneer de cijfers te laag kunnen zijn. Een chat naar een map verplaatsen houdt de datum, en in een gedeelde chat zie je Stop alleen bij je eigen antwoord.",
+          "icon": "direct"
+        },
+        {
+          "text": "Notities: met Open WebUI 0.12.5 kan een notitie meerdere pagina's hebben. Tik op de paginanaam onder de titel, of op Pagina's in het menu, om te wisselen; wijzigingen worden opgeslagen op de pagina waar je bent. Bijgevoegde bestanden verschijnen als kaarten in de tekst, en een nieuwe opname komt waar de cursor staat. Pagina's voeg je toe, hernoem je en verplaats je op het web.",
+          "icon": "direct"
+        },
+        {
+          "text": "Uitschuifbare zijbalk: zet hem aan in de weergave-instellingen. De chat schuift opzij en toont je geschiedenis, met backend-tabs onderaan naast Nieuwe chat, en Notities, Terminal en Kanalen openen in plaats van de chat met een terugknop. Op iOS zijn menu's, schakelaars, dialoogvensters, banners, tekstselectie en het vergrootglas nu die van het systeem.",
+          "icon": "polish"
+        },
+        {
+          "text": "Luisteren en concepten: Luisteren bij een antwoord opent een speler om te pauzeren, te stoppen en 15 seconden terug of vooruit te springen, met stemmen van de server én van het apparaat, en de stemmenlijst filtert op taal. Niet-verstuurde tekst en opnames blijven na een herstart bij elke chat, en een herstelde opname kun je transcriberen, exporteren of weggooien. Op iOS toont het toegangsscherm een lopende opname met een stopknop.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chats en instellingen: Titel genereren in het menu van een Open WebUI-chat geeft hem een naam op basis van het gesprek. Kies en orden de acties onder een antwoord met Berichtacties in de chatinstellingen. In de weergave-instellingen kun je de Notities-knop in het invoerveld en de achtergrond achter bronvermeldingen verbergen. Een wolkpictogram verschijnt als de live-updates van een chat wegvallen, met details en Opnieuw proberen, en bij lange concepten blijven de knoppen van het invoerveld in beeld.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.1",
+      "title": "Nieuw",
+      "intro": "Hoi! LibreChat is er als bèta: log in, chat met de modellen en agents, en bewaar de geschiedenis in het tabblad Chats. Hermes 0.23 werkt, met Ruimtes, vastgepinde en verborgen chats, en het scherm Context en gebruik. Open WebUI 0.13.3 biedt de codeeragents van zijn terminals aan als modellen, en Computer opent het bureaublad van een terminal vanuit de kop van de chat.",
+      "bullets": [
+        {
+          "text": "LibreChat (Bèta): log in op een LibreChat-server met e-mail of LDAP, verificatie in twee stappen of single sign-on, en wissel in Accounts tussen deze server en Open WebUI. De chats vullen het tabblad Chats en blijven offline leesbaar. Kies de modelspecificaties, agents en modellen van LibreChat, voeg bestanden toe, zet webzoeken, code, bestanden zoeken en MCP-servers aan, beantwoord goedkeuringsvragen voor tools, en voeg prompts in met /. Antwoorden lopen door terwijl je in een andere chat zit. Deellinks, vertakkingen, Chat dupliceren, stemmen van de server en herinneringen in Personalisatie werken ook.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes 0.23: chats via de Desktop Gateway en de API-server werken, en je kunt verbinden met de eigen Webapp-listener van een gateway. Goedkeuringen en vragen verschijnen weer, en alle vragen van een beurt komen in één formulier. Een chat die in een andere Hermes-app is gestart, biedt Doorgaan in een kopie aan, een run die door een herstart werd afgebroken, gaat weer verder, en het antwoord op een bericht dat Hermes tijdens een herstart bewaarde, verschijnt zodra het klaar is. Conduit vraagt het eerst voordat een verbinding inloggegevens via onversleutelde HTTP stuurt, en voordat het overschakelt naar een model dat Hermes je wil laten bevestigen.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Hermes-chats: pin een chat vast, archiveer of verberg hem, maak een vertakking vanaf elk antwoord, of maak de laatste beurt ongedaan. Bewerken of opnieuw genereren in een Desktop Gateway-chat gaat verder in dezelfde sessie, met de context erbij. Context en gebruik toont hoe vol het contextvenster is en wat de limieten van je abonnement zijn, en compacteert de chat. Een chip boven het invoerveld toont lopende subagents en processen, die je kunt bijsturen, stoppen of beëindigen. Een mislukte beurt toont een kaart die zegt wat er misging en een oplossing biedt, gewijzigde bestanden verschijnen als diffkaart, betaalde tools tonen hun prijs, en het plan van de agent blijft boven het invoerveld staan.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Hermes-ruimtes en -jobs: Desktop Gateway-verbindingen krijgen Ruimtes, groepschats met twee tot zes van je bots. Hun geplande jobs kun je midden in een run stoppen, je kiest wat er met Gemiste uitvoeringen gebeurt, en via Bezorgen bij gaan ze naar berichtenapps, Botchats en Groepschats. Jobs op de API-server kun je bewerken, en het redeneerniveau dat je kiest, geldt daar nu ook. MCP-servers uit de catalogus vragen om hun sleutels als je ze toevoegt, en met meerdere verbindingen wissel je via de naam bovenaan de zijbalk.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Open WebUI 0.13.2 en 0.13.3: de app werkt zonder compatibiliteitswaarschuwing. Kies een terminal in een opgeslagen chat, en de codeeragents ervan, zoals Codex en Claude Code, verschijnen onder Codeeragents in de modelkiezer. Computer in de kop van de chat opent het Bureaublad of de Browser van de terminal op volledig scherm: kijk mee terwijl een antwoord loopt, of kies Bediening overnemen om te typen, te klikken en te browsen. Zet het uit onder Instellingen > Chat. Opgehaalde herinneringen en lijsten met skills die de server verbergt, verschijnen niet meer als toolblokken.",
+          "icon": "direct"
+        },
+        {
+          "text": "Direct: toolaanroepen stoppen niet meer na 8 rondes. De nieuwe instelling Afbeeldingen per verzoek (standaard 10) en het documentbudget gelden nu per verzoek, zodat oudere bijlagen worden weggelaten in plaats van dat elke volgende beurt mislukt. De contextlimiet die je kiest voor een lokaal Ollama-model, wordt naar Ollama gestuurd. Redeneren en toolstappen blijven bewaard als je een chat opnieuw opent, de contextvulling in het gebruik wordt goed gemeten, en servers die lege velden sturen, breken de stream niet meer af.",
+          "icon": "direct"
+        },
+        {
+          "text": "iOS: op iOS 26 zijn menu's, meldingen, panelen en zoekvelden die van het systeem, en Instellingen is gegroepeerd zoals de app Instellingen. Spraakgesprekken en voorlezen zweven op glazen eilanden: tik op de balk om te spoelen, sla 15 seconden over en volg het gemarkeerde woord. Chats en notities staan op datum, het gebruik van een antwoord opent in een popover met de contextvulling, de notitie-editor heeft een werkbalk onderaan, en instellingenpagina's vervagen onder de balk als je scrolt.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chats: lange chats scrollen zonder dat de scrollbalk verspringt, op Android kun je de scrollbalk slepen, en de chat blijft staan terwijl je de zijbalk opentrekt. Codeblokken breken lange regels af, tabelkolommen passen zich aan hun inhoud aan, vervolgsuggesties verschijnen als volledige rijen, en een antwoord toont Denken... met de wachttijd. Eén snelheid geldt nu voor zowel cloud- als apparaatstemmen, de dashboard-aanmelding van Hermes wordt niet meer leeg achter het toetsenbord, en twee keer op je profiel tikken opent Instellingen niet meer twee keer.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.2",
+      "title": "Nieuw",
+      "intro": "Hoi! Pushmeldingen zijn er: afgeronde antwoorden, kanaalberichten en Hermes-taken bereiken je telefoon terwijl Conduit dicht is, versleuteld op je eigen server zodat niemand onderweg ze kan lezen. Eenmalige aanmelding kan toegangssleutels gebruiken via de systeembrowser, Open WebUI 0.13.4 werkt, en elke instellingenpagina opent nu binnen Instellingen.",
+      "bullets": [
+        {
+          "text": "Pushmeldingen: zet ze aan via Instellingen > Meldingen > Pushmeldingen. Op Open WebUI 0.11 of nieuwer installeert een beheerder eenmalig de opensourcefunctie Conduit Push met Instellen, of je gebruikt Vraag je beheerder. Je krijgt afgeronde en mislukte antwoorden, uit Chats gestart in Conduit of Al mijn chats, en kanaalberichten. Elk account toont zijn status, een oplossing met één tik en een testmelding, en Android kan Google of UnifiedPush gebruiken. Een tik opent het juiste account, en Agendaherinneringen melden je Open WebUI-afspraken ook als de app dicht is.",
+          "icon": "direct"
+        },
+        {
+          "text": "Inloggen: eenmalige aanmelding bij Open WebUI kan in de systeembrowser lopen, zodat toegangssleutels en beveiligingssleutels werken. Stel het in bij de geavanceerde instellingen als je een server toevoegt, of op de pagina van de server in Accounts. Het vraagt Open WebUI 0.8 of nieuwer en een client die je beheerder voor Conduit registreert, en de sessie vernieuwt zichzelf. Inloggen zegt nu wanneer de server onbereikbaar is of te lang doet, en op Android vertrouwt Conduit een server waarvan het certificaat komt van een certificeringsinstantie die je zelf hebt geïnstalleerd.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes: installeer de Conduit-plug-in met één tik via het Hermes-dashboard, of kopieer de opdracht, om pushmeldingen voor je antwoorden te krijgen, en zet Stuur me een melding aan bij een geplande taak om te horen wanneer die iets aflevert. Inloggen bij een Desktop Gateway brengt je terug naar Conduit en blijft zich vernieuwen. Zet Geplande uitvoeringen tonen uit in de Hermes-instellingen om taakruns uit je chatlijst te houden. Foto's werken meteen in een nieuwe chat, en Laatste beurt ongedaan maken, Opnieuw genereren en Bewerken werken na Huidig model houden.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Open WebUI 0.13.4: de app werkt zonder compatibiliteitswaarschuwing, en chats mislukken niet meer bij strikte providers. Modellen, tools en terminals die je apparaten via Tether aanbieden, zijn gelabeld, en Persoonlijke verbindingen zegt wat daarheen is verhuisd. Codeeragents tonen hun echte modelnaam en stellen hun vragen weer, terminals per chat of per model werken, en gegenereerde video's blijven zoals de server ze heeft opgeslagen. Vastpinnen en archiveren op een andere plek komt aan in Conduit, en een bericht dat je stuurt terwijl het antwoord van een ander apparaat loopt, wacht daarop in plaats van een leeg antwoord te krijgen.",
+          "icon": "direct"
+        },
+        {
+          "text": "Serverherstarts en offline: stopt Open WebUI midden in een antwoord, dan blijft het antwoord staan met zijn tekst, Stoppen houdt die vast, en de server krijgt het afgemaakte antwoord zodra hij terug is. Een bericht dat je intussen stuurt, staat in de wachtrij, Stoppen werkt voor standaardaccounts terwijl een antwoord op zijn verbinding wacht, en een verdwenen server wordt elke 30 seconden gecontroleerd in plaats van elke 2 minuten. Servers die alleen polling toestaan, streamen antwoorden live. Een net verstuurd bericht verdwijnt niet meer, een chat die je direct na het versturen verwijdert, blijft weg, en bulkverwijderingen op het web komen in de app aan.",
+          "icon": "direct"
+        },
+        {
+          "text": "Instellingen: elke pagina opent nu binnen Instellingen, waaronder Werkruimte, Hermes Agent, Directe verbindingen, Geplande taken, geheugen, webhooks en push, en op iOS de agenda. Instellingen op Android heeft dezelfde pagina's, rijen en volgorde als op iOS. Op iPad en Android-tablets toont Instellingen de lijst naast de geopende pagina, zoals de Instellingen-app van de iPad. Schermen die in andere talen nog Engels lieten zien, zoals Werkruimte, MCP-servers en de Hermes-instellingen, zijn vertaald.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chats: kies Hele kennisbank onder # om een hele kennisbank toe te voegen, en stuur een bijlage zonder iets te typen. Op Android behouden afbeeldingen hun kwaliteit in plaats van wazige JPEG's te worden. Modelnaam in berichtveld tonen, in de Chat-instellingen, zet de naam van het model in het lege berichtveld. Getikte vervolgsuggesties houden de tools van de chat, een opgeslagen chat met veel afbeeldingen verstuurt zonder lang wachten, MCP-apps verschijnen in de chat op volle hoogte, en audio en video waarnaar een tool op je server linkt, spelen af in de app. Directe chats met OpenAI kunnen tools gebruiken met een redeneerniveau.",
+          "icon": "polish"
+        },
+        {
+          "text": "Stem en sneltoetsen: apparaatstemmen op Android spreken in het tempo dat je kiest, van 0,25× tot 2×, zonder lange pauzes bij voorlezen. Op Android onderbreekt een gesprek op de luidspreker zichzelf niet meer en toont de luidsprekerknop waar het gesprek echt loopt. Op iOS klinken antwoorden in een gesprek op normaal volume, en Conduit staat niet meer in het belmenu van een contactkaart. Android krijgt tegels in Snelle instellingen voor een nieuwe chat en een spraakgesprek, en een toetsenbord bij iPad of iPhone krijgt ⌘N, ⌘K, ⌘1 tot ⌘5, ⌘, en Esc.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.3",
+      "title": "Nieuw",
+      "intro": "Hoi! Open WebUI 0.13.5 wordt ondersteund, de chatlijst toont bij elke dienst welke chats aan het antwoorden zijn, en een chat die je hebt gelezen blijft gelezen op je andere apparaten. Antwoorden met code via een directe verbinding streamen nu gelijkmatig, en er zijn veel kleinere verbeteringen in synchronisatie, chats en Hermes.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.13.5: de app werkt zonder compatibiliteitswaarschuwing, en terminals, codeeragents, geplande taken en de standaardmachine van een model blijven werken. Een chat in een map die aan een machine is gekoppeld, draait op die machine, en de terminalkeuze zegt dat. Citaten die over het hele gesprek zijn genummerd, openen de juiste bron, ook een uit een eerdere beurt, en een bericht dat je stuurt terwijl een antwoord nog loopt, wacht daarop in plaats van een tweede te starten.",
+          "icon": "direct"
+        },
+        {
+          "text": "Chatlijst: chats die LibreChat, een directe verbinding, een Apple-model of Hermes in Open WebUI beantwoordt, laten zien dat ze antwoorden, en een gepauzeerde LibreChat-chat laat zien dat hij op je goedkeuring wacht. De chat op je scherm blijft gelezen, hier en op je andere apparaten, een chat als gelezen of ongelezen markeren springt niet meer even terug, een LibreChat-chat hernoemen markeert hem niet meer als ongelezen, en het aantal ongelezen berichten van een kanaal blijft stijgen met meldingen uit.",
+          "icon": "direct"
+        },
+        {
+          "text": "Synchronisatie: je wachtwoord wijzigen wist niet langer de concepten, niet-gesynchroniseerde notities en nog niet verstuurde wijzigingen op dit apparaat. Een notitiewijziging van net toen je sessie afliep, wordt verstuurd nadat je opnieuw inlogt, in plaats van de synchronisatie van die notitie stil te leggen. Een chat hernoemen wordt niet meer teruggedraaid door een opslag die al onderweg was, en live-updates komen na een netwerkstoring terug zonder de app opnieuw te starten. Een bericht aan een dienst waar je bent uitgelogd of die niet is ingesteld, zegt wat je moet doen en bewaart je concept.",
+          "icon": "direct"
+        },
+        {
+          "text": "Chats: Nieuwe chat stopt geen antwoord meer dat een directe verbinding, een Apple-model of Hermes nog aan het schrijven is; het wordt afgemaakt in zijn eigen chat. Onder een tabblad van Modellen vergelijken maakt Opnieuw genereren die kolom opnieuw met zijn eigen model. Chats uit imports of andere apps beantwoorden je berichten en tonen ze meteen, een verwijderde eerste vraag blijft verwijderd, en de laatste beurt van een chat ongedaan maken laat geen leeg scherm meer achter. Een direct model of Hermes-model dat je koos, blijft gekozen als je van Open WebUI-account wisselt.",
+          "icon": "polish"
+        },
+        {
+          "text": "Directe verbindingen: een lang antwoord met code streamt gelijkmatig in plaats van te bevriezen tot het twee keer zo lang is. Modellen die gestructureerd denkwerk sturen, zoals Mistral Large 4, mislukken niet meer, en een validatiefout van de provider zegt welk veld werd geweigerd. In directe, Apple- en Hermes-chats verdwijnt wat je stuurt meteen uit het berichtveld.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes: chats tonen de titel die de gateway ze geeft en volgen een nieuwe naam, en de melding van een afgerond antwoord gebruikt die titel, of de naam van de bot in een botchat. Bestanden voor een Hermes-model gaan alleen naar zijn eigen chats en komen dus nooit op een Open WebUI-server terecht. Vanaf Hermes 0.23 zijn actieve botchats weer gemarkeerd, en als een botchat niet opent, zie je waarom. Op een Desktop Gateway houdt een prompt met een bestand zijn tekst en bestandslabel, en de enige beurt van een chat ongedaan maken maakt hem leeg.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Talen en spraak: toolaanroepen in antwoorden en voorbeelden van ingesloten webinhoud staan in je eigen taal in plaats van in het Engels. Spraakdetectie tijdens dicteren en spraakoproepen doet veel minder werk per audioframe, zodat lange gesprekken minder geheugen gebruiken.",
+          "icon": "polish"
+        }
+      ]
+    },
+    {
+      "version": "4.3.4",
+      "title": "Nieuw",
+      "intro": "Hoi! Open WebUI 0.14.0 wordt ondersteund. Een map verwijderen laat de chats en notities erin nu staan, en afmelden bij één account meldt de andere niet meer af. Lange Hermes-chats openen bij de nieuwste berichten, spraakoproepen krijgen een knop Stop met spreken en de app start sneller.",
+      "bullets": [
+        {
+          "text": "Open WebUI 0.14.0: de app werkt zonder compatibiliteitswaarschuwing. Antwoorden, Stoppen, titels, tags en takenlijsten werken met de nieuwe routes van de server, geplande taken kun je weer aanmaken en bewerken, en het antwoord van een model in een kanaal groeit terwijl het wordt geschreven. Meldingen van antwoorden hebben de nieuwste Conduit Push-functie nodig, die de pushinstellingen je beheerder als update aanbieden. Geabonneerde agenda's zijn alleen-lezen, zoals de server bepaalt.",
+          "icon": "direct"
+        },
+        {
+          "text": "Mappen en delen: een map verwijderen vanuit de zijbalk laat de chats en notities erin nu staan; eerder werden ze ook op de server verwijderd. Een chat die je schreef in een map die vóór het verzenden is verwijderd, komt buiten elke map op de server aan. Geopend vanuit de zijbalk toont het deelvenster de bestaande link van een chat, zodat Link kopiëren hem niet meer ongemerkt bijwerkt. Open WebUI-chats hebben Chat dupliceren in hun menu's.",
+          "icon": "direct"
+        },
+        {
+          "text": "Accounts en geheugen: afmelden wist het account eerst van dit apparaat, zodat wisselen van account of een server toevoegen in de tussentijd je andere accounts niet meer afmeldt en het verlaten account afgemeld blijft. Geheugen volgt de standaard van de server tot je zelf kiest, en de pagina Geheugen meldt wanneer de server herinneringen heeft uitgezet in plaats van eindeloos te laden. Een LibreChat-account houdt zijn tabblad Chats als Hermes ook is ingesteld.",
+          "icon": "direct"
+        },
+        {
+          "text": "Hermes: lange chats openen bij de nieuwste berichten, met Eerdere tonen voor oudere, en een botchat met een lange laatste beurt opent zonder lang wachten. Zoeken in het tabblad Hermes vindt nu chats en meldt wanneer alleen titels doorzocht kunnen worden. Een antwoord dat klaar is terwijl de chat opent, verschijnt in plaats van Denken... met Stoppen, en een onbereikbare gateway wordt meteen gemeld. Een verbinding die zich via het dashboard aanmeldt, kan Overschakelen naar Aanmelden met Hermes zonder te worden verwijderd.",
+          "icon": "hermes"
+        },
+        {
+          "text": "Spraak: oproepen hebben een knop Stop met spreken terwijl de assistent spreekt, en op Android blijven oproepen met spraakherkenning op de server luisteren na de eerste beurt. Onderbreken staat uit bij spraakherkenning op de server en legt uit dat het herkenning op het apparaat nodig heeft. Android markeert elke apparaatstem met Op dit apparaat of Vereist netwerk, en een oproep meldt wanneer de energiebesparingsmodus de spraakherkenning kan blokkeren.",
+          "icon": "polish"
+        },
+        {
+          "text": "Chats: de app start sneller, en lange antwoorden vragen minder rekenwerk tijdens het streamen en als ze klaar zijn. Een prompt die je deelt of vanuit Opdrachten verstuurt, komt in de nieuwe chat in plaats van het concept van een andere chat te vervangen. Directe verbindingen wachten tot 30 minuten tot een traag lokaal model begint te antwoorden. De tekst in het redeneervenster (Dacht …) kun je selecteren en kopiëren. Op de iPhone is het bijlagenpaneel even hoog als het toetsenbord en blijven de rijen leesbaar, en op sommige iPhones, zoals de 13 mini, laat de zijbalk geen gat meer naast je avatar. Op Android blijft de profielknop Instellingen openen.",
+          "icon": "polish"
+        }
+      ]
+    }
+  ]
+}

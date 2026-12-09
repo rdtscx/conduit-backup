@@ -1,0 +1,552 @@
+part of 'app_providers.dart';
+
+/// Tracks a pending folder ID for the next new conversation.
+///
+/// When a user starts a new chat from within a folder context menu,
+/// this provider holds the folder ID so that the conversation is
+/// automatically placed in that folder upon creation.
+@Riverpod(keepAlive: true)
+class PendingFolderId extends _$PendingFolderId {
+  @override
+  String? build() => null;
+
+  void set(String? folderId) => state = folderId;
+
+  void clear() => state = null;
+}
+
+/// The folder whose draft could not use its saved default models because none
+/// of them is available on this server any more. The folder page tells the user
+/// once, then clears it; the saved list itself is never edited by this.
+@Riverpod(keepAlive: true)
+class FolderDraftModelNotice extends _$FolderDraftModelNotice {
+  @override
+  String? build() => null;
+
+  void set(String? folderId) => state = folderId;
+
+  void clear() => state = null;
+}
+
+/// The models a project draft compares, as its folder saved them: exactly two,
+/// in slot order, each one a plain server model this server still offers.
+///
+/// It records who it was made for, so it is only ever read through
+/// `folderDraftComparisonModelsProvider`, which drops it as soon as the draft,
+/// the account or the selected model is no longer the one it was made for.
+@immutable
+final class FolderDraftComparisonSelection {
+  const FolderDraftComparisonSelection({
+    required this.folderId,
+    required this.owner,
+    required this.models,
+  });
+
+  final String folderId;
+  final OpenWebUiConversationSelectionOwner owner;
+  final List<Model> models;
+}
+
+@Riverpod(keepAlive: true)
+class FolderDraftComparison extends _$FolderDraftComparison {
+  @override
+  FolderDraftComparisonSelection? build() => null;
+
+  void set(FolderDraftComparisonSelection? selection) => state = selection;
+
+  void clear() => state = null;
+}
+
+/// The folder whose draft could not start the comparison its saved default
+/// models describe, so it starts on the first available model instead. The
+/// folder page tells the user once, then clears it; the saved list is never
+/// edited by this.
+@Riverpod(keepAlive: true)
+class FolderDraftComparisonNotice extends _$FolderDraftComparisonNotice {
+  @override
+  String? build() => null;
+
+  void set(String? folderId) => state = folderId;
+
+  void clear() => state = null;
+}
+
+/// Whether the draft a default-model restore was started for is still the one
+/// that should receive it.
+///
+/// [restoreDefaultModel] sets this just before it starts a fresh
+/// [defaultModelProvider] resolution, and the resolution reads it once as it
+/// begins. Every checkpoint after one of the resolution's own awaits then
+/// consults that captured guard, so a restore that started for one folder draft
+/// cannot apply the user's default to another draft, chat or account. It is
+/// null for restores with no draft owner, which behave as before.
+@Riverpod(keepAlive: true)
+class DefaultModelRestoreGuard extends _$DefaultModelRestoreGuard {
+  @override
+  bool Function()? build() => null;
+
+  void set(bool Function()? isCurrent) => state = isCurrent;
+}
+
+// Track if the current model selection is manual (user-selected) or automatic (default)
+@Riverpod(keepAlive: true)
+class IsManualModelSelection extends _$IsManualModelSelection {
+  @override
+  bool build() => false;
+
+  void set(bool value) => state = value;
+}
+
+// Auto-apply model-specific tools when model changes or tools load
+final modelToolsAutoSelectionProvider = Provider<void>((ref) {
+  // Prevent disposal so listeners remain active throughout app lifecycle
+  ref.keepAlive();
+
+  List<String> preserveDirectServerSelections(
+    List<String> ids, {
+    required Model? model,
+  }) {
+    // LibreChat's own tool picks stay while a LibreChat model is selected,
+    // and go with it.
+    final libreChat = model != null && isLibreChatModel(model);
+    return ids
+        .where(
+          (id) =>
+              id.startsWith('direct_server:') ||
+              id.startsWith(kDirectMcpToolIdPrefix) ||
+              (libreChat && isLibreChatToolId(id)),
+        )
+        .toList();
+  }
+
+  // The tools as last set here, and what the user turned on and off since
+  // the chat began: each stays the user's choice through later switches,
+  // even where a model in between had the same default.
+  var lastApplied = <String>[];
+  final added = <String>{};
+  final removed = <String>{};
+
+  /// The tools for a switch to a model whose default tools are [defaults]. As
+  /// on Open WebUI 0.12.5, the new defaults apply while the user's picks
+  /// stay: a tool turned on stays on where [isOffered], and one turned off
+  /// stays off, even if a later model lists it. Personal servers stay as
+  /// they are.
+  List<String> mergeModelDefaults(
+    List<String> current,
+    List<String> defaults, {
+    required bool Function(String id) isOffered,
+    required Model? model,
+  }) {
+    final preserved = preserveDirectServerSelections(current, model: model);
+    final before = lastApplied.toSet();
+    final now = current.toSet();
+    for (final id in now.difference(before)) {
+      if (preserved.contains(id)) continue;
+      added.add(id);
+      removed.remove(id);
+    }
+    for (final id in before.difference(now)) {
+      removed.add(id);
+      added.remove(id);
+    }
+    final next = [
+      for (final id in defaults)
+        if (!removed.contains(id)) id,
+      for (final id in added)
+        if (!defaults.contains(id) && isOffered(id)) id,
+      ...preserved,
+    ];
+    lastApplied = next;
+    return next;
+  }
+
+  Future<void> applyTools(Model? model) async {
+
+    // Skip if not authenticated - prevents API calls after logout
+    final authState = ref.read(authStateManagerProvider).asData?.value;
+    if (authState == null || !authState.isAuthenticated) {
+      final current = ref.read(selectedToolIdsProvider);
+      final preserved = preserveDirectServerSelections(current, model: model);
+      if (!const ListEquality<Object?>().equals(current, preserved)) {
+        ref.read(selectedToolIdsProvider.notifier).set(preserved);
+      }
+      return;
+    }
+
+    final modelToolIds = model?.toolIds ?? const <String>[];
+    if (model == null || modelToolIds.isEmpty) {
+      // No defaults to apply: the user's own picks stay.
+      final current = ref.read(selectedToolIdsProvider);
+      final next = mergeModelDefaults(
+        current,
+        const <String>[],
+        isOffered: (_) => true,
+        model: model,
+      );
+      if (!const ListEquality<Object?>().equals(current, next)) {
+        ref.read(selectedToolIdsProvider.notifier).set(next);
+      }
+      return;
+    }
+
+    void updateSelection(List<Tool> availableTools) {
+      final validToolIds = modelToolIds
+          .where((id) => availableTools.any((tool) => tool.id == id))
+          .toList();
+
+      final currentSelection = ref.read(selectedToolIdsProvider);
+      final nextSelection = mergeModelDefaults(
+        currentSelection,
+        validToolIds,
+        isOffered: (id) => availableTools.any((tool) => tool.id == id),
+        model: model,
+      );
+      if (validToolIds.isEmpty) {
+        if (!const ListEquality<Object?>().equals(
+          currentSelection,
+          nextSelection,
+        )) {
+          ref.read(selectedToolIdsProvider.notifier).set(nextSelection);
+        }
+        return;
+      }
+      if (const ListEquality<Object?>().equals(
+        currentSelection,
+        nextSelection,
+      )) {
+        return;
+      }
+
+      ref.read(selectedToolIdsProvider.notifier).set(nextSelection);
+      DebugLogger.log(
+        'auto-apply-tools',
+        scope: 'models/tools',
+        data: {
+          'backend': _modelBackendForDiagnostics(model),
+          'toolCount': validToolIds.length,
+          'source': 'selection',
+        },
+      );
+    }
+
+    final toolsAsync = ref.read(toolsListProvider);
+    if (toolsAsync.hasValue) {
+      updateSelection(toolsAsync.value ?? const <Tool>[]);
+      return;
+    }
+
+    try {
+      final availableTools = await ref.read(toolsListProvider.future);
+      if (!ref.mounted) return;
+      updateSelection(availableTools);
+    } catch (error, stackTrace) {
+      DebugLogger.error(
+        'auto-apply-tools-failed',
+        scope: 'models/tools',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> scheduleApply(Model? model) async {
+    await applyTools(model);
+  }
+
+  Future.microtask(() => scheduleApply(ref.read(selectedModelProvider)));
+
+  ref.listen<Model?>(selectedModelProvider, (previous, next) {
+    if (previous?.id == next?.id && previous != null) {
+      return;
+    }
+    Future.microtask(() => scheduleApply(next));
+  });
+
+  ref.listen(toolsListProvider, (previous, next) {
+    if (!next.hasValue) return;
+    Future.microtask(() => scheduleApply(ref.read(selectedModelProvider)));
+  });
+
+  // Another chat or account: the user's picks belong to the chat they were
+  // made in, so the tools start again from the model's defaults.
+  ref.listen<Object>(chatPicksSessionProvider, (previous, next) {
+    lastApplied = <String>[];
+    added.clear();
+    removed.clear();
+    final current = ref.read(selectedToolIdsProvider);
+    // LibreChat's picks are the chat's too: they start again here, rather
+    // than going out with the next chat's first turn.
+    final preserved = preserveDirectServerSelections(current, model: null);
+    if (!const ListEquality<Object?>().equals(current, preserved)) {
+      ref.read(selectedToolIdsProvider.notifier).set(preserved);
+    }
+    Future.microtask(() => scheduleApply(ref.read(selectedModelProvider)));
+  });
+});
+
+// Auto-apply model-specific terminal defaults when model changes.
+final modelTerminalAutoSelectionProvider = Provider<void>((ref) {
+  ref.keepAlive();
+
+  String? extractModelTerminalId(Model? model) {
+    final info = model?.metadata?['info'];
+    if (info is! Map) {
+      return null;
+    }
+
+    final infoMeta = info['meta'];
+    if (infoMeta is! Map) {
+      return null;
+    }
+
+    // Open WebUI 0.13.5 names it `machineId`, and reads it first.
+    final terminalId =
+        (infoMeta.containsKey('machineId')
+                ? infoMeta['machineId']
+                : infoMeta['terminalId'])
+            ?.toString()
+            .trim();
+    if (terminalId == null || terminalId.isEmpty) {
+      return null;
+    }
+
+    return terminalId;
+  }
+
+  // The terminal as last set here. A change since is the user's choice,
+  // none included, which switches of model keep, as on Open WebUI 0.12.5;
+  // otherwise each model's default applies, none included.
+  String? lastApplied;
+  var chosen = false;
+  String? choice;
+
+  void applyTerminalSelection(Model? model) {
+    final folder = ref.read(chatFolderMachineProvider);
+    // A folder's own machine stands in for the model's default.
+    final terminalId = folder?.selectionId ?? extractModelTerminalId(model);
+    final current = ref.read(selectedTerminalIdProvider);
+    if (current != lastApplied) {
+      chosen = true;
+      choice = current;
+    }
+    // A coding agent runs only on its own terminal, which counts as the
+    // user's pick: a later switch of model keeps it, as on Open WebUI.
+    final agentTerminal = terminalAgentTerminalId(model);
+    if (agentTerminal != null) {
+      chosen = true;
+      choice = agentTerminal;
+      lastApplied = agentTerminal;
+      if (current != agentTerminal) {
+        ref.read(selectedTerminalIdProvider.notifier).set(agentTerminal);
+      }
+      return;
+    }
+    // A folder that fixes its machine leaves no choice.
+    if (folder != null && folder.fixed) {
+      chosen = false;
+      choice = null;
+      lastApplied = folder.selectionId;
+      if (current != folder.selectionId) {
+        ref.read(selectedTerminalIdProvider.notifier).set(folder.selectionId);
+      }
+      return;
+    }
+    final next = chosen ? choice : terminalId;
+    lastApplied = next;
+    if (current == next) {
+      return;
+    }
+    if (chosen) {
+      return;
+    }
+
+    if (terminalId == null) {
+      ref.read(selectedTerminalIdProvider.notifier).clear();
+      return;
+    }
+    ref.read(selectedTerminalIdProvider.notifier).set(terminalId);
+    DebugLogger.log(
+      'auto-apply-terminal',
+      scope: 'models/terminal',
+      data: {
+        'backend': _modelBackendForDiagnostics(model),
+        'source': 'selection',
+      },
+    );
+  }
+
+  Future.microtask(
+    () => applyTerminalSelection(ref.read(selectedModelProvider)),
+  );
+
+  ref.listen<Model?>(selectedModelProvider, (previous, next) {
+    Future.microtask(() => applyTerminalSelection(next));
+  });
+
+  // Another chat or account starts from the model's default terminal, even
+  // when its model is the one already selected, which emits nothing.
+  ref.listen<Object>(chatPicksSessionProvider, (previous, next) {
+    chosen = false;
+    choice = null;
+    lastApplied = ref.read(selectedTerminalIdProvider);
+    Future.microtask(() {
+      if (ref.mounted) applyTerminalSelection(ref.read(selectedModelProvider));
+    });
+  });
+
+  // The folder's machine is known once its settings have been read.
+  ref.listen<FolderMachine?>(chatFolderMachineProvider, (previous, next) {
+    if (previous == next) return;
+    Future.microtask(() {
+      if (ref.mounted) applyTerminalSelection(ref.read(selectedModelProvider));
+    });
+  });
+});
+
+// Auto-clear invalid filter selections when model changes
+// Filters are model-specific, so we need to validate selections against new model
+final modelFiltersAutoSelectionProvider = Provider<void>((ref) {
+  // Prevent disposal so listeners remain active throughout app lifecycle
+  ref.keepAlive();
+
+  void validateFilters(Model? model) {
+    final currentFilterIds = ref.read(selectedFilterIdsProvider);
+    if (currentFilterIds.isEmpty) return;
+
+    // Get available filters from the model
+    final availableFilters = model?.filters ?? const [];
+    final validFilterIds = availableFilters.map((f) => f.id).toSet();
+
+    // Filter out any selected IDs that aren't valid for this model
+    final validSelection = currentFilterIds
+        .where((id) => validFilterIds.contains(id))
+        .toList();
+
+    // Only update if something changed
+    if (validSelection.length != currentFilterIds.length) {
+      ref.read(selectedFilterIdsProvider.notifier).set(validSelection);
+      DebugLogger.log(
+        'filter-selection-validated',
+        scope: 'models/filters',
+        data: {
+          'backend': _modelBackendForDiagnostics(model),
+          'previousCount': currentFilterIds.length,
+          'validCount': validSelection.length,
+          'source': 'selection',
+        },
+      );
+    }
+  }
+
+  // Validate on model change
+  ref.listen<Model?>(selectedModelProvider, (previous, next) {
+    if (previous?.id == next?.id && previous != null) {
+      return;
+    }
+    Future.microtask(() => validateFilters(next));
+  });
+});
+
+// Auto-apply default model from settings when it changes (and not manually overridden)
+// keepAlive to maintain listener throughout app lifecycle
+final defaultModelAutoSelectionProvider = Provider<void>((ref) {
+  // Prevent disposal so listeners remain active throughout app lifecycle
+  ref.keepAlive();
+
+  // Initialize the model tools and filters auto-selection
+  ref.watch(modelToolsAutoSelectionProvider);
+  ref.watch(modelTerminalAutoSelectionProvider);
+  ref.watch(modelFiltersAutoSelectionProvider);
+  ref.watch(modelsProvider);
+  ref.watch(defaultModelProvider);
+  ref.watch(defaultModelSettingSelectionProvider);
+});
+
+/// Applies a changed Default Model setting to the selection (resetting a
+/// manual pick), or the server's default when it goes back to automatic.
+///
+/// Part of [defaultModelAutoSelectionProvider] on mobile; a host without
+/// the tool, terminal and filter auto-selection (the desktop daemon, whose
+/// windows choose those per turn) keeps just this one alive.
+final defaultModelSettingSelectionProvider = Provider<void>((ref) {
+  ref.keepAlive();
+  ref.listen<AppSettings>(appSettingsProvider, (previous, next) {
+    // Only react when default model value changes
+    if (previous?.defaultModel == next.defaultModel) return;
+
+    // Reset manual selection flag when default model setting changes
+    ref.read(isManualModelSelectionProvider.notifier).set(false);
+
+    final desired = next.defaultModel;
+
+    // If auto-select (null), invalidate defaultModelProvider to re-fetch server default
+    if (desired == null || desired.isEmpty) {
+      DebugLogger.log('auto-select-enabled', scope: 'models/default');
+      ref.invalidate(defaultModelProvider);
+      // Trigger re-read to apply server default
+      Future(() async {
+        try {
+          await ref.read(defaultModelProvider.future);
+        } catch (e) {
+          DebugLogger.error(
+            'auto-select-failed',
+            scope: 'models/default',
+            error: e,
+          );
+        }
+      });
+      return;
+    }
+
+    // Resolve the desired model against available models (by ID only)
+    Future(() async {
+      try {
+        // Prefer already-loaded models to avoid unnecessary fetches
+        List<Model> models;
+        final modelsAsync = ref.read(modelsProvider);
+        if (modelsAsync.hasValue) {
+          models = modelsAsync.value!;
+        } else {
+          models = await ref.read(modelsProvider.future);
+        }
+        Model? selected;
+        try {
+          selected = ref
+              .read(directModelRegistryProvider)
+              .resolveOpenWebUiWireModel(models, desired);
+          selected ??= models.firstWhere((model) => model.id == desired);
+        } catch (_) {
+          selected = null;
+        }
+
+        final current = ref.read(selectedModelProvider);
+        if (selected == null &&
+            current != null &&
+            !current.isHidden &&
+            models.any((model) => model.id == current.id)) {
+          selected = models.firstWhere((model) => model.id == current.id);
+        }
+
+        selected ??= models.isNotEmpty ? models.first : null;
+
+        if (selected != null) {
+          ref.read(selectedModelProvider.notifier).set(selected);
+          DebugLogger.log(
+            'auto-apply',
+            scope: 'models/default',
+            data: {
+              'backend': _modelBackendForDiagnostics(selected),
+              'source': 'preference',
+            },
+          );
+        }
+      } catch (e) {
+        DebugLogger.error(
+          'auto-select-failed',
+          scope: 'models/default',
+          error: e,
+        );
+      }
+    });
+  });
+});
