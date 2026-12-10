@@ -154,6 +154,9 @@ pub mod specs {
     /// A finished answer's actions and its suggestions, arriving together,
     /// and the suggestions leaving at a send.
     pub const REVEAL: Spec = Spec::new(150, Curve::Decelerate);
+    /// The transcript's scroll-to-bottom button showing and going: opacity,
+    /// and a scale from 0.9 (MOTION.md: out, 150 ms).
+    pub const SCROLL_BUTTON: Spec = Spec::new(150, Curve::EaseOut);
     pub const REVEAL_OUT: Spec = Spec::new(150, Curve::EaseOut);
     /// An answer being regenerated dims while the new one is on its way.
     pub const STALE: Spec = Spec::new(200, Curve::EaseOut);
@@ -170,6 +173,37 @@ pub mod specs {
     /// …while the message rises into place from the composer's side and
     /// fades in (the whole hand-off about 200 ms, as Messages').
     pub const HANDOFF_IN: Spec = Spec::new(200, Curve::Decelerate);
+    /// Press feedback: down to [`super::PRESS_SCALE`] quickly, back a
+    /// little slower, both ease-out (MOTION.md: 100 ms down, 160 ms up).
+    pub const PRESS_DOWN: Spec = Spec::new(100, Curve::EaseOut);
+    pub const PRESS_UP: Spec = Spec::new(160, Curve::EaseOut);
+}
+
+/// How far a pressed control shrinks (the component sheet: 0.97).
+pub const PRESS_SCALE: f32 = 0.97;
+
+/// The scale a control draws at, `progress` (0 released … 1 held) of the
+/// way into its press.
+pub fn press_scale(progress: f32) -> f32 {
+    1. - (1. - PRESS_SCALE) * progress.clamp(0., 1.)
+}
+
+/// How far control `id` shows its press (0 … 1) while the pointer holds it
+/// (`held`): eased toward the target from where it is, so a quick click
+/// dips and returns, and a release mid-press heads back from there. Under
+/// Reduce Motion there is no scale at all: 0, always (the redesign brief;
+/// the pressed fill still shows).
+pub fn press(id: impl Into<ElementId>, held: bool, window: &mut Window, cx: &mut App) -> f32 {
+    let target = if held && !cx.reduce_motion() { 1. } else { 0. };
+    tween_with(
+        id,
+        target,
+        specs::PRESS_DOWN,
+        specs::PRESS_UP,
+        Reduced::Snap,
+        window,
+        cx,
+    )
 }
 
 /// How far a new chat's first message rises into place (points).

@@ -1,6 +1,13 @@
+import 'package:conduit_core/features/chat/models/chat_context_attachment.dart';
+import 'package:conduit_core/features/chat/providers/attached_files_provider.dart';
+import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
+import 'package:conduit_core/features/hermes/models/hermes_files_rule.dart'
+    show kHermesFilesOnlyInHermesChatsMessage;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
+import '../../../l10n/app_localizations.dart';
 import '../../../platform/conduit_platform_apis.g.dart';
 import '../../../platform/native_chat_page.dart';
 import '../../../shared/widgets/adaptive_toolbar_components.dart'
@@ -50,10 +57,60 @@ class NativeChatPageLink {
   /// A draft with a model or a skill picked into it is the standard
   /// composer's: the page mirrors text only, and an edit or a send from it
   /// would lose what was picked.
-  void composerDraft(String? chatId, String text) {
+  void composerDraft(String? chatId, String text, {bool read = true}) {
     if (!_owns) return;
-    _page.composerDraft(chatId, text);
+    _page.composerDraft(chatId, text, read: read);
     if (composer?.holdsMentions ?? false) _page.flutterPageNeeded();
+  }
+
+  /// The composer's dictation, for the page to draw.
+  void composerDictation(PlatformNativeChatDictation dictation) {
+    if (_owns) _page.composerDictation(dictation);
+  }
+
+  /// How loud the dictation hears the person, 0 to 10.
+  void dictationLevel(int level) {
+    if (_owns) _page.dictationLevel(level);
+  }
+
+  /// Says [message], a passing notice the composer would draw under the
+  /// page, on the page; false when the page does not cover it (the
+  /// composer shows it itself).
+  bool composerNotice(String message) {
+    if (!covered) return false;
+    _page.composerNotice(message);
+    return true;
+  }
+
+  /// Has the page present [picker] for the composer; what it picks comes
+  /// back with [token].
+  void presentPicker(
+    PlatformNativeChatPicker picker,
+    List<String>? extensions,
+    int token,
+  ) {
+    if (covered) _page.presentPicker(picker, extensions, token);
+  }
+
+  /// What the composer's plus and tray hold, as the cover over Flutter's
+  /// page watches them through [ref] (its watches run while it covers;
+  /// the composer's own are paused).
+  void watchComposer(WidgetRef ref, {required String hermesFilesOnly}) {
+    if (!_owns) return;
+    _page.composerAttach(
+      composer?.attachActions(ref.watch),
+      nativeTrayItems(
+        ref.watch(attachedFilesProvider),
+        ref.watch(contextAttachmentsProvider),
+        hermesFilesOnly: hermesFilesOnly,
+      ),
+    );
+  }
+
+  /// The attach panel as the composer lists it now, apart from the cover's
+  /// watch: some entries follow the draft, which the cover does not hear.
+  void composerActions(List<PlatformKeyboardAttachmentActionConfig>? actions) {
+    if (_owns) _page.composerAttach(actions, null);
   }
 
   /// Whether Flutter's page draws a plain page under the native one.
@@ -138,9 +195,20 @@ class NativeChatPageLink {
         pageTextColor: facts.pageTextColor,
         // The draft is the composer's; the page merges it in.
         draft: '',
+        // The page merges in what the composer knows of it.
+        draftRead: PlatformNativeChatDraftRead.unknown,
         draftRevision: 0,
         sendOnEnter: facts.sendOnEnter,
         regenerates: facts.regenerates,
+        deletes: facts.deletes,
+        inlineActions: facts.inlineActions,
+        readAloudMessageId: facts.readAloudMessageId,
+        readAloud: facts.readAloud,
+        readAloudUsable: facts.readAloudUsable,
+        // The composer's; the page merges them in.
+        dictation: PlatformNativeChatDictation.idle,
+        composerNoticeRevision: 0,
+        tray: const [],
       ),
     );
   }
@@ -178,6 +246,11 @@ final class NativeChatFacts {
     required this.pageTextColor,
     required this.sendOnEnter,
     required this.regenerates,
+    required this.deletes,
+    required this.inlineActions,
+    required this.readAloudMessageId,
+    required this.readAloud,
+    required this.readAloudUsable,
   });
 
   final String? chatId;
@@ -196,8 +269,23 @@ final class NativeChatFacts {
   /// Return on a hardware keyboard sends.
   final bool sendOnEnter;
 
-  /// Answers in the chat can be regenerated (not a coding agent's chat).
+  /// Answers in the chat can be regenerated, and its questions edited (not
+  /// a coding agent's chat).
   final bool regenerates;
+
+  /// Its messages can be deleted here (not a LibreChat chat's).
+  final bool deletes;
+
+  /// The answer actions the person put inline, in order; null for the
+  /// automatic layout.
+  final List<String>? inlineActions;
+
+  /// The answer the app reads aloud, and how.
+  final String? readAloudMessageId;
+  final PlatformNativeChatReadAloud readAloud;
+
+  /// The app's speech can read (or has not been asked to yet).
+  final bool readAloudUsable;
 }
 
 /// Flutter's chat composer as the native chat page reaches it: the draft
@@ -211,12 +299,39 @@ abstract interface class NativeComposerPort {
   /// Opens the attach menu, as the composer's plus does.
   void openAttachments();
 
-  /// Starts dictation, as the composer's microphone does.
+  /// Starts dictation, as the composer's microphone does, without
+  /// focusing the composer's field.
   void startDictation();
+
+  /// Stops dictating; the words so far stay in the draft.
+  void stopDictation();
+
+  /// Stops dictating without keeping anything: the draft goes back to what
+  /// it was, the recording is discarded, and no audio is sent. Done once
+  /// the returned future is.
+  Future<void> cancelDictation();
+
+  /// The page is about to send the draft as its send [send]: the draft's
+  /// saved recordings are noted for it.
+  void sendStarted(int send);
+
+  /// The page's send [send] was taken ([accepted]): the noted recordings
+  /// are discarded, as the composer's own send discards them.
+  void sendSettled(int send, bool accepted);
 
   /// Whether the draft has a model or a skill picked into it (`@`, `$`):
   /// more than its text, which is all the page mirrors.
   bool get holdsMentions;
+
+  /// The attach panel as the standard page's plus lists it now, its
+  /// providers read through [read]; null while it cannot tell (the composer
+  /// is not ready yet, as while a chat loads).
+  List<PlatformKeyboardAttachmentActionConfig>? attachActions(
+    T Function<T>(ProviderListenable<T> provider) read,
+  );
+
+  /// Runs the attach panel's action [id], as the standard page's panel does.
+  void runAttachAction(String id);
 }
 
 /// Flutter's chat page under the native one: a plain page of [color] while
@@ -246,8 +361,14 @@ class NativeChatPageCover extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (covered && (needsFlutter?.call(ref) ?? false)) {
-      link?.flutterPageNeeded();
+    if (covered) {
+      if (needsFlutter?.call(ref) ?? false) link?.flutterPageNeeded();
+      link?.watchComposer(
+        ref,
+        hermesFilesOnly:
+            AppLocalizations.of(context)?.hermesFilesOnlyInHermesChats ??
+            kHermesFilesOnlyInHermesChatsMessage,
+      );
     }
     return _cover();
   }
@@ -263,3 +384,54 @@ class NativeChatPageCover extends ConsumerWidget {
     ),
   );
 }
+
+/// The composer's tray as the native page shows it: names, sizes and
+/// states, a local image's file for its thumbnail, never contents. Upload
+/// progress in tens, so a running upload changes the page a few times. A
+/// failed file says what the standard page's card says ([hermesFilesOnly]
+/// for the Hermes refusal).
+List<PlatformNativeChatTrayItem> nativeTrayItems(
+  List<FileUploadState> files,
+  List<ChatContextAttachment> context, {
+  required String hermesFilesOnly,
+}) => [
+  for (final file in files)
+    PlatformNativeChatTrayItem(
+      key: composerTrayFileKey(file),
+      name: file.fileName,
+      size: file.fileSize,
+      image: file.isImage ?? false,
+      context: false,
+      status: switch (file.status) {
+        FileUploadStatus.pending => PlatformNativeChatTrayStatus.pending,
+        FileUploadStatus.uploading => PlatformNativeChatTrayStatus.uploading,
+        // Ready only once a send can take it (`isSendableTrayFile`).
+        FileUploadStatus.completed =>
+          isSendableTrayFile(file)
+              ? PlatformNativeChatTrayStatus.completed
+              : PlatformNativeChatTrayStatus.pending,
+        FileUploadStatus.failed => PlatformNativeChatTrayStatus.failed,
+      },
+      progress: file.status == FileUploadStatus.uploading
+          ? (file.progress.clamp(0, 1) * 10).floor() * 10
+          : null,
+      error: file.status == FileUploadStatus.failed
+          ? (file.error == kHermesFilesOnlyInHermesChatsMessage
+                ? hermesFilesOnly
+                : file.error?.trim().isNotEmpty == true
+                ? file.error!.trim()
+                : 'Upload failed')
+          : null,
+      thumbnailPath: (file.isImage ?? false) && !file.isRemote
+          ? file.file.path
+          : null,
+    ),
+  for (final attachment in context)
+    PlatformNativeChatTrayItem(
+      key: composerTrayContextKey(attachment),
+      name: attachment.displayName,
+      image: false,
+      context: true,
+      status: PlatformNativeChatTrayStatus.completed,
+    ),
+];

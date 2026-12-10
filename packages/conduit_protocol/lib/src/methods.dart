@@ -194,6 +194,18 @@ abstract final class ConduitMethods {
   /// and never counted as archived.
   static const String chatsLoadMoreArchived = 'chats.loadMoreArchived';
 
+  /// Mark All as Read: the active chats of the account in charge read, as
+  /// Open WebUI's chat list menu does (archived chats are left, as its
+  /// server leaves them): its server's own first, then each such chat this
+  /// device holds for it, filed or not, listed or not, through its date
+  /// before the server was asked (news stored here meanwhile is not read by
+  /// this write; whether it ends read follows the server); a LibreChat
+  /// account's and on-device chats here alone. Refused with nothing marked
+  /// when the server refuses, or with no signed-in user known yet;
+  /// `retryable` when it may pass. Asked twice, both run. Offered while
+  /// `ChatList.markAllRead`. Returns the whole list again.
+  static const String chatsMarkAllRead = 'chats.markAllRead';
+
   /// Pulls the chats now and removes those deleted elsewhere, as the phone's
   /// pull to refresh does, then lists them. Unlike `chats.list` it is never
   /// skipped for a pull that ran moments before. It pulls for the account in
@@ -373,6 +385,9 @@ abstract final class ConduitMethods {
 
   /// The words an edit of an answer starts from, as stored.
   static const String messagesAnswerText = 'messages.answerText';
+
+  /// The text Copy and Share give for a message or a grouped response.
+  static const String messagesCopyText = 'messages.copyText';
 
   /// Saves an edited answer in place, or as another version of it.
   static const String messagesEditAnswer = 'messages.editAnswer';
@@ -841,6 +856,28 @@ abstract final class ConduitMethods {
 
   /// About's server rows and Conduit's links.
   static const String settingsAbout = 'settings.about';
+
+  // ---------------------------------------------------------------------
+  // settingsPages.* -- Settings as the core describes it, page by page,
+  // for a client that draws rows by their kind. A phone's host serves it;
+  // `conduitd` does not (`Capabilities.notOffered`).
+  // ---------------------------------------------------------------------
+
+  /// A page as it is now, for the platform and the row kinds the client
+  /// names, and from then on `settingsPages.changed` whenever it changes.
+  /// `resource.notFound` for a page the core does not describe. Opening a
+  /// page again replaces what the session said it draws.
+  static const String settingsPagesOpen = 'settingsPages.open';
+
+  /// A row was tapped or changed. Answers with the page as it is after,
+  /// which a client that already shows it has nothing to do with. A row
+  /// the page no longer has changes nothing. `rpc.invalidParams` for a
+  /// page this session has not opened.
+  static const String settingsPagesAct = 'settingsPages.act';
+
+  /// The page is gone from the screen: no more `settingsPages.changed` for
+  /// it.
+  static const String settingsPagesLeave = 'settingsPages.leave';
 
   // ---------------------------------------------------------------------
   // profile.* -- the Open WebUI account's profile.
@@ -1889,6 +1926,7 @@ abstract final class ConduitMethods {
   /// page's text or a YouTube video's transcript, for a new chat.
   static const String intentsSendLink = 'intents.sendLink';
   static const String settingsPrefix = 'settings.';
+  static const String settingsPagesPrefix = 'settingsPages.';
   static const String syncPrefix = 'sync.';
   static const String socketPrefix = 'socket.';
   static const String profilePrefix = 'profile.';
@@ -1940,6 +1978,7 @@ abstract final class ConduitMethods {
     librechatPrefix,
     intentsPrefix,
     settingsPrefix,
+    settingsPagesPrefix,
     syncPrefix,
     socketPrefix,
     profilePrefix,

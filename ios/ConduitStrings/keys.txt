@@ -146,11 +146,12 @@ hermesModeResponsesApi
 hermesNotEncrypted
 
 # The Hermes list's Rooms section (hermes_rooms_section.dart): its header and
-# "+", each room's "N bots", and what VoiceOver says of a room's marks, in the
-# Mac's words for them.
+# "+", each room's "N bots" and "Yesterday", and what VoiceOver says of a
+# room's marks, in the Mac's words for them.
 hermesRoomsTitle
 hermesRoomNew
 hermesRoomBotCount
+yesterday
 hermesRoomWorking
 hermesRoomNeedsYou
 
@@ -223,8 +224,52 @@ send
 stopGenerating
 attachments
 dictation
+stopRecording
+recordingAudio
+transcribingAudio
+webPage
+attachWebpageDescription
+webpageUrlLabel
+attach
+nativeChatPageRemoveAttachment
+photo
+attachmentLabel
+nativeChatPageAttachmentWaiting
+nativeChatPageAttachmentUploading
+nativeChatPageTrayChanged
+nativeChatPageContextNotOffered
+queuedDraftUploading
+hermesFilesOnlyInHermesChats
+hermesFilesOnlyForHermesModels
 regenerate
 noModelsAvailable
 chatDataControlsResponseRunning
 finishDirectSetup
 libreChatTemporaryChatOff
+
+# The native chat page's message actions: the question's menu, Edit in the
+# composer, Delete's confirmation, Read aloud and the Usage popover
+# (Flutter's words for each, in lib/features/chat/widgets/user_message_bubble.dart,
+# assistant_message_widget.dart, usage_stats_modal.dart and
+# lib/features/chat/views/chat_page.dart).
+edit
+nativeChatPageEditing
+deleteMessagesTitle
+deleteMessagesMessage
+ttsListen
+ttsStop
+usageInfo
+usageInfoTitle
+usageIncomplete
+usageContextWindow
+usageContextWindowValue
+usageTokenGeneration
+usageTokensPerSecond
+usageTokenCount
+usagePromptEval
+usageReasoningTokens
+usageTotalTokens
+usageTotalDuration
+usageSecondsFormat
+usageQueueTime
+usageLoadDuration

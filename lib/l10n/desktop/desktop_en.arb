@@ -1293,6 +1293,26 @@
   "@desktopHermesFilesOnlyInHermesChats": {
     "description": "Notice when files are added on the desktop (with +, a drop, a paste or Open With) for a Hermes agent in a chat that is not a Hermes chat of its own, such as an Open WebUI chat: that chat is stored on its server with its files, so the files are refused. 'Hermes' is a product name; keep it."
   },
+  "desktopDirectFilesUnavailable": "This version can't attach files to Direct models yet.",
+  "@desktopDirectFilesUnavailable": {
+    "description": "Notice when files are added on the desktop (with +, a drop, a paste or Open With) for a Direct connection's model, Apple's on-device one included: this version cannot send their files yet, and never uploads them to Open WebUI instead. 'Direct' is the Direct Connections feature."
+  },
+  "desktopLibreChatFilesUnavailable": "This version can't attach files to LibreChat models yet.",
+  "@desktopLibreChatFilesUnavailable": {
+    "description": "Notice when files are added on the desktop (with +, a drop, a paste or Open With) for a LibreChat account's model: this version cannot send their files to LibreChat yet, and never uploads them to Open WebUI instead. 'LibreChat' is a product name; keep it."
+  },
+  "desktopAttachmentNotForThisModel": "Not for this model",
+  "@desktopAttachmentNotForThisModel": {
+    "description": "Short line under an attachment in the desktop composer, in place of its size, when it is left out because the next message goes to a Direct, Apple or LibreChat model whose files this version cannot send yet. Keep it short: the chip shows about 18 characters."
+  },
+  "desktopAttachmentOpenWebUiOnly": "Open WebUI only",
+  "@desktopAttachmentOpenWebUiOnly": {
+    "description": "Short line under an attachment in the desktop composer, in place of its size, when the file was uploaded to Open WebUI but the next message now goes to another kind of model: it is left out and goes only with a message to an Open WebUI model. 'Open WebUI' is a product name; keep it. Keep it short: the chip shows about 18 characters."
+  },
+  "desktopSendBlockedByFailedAttachment": "Remove the files that couldn't be attached, or try them again.",
+  "@desktopSendBlockedByFailedAttachment": {
+    "description": "Tooltip on the desktop composer's Send button when it is disabled because an attachment shown in the composer failed or was refused: the message is not sent without it."
+  },
   "desktopAttachmentsUploading": "Waiting for attachments to finish",
   "@desktopAttachmentsUploading": {
     "description": "Shown when the desktop send button is pressed while an attachment is still uploading."
@@ -1323,16 +1343,16 @@
   },
   "desktopSyncing": "Syncing…",
   "@desktopSyncing": {
-    "description": "Shown in the desktop sidebar footer while conversations are syncing and the progress is unknown."
+    "description": "The desktop sidebar's sync caption, at the bottom of the sidebar, while conversations are syncing and the progress is unknown."
   },
   "desktopSyncingPercent": "Syncing… {percent}%",
   "@desktopSyncingPercent": {
-    "description": "Shown in the desktop sidebar footer while conversations are syncing. {percent} is 0 to 100.",
+    "description": "The desktop sidebar's sync caption, at the bottom of the sidebar, while conversations are syncing. {percent} is 0 to 100.",
     "placeholders": { "percent": { "type": "int" } }
   },
   "desktopSyncFailed": "Sync Failed",
   "@desktopSyncFailed": {
-    "description": "Shown in the desktop sidebar footer when the last sync failed. The error is in its tooltip."
+    "description": "The desktop sidebar's sync caption, at the bottom of the sidebar, when the last sync failed."
   },
   "desktopTemporaryHint": "Not saved. It disappears when you close the app.",
   "@desktopTemporaryHint": {
@@ -3256,10 +3276,6 @@
   "@desktopAllNotes": {
     "description": "The title of the notes list pane, which the sidebar's Notes row opens: every note, searchable, in time groups. Title Case."
   },
-  "desktopSidebarQuickAccess": "Quick Access",
-  "@desktopSidebarQuickAccess": {
-    "description": "Accessible name (VoiceOver, Orca, Narrator) for the group of fixed rows at the top of the desktop sidebar: New Chat, Notes, Workspace, Calendar, Scheduled Tasks, Terminal. Never drawn. As Windows Explorer names its pinned places."
-  },
   "desktopMenuSettings": "Settings…",
   "@desktopMenuSettings": {
     "description": "App menu item that opens Settings."
@@ -3490,13 +3506,13 @@
   "@desktopDensity": {
     "description": "Row title: how tightly rows and text are packed."
   },
-  "desktopDensityCompact": "Compact",
-  "@desktopDensityCompact": {
-    "description": "Density option: smaller rows and text."
+  "desktopDensityStandard": "Standard",
+  "@desktopDensityStandard": {
+    "description": "Density option: the default rows and text, sized for a pointer (15 pt text, 32 pt rows)."
   },
   "desktopDensityComfortable": "Comfortable",
   "@desktopDensityComfortable": {
-    "description": "Density option: larger rows and text."
+    "description": "Density option: the phone's larger rows and text (17 pt text, 44 pt rows)."
   },
   "desktopLanguageSystem": "System ({language})",
   "@desktopLanguageSystem": {
@@ -5207,7 +5223,7 @@
   },
   "desktopSyncNow": "Sync Now",
   "@desktopSyncNow": {
-    "description": "The sidebar's sync button: its name and tooltip (the sync status follows in the tooltip)."
+    "description": "An item of the desktop account menu (the account monogram at the top of the sidebar) that reads every list from the server again. Title Case, as a menu item."
   },
   "desktopPaletteClay": "Clay",
   "@desktopPaletteClay": {
@@ -5576,6 +5592,22 @@
   "desktopHermesShowArchived": "Show Archived",
   "@desktopHermesShowArchived": {
     "description": "Checkmark item in the Hermes sidebar list's filter menu: lists the archived Hermes sessions in their own section after the conversations."
+  },
+  "desktopChatsShowActive": "Active Chats",
+  "@desktopChatsShowActive": {
+    "description": "Checkmark item in the menu of the sidebar's Chats heading (its \"…\" button, or a right-click on the heading): the Chats section lists the active chats, not the archived ones. One of three choices with Archived Chats and All Chats, as Open WebUI's chat list menu has them."
+  },
+  "desktopChatsShowArchived": "Archived Chats",
+  "@desktopChatsShowArchived": {
+    "description": "Checkmark item in the menu of the sidebar's Chats heading: the Chats section lists only the archived chats."
+  },
+  "desktopChatsShowAll": "All Chats",
+  "@desktopChatsShowAll": {
+    "description": "Checkmark item in the menu of the sidebar's Chats heading: the Chats section lists the active chats, then the archived ones under their own Archived heading."
+  },
+  "desktopMarkAllRead": "Mark All as Read",
+  "@desktopMarkAllRead": {
+    "description": "Item in the menu of the sidebar's Chats heading (its \"…\" button, or a right-click on the heading), after the choice of which chats show: marks the account's active chats read, as Open WebUI's Mark all as read does, so no unread dot is left on them. Offered only while something is unread."
   },
   "desktopMenuHermesShowArchived": "Show Archived Hermes Chats",
   "@desktopMenuHermesShowArchived": {

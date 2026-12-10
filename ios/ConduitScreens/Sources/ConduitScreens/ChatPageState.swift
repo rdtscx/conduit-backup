@@ -44,11 +44,106 @@ public struct ChatPageFacts: Equatable, Sendable {
   /// and the last of the page's own edits it has taken (`SharedDraft`).
   public var draft: String
   public var draftChatId: String?
+  public var draftRead: DraftRead
   public var draftRevision: Int
+  /// What Flutter's composer knows of `draftChatId`'s draft.
+  public enum DraftRead: Equatable, Sendable {
+    /// Nothing told yet for the chat shown: its saved draft may still be
+    /// read, and would replace what is typed before.
+    case unknown
+    /// Its saved draft was read: `draft` is it.
+    case read
+    /// Its read failed: the field is the person's own; a stored draft may
+    /// still exist.
+    case unread
+  }
   /// Return on a hardware keyboard sends.
   public var sendOnEnter: Bool
-  /// Answers can be regenerated: not a coding agent's chat.
+  /// Answers can be regenerated and questions edited: not a coding
+  /// agent's chat.
   public var regenerates: Bool
+  /// Messages can be deleted here: not a LibreChat chat's.
+  public var deletes: Bool
+  /// The answer actions the person put inline, in order; nil for the
+  /// automatic layout.
+  public var inlineActions: [String]?
+  /// The answer the app reads aloud, and how.
+  public var readAloudMessageId: String?
+  public var readAloud: MessageFacts.ReadAloud
+  /// The app's speech can read (or has not been asked to yet).
+  public var readAloudUsable: Bool
+  /// The app's dictation in the composer.
+  public var dictation: Dictation
+  public enum Dictation: Equatable, Sendable {
+    case idle
+    /// Getting the engine, the permissions and the recording ready.
+    case starting
+    case listening
+    /// Stopped; the server engine works out the words.
+    case transcribing
+  }
+  /// A passing notice Flutter's composer would show under the page: said
+  /// once per `composerNoticeRevision`.
+  public var composerNotice: String?
+  public var composerNoticeRevision: Int
+  /// The composer's plus offers something (its panel lists anything); nil
+  /// until the app has said.
+  public var attachOffered: Bool?
+  /// The composer's tray: its files and context, as the chips show them.
+  public var tray: [TrayItem]
+  public struct TrayItem: Equatable, Sendable {
+    public enum Status: Equatable, Sendable {
+      case pending
+      case uploading
+      case completed
+      case failed
+    }
+    /// Names it to the services and in a removal.
+    public var key: String
+    public var name: String
+    public var size: Int?
+    public var image: Bool
+    /// Context (a web page, a knowledge base), not a file.
+    public var context: Bool
+    public var status: Status
+    /// While uploading: 0 to 100.
+    public var progress: Int?
+    /// Why it failed, in the standard card's words.
+    public var error: String?
+    /// A local image's file, for its thumbnail.
+    public var thumbnailPath: String?
+
+    public init(
+      key: String, name: String, size: Int? = nil, image: Bool = false, context: Bool = false,
+      status: Status, progress: Int? = nil, error: String? = nil, thumbnailPath: String? = nil
+    ) {
+      self.key = key
+      self.name = name
+      self.size = size
+      self.image = image
+      self.context = context
+      self.status = status
+      self.progress = progress
+      self.error = error
+      self.thumbnailPath = thumbnailPath
+    }
+  }
+  /// The panel's switches that are on (web search, a tool…): shown in the
+  /// pill, each turned off by a tap.
+  public var activeSwitches: [ActiveSwitch]
+  public struct ActiveSwitch: Equatable, Sendable {
+    /// The panel's action id.
+    public var id: String
+    public var label: String
+    /// An SF Symbol name.
+    public var symbol: String
+
+    public init(id: String, label: String, symbol: String) {
+      self.id = id
+      self.label = label
+      self.symbol = symbol
+    }
+  }
 
   public init(
     chatId: String? = nil, title: String? = nil, model: String = "", showsModel: Bool = true,
@@ -56,8 +151,12 @@ public struct ChatPageFacts: Equatable, Sendable {
     answering: Bool = false, moreItems: [MoreItem] = [], moreRevision: Int = 0,
     rightToLeft: Bool = false, languageTag: String? = nil,
     pageColor: UInt32 = 0xFFFF_FFFF, pageTextColor: UInt32 = 0xFF00_0000,
-    draft: String = "", draftChatId: String? = nil, draftRevision: Int = 0,
-    sendOnEnter: Bool = false, regenerates: Bool = true
+    draft: String = "", draftChatId: String? = nil, draftRead: DraftRead = .unknown, draftRevision: Int = 0,
+    sendOnEnter: Bool = false, regenerates: Bool = true, deletes: Bool = true,
+    inlineActions: [String]? = nil, readAloudMessageId: String? = nil,
+    readAloud: MessageFacts.ReadAloud = .idle, readAloudUsable: Bool = true,
+    dictation: Dictation = .idle, composerNotice: String? = nil, composerNoticeRevision: Int = 0,
+    attachOffered: Bool? = nil, tray: [TrayItem] = [], activeSwitches: [ActiveSwitch] = []
   ) {
     self.chatId = chatId
     self.title = title
@@ -75,20 +174,39 @@ public struct ChatPageFacts: Equatable, Sendable {
     self.pageTextColor = pageTextColor
     self.draft = draft
     self.draftChatId = draftChatId
+    self.draftRead = draftRead
     self.draftRevision = draftRevision
     self.sendOnEnter = sendOnEnter
     self.regenerates = regenerates
+    self.deletes = deletes
+    self.inlineActions = inlineActions
+    self.readAloudMessageId = readAloudMessageId
+    self.readAloud = readAloud
+    self.readAloudUsable = readAloudUsable
+    self.dictation = dictation
+    self.composerNotice = composerNotice
+    self.composerNoticeRevision = composerNoticeRevision
+    self.attachOffered = attachOffered
+    self.tray = tray
+    self.activeSwitches = activeSwitches
   }
 }
 
 extension ChatPageFacts {
-  /// The facts with the shared draft left out: what the bar and the list
-  /// show.
+  /// The facts with the composer's own left out (the shared draft, the
+  /// dictation, its notices): what the bar and the list show.
   var withoutDraft: ChatPageFacts {
     var facts = self
     facts.draft = ""
     facts.draftChatId = nil
+    facts.draftRead = .unknown
     facts.draftRevision = 0
+    facts.dictation = .idle
+    facts.composerNotice = nil
+    facts.composerNoticeRevision = 0
+    facts.attachOffered = nil
+    facts.tray = []
+    facts.activeSwitches = []
     return facts
   }
 }

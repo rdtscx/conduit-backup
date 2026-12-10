@@ -946,6 +946,24 @@ final class TranscriptModelTests: XCTestCase {
     XCTAssertEqual(sent.map(\.chatId), ["chat-tide"])
     XCTAssertEqual(sent.map(\.openChat), [true])
     XCTAssertEqual(sent.map(\.text), ["A long survey, please"])
+    XCTAssertEqual(sent.map(\.shownTray), [nil], "names no tray unless asked")
+  }
+
+  func testSendNamesTheTrayThePageShowed() async throws {
+    let model = await started("chat-tide", [])
+    host.answer(
+      Methods.TurnsSend.self,
+      SendTurnAccepted(chatId: "chat-tide", userMessageId: "q9", assistantMessageId: "a9"))
+    try await model.send(
+      "", files: [ChatFileDto(name: "shore.png", image: true)],
+      shownTray: ["file:/tmp/conduit-native-picks/u-shore.png", "context:w1"])
+    try await model.send("Low tide?", shownTray: [])
+    let sent = host.params(Methods.TurnsSend.self)
+    XCTAssertEqual(
+      sent.map(\.shownTray),
+      [["file:/tmp/conduit-native-picks/u-shore.png", "context:w1"], []],
+      "the keys as shown, and an empty tray named as empty")
+    XCTAssertEqual(sent.map(\.text), ["", "Low tide?"])
   }
 
   // MARK: Sending from the page (T1b)
@@ -1020,6 +1038,42 @@ final class TranscriptModelTests: XCTestCase {
     XCTAssertNil(model.rows[0].notSent)
   }
 
+  func testAQuestionWithFilesShowsThemFromTheTapAndKeepsThemWhenRefused() async {
+    let model = await started("chat-tide", [])
+    let files = [ChatFileDto(name: "shore.png", image: true), ChatFileDto(name: "tides.pdf")]
+    host.fail(Methods.TurnsSend.self, .conflict)
+    do {
+      try await model.send("", files: files)
+      XCTFail("refused")
+    } catch {}
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"])
+    XCTAssertEqual(model.rows[0].files, files, "the files it took")
+    XCTAssertEqual(model.rows[0].parts, [], "no empty bubble for a message of files alone")
+    XCTAssertEqual(
+      TranscriptItems.items(model.rows).map(\.id), ["sent/1/files", "sent/1/notSent"],
+      "its files, and why it did not go")
+
+    host.answer(
+      Methods.TurnsSend.self,
+      SendTurnAccepted(chatId: "chat-tide", userMessageId: "q1", assistantMessageId: "a1"))
+    _ = try? await model.send("Low tide?", files: [files[0]])
+    XCTAssertEqual(model.rows[0].files, [files[0]])
+    XCTAssertEqual(model.rows[0].parts, [.plain("Low tide?")])
+  }
+
+  func testAStoredQuestionOfFilesAloneDrawsItsFilesAndNoBubble() async {
+    var files = Self.question("q1", "")
+    files.files = [ChatFileDto(name: "shore.png", image: true)]
+    var both = Self.question("q2", "Low tide?")
+    both.files = [ChatFileDto(name: "tides.pdf")]
+    let model = await started("chat-tide", [files, Self.answer("a1", "Noon."), both])
+    XCTAssertEqual(model.rows[0].parts, [], "no empty bubble under its files")
+    XCTAssertEqual(model.rows[0].files, files.files)
+    XCTAssertEqual(model.rows[2].parts, [.plain("Low tide?")])
+    XCTAssertEqual(
+      TranscriptItems.items(model.rows).filter { $0.row == "q1" }.map(\.id), ["q1/files"])
+  }
+
   func testASendTheStandardPageTakesOrAnotherChatTookLeavesNoRow() async {
     let model = await started("chat-tide", [])
     for reason in ["composerHolds", "closed"] {
@@ -1070,6 +1124,129 @@ final class TranscriptModelTests: XCTestCase {
     XCTAssertEqual(
       host.params(Methods.TurnsRegenerate.self), [RegenerateTurn(chatId: "chat-tide", messageId: "a1")],
       "no model and no switches: the app's stand")
+  }
+
+  func testCopyDeleteAndEditActOnTheOpenChat() async throws {
+    let model = await started(
+      "chat-tide",
+      [
+        Self.question("q1", "Low?"), Self.answer("a1", "Noon."), Self.answer("a2", "Then dusk."),
+        Self.question("q2", "High?"),
+        ChatMessageDto(
+          id: "a3", role: "assistant", content: "Dawn.", timestampMs: 0, model: "tide-model",
+          versions: [ChatMessageVersionDto(id: "v1", content: "Late.", timestampMs: 0)],
+          blocks: [MessageBlockDto(kind: .text, markdown: "Dawn.")]),
+      ])
+    XCTAssertEqual(model.rows[2].group, ["a1", "a2"], "one response, its bar on the last row")
+    host.answer(Methods.MessagesCopyText.self, MessageCopyText(text: "Noon.\n\nThen dusk."))
+    host.answer(Methods.MessagesDelete.self, MessagesDeleted(count: 2))
+    host.answer(
+      Methods.TurnsEdit.self,
+      SendTurnAccepted(chatId: "chat-tide", userMessageId: "q3", assistantMessageId: "a4"))
+
+    let copied = try await model.copyText(of: "a2")
+    XCTAssertEqual(copied, "Noon.\n\nThen dusk.")
+    model.showVersion(of: "a3", step: -1)
+    XCTAssertEqual(model.rows[4].version, 0)
+    _ = try await model.copyText(of: "a3")
+    _ = try await model.copyText(of: "q1")
+    XCTAssertEqual(
+      host.params(Methods.MessagesCopyText.self),
+      [
+        MessageCopyRef(chatId: "chat-tide", messageIds: ["a1", "a2"]),
+        MessageCopyRef(chatId: "chat-tide", messageIds: ["a3"], version: 0),
+        MessageCopyRef(chatId: "chat-tide", messageIds: ["q1"]),
+      ], "a grouped response in order; the version shown by its index")
+    XCTAssertEqual(model.messageRef(of: "a3")?.messageIds, ["a3"])
+
+    let response = try model.deleteTarget(of: "a2")
+    let count = try await model.deleteCount(response)
+    XCTAssertEqual(count, 2)
+    try await model.delete(response, of: "a2")
+    try await model.delete(model.deleteTarget(of: "q2"), of: "q2")
+    XCTAssertEqual(
+      host.params(Methods.MessagesDelete.self),
+      [
+        DeleteMessages(chatId: "chat-tide", messageIds: ["a1", "a2"], dryRun: true),
+        DeleteMessages(chatId: "chat-tide", messageIds: ["a1", "a2"]),
+        DeleteMessages(chatId: "chat-tide", messageIds: ["q2"]),
+      ], "a response goes whole, whichever version shows")
+
+    try await model.edit("q2", text: " Higher? ")
+    XCTAssertEqual(
+      host.params(Methods.TurnsEdit.self), [EditTurn(chatId: "chat-tide", messageId: "q2", text: "Higher?")],
+      "no model and no switches: the app's stand")
+  }
+
+  func testADeleteTakesWhatWasConfirmedOrAsksAgain() async throws {
+    let model = await started("chat-tide", [Self.question("q1", "Low?"), Self.answer("a2", "Dusk.")])
+    let confirmed = try model.deleteTarget(of: "a2")
+    XCTAssertEqual(confirmed.messageIds, ["a2"])
+    // An earlier answer of the same response arrives while the person reads
+    // the confirmation: the response is two messages now.
+    host.answer(
+      Methods.ChatsGet.self,
+      Self.chat("chat-tide", [Self.question("q1", "Low?"), Self.answer("a1", "Noon."), Self.answer("a2", "Dusk.")]))
+    send(.chatsChanged(ChatsChanged(chatId: "chat-tide")), "chats.changed")
+    await settle()
+    XCTAssertEqual(model.rows.last?.group, ["a1", "a2"])
+    do {
+      try await model.delete(confirmed, of: "a2")
+      XCTFail("deleted more than was confirmed")
+    } catch is DeleteTargetChanged {}
+    XCTAssertEqual(host.params(Methods.MessagesDelete.self), [], "nothing deleted: the page asks again")
+  }
+
+  func testReadAloudIsOfferedForAResponseWhoseTextIsOnAnEarlierRow() async {
+    let model = await started(
+      "chat-tide",
+      [
+        Self.question("q1", "Low?"), Self.answer("a1", "Noon."),
+        Self.answer("a2", "", blocks: [MessageBlockDto(kind: .reasoning, body: "Read the tide chart.")]),
+      ])
+    XCTAssertEqual(model.rows.last?.group, ["a1", "a2"])
+    XCTAssertTrue(
+      (model.rows.last!.bar.inline + model.rows.last!.bar.more).contains { $0.action == .tts },
+      "the response reads as one, as Copy takes it")
+  }
+
+  func testTheBarAndTheMenuFollowTheCoresRulesForTheChat() async {
+    let usage = ChatUsageDto(generationTokens: 12)
+    let model = await started(
+      "chat-tide",
+      [
+        Self.question("q1", "Low?"),
+        ChatMessageDto(
+          id: "a1", role: "assistant", content: "Noon.", timestampMs: 0, model: "tide-model",
+          usage: usage, blocks: [MessageBlockDto(kind: .text, markdown: "Noon.")]),
+      ])
+    func bar() -> (inline: [AnswerAction], more: [AnswerAction]) {
+      (model.rows[1].bar.inline.map(\.action), model.rows[1].bar.more.map(\.action))
+    }
+    XCTAssertEqual(model.rows[0].menu, [.edit, .copy, .delete])
+    XCTAssertEqual(bar().inline, [.copy, .tts, .regenerate])
+    XCTAssertEqual(bar().more, [.usage, .share, .delete], "Share and Delete in More by themselves")
+    XCTAssertEqual(model.rows[1].usage, usage)
+
+    model.messageFacts.inlineActions = ["delete", "copy", "fork"]
+    XCTAssertEqual(bar().inline, [.delete, .copy], "the person's choice, what the page serves of it")
+    XCTAssertEqual(bar().more, [.tts, .regenerate, .usage, .share])
+    model.messageFacts.inlineActions = nil
+
+    model.messageFacts.deletes = false
+    XCTAssertEqual(model.rows[0].menu, [.edit, .copy], "LibreChat: no Delete")
+    XCTAssertFalse(bar().more.contains(.delete))
+    model.regenerates = false
+    XCTAssertEqual(model.rows[0].menu, [.copy], "a coding agent's chat: no Edit")
+    model.messageFacts = MessageFacts(editing: "q1")
+    XCTAssertEqual(model.rows[0].menu, [], "no menu on the question being edited")
+
+    model.messageFacts = MessageFacts(readAloudMessageId: "a1", readAloud: .speaking)
+    XCTAssertEqual(model.rows[1].bar.inline[1], AnswerActionState(action: .tts, enabled: true, showsStop: true))
+    model.messageFacts = MessageFacts(readAloudMessageId: "a1", readAloud: .failed)
+    XCTAssertEqual(model.rows[1].bar.inline[1], AnswerActionState(action: .tts, enabled: true, showsStop: false))
+    model.messageFacts = MessageFacts(readAloudUsable: false)
+    XCTAssertEqual(model.rows[1].bar.inline[1], AnswerActionState(action: .tts, enabled: false, showsStop: false))
   }
 
   func testRegenerateIsOfferedOnAFinishedAnswerAndHeldWhileAnotherRuns() async {
@@ -1222,18 +1399,86 @@ final class TranscriptModelTests: XCTestCase {
       SendTurnAccepted(chatId: "chat-new", userMessageId: "q1", assistantMessageId: "a1"))
     host.answer(Methods.ChatsGet.self, Self.chat("chat-reef", [Self.question("r1", "Reef?")]))
     host.hold(Methods.TurnsSend.self)
+    host.hold(Methods.ChatsGet.self)
     let sending = Task { try await model.send("First words") }
     _ = await host.untilHeld(Methods.TurnsSend.self)
     // The person opens an existing chat from the sidebar meanwhile.
     send(.chatsOpenChanged(OpenChat(chatId: "chat-reef")), "chats.openChanged")
+    _ = await host.untilHeld(Methods.ChatsGet.self)
+    // Not told yet from the chat the send makes, which keeps its question
+    // from the first frame.
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"])
+    XCTAssertEqual(model.conversation, first, "not decided before the chat is read")
+    host.release(Methods.ChatsGet.self)
     await settle()
+    XCTAssertTrue(host.holding(Methods.TurnsSend.self), "the send is still out")
+    XCTAssertEqual(model.rows.map(\.id), ["r1"], "decided at the chat's read: it holds its own messages")
+    XCTAssertNil(model.sentQuestionId)
+    XCTAssertNotEqual(model.conversation, first, "another conversation: it lands at its end")
+    let decided = model.conversation
     host.release(Methods.TurnsSend.self)
     _ = try await sending.value
     await settle()
     XCTAssertEqual(model.chatId, "chat-reef")
     XCTAssertEqual(model.rows.map(\.id), ["r1"], "not the new chat's question")
     XCTAssertNil(model.sentQuestionId)
-    XCTAssertNotEqual(model.conversation, first, "another conversation: it lands at its end")
+    XCTAssertEqual(model.conversation, decided)
+  }
+
+  func testTheChatAFirstSendMadeShowsItsQuestionAtEveryStep() async throws {
+    let model = await started(nil)
+    let first = model.conversation
+    host.answer(
+      Methods.TurnsSend.self,
+      SendTurnAccepted(chatId: "chat-new", userMessageId: "q1", assistantMessageId: "a1"))
+    host.answer(
+      Methods.ChatsGet.self, Self.chat("chat-new", []),
+      Self.chat("chat-new", [Self.question("q1", "First words"), Self.answer("a1", "", streaming: true)]))
+    host.hold(Methods.TurnsSend.self)
+    host.hold(Methods.ChatsGet.self)
+    let sending = Task { try await model.send("First words") }
+    _ = await host.untilHeld(Methods.TurnsSend.self)
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"], "before its chat opens")
+    // The services open the chat the send made before they accept it.
+    send(.chatsOpenChanged(OpenChat(chatId: "chat-new")), "chats.openChanged")
+    _ = await host.untilHeld(Methods.ChatsGet.self)
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"], "while its chat is read")
+    XCTAssertEqual(model.sentQuestionId, "sent/1", "the pin holds")
+    host.release(Methods.ChatsGet.self)
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"], "once its chat is read")
+    host.release(Methods.TurnsSend.self)
+    _ = try await sending.value
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"], "once the send is accepted")
+    send(.chatsChanged(ChatsChanged(chatId: "chat-new")), "chats.changed")
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["q1", "a1"], "the stored copy takes it")
+    XCTAssertEqual(model.sentQuestionId, "q1")
+    XCTAssertEqual(model.conversation, first)
+  }
+
+  func testTheChatAFirstSendMadeIsItsOwnWhenItsReadHoldsTheQuestionAndItsAnswer() async throws {
+    let model = await started(nil)
+    let first = model.conversation
+    host.answer(
+      Methods.TurnsSend.self,
+      SendTurnAccepted(chatId: "chat-new", userMessageId: "q1", assistantMessageId: "a1"))
+    host.answer(
+      Methods.ChatsGet.self,
+      Self.chat("chat-new", [Self.question("q1", "First words"), Self.answer("a1", "", streaming: true)]))
+    host.hold(Methods.TurnsSend.self)
+    let sending = Task { try await model.send("First words") }
+    _ = await host.untilHeld(Methods.TurnsSend.self)
+    // The services open the chat the send made before they accept it.
+    send(.chatsOpenChanged(OpenChat(chatId: "chat-new")), "chats.openChanged")
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["q1", "a1"], "its question, the stored one, and its answer")
+    XCTAssertEqual(model.sentQuestionId, "q1", "the pin follows it")
+    XCTAssertEqual(model.conversation, first, "the same conversation")
+    host.release(Methods.TurnsSend.self)
+    _ = try await sending.value
+    XCTAssertEqual(model.rows.map(\.id), ["q1", "a1"])
+    XCTAssertEqual(model.conversation, first)
   }
 
   func testAFirstSendRefusedAfterAnotherChatOpenedLeavesNothingInThatChat() async {
@@ -1317,6 +1562,102 @@ final class TranscriptModelTests: XCTestCase {
     XCTAssertEqual(model.rows.map(\.id), ["r1"])
     XCTAssertNil(model.sentQuestionId)
     XCTAssertNotEqual(model.conversation, first)
+  }
+
+  /// A first send refused while the chat that opened meanwhile cannot be
+  /// read: whose chat it is cannot be told, so its question and its text
+  /// wait aside until it can.
+  private func refusedWhileTheOpenedChatCannotBeRead(
+    texts: TextsBack
+  ) async -> (TranscriptModel, first: Int) {
+    let model = await started(nil)
+    let first = model.conversation
+    model.onTextBack = { texts.told.append(.init(text: $0, chatId: $1)) }
+    host.fail(Methods.TurnsSend.self, .daemonUnavailable)
+    host.fail(Methods.ChatsGet.self, .daemonUnavailable)
+    host.hold(Methods.TurnsSend.self)
+    let sending = Task { try await model.send("First words", typed: " First words ") }
+    _ = await host.untilHeld(Methods.TurnsSend.self)
+    host.answer(Methods.ChatsOpen.self, OpenChat(chatId: "local:tide"))
+    send(.chatsOpenChanged(OpenChat(chatId: "local:tide")), "chats.openChanged")
+    await settle()
+    XCTAssertEqual(model.status, .failed(.daemonUnavailable))
+    XCTAssertEqual(model.rows.map(\.id), [], "not drawn in a chat whose read failed")
+    host.release(Methods.TurnsSend.self)
+    do {
+      try await sending.value
+      XCTFail("refused")
+    } catch {
+      XCTAssertTrue(error is RefusalHeldAside, "the page leaves its field alone")
+      XCTAssertEqual(NotSent(error), .failed, "why, as the services said")
+    }
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), [], "not drawn in a chat that cannot be told")
+    XCTAssertNil(model.sentQuestionId)
+    XCTAssertEqual(model.conversation, first, "still shown as it was")
+    XCTAssertEqual(texts.told, [], "no text back into a chat that may be another's")
+    return (model, first)
+  }
+
+  func testARefusedFirstSendWhoseChatCannotBeReadGoesBackOnceItsChatReadsAsItsOwn() async {
+    let texts = TextsBack()
+    let (model, first) = await refusedWhileTheOpenedChatCannotBeRead(texts: texts)
+    host.answer(Methods.ChatsGet.self, Self.chat("local:tide", []))
+    await model.retry()
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"])
+    XCTAssertEqual(model.rows.first?.notSent, .failed)
+    XCTAssertEqual(model.conversation, first)
+    XCTAssertEqual(texts.told, [.init(text: " First words ", chatId: "local:tide")], "as typed, once")
+    send(.chatsChanged(ChatsChanged(chatId: "local:tide")), "chats.changed")
+    await settle()
+    XCTAssertEqual(texts.told.count, 1)
+  }
+
+  func testARefusedFirstSendWhoseChatCannotBeReadFollowsItsChatToItsServerId() async {
+    let texts = TextsBack()
+    let (model, first) = await refusedWhileTheOpenedChatCannotBeRead(texts: texts)
+    // The chat gets its server id while the refusal waits; the read under
+    // it fails too, then a retry reads it.
+    send(.routeRemap(RouteRemap(fromId: "local:tide", toId: "chat-tide")), "route.remap")
+    await settle()
+    XCTAssertEqual(model.chatId, "chat-tide")
+    host.answer(Methods.ChatsOpen.self, OpenChat(chatId: "chat-tide"))
+    host.answer(Methods.ChatsGet.self, Self.chat("chat-tide", []))
+    await model.retry()
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"])
+    XCTAssertEqual(model.rows.first?.notSent, .failed)
+    XCTAssertEqual(model.conversation, first)
+    XCTAssertEqual(texts.told, [.init(text: " First words ", chatId: "chat-tide")])
+  }
+
+  func testARefusedFirstSendWhoseChatCannotBeReadIsDroppedOnceItsChatReadsAsAnothers() async {
+    let texts = TextsBack()
+    let (model, first) = await refusedWhileTheOpenedChatCannotBeRead(texts: texts)
+    host.answer(Methods.ChatsGet.self, Self.chat("local:tide", [Self.question("r1", "Reef?")]))
+    await model.retry()
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["r1"])
+    XCTAssertNotEqual(model.conversation, first, "another conversation: it lands at its end")
+    XCTAssertEqual(texts.told, [], "never into another's chat")
+  }
+
+  func testARefusedFirstSendWhoseChatCannotBeReadGoesBackWhenANewChatShowsAgain() async {
+    let texts = TextsBack()
+    let (model, first) = await refusedWhileTheOpenedChatCannotBeRead(texts: texts)
+    // Another chat first: still unknown, the text still waits.
+    host.answer(Methods.ChatsGet.self, Self.chat("chat-reef", [Self.question("r1", "Reef?")]))
+    send(.chatsOpenChanged(OpenChat(chatId: "chat-reef")), "chats.openChanged")
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["r1"])
+    XCTAssertEqual(texts.told, [])
+    send(.chatsOpenChanged(OpenChat(chatId: nil)), "chats.openChanged")
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["sent/1"], "the new chat it was typed in")
+    XCTAssertEqual(model.rows.first?.notSent, .failed)
+    XCTAssertNotEqual(model.conversation, first)
+    XCTAssertEqual(texts.told, [.init(text: " First words ", chatId: nil)])
   }
 
   func testTheChatAFirstSendMadeKeepsItsQuestionWhicheverComesFirst() async throws {
@@ -1719,4 +2060,14 @@ final class SleepGate {
 @MainActor
 final class Flag {
   var set = false
+}
+
+/// What the model gave back to put into the field, and for which chat.
+@MainActor
+final class TextsBack {
+  struct Told: Equatable {
+    var text: String
+    var chatId: String?
+  }
+  var told: [Told] = []
 }

@@ -24,6 +24,9 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
         editableChatAnswerText,
         addChatMessagePair,
         isReasoningEffortRejection,
+        markAllConversationsRead,
+        markAllConversationsReadOffered,
+        markAllConversationsReadRetryable,
         markConversationUnread,
         openWebUiChatActionAllowedProvider,
         selectChatBranch,
@@ -50,6 +53,10 @@ import 'package:conduit_core/features/chat/utils/server_written_messages.dart'
         serverWrittenRows,
         serverWrittenRowsOf;
 import 'package:conduit_core/features/chat/utils/conversation_unread.dart';
+import 'package:conduit_core/features/chat/views/assistant_message_blocks.dart'
+    show stripAssistantContentPlaceholders;
+import 'package:conduit_core/features/chat/views/transcript_actions.dart'
+    show messageCopyText;
 import 'package:conduit_core/features/chat/views/transcript_rows.dart'
     show transcriptRowIsSkipped;
 import 'package:conduit_core/features/direct_connections/providers/direct_connection_providers.dart'
@@ -2121,6 +2128,78 @@ final class ChatsService {
     }
   }
 
+  /// What Copy and Share give for a message, a version shown in an
+  /// answer's place, or a grouped response's answers in order: the core's
+  /// [messageCopyText] over the transcript [get] answers with, so a page
+  /// copies what it was given to draw.
+  Future<MessageCopyText> copyText(MessageCopyRef request) async {
+    final ids = request.messageIds;
+    final version = request.version;
+    if (ids.isEmpty || (version != null && (ids.length > 1 || version < 0))) {
+      throw const RpcError(
+        code: ConduitErrorCodes.invalidParams,
+        debugMessage:
+            'messages.copyText needs a message id, and a version only of '
+            'one answer',
+      );
+    }
+    final chat = await get(request.chatId);
+    if (chat == null) {
+      throw const RpcError(
+        code: ConduitErrorCodes.notFound,
+        debugMessage: 'no chat under that id',
+      );
+    }
+    final shown = <String, ChatMessageDto>{
+      for (final message in chat.messages)
+        if (!message.hidden) message.id: message,
+    };
+    final messages = <ChatMessageDto>[
+      for (final id in ids)
+        shown[id] ??
+            (throw const RpcError(
+              code: ConduitErrorCodes.notFound,
+              debugMessage: 'no shown message under that id',
+            )),
+    ];
+    if (messages case [final message] when message.role == 'user') {
+      if (version != null) {
+        throw const RpcError(
+          code: ConduitErrorCodes.invalidParams,
+          debugMessage: 'a question has no versions to copy',
+        );
+      }
+      return MessageCopyText(
+        text: messageCopyText([message.content], question: true),
+      );
+    }
+    if (messages case [final message]) {
+      final String content;
+      if (version == null) {
+        content = message.content;
+      } else if (version < message.versions.length) {
+        content = message.versions[version].content;
+      } else {
+        throw const RpcError(
+          code: ConduitErrorCodes.notFound,
+          debugMessage: 'that answer has no such version',
+        );
+      }
+      return MessageCopyText(
+        text: messageCopyText([stripAssistantContentPlaceholders(content)]),
+      );
+    }
+    if (messages.any((message) => message.role != 'assistant')) {
+      throw const RpcError(
+        code: ConduitErrorCodes.invalidParams,
+        debugMessage: 'a grouped response holds answers only',
+      );
+    }
+    return MessageCopyText(
+      text: messageCopyText([for (final message in messages) message.content]),
+    );
+  }
+
   /// Save, or Save as Copy, on an answer edited in place: the core's
   /// [editChatAnswer], stored and queued under the chat's lock, then sent.
   /// Refused while the chat is answering. Answers with the chat afterwards.
@@ -2532,6 +2611,25 @@ final class ChatsService {
       ConduitEventSpecs.chatsChanged,
       ChatsChanged(chatId: await _current(request.chatId)),
     );
+    return list();
+  }
+
+  /// Mark All as Read for the account in charge
+  /// ([markAllConversationsRead]): an Open WebUI server's own first, so a
+  /// refused one marks nothing here. A failure that may pass if asked again
+  /// (the server not reached, too slow, or failing) says so, for Try Again.
+  /// Asked twice, both run: each write only raises a read.
+  Future<ChatList> markAllRead() async {
+    try {
+      await markAllConversationsRead(_container);
+    } on Object catch (error) {
+      throw RpcError(
+        code: ConduitErrorCodes.serverError,
+        retryable: markAllConversationsReadRetryable(error),
+        debugMessage: 'the chats could not be marked read: $error',
+      );
+    }
+    _announceChange(const ChatsChanged());
     return list();
   }
 
@@ -3015,7 +3113,17 @@ final class ChatsService {
     archivedVisible: _conversations.archivedChatsVisible(),
     folders: folders,
     foldersEnabled: _foldersAvailable(),
+    markAllRead: _markAllReadOffered(),
   );
+
+  /// The core's own answer; a container that cannot say offers nothing.
+  bool _markAllReadOffered() {
+    try {
+      return markAllConversationsReadOffered(_container);
+    } on Object {
+      return false;
+    }
+  }
 
   /// The core's own answer (an Open WebUI account, with the feature on);
   /// a container that cannot say leaves the sidebar offering folders.

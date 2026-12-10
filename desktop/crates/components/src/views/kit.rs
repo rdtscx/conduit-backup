@@ -37,7 +37,8 @@ pub fn on_click_or_noop(
 /// A soft drop shadow for raised controls.
 pub fn control_shadow(t: &ConduitTheme) -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: with_alpha(gpui_kit::black(), if t.dark { 0.35 } else { 0.08 }),
+        // SPEC `shadow`: #0000001A / #00000080.
+        color: crate::theme::shadow_tone(t.dark),
         offset: point(px(0.), px(0.5)),
         blur_radius: px(1.5),
         spread_radius: px(0.),
@@ -48,15 +49,16 @@ pub fn control_shadow(t: &ConduitTheme) -> Vec<BoxShadow> {
 /// The shadow under menus, the palette and floating cards.
 pub fn overlay_shadow(t: &ConduitTheme) -> Vec<BoxShadow> {
     vec![
+        // SPEC Overlay: 0/12/32 `shadow-overlay` + 0/1/3 `shadow`.
         BoxShadow {
-            color: with_alpha(gpui_kit::black(), if t.dark { 0.5 } else { 0.12 }),
+            color: crate::theme::shadow_overlay_tone(t.dark),
             offset: point(px(0.), px(12.)),
             blur_radius: px(32.),
             spread_radius: px(0.),
             inset: false,
         },
         BoxShadow {
-            color: with_alpha(gpui_kit::black(), if t.dark { 0.4 } else { 0.08 }),
+            color: crate::theme::shadow_tone(t.dark),
             offset: point(px(0.), px(1.)),
             blur_radius: px(3.),
             spread_radius: px(0.),
@@ -207,6 +209,9 @@ pub struct Button {
     trailing_shortcut: Option<SharedString>,
     full_width: bool,
     large: bool,
+    /// Its corners in place of the control radius (the read-only notice's
+    /// 14, inside a capsule).
+    radius: Option<f32>,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -221,9 +226,15 @@ impl Button {
             trailing_shortcut: None,
             full_width: false,
             large: false,
+            radius: None,
             disabled: false,
             on_click: None,
         }
+    }
+    /// Corners of `radius` in place of the control radius.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius);
+        self
     }
     pub fn kind(mut self, kind: ButtonKind) -> Self {
         self.kind = kind;
@@ -313,7 +324,7 @@ impl RenderOnce for Button {
         let ring = if self.large {
             height / 2.
         } else {
-            f32::from(t.control_radius())
+            self.radius.unwrap_or(f32::from(t.control_radius()))
         };
         let disabled = self.disabled;
         let el = div()
@@ -332,7 +343,10 @@ impl RenderOnce for Button {
             .gap(px(6.))
             // A large button is the phone's capsule call to action.
             .when(self.large, |d| d.rounded_full())
-            .when(!self.large, |d| d.rounded(t.control_radius()))
+            .when(!self.large, |d| match self.radius {
+                Some(radius) => d.rounded(px(radius)),
+                None => d.rounded(t.control_radius()),
+            })
             .bg(bg)
             .when_some(border, |d, b| d.border_1().border_color(b))
             .when(self.kind == ButtonKind::Secondary, |d| {
@@ -554,7 +568,7 @@ impl RenderOnce for Switch {
         let r = t.roles;
         let track = switch_track(self.on, &t);
         let knob = if self.on {
-            r.checked_foreground
+            r.control_accent_foreground
         } else {
             gpui_kit::white()
         };
@@ -612,7 +626,7 @@ impl RenderOnce for Switch {
 pub fn switch_track(on: bool, t: &ConduitTheme) -> Hsla {
     let r = t.roles;
     if on {
-        r.checked
+        r.control_accent
     } else if t.dark {
         with_alpha(r.text, 0.22)
     } else {
@@ -880,14 +894,19 @@ pub fn radio_dot(on: bool, t: &ConduitTheme) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .when(on, |d| d.bg(r.checked))
+        .when(on, |d| d.bg(r.control_accent))
         // Off: a field-toned disc with a 3:1 edge (a black disc with a
         // 1.5:1 ring vanished on the dark approval card).
         .when(!on, |d| {
             d.border_1().border_color(r.control_edge).bg(field_fill(t))
         })
         .when(on, |d| {
-            d.child(div().size(px(6.)).rounded_full().bg(r.checked_foreground))
+            d.child(
+                div()
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(r.control_accent_foreground),
+            )
         })
 }
 

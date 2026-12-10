@@ -24,6 +24,10 @@
 //!   manual models, the Responses API, the history location, a connection
 //!   kept in Open WebUI, Ollama's models, an MCP server signed in with OAuth
 //!   and its tool called, and web search reaching the request ([`direct`]).
+//! * `attachments-direct`: signed in to the local Open WebUI with the fake
+//!   model saved as a Direct connection, a Direct chat's files are refused
+//!   and the server's file list does not grow; an Open WebUI file is left
+//!   out of a message to the Direct model ([`attachments`]).
 //! * `hermes`: a fresh profile, Hermes in API-server mode against the fake
 //!   Hermes server (`FAKE_HERMES_URL`, `FAKE_HERMES_KEY`), Test, Save, and
 //!   the Hermes-only main frame.
@@ -108,6 +112,7 @@ mod actions;
 mod agents;
 mod apple;
 mod apps_leftovers;
+mod attachments;
 mod calendar;
 mod channels;
 mod chat;
@@ -892,6 +897,7 @@ pub async fn run(inputs: E2eInputs, dir: PathBuf, cx: &mut AsyncApp) -> bool {
         "sso" => sso(&inputs, &dir, cx).await,
         "direct" => direct(&inputs, &dir, cx).await,
         "direct-advanced" => direct::run(&inputs, &dir, cx).await,
+        "attachments-direct" => attachments::run(&inputs, &dir, cx).await,
         "apple" => apple::run(&inputs, &dir, cx).await,
         "hermes" => hermes(&inputs, &dir, cx).await,
         "hermes-sessions" => hermes_sessions::run_scenario(&inputs, &dir, cx).await,
@@ -1662,13 +1668,13 @@ async fn type_name(name: &str, cx: &mut AsyncApp) -> bool {
     true
 }
 
-/// Scrolls the sidebar so the Chats heading (or, with none, the list's
-/// first row) is at the top: the chats come after Models, Notes, Channels
-/// and Folders. The sidebar's own scroll to the top, as the kit's list
-/// scrolls a row only to the nearest edge.
+/// Scrolls the sidebar so the chats' first heading (the Chats heading, or
+/// Pinned; with neither, the list's first row) is at the top: the chats
+/// come after the destinations, Models and Notes. The sidebar's own scroll
+/// to the top, as the kit's list scrolls a row only to the nearest edge.
 fn scroll_chats_to_top(cx: &mut AsyncApp) {
     use crate::stores::navigation::Area;
-    use crate::views::sidebar_model::SidebarItem;
+    use crate::views::sidebar_model::{Section, SidebarItem};
     in_main(cx, |mw, _, cx| {
         mw.sidebar.update(cx, |s, cx| {
             let at = s
@@ -1680,7 +1686,7 @@ fn scroll_chats_to_top(cx: &mut AsyncApp) {
                         SidebarItem::AreaHeader {
                             area: Area::Chats,
                             ..
-                        }
+                        } | SidebarItem::Header(Section::Pinned, _)
                     )
                 })
                 .unwrap_or(0);
@@ -1968,6 +1974,90 @@ async fn sidebar_folders(
     pass
 }
 
+/// Mark All as Read against the local Open WebUI: chats `active` and
+/// `archived` marked unread on the server, the list showing the active one's
+/// dot, then the command from the Chats heading. The server's own lists say
+/// the active chat is read through its date and the archived one is left
+/// unread, as Open WebUI's own command leaves them.
+async fn mark_all_read_on_the_server(
+    inputs: &E2eInputs,
+    active: &str,
+    archived: &str,
+    cx: &mut AsyncApp,
+) -> bool {
+    let Some((url, email, password)) = inputs.owui() else {
+        return ok("Mark All as Read: the seeded account", false);
+    };
+    let base = url.trim_end_matches('/').to_string();
+    let Some(token) = direct::owui_token(&base, &email, &password) else {
+        return ok("Mark All as Read: signed in to the server", false);
+    };
+    let unread = [active, archived].iter().all(|id| {
+        direct::http_request(
+            "POST",
+            &format!("{base}/api/v1/chats/{id}/unread"),
+            Some(&token),
+            None,
+        )
+        .is_some_and(|(status, _)| status == 200)
+    });
+    let mut pass = ok("Mark All as Read: two chats unread on the server", unread);
+    // A pull now (`chats.refresh`), past the list's own throttle, then the
+    // list again: the server's unread marks reach the rows.
+    let rpc = cx.update(|cx| cx.global::<AppState>().stores.connection.read(cx).rpc());
+    let pulled = rpc
+        .call::<conduit_protocol::methods::ChatsRefresh>(&conduit_protocol::NoParams)
+        .await;
+    pass &= ok("Mark All as Read: the list pulled again", pulled.is_ok());
+    let s = cx.update(|cx| cx.global::<AppState>().stores.chat_list.clone());
+    s.update(cx, |c, cx| c.refresh(cx));
+    let dotted = wait_until(cx, Duration::from_secs(20), |cx| {
+        let c = cx.global::<AppState>().stores.chat_list.read(cx);
+        c.offers_mark_all_read(false) && c.row_chats().any(|r| r.id == active && r.unread)
+    })
+    .await;
+    pass &= ok(
+        "Mark All as Read: offered, the active chat's dot shown",
+        dotted,
+    );
+    in_main(cx, |mw, _, cx| {
+        mw.sidebar.update(cx, |s, cx| s.mark_all_chats_read(cx))
+    });
+    let done = wait_until(cx, Duration::from_secs(20), |cx| {
+        let c = cx.global::<AppState>().stores.chat_list.read(cx);
+        !c.row_chats().any(|r| r.id == active && r.unread)
+    })
+    .await;
+    pass &= ok("Mark All as Read: the active chat's dot goes", done);
+    // The server's own lists: `last_read_at` against `updated_at`.
+    let row = |query: &str, id: &str| -> Option<(i64, i64)> {
+        let (status, body) = direct::http_request(
+            "GET",
+            &format!("{base}/api/v1/chats/list?page=1{query}"),
+            Some(&token),
+            None,
+        )?;
+        if status != 200 {
+            return None;
+        }
+        let rows: serde_json::Value = serde_json::from_str(&body).ok()?;
+        let row = rows.as_array()?.iter().find(|r| r["id"] == id)?;
+        Some((
+            row["last_read_at"].as_i64().unwrap_or(0),
+            row["updated_at"].as_i64()?,
+        ))
+    };
+    pass &= ok(
+        "Mark All as Read: the server reads the active chat through its date",
+        row("", active).is_some_and(|(read, updated)| read >= updated),
+    );
+    pass &= ok(
+        "Mark All as Read: the server leaves the archived chat unread",
+        row("&status=archived", archived).is_some_and(|(read, updated)| read < updated),
+    );
+    pass
+}
+
 async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
     let Some((url, email, password)) = inputs.owui() else {
         return ok(NO_SERVER, false);
@@ -2030,10 +2120,10 @@ async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
     settle(cx, 1500).await;
     shoot_main(dir, "sidebar", cx).await;
     let controls = ax(main, "sidebar", dir, cx).await;
-    // The list draws only what is on screen, and the chats come after the
-    // folders: the first screen shows open Garden and its first chat (the
-    // seed's "Raised bed layout"); the pinned chats ("Orbital period of a
-    // moon") show with the Chats heading at the top.
+    // The list draws only what is on screen: the first screen shows open
+    // Garden and its first chat (the seed's "Raised bed layout"); the
+    // pinned chats ("Orbital period of a moon") show with their heading at
+    // the top.
     scroll_chats_to_top(cx);
     settle(cx, 500).await;
     let chats = ax(main, "sidebar-chats", dir, cx).await;
@@ -2042,8 +2132,8 @@ async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
         has(&controls, "TreeItem", "Garden")
             && has(&controls, "TreeItem", "Raised bed layout")
             && has(&chats, "TreeItem", "Orbital period of a moon")
-            && has(&controls, "TextInput", "Search chats")
-            && has(&controls, "TreeItem", "New Chat"),
+            && has(&controls, "Button", "Search chats")
+            && has(&controls, "Button", "New Chat"),
     );
 
     // Open: the row highlights and the navigation follows.
@@ -2223,10 +2313,11 @@ async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
     .await;
     settle(cx, 600).await;
     shoot_main(dir, "sidebar-after-edits", cx).await;
-    cx.update(|cx| {
-        let s = cx.global::<AppState>().stores.chat_list.clone();
-        s.update(cx, |c, cx| c.set_archived_visible(true, cx))
-            .detach();
+    // The Chats heading's menu: All Chats.
+    in_main(cx, |mw, _, cx| {
+        mw.sidebar.update(cx, |s, cx| {
+            s.set_chats_shown(crate::views::sidebar_model::ChatsShown::All, cx)
+        })
     });
     let shown = wait_until(cx, Duration::from_secs(20), |cx| {
         let s = cx.global::<AppState>().stores.chat_list.read(cx);
@@ -2237,6 +2328,28 @@ async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
     .await;
     pass &= ok("the archived section lists archived chats", shown);
     settle(cx, 600).await;
+    // Its rows: the chat archived above, under the Archived heading.
+    let under_heading = in_main(cx, |mw, _, cx| {
+        let rows = mw.sidebar.read(cx).rows().to_vec();
+        let heading = rows.iter().position(|r| {
+            matches!(
+                r,
+                crate::views::sidebar_model::SidebarItem::Header(
+                    crate::views::sidebar_model::Section::Archived,
+                    _,
+                )
+            )
+        });
+        let row = rows
+            .iter()
+            .position(|r| r.chat_id() == Some(jazz.id.as_str()));
+        matches!((heading, row), (Some(h), Some(r)) if h < r)
+    })
+    .unwrap_or(false);
+    pass &= ok(
+        "All Chats lists the archived chat under the Archived heading",
+        under_heading,
+    );
     // The section is at the end of the list.
     in_main(cx, |mw, _, cx| {
         mw.sidebar.read(cx).scroll_handle().scroll_to_bottom();
@@ -2244,11 +2357,24 @@ async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
     });
     settle(cx, 400).await;
     shoot_main(dir, "sidebar-archived", cx).await;
-    cx.update(|cx| {
-        let s = cx.global::<AppState>().stores.chat_list.clone();
-        s.update(cx, |c, cx| c.set_archived_visible(false, cx))
-            .detach();
+    in_main(cx, |mw, _, cx| {
+        mw.sidebar.update(cx, |s, cx| {
+            s.set_chats_shown(crate::views::sidebar_model::ChatsShown::Active, cx)
+        })
     });
+    let hidden = wait_until(cx, Duration::from_secs(20), |cx| {
+        let s = cx.global::<AppState>().stores.chat_list.read(cx);
+        s.list.as_ref().is_some_and(|l| !l.archived_visible)
+    })
+    .await;
+    pass &= ok("Active Chats leaves the archived chats out again", hidden);
+
+    // Mark All as Read, read back from the server: an active chat and an
+    // archived one marked unread there first. Open WebUI's own reads the
+    // active one through its date and leaves the archived one.
+    // The chat renamed above: active, in no folder, so the server's list
+    // (`/chats/list`, folders left out) and the sidebar's rows hold it.
+    pass &= mark_all_read_on_the_server(inputs, &target.id, &jazz.id, cx).await;
 
     // Delete (the sheet is answered "Delete" in the E2E).
     let Some(gone) = cx.update(|cx| chat_titled("Trip budget for a city break", cx)) else {
@@ -2314,8 +2440,8 @@ async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
     pass &= ok("sidebar search finds espresso", found);
     settle(cx, 500).await;
     shoot_main(dir, "sidebar-search", cx).await;
-    // A query shows the field's ⓧ in place of the ⌥⌘F hint; Esc clears
-    // the field, then leaves it (NSSearchField's).
+    // A query shows the field's ⓧ; Esc clears the field, then closes it
+    // and gives the keyboard back (NSSearchField's).
     let search_ax = ax(main, "sidebar-search", dir, cx).await;
     pass &= ok(
         "a query shows the search field's clear button",
@@ -2357,9 +2483,10 @@ async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
     let left = in_main(cx, |mw, window, cx| {
         let field = mw.sidebar.read(cx).search.clone();
         !gpui_kit::Focusable::focus_handle(field.read(cx), cx).is_focused(window)
+            && !mw.sidebar.read(cx).search_shown(cx)
     })
     .unwrap_or(false);
-    pass &= ok("a second Esc leaves the empty field", left);
+    pass &= ok("a second Esc leaves the empty field, and closes it", left);
 
     // ⌘K: recent chats and commands, then a search, then open a hit.
     in_main(cx, |_, window, cx| {
@@ -2449,7 +2576,7 @@ async fn sidebar(inputs: &E2eInputs, dir: &Path, cx: &mut AsyncApp) -> bool {
     cx.update(|cx| {
         let s = cx.global::<AppState>().settings.clone();
         s.update(cx, |s, cx| {
-            s.set_appearance(|a| a.density = crate::prefs::DensityChoice::Compact, cx)
+            s.set_appearance(|a| a.density = crate::prefs::DensityChoice::Standard, cx)
         });
     });
     pass

@@ -42,6 +42,8 @@ pub mod prefs;
 #[cfg(all(target_os = "macos", feature = "harness"))]
 pub mod rooms_fixture;
 pub mod scripted;
+#[cfg(test)]
+mod shared_cases;
 pub mod shell;
 #[cfg(target_os = "macos")]
 pub mod smoke;
@@ -1327,6 +1329,10 @@ fn register_actions(cx: &mut App) {
     cx.on_action(|_: &OpenSettings, cx| open_settings(None, cx));
     cx.on_action(|_: &actions::OpenAdminPanel, cx| open_admin(cx));
     cx.on_action(|_: &ShowShortcuts, cx| open_settings(Some(Tab::Keyboard), cx));
+    // The account menu's Sync Now, wherever the keyboard is.
+    cx.on_action(|_: &actions::SyncNow, cx| {
+        with_main_view(cx, |view, _, cx| view.stores.sync_now(cx));
+    });
     // New Chat and ⌘K from another window (Settings), or from the main
     // window with focus on nothing it draws: the main window's.
     cx.on_action(|_: &NewChat, cx| {

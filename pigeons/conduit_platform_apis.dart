@@ -1372,22 +1372,6 @@ abstract class NativeScreenHostApi {
   void dismiss();
 }
 
-/// The activation of the window a native screen covers, as iOS reports it.
-enum PlatformSceneActivation {
-  foregroundActive,
-  foregroundInactive,
-  background,
-}
-
-/// What iOS says while a native screen covers Flutter's view. Flutter's own
-/// lifecycle then follows its view, which is out of the window, so it neither
-/// says the app is in front nor hears it leave.
-@FlutterApi()
-abstract class NativeScreenFlutterApi {
-  /// The window's activation changed while a native screen covers it.
-  void sceneActivationChanged(PlatformSceneActivation activation);
-}
-
 /// What a native drawer shows: one value per drawer content.
 enum PlatformNativeDrawerContent {
   /// The sidebar's Chats history.
@@ -1602,6 +1586,98 @@ class PlatformNativeChatPageMoreItem {
 
 /// What the native chat page shows of the app's open chat: what Flutter's
 /// top bar works out, and how the page looks.
+/// What Flutter's composer knows of the draft it names
+/// ([PlatformNativeChatPageState.draftChatId]).
+enum PlatformNativeChatDraftRead {
+  /// Nothing told yet for the chat shown: its saved draft may still be
+  /// read, and would replace anything typed for it before.
+  unknown,
+
+  /// Its saved draft was read: [PlatformNativeChatPageState.draft] is it.
+  read,
+
+  /// Its read failed: the field is the person's own, as Flutter's field
+  /// goes on after a failed read; a stored draft may still exist.
+  unread,
+}
+
+/// The app's read-aloud as the native chat page shows it.
+enum PlatformNativeChatReadAloud {
+  idle,
+
+  /// Getting the engine or the audio ready.
+  preparing,
+
+  /// Speaking, or paused.
+  speaking,
+  failed,
+}
+
+/// The app's dictation in the composer, as the native chat page draws it.
+enum PlatformNativeChatDictation {
+  idle,
+
+  /// Asked to start: permissions, the engine and the recording getting
+  /// ready.
+  starting,
+
+  /// Listening: the words reach the draft as they come.
+  listening,
+
+  /// Stopped; the server engine is turning the recording into text.
+  transcribing,
+}
+
+/// A system picker the native chat page presents for the composer.
+enum PlatformNativeChatPicker {
+  files,
+  photos,
+  camera,
+
+  /// The address of a web page to read into the chat.
+  webPage,
+}
+
+/// Where an item of the composer's tray stands.
+enum PlatformNativeChatTrayStatus { pending, uploading, completed, failed }
+
+/// An item of the app's composer tray, as the native chat page shows it: a
+/// file, or context (a web page, a knowledge base). Never its contents.
+class PlatformNativeChatTrayItem {
+  PlatformNativeChatTrayItem({
+    required this.key,
+    required this.name,
+    this.size,
+    required this.image,
+    required this.context,
+    required this.status,
+    this.progress,
+    this.error,
+    this.thumbnailPath,
+  });
+
+  /// Names the item to the services (the core's tray key) and in a removal.
+  String key;
+  String name;
+
+  /// In bytes, when known.
+  int? size;
+  bool image;
+
+  /// Context, not a file.
+  bool context;
+  PlatformNativeChatTrayStatus status;
+
+  /// While uploading: 0 to 100, in tens.
+  int? progress;
+
+  /// Why it failed, as the standard page's card says it.
+  String? error;
+
+  /// A local image's file, for its thumbnail.
+  String? thumbnailPath;
+}
+
 class PlatformNativeChatPageState {
   PlatformNativeChatPageState({
     this.chatId,
@@ -1620,9 +1696,20 @@ class PlatformNativeChatPageState {
     required this.pageTextColor,
     required this.draft,
     this.draftChatId,
+    required this.draftRead,
     required this.draftRevision,
     required this.sendOnEnter,
     required this.regenerates,
+    required this.deletes,
+    this.inlineActions,
+    this.readAloudMessageId,
+    required this.readAloud,
+    required this.readAloudUsable,
+    required this.dictation,
+    this.composerNotice,
+    required this.composerNoticeRevision,
+    this.attachActions,
+    required this.tray,
   });
 
   /// The app's open chat, as the protocol's `chats.list` names it; null on
@@ -1668,6 +1755,11 @@ class PlatformNativeChatPageState {
   String draft;
   String? draftChatId;
 
+  /// What Flutter's composer knows of [draftChatId]'s draft: the page's
+  /// field takes typing, and a refused message's text, only once it is
+  /// read.
+  PlatformNativeChatDraftRead draftRead;
+
   /// The last of the page's own draft edits ([PlatformNativeChatPageHandOff]
   /// `draft`, by its `revision`) Flutter has taken: the page shows [draft]
   /// only once Flutter has every edit it made.
@@ -1676,8 +1768,40 @@ class PlatformNativeChatPageState {
   /// Return on a hardware keyboard sends (the app's setting).
   bool sendOnEnter;
 
-  /// Answers in this chat can be regenerated: not a coding agent's chat.
+  /// Answers in this chat can be regenerated, and its questions edited:
+  /// not a coding agent's chat.
   bool regenerates;
+
+  /// Its messages can be deleted here: not a LibreChat chat's.
+  bool deletes;
+
+  /// Settings › Chats › Message Actions: the answer actions drawn inline,
+  /// by id, in order; null for the automatic layout.
+  List<String>? inlineActions;
+
+  /// The answer the app reads aloud, by the id it reads it by, and how.
+  String? readAloudMessageId;
+  PlatformNativeChatReadAloud readAloud;
+
+  /// The app's speech can read (or has not been asked to yet).
+  bool readAloudUsable;
+
+  /// The composer's dictation.
+  PlatformNativeChatDictation dictation;
+
+  /// What Flutter's composer would say in a passing notice, which it would
+  /// draw under the page: the page says it once per
+  /// [composerNoticeRevision].
+  String? composerNotice;
+  int composerNoticeRevision;
+
+  /// The composer's attach panel, as the standard page's plus lists it for
+  /// the chat's backend and model; empty: plus is hidden; null: not listed
+  /// yet (plus shows, with the last list the page had).
+  List<PlatformKeyboardAttachmentActionConfig>? attachActions;
+
+  /// The composer's tray: its files and context.
+  List<PlatformNativeChatTrayItem> tray;
 }
 
 /// What the native chat page asks Flutter to do.
@@ -1707,8 +1831,46 @@ enum PlatformNativeChatPageHandOffKind {
   /// Step aside, then open the composer's attach menu, as its plus does.
   attach,
 
-  /// Step aside, then start dictation, as the composer's microphone does.
+  /// Start dictation, as the composer's microphone does; the page stays and
+  /// draws it.
   dictate,
+
+  /// Stop dictating: the words so far stay in the draft.
+  stopDictation,
+
+  /// Stop dictating and put the draft back as it was before; the
+  /// recording is discarded.
+  cancelDictation,
+
+  /// The page is about to send the draft as message `revision`: the
+  /// draft's saved recordings are noted.
+  sendStarted,
+
+  /// The send `revision` was taken (`accepted`), or refused: taken, the
+  /// recordings noted for it are discarded, as the composer's own send
+  /// discards them.
+  sendSettled,
+
+  /// Run the attach panel's action `text` (an id), as the standard page's
+  /// panel does: a picker the page presents (`presentPicker`), a switch, or
+  /// one Flutter draws, which runs once the page has stepped aside.
+  attachAction,
+
+  /// Attach the files the page picked and copied (`paths`, shown as
+  /// `names`), as the composer's own Files (or, with `images`, Photos and
+  /// Camera) attaches its picks; `revision` is the picker's token.
+  attachFiles,
+
+  /// Take the tray item `text` (its key) out of the tray.
+  removeAttachment,
+
+  /// Read the answer `messageIds` names aloud (a grouped response's in
+  /// order, its last the one the reading goes by), or the version `version`
+  /// shown in its place, as its bar's Read aloud does; the page stays.
+  readAloud,
+
+  /// Stop reading aloud; the page stays.
+  stopReadAloud,
 }
 
 class PlatformNativeChatPageHandOff {
@@ -1720,7 +1882,11 @@ class PlatformNativeChatPageHandOff {
     this.chatId,
     this.anchorMessageId,
     this.anchorOffset,
+    this.anchorFraction,
     this.anchorAtEnd,
+    this.messageIds,
+    this.version,
+    this.accepted,
   });
 
   PlatformNativeChatPageHandOffKind kind;
@@ -1735,9 +1901,31 @@ class PlatformNativeChatPageHandOff {
   String? anchorMessageId;
   double? anchorOffset;
 
+  /// Instead of [anchorOffset], when the list's top is inside one message
+  /// whose top is above it: how far through the message's height the list's
+  /// top is (0 at its top). The two pages draw it at different heights.
+  double? anchorFraction;
+
   /// The person was at the latest message: Flutter's page opens there too,
   /// wherever its own list was left.
   bool? anchorAtEnd;
+
+  /// The messages a `readAloud` reads.
+  List<String>? messageIds;
+
+  /// The version a `readAloud` reads in place of the one answer it names,
+  /// as an index into the answer's versions.
+  int? version;
+
+  /// Whether the send a `sendSettled` names was taken.
+  bool? accepted;
+
+  /// The files an `attachFiles` attaches, and their names.
+  List<String>? paths;
+  List<String>? names;
+
+  /// Whether an `attachFiles`' files are photos.
+  bool? images;
 }
 
 /// The native chat page, iOS only: a page that owns the screen over the live
@@ -1759,6 +1947,22 @@ abstract class NativeChatPageHostApi {
   /// Takes the page away: sliding out when [stepAside], at once otherwise.
   /// It goes once nothing is presented over it any more.
   void dismiss(bool stepAside);
+
+  /// How loud the dictation hears the person now, 0 to 10, while it
+  /// listens; sent apart from the state, at most a few times a second.
+  void dictationLevel(int level);
+
+  /// Presents [picker] from the page, for the composer, which has checked
+  /// the chat takes what it picks: what is picked comes back as an
+  /// `attachFiles` hand-off with [token] as its `revision`, a web page's
+  /// address through `attachWebPage` with [token]. The composer takes it
+  /// only while the chat, account and model it was asked for still show.
+  /// [fileExtensions] limits the Files picker; null: any file.
+  void presentPicker(
+    PlatformNativeChatPicker picker,
+    List<String>? fileExtensions,
+    int token,
+  );
 }
 
 @FlutterApi()
@@ -1769,6 +1973,12 @@ abstract class NativeChatPageFlutterApi {
 
   /// The page has gone, or did not show after all.
   void gone();
+
+  /// Reads the web page at [url] into the composer's context, as the
+  /// standard page's Web Page does, for the address asked for with [token];
+  /// null when it did, else why not, in the app's words.
+  @async
+  String? attachWebPage(String url, int token);
 }
 
 /// Android only. Writes images to the shared Pictures collection.

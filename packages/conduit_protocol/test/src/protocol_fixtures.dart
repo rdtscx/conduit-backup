@@ -1,5 +1,9 @@
 import 'package:conduit_protocol/conduit_protocol.dart';
 
+/// An example, not `kConduitProtocolVersion`: that one changes with every
+/// DTO, and the handshake's goldens should change only with the handshake.
+const String _protocolVersion = 'wire-0123456789ab';
+
 /// The canonical sample of every DTO that crosses the wire.
 ///
 /// One map, consumed by three things: the golden encode/decode test, the
@@ -9,7 +13,7 @@ import 'package:conduit_protocol/conduit_protocol.dart';
 /// exhaustive in the golden test.
 final Map<String, Object> protocolFixtures = <String, Object>{
   'handshakeRequest': const HandshakeRequest(
-    protocolVersion: kConduitProtocolVersion,
+    protocolVersion: _protocolVersion,
     clientName: 'conduit-desktop-ui',
     clientVersion: '0.1.0',
     windowKind: WindowKind.main,
@@ -17,7 +21,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     timeZone: 'America/Argentina/Buenos_Aires',
   ),
   'handshakeRequestFeatures': const HandshakeRequest(
-    protocolVersion: kConduitProtocolVersion,
+    protocolVersion: _protocolVersion,
     clientName: 'protocol-probe',
     clientVersion: '1',
     windowKind: WindowKind.main,
@@ -25,7 +29,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     features: <String>[ConduitFeatures.turnDeltaAppend, 'some.future.feature'],
   ),
   'handshakeResponseFeatures': const HandshakeResponse(
-    protocolVersion: kConduitProtocolVersion,
+    protocolVersion: _protocolVersion,
     daemonVersion: '0.0.0',
     sessionId: 'phone-1',
     capabilities: Capabilities(),
@@ -40,7 +44,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     features: <String>[ConduitFeatures.turnDeltaAppend],
   ),
   'handshakeResponse': const HandshakeResponse(
-    protocolVersion: kConduitProtocolVersion,
+    protocolVersion: _protocolVersion,
     daemonVersion: '0.1.0',
     sessionId: '0f9d1c2e-4b6a-4d8f-9a1b-2c3d4e5f6071',
     capabilities: Capabilities(
@@ -85,7 +89,16 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'capabilitiesHermesOnly': const Capabilities(hermes: true, hermesOnly: true),
   'capabilitiesSharedContainer': const Capabilities(
     notes: true,
-    notOffered: HostNamespace.values,
+    notOffered: <HostNamespace>[
+      HostNamespace.speech,
+      HostNamespace.calls,
+      HostNamespace.apple,
+      HostNamespace.location,
+    ],
+  ),
+  'capabilitiesDaemon': const Capabilities(
+    notes: true,
+    notOffered: <HostNamespace>[HostNamespace.settingsPages],
   ),
   'rpcErrorMinimal': const RpcError(code: ConduitErrorCodes.offline),
   'rpcErrorFull': const RpcError(
@@ -503,6 +516,12 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     text: 'What changed since yesterday?',
     openChat: true,
   ),
+  'sendTurnShownTray': const SendTurn(
+    chatId: 'chat-1',
+    text: 'Compare these two',
+    openChat: true,
+    shownTray: <String>['file:/staging/7f3a/harbor.png', 'context:5b1e0c2a'],
+  ),
   'steerTurn': const SteerTurn(
     chatId: 'local:hermes_7c1f',
     text: 'Use the smaller dataset',
@@ -851,6 +870,141 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     matchDomains: <String>['.ts.net', 'homelab.tailnet.ts.net'],
     excludedDomains: <String>['localhost', '127.0.0.1', '::1'],
   ),
+  // settingsPages.*
+  'settingsValueFlag': const SettingsValue(flag: true),
+  'settingsValueText': const SettingsValue(text: 'newChat'),
+  'settingsValueNumber': const SettingsValue(number: 1.25),
+  'settingsValueOrder': const SettingsValue(
+    order: <String>['message-action:copy', 'message-action:share'],
+  ),
+  'settingsOption': const SettingsOption(id: 'overlay', label: 'Show Overlay'),
+  'settingsOptionFull': const SettingsOption(
+    id: 'sample-palette',
+    label: 'Sample Palette',
+    subtitle: 'Warm and quiet',
+    symbol: 'paintpalette',
+    enabled: false,
+    destructive: true,
+    filterGroup: 'Samples',
+    swatches: <int>[0xFFFFFFFF, 0xFF112233],
+    darkSwatches: <int>[0xFF000000, 0xFFDDEEFF],
+  ),
+  'settingsRow': const SettingsRow(
+    id: 'send-on-enter',
+    kind: SettingsRowKind.toggle,
+    title: 'Send with Enter',
+    symbol: 'paperplane',
+    value: SettingsValue(flag: false),
+  ),
+  'settingsRowFull': const SettingsRow(
+    id: 'sample-speed',
+    kind: SettingsRowKind.slider,
+    title: 'Sample Speed',
+    subtitle: 'How fast the sample goes',
+    symbol: 'speedometer',
+    value: SettingsValue(number: 1.5),
+    placeholder: 'A speed',
+    options: <SettingsOption>[SettingsOption(id: 'slow', label: 'Slow')],
+    min: 0.5,
+    max: 2,
+    divisions: 6,
+    keyboard: SettingsKeyboard.decimal,
+    passwordRole: SettingsPasswordRole.newPassword,
+    filterAllLabel: 'All',
+    opens: 'sample-speed-help',
+    showsDisclosure: false,
+    destructive: true,
+    accent: true,
+    checked: true,
+    disabled: true,
+    confirmMessage: 'Change the sample speed?',
+  ),
+  'settingsSection': const SettingsSection(
+    title: 'Below Responses',
+    footer: 'Drag to change the order.',
+    reorderId: 'message-actions-reorder',
+    rows: <SettingsRow>[
+      SettingsRow(
+        id: 'message-action:copy',
+        kind: SettingsRowKind.toggle,
+        title: 'Copy',
+        symbol: 'square.on.square',
+        value: SettingsValue(flag: true),
+      ),
+    ],
+  ),
+  'settingsDiscardPrompt': const SettingsDiscardPrompt(
+    title: 'Discard Changes?',
+    message: 'What you changed on this page is not saved.',
+    discardLabel: 'Discard',
+    keepLabel: 'Keep Editing',
+  ),
+  'settingsPage': const SettingsPage(
+    id: 'chats',
+    title: 'Chats',
+    sections: <SettingsSection>[
+      SettingsSection(
+        rows: <SettingsRow>[
+          SettingsRow(
+            id: 'message-actions',
+            kind: SettingsRowKind.navigation,
+            title: 'Message Actions',
+            symbol: 'ellipsis.circle',
+            opens: 'message-actions',
+          ),
+        ],
+      ),
+      SettingsSection(
+        footer: 'Choose what happens when you trigger the assistant.',
+        rows: <SettingsRow>[
+          SettingsRow(
+            id: 'android-assistant-trigger',
+            kind: SettingsRowKind.segment,
+            title: 'Android Digital Assistant',
+            symbol: 'sparkles',
+            value: SettingsValue(text: 'overlay'),
+            options: <SettingsOption>[
+              SettingsOption(id: 'overlay', label: 'Show Overlay'),
+              SettingsOption(id: 'newChat', label: 'Open a New Chat'),
+            ],
+          ),
+        ],
+      ),
+    ],
+  ),
+  'settingsPageDraft': const SettingsPage(
+    id: 'sample-draft',
+    title: 'Sample Draft',
+    confirmId: 'sample-draft-save',
+    confirmLabel: 'Done',
+    discardPrompt: SettingsDiscardPrompt(
+      title: 'Discard Changes?',
+      message: 'What you changed on this page is not saved.',
+      discardLabel: 'Discard',
+      keepLabel: 'Keep Editing',
+    ),
+    busy: true,
+    edited: true,
+  ),
+  'settingsPageOpen': const SettingsPageOpen(
+    pageId: 'chats',
+    platform: SettingsPlatform.ios,
+    kinds: <SettingsRowKind>[
+      SettingsRowKind.navigation,
+      SettingsRowKind.toggle,
+      SettingsRowKind.info,
+    ],
+  ),
+  'settingsPageAct': const SettingsPageAct(
+    pageId: 'chats',
+    rowId: 'send-on-enter',
+    value: SettingsValue(flag: true),
+  ),
+  'settingsPageActTap': const SettingsPageAct(
+    pageId: 'message-actions',
+    rowId: 'message-actions-reset',
+  ),
+  'settingsPageRef': const SettingsPageRef(pageId: 'chats'),
   'mcpApprovalSummary': const McpApprovalSummary(
     digest: 'sha256:1f2e',
     toolName: 'search',
@@ -3524,6 +3678,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     ],
     hasMore: true,
     archivedCount: 12,
+    markAllRead: true,
   ),
   'chatMessageServerWritten': const ChatMessageDto(
     id: 'msg-s1',
@@ -4902,6 +5057,18 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     text: r'A 3 m liner ($40) covers the 2 m pond, see [1].',
   ),
   'answerTextNone': const AnswerText(),
+  'messageCopyRef': const MessageCopyRef(
+    chatId: 'chat-9a2e4d1b',
+    messageIds: <String>['msg-a1', 'msg-a2'],
+  ),
+  'messageCopyRefVersion': const MessageCopyRef(
+    chatId: 'chat-9a2e4d1b',
+    messageIds: <String>['msg-a1'],
+    version: 0,
+  ),
+  'messageCopyText': const MessageCopyText(
+    text: 'Measure the pond first, then buy a 3 m liner.',
+  ),
   'editAnswer': const EditAnswer(
     chatId: 'chat-9a2e4d1b',
     messageId: 'msg-a1',
@@ -6354,6 +6521,7 @@ final Map<String, Object Function(Map<String, dynamic>)> protocolDecoders =
       'capabilitiesOpenWebUi': Capabilities.fromJson,
       'capabilitiesHermesOnly': Capabilities.fromJson,
       'capabilitiesSharedContainer': Capabilities.fromJson,
+      'capabilitiesDaemon': Capabilities.fromJson,
       'rpcErrorMinimal': RpcError.fromJson,
       'rpcErrorFull': RpcError.fromJson,
       'eventEnvelope': EventEnvelope.fromJson,
@@ -6415,6 +6583,7 @@ final Map<String, Object Function(Map<String, dynamic>)> protocolDecoders =
       'selectModel': SelectModel.fromJson,
       'sendTurn': SendTurn.fromJson,
       'sendTurnInOpenChat': SendTurn.fromJson,
+      'sendTurnShownTray': SendTurn.fromJson,
       'sendTurnCompare': SendTurn.fromJson,
       'steerTurn': SteerTurn.fromJson,
       'steerTurnRedirect': SteerTurn.fromJson,
@@ -6466,6 +6635,22 @@ final Map<String, Object Function(Map<String, dynamic>)> protocolDecoders =
       'tailscaleConfigPatchDto': TailscaleConfigPatchDto.fromJson,
       'tailscaleWebViewProxyRequest': TailscaleWebViewProxyRequest.fromJson,
       'tailscaleWebViewProxyDto': TailscaleWebViewProxyDto.fromJson,
+      'settingsValueFlag': SettingsValue.fromJson,
+      'settingsValueText': SettingsValue.fromJson,
+      'settingsValueNumber': SettingsValue.fromJson,
+      'settingsValueOrder': SettingsValue.fromJson,
+      'settingsOption': SettingsOption.fromJson,
+      'settingsOptionFull': SettingsOption.fromJson,
+      'settingsRow': SettingsRow.fromJson,
+      'settingsRowFull': SettingsRow.fromJson,
+      'settingsSection': SettingsSection.fromJson,
+      'settingsDiscardPrompt': SettingsDiscardPrompt.fromJson,
+      'settingsPage': SettingsPage.fromJson,
+      'settingsPageDraft': SettingsPage.fromJson,
+      'settingsPageOpen': SettingsPageOpen.fromJson,
+      'settingsPageAct': SettingsPageAct.fromJson,
+      'settingsPageActTap': SettingsPageAct.fromJson,
+      'settingsPageRef': SettingsPageRef.fromJson,
       'mcpApprovalSummary': McpApprovalSummary.fromJson,
       'mcpServerSummary': McpServerSummary.fromJson,
       'mcpServerList': McpServerList.fromJson,
@@ -7114,6 +7299,9 @@ final Map<String, Object Function(Map<String, dynamic>)> protocolDecoders =
       'answerRef': AnswerRef.fromJson,
       'answerText': AnswerText.fromJson,
       'answerTextNone': AnswerText.fromJson,
+      'messageCopyRef': MessageCopyRef.fromJson,
+      'messageCopyRefVersion': MessageCopyRef.fromJson,
+      'messageCopyText': MessageCopyText.fromJson,
       'editAnswer': EditAnswer.fromJson,
       'editAnswerAsCopy': EditAnswer.fromJson,
       'addMessagePair': AddMessagePair.fromJson,

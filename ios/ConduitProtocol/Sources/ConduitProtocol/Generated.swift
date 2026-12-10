@@ -7,16 +7,20 @@
 
 import Foundation
 
-/// The wire contract version shared by `conduitd` and the desktop UI.
+/// The wire contract's fingerprint, shared by a host and its client.
 ///
-/// The handshake requires *strict equality*: the daemon and the UI are built
-/// and shipped from the same commit, so a mismatch means a stale binary is
-/// running and the only safe move is to refuse the connection rather than
-/// guess which side is older.
+/// The handshake requires *strict equality*: the two are built and shipped
+/// from the same commit, so a mismatch means a stale binary is running and
+/// the only safe move is to refuse the connection. It has no order: two
+/// values are the same contract or they are not.
 ///
-/// Bump this whenever a method, event, or DTO changes shape in a way that an
-/// older peer would misread.
-public let protocolVersion = "1.134.0"
+/// Never edited by hand. The package's tools (`tool/dump_goldens.dart`,
+/// `tool/generate_rust.dart`, `tool/generate_swift.dart`) each write it from
+/// the wire schema: every DTO's keys, types and defaults, the enums' values,
+/// the method and event tables, and the names and routes. A test compares it
+/// with the source, so neither side of a merge conflict on it is right: take
+/// either and run them again.
+public let protocolVersion = "wire-eaf1b97c0956"
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -9029,6 +9033,9 @@ public enum HostNamespace: Codable, Hashable, Sendable {
   case calls
   case apple
   case location
+  /// Settings described by the core, whose text is in the app's language:
+  /// served only by a host that knows that language.
+  case settingsPages
   /// A value this build does not know, from a newer core, kept as it came.
   case unknown(String)
 
@@ -9038,6 +9045,7 @@ public enum HostNamespace: Codable, Hashable, Sendable {
     case "calls": self = .calls
     case "apple": self = .apple
     case "location": self = .location
+    case "settingsPages": self = .settingsPages
     default: self = .unknown(rawValue)
     }
   }
@@ -9049,6 +9057,7 @@ public enum HostNamespace: Codable, Hashable, Sendable {
     case .calls: return "calls"
     case .apple: return "apple"
     case .location: return "location"
+    case .settingsPages: return "settingsPages"
     case .unknown(let raw): return raw
     }
   }
@@ -13100,6 +13109,12 @@ public struct ChatList: Codable, Equatable, Sendable {
   /// proportional to everything ever archived.
   public var archivedVisible: Bool
   public var folders: [FolderSummary]
+  /// Whether `chats.markAllRead` can be done: the account in charge keeps
+  /// its chats' read state where it can be set (a LibreChat account's and
+  /// on-device chats here; an Open WebUI server from 0.11.0). Wider than
+  /// `ChatMenuAbilities.markUnread`, which an unread mark needs a server
+  /// to keep.
+  public var markAllRead: Bool
   /// Whether folders can be made here: an Open WebUI account whose
   /// server has the folders feature on. Without one, `folders.create`
   /// is refused, so the sidebar does not offer New Folder.
@@ -13111,6 +13126,7 @@ public struct ChatList: Codable, Equatable, Sendable {
     archivedCount: Int = 0,
     archivedVisible: Bool = false,
     folders: [FolderSummary] = [],
+    markAllRead: Bool = false,
     foldersEnabled: Bool = true
   ) {
     self.chats = chats
@@ -13118,6 +13134,7 @@ public struct ChatList: Codable, Equatable, Sendable {
     self.archivedCount = archivedCount
     self.archivedVisible = archivedVisible
     self.folders = folders
+    self.markAllRead = markAllRead
     self.foldersEnabled = foldersEnabled
   }
 
@@ -13127,6 +13144,7 @@ public struct ChatList: Codable, Equatable, Sendable {
     case archivedCount
     case archivedVisible
     case folders
+    case markAllRead
     case foldersEnabled
   }
 
@@ -13137,6 +13155,7 @@ public struct ChatList: Codable, Equatable, Sendable {
     self.archivedCount = try container.decodeIfPresent(Int.self, forKey: .archivedCount) ?? 0
     self.archivedVisible = try container.decodeIfPresent(Bool.self, forKey: .archivedVisible) ?? false
     self.folders = try container.decodeIfPresent([FolderSummary].self, forKey: .folders) ?? []
+    self.markAllRead = try container.decodeIfPresent(Bool.self, forKey: .markAllRead) ?? false
     self.foldersEnabled = try container.decodeIfPresent(Bool.self, forKey: .foldersEnabled) ?? true
   }
 
@@ -13147,6 +13166,7 @@ public struct ChatList: Codable, Equatable, Sendable {
     try container.encode(self.archivedCount, forKey: .archivedCount)
     try container.encode(self.archivedVisible, forKey: .archivedVisible)
     try container.encode(self.folders, forKey: .folders)
+    try container.encode(self.markAllRead, forKey: .markAllRead)
     try container.encode(self.foldersEnabled, forKey: .foldersEnabled)
   }
 }
@@ -31826,6 +31846,78 @@ public struct AnswerText: Codable, Equatable, Sendable {
   }
 }
 
+/// Params for `messages.copyText`: what a page copies or shares as one
+/// thing.
+public struct MessageCopyRef: Codable, Equatable, Sendable {
+  public var chatId: String
+  /// One message, or a grouped response's answers in the order they are
+  /// drawn.
+  public var messageIds: [String]
+  /// The version shown in place of the one answer [messageIds] names: an
+  /// index into its [ChatMessageDto.versions] as `chats.get` lists them
+  /// (a saved version may carry the answer's own id). Null for the answer
+  /// itself.
+  public var version: Int?
+
+  public init(
+    chatId: String,
+    messageIds: [String],
+    version: Int? = nil
+  ) {
+    self.chatId = chatId
+    self.messageIds = messageIds
+    self.version = version
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case chatId
+    case messageIds
+    case version
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.chatId = try container.decode(String.self, forKey: .chatId)
+    self.messageIds = try container.decode([String].self, forKey: .messageIds)
+    self.version = try container.decodeIfPresent(Int.self, forKey: .version)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.chatId, forKey: .chatId)
+    try container.encode(self.messageIds, forKey: .messageIds)
+    try container.encodeIfPresent(self.version, forKey: .version)
+  }
+}
+
+/// Reply to `messages.copyText`: the text Copy and Share give, read from the
+/// transcript `chats.get` answers with. A question's words as typed; an
+/// answer's, or a grouped response's joined, cleaned for the clipboard (no
+/// reasoning or tool calls, entities decoded). Empty when nothing is left.
+public struct MessageCopyText: Codable, Equatable, Sendable {
+  public var text: String
+
+  public init(
+    text: String
+  ) {
+    self.text = text
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case text
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.text = try container.decode(String.self, forKey: .text)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.text, forKey: .text)
+  }
+}
+
 /// Params for `messages.addPair`: Generate Message Pair, Open WebUI's
 /// ⌘⇧↩. [text] becomes a message after the one shown last, with an empty
 /// answer to it from [model], and no model is asked; the answer is then
@@ -38669,6 +38761,756 @@ public struct InterfaceSettingsPatch: Codable, Equatable, Sendable {
   }
 }
 
+/// How a Settings row is drawn and what it sends back.
+public enum SettingsRowKind: Codable, Hashable, Sendable {
+  /// Leads to the page [SettingsRow.opens] names; with none, a tap acts.
+  case navigation
+  /// Text. What is typed stays the client's until the person commits it
+  /// (Done or Return), which sends it; it is sent too before any other row
+  /// of the page acts. A page sent again keeps the text being typed in a
+  /// row whose value did not change, and restarts every other field.
+  case textField
+  case multilineTextField
+  /// Text that is never shown as typed.
+  case secureTextField
+  /// One of [SettingsRow.options], chosen on a list of its own.
+  case dropdown
+  /// [dropdown] with a search field, and a filter where the options have
+  /// groups.
+  case searchablePicker
+  case toggle
+  /// One of a few [SettingsRow.options], chosen in place.
+  case segment
+  case slider
+  /// Read only: a title, and a subtitle under it.
+  case info
+  /// Read only text that may run long.
+  case readOnlyText
+  /// A choice among a few looks, each previewed by its option's swatches.
+  case appearanceTiles
+  /// A day. The value is local time as ISO 8601 without a zone;
+  /// [SettingsRow.min] and [SettingsRow.max] are the first and last days,
+  /// in milliseconds since the epoch.
+  case date
+  /// A time of day, held as [date] is.
+  case time
+  /// One read-only line of a comparison: the title is the line, the value
+  /// `added`, `removed` or `context`, the subtitle what is read aloud.
+  case diffLine
+  /// Source code, monospaced, filling the page it is the only row of; a
+  /// disabled one reads only.
+  case code
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "navigation": self = .navigation
+    case "textField": self = .textField
+    case "multilineTextField": self = .multilineTextField
+    case "secureTextField": self = .secureTextField
+    case "dropdown": self = .dropdown
+    case "searchablePicker": self = .searchablePicker
+    case "toggle": self = .toggle
+    case "segment": self = .segment
+    case "slider": self = .slider
+    case "info": self = .info
+    case "readOnlyText": self = .readOnlyText
+    case "appearanceTiles": self = .appearanceTiles
+    case "date": self = .date
+    case "time": self = .time
+    case "diffLine": self = .diffLine
+    case "code": self = .code
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .navigation: return "navigation"
+    case .textField: return "textField"
+    case .multilineTextField: return "multilineTextField"
+    case .secureTextField: return "secureTextField"
+    case .dropdown: return "dropdown"
+    case .searchablePicker: return "searchablePicker"
+    case .toggle: return "toggle"
+    case .segment: return "segment"
+    case .slider: return "slider"
+    case .info: return "info"
+    case .readOnlyText: return "readOnlyText"
+    case .appearanceTiles: return "appearanceTiles"
+    case .date: return "date"
+    case .time: return "time"
+    case .diffLine: return "diffLine"
+    case .code: return "code"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
+/// The keyboard a text row brings up.
+public enum SettingsKeyboard: Codable, Hashable, Sendable {
+  case url
+  case email
+  case number
+  case decimal
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "url": self = .url
+    case "email": self = .email
+    case "number": self = .number
+    case "decimal": self = .decimal
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .url: return "url"
+    case .email: return "email"
+    case .number: return "number"
+    case .decimal: return "decimal"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
+/// Which of the account's passwords a secure row holds.
+public enum SettingsPasswordRole: Codable, Hashable, Sendable {
+  case current
+  case newPassword
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "current": self = .current
+    case "newPassword": self = .newPassword
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .current: return "current"
+    case .newPassword: return "newPassword"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
+/// Where a client draws Settings: some rows are one platform's alone.
+public enum SettingsPlatform: Codable, Hashable, Sendable {
+  case ios
+  case android
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "ios": self = .ios
+    case "android": self = .android
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .ios: return "ios"
+    case .android: return "android"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
+/// What a row holds, and what a client sends back for it: exactly one
+/// field, by the row's kind.
+public struct SettingsValue: Codable, Equatable, Sendable {
+  /// A switch.
+  public var flag: Bool?
+  /// Text, the id of the option chosen, a date or a time.
+  public var text: String?
+  /// A slider's value.
+  public var number: Double?
+  /// Row ids in their new order, for [SettingsSection.reorderId].
+  public var order: [String]?
+
+  public init(
+    flag: Bool? = nil,
+    text: String? = nil,
+    number: Double? = nil,
+    order: [String]? = nil
+  ) {
+    self.flag = flag
+    self.text = text
+    self.number = number
+    self.order = order
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case flag
+    case text
+    case number
+    case order
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.flag = try container.decodeIfPresent(Bool.self, forKey: .flag)
+    self.text = try container.decodeIfPresent(String.self, forKey: .text)
+    self.number = try container.decodeIfPresent(Double.self, forKey: .number)
+    self.order = try container.decodeIfPresent([String].self, forKey: .order)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encodeIfPresent(self.flag, forKey: .flag)
+    try container.encodeIfPresent(self.text, forKey: .text)
+    try container.encodeIfPresent(self.number, forKey: .number)
+    try container.encodeIfPresent(self.order, forKey: .order)
+  }
+}
+
+/// A choice of a picker, segment or tiles row.
+public struct SettingsOption: Codable, Equatable, Sendable {
+  public var id: String
+  public var label: String
+  public var subtitle: String?
+  /// An SF Symbol name.
+  public var symbol: String?
+  public var enabled: Bool
+  public var destructive: Bool
+  /// The filter group of a [SettingsRowKind.searchablePicker] option.
+  public var filterGroup: String?
+  /// Colours (ARGB) previewing the option in light appearance, and in
+  /// dark.
+  public var swatches: [Int]?
+  public var darkSwatches: [Int]?
+
+  public init(
+    id: String,
+    label: String,
+    subtitle: String? = nil,
+    symbol: String? = nil,
+    enabled: Bool = true,
+    destructive: Bool = false,
+    filterGroup: String? = nil,
+    swatches: [Int]? = nil,
+    darkSwatches: [Int]? = nil
+  ) {
+    self.id = id
+    self.label = label
+    self.subtitle = subtitle
+    self.symbol = symbol
+    self.enabled = enabled
+    self.destructive = destructive
+    self.filterGroup = filterGroup
+    self.swatches = swatches
+    self.darkSwatches = darkSwatches
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case label
+    case subtitle
+    case symbol
+    case enabled
+    case destructive
+    case filterGroup
+    case swatches
+    case darkSwatches
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.id = try container.decode(String.self, forKey: .id)
+    self.label = try container.decode(String.self, forKey: .label)
+    self.subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+    self.symbol = try container.decodeIfPresent(String.self, forKey: .symbol)
+    self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    self.destructive = try container.decodeIfPresent(Bool.self, forKey: .destructive) ?? false
+    self.filterGroup = try container.decodeIfPresent(String.self, forKey: .filterGroup)
+    self.swatches = try container.decodeIfPresent([Int].self, forKey: .swatches)
+    self.darkSwatches = try container.decodeIfPresent([Int].self, forKey: .darkSwatches)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.id, forKey: .id)
+    try container.encode(self.label, forKey: .label)
+    try container.encodeIfPresent(self.subtitle, forKey: .subtitle)
+    try container.encodeIfPresent(self.symbol, forKey: .symbol)
+    try container.encode(self.enabled, forKey: .enabled)
+    try container.encode(self.destructive, forKey: .destructive)
+    try container.encodeIfPresent(self.filterGroup, forKey: .filterGroup)
+    try container.encodeIfPresent(self.swatches, forKey: .swatches)
+    try container.encodeIfPresent(self.darkSwatches, forKey: .darkSwatches)
+  }
+}
+
+public struct SettingsRow: Codable, Equatable, Sendable {
+  /// What `settingsPages.act` names.
+  public var id: String
+  public var kind: SettingsRowKind
+  public var title: String
+  public var subtitle: String?
+  /// An SF Symbol name, the vocabulary every renderer maps from.
+  public var symbol: String
+  public var value: SettingsValue?
+  public var placeholder: String?
+  public var options: [SettingsOption]
+  /// A slider's bounds, or a date row's first and last days.
+  public var min: Double?
+  public var max: Double?
+  /// A slider's steps; none is continuous.
+  public var divisions: Int?
+  public var keyboard: SettingsKeyboard?
+  public var passwordRole: SettingsPasswordRole?
+  /// The unfiltered label of a searchable picker's filter.
+  public var filterAllLabel: String?
+  /// The page a tap opens, with `settingsPages.open`.
+  public var opens: String?
+  /// Whether the row shows a chevron; absent leaves it to the renderer.
+  public var showsDisclosure: Bool?
+  public var destructive: Bool
+  /// Drawn in the accent colour, as an action.
+  public var accent: Bool
+  /// Marked as the one in use.
+  public var checked: Bool
+  public var disabled: Bool
+  /// Asked before the row acts; the title is the answer that goes ahead.
+  public var confirmMessage: String?
+
+  public init(
+    id: String,
+    kind: SettingsRowKind,
+    title: String,
+    subtitle: String? = nil,
+    symbol: String,
+    value: SettingsValue? = nil,
+    placeholder: String? = nil,
+    options: [SettingsOption] = [],
+    min: Double? = nil,
+    max: Double? = nil,
+    divisions: Int? = nil,
+    keyboard: SettingsKeyboard? = nil,
+    passwordRole: SettingsPasswordRole? = nil,
+    filterAllLabel: String? = nil,
+    opens: String? = nil,
+    showsDisclosure: Bool? = nil,
+    destructive: Bool = false,
+    accent: Bool = false,
+    checked: Bool = false,
+    disabled: Bool = false,
+    confirmMessage: String? = nil
+  ) {
+    self.id = id
+    self.kind = kind
+    self.title = title
+    self.subtitle = subtitle
+    self.symbol = symbol
+    self.value = value
+    self.placeholder = placeholder
+    self.options = options
+    self.min = min
+    self.max = max
+    self.divisions = divisions
+    self.keyboard = keyboard
+    self.passwordRole = passwordRole
+    self.filterAllLabel = filterAllLabel
+    self.opens = opens
+    self.showsDisclosure = showsDisclosure
+    self.destructive = destructive
+    self.accent = accent
+    self.checked = checked
+    self.disabled = disabled
+    self.confirmMessage = confirmMessage
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case kind
+    case title
+    case subtitle
+    case symbol
+    case value
+    case placeholder
+    case options
+    case min
+    case max
+    case divisions
+    case keyboard
+    case passwordRole
+    case filterAllLabel
+    case opens
+    case showsDisclosure
+    case destructive
+    case accent
+    case checked
+    case disabled
+    case confirmMessage
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.id = try container.decode(String.self, forKey: .id)
+    self.kind = try container.decode(SettingsRowKind.self, forKey: .kind)
+    self.title = try container.decode(String.self, forKey: .title)
+    self.subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+    self.symbol = try container.decode(String.self, forKey: .symbol)
+    self.value = try container.decodeIfPresent(SettingsValue.self, forKey: .value)
+    self.placeholder = try container.decodeIfPresent(String.self, forKey: .placeholder)
+    self.options = try container.decodeIfPresent([SettingsOption].self, forKey: .options) ?? []
+    self.min = try container.decodeIfPresent(Double.self, forKey: .min)
+    self.max = try container.decodeIfPresent(Double.self, forKey: .max)
+    self.divisions = try container.decodeIfPresent(Int.self, forKey: .divisions)
+    self.keyboard = try container.decodeIfPresent(SettingsKeyboard.self, forKey: .keyboard)
+    self.passwordRole = try container.decodeIfPresent(SettingsPasswordRole.self, forKey: .passwordRole)
+    self.filterAllLabel = try container.decodeIfPresent(String.self, forKey: .filterAllLabel)
+    self.opens = try container.decodeIfPresent(String.self, forKey: .opens)
+    self.showsDisclosure = try container.decodeIfPresent(Bool.self, forKey: .showsDisclosure)
+    self.destructive = try container.decodeIfPresent(Bool.self, forKey: .destructive) ?? false
+    self.accent = try container.decodeIfPresent(Bool.self, forKey: .accent) ?? false
+    self.checked = try container.decodeIfPresent(Bool.self, forKey: .checked) ?? false
+    self.disabled = try container.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
+    self.confirmMessage = try container.decodeIfPresent(String.self, forKey: .confirmMessage)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.id, forKey: .id)
+    try container.encode(self.kind, forKey: .kind)
+    try container.encode(self.title, forKey: .title)
+    try container.encodeIfPresent(self.subtitle, forKey: .subtitle)
+    try container.encode(self.symbol, forKey: .symbol)
+    try container.encodeIfPresent(self.value, forKey: .value)
+    try container.encodeIfPresent(self.placeholder, forKey: .placeholder)
+    try container.encode(self.options, forKey: .options)
+    try container.encodeIfPresent(self.min, forKey: .min)
+    try container.encodeIfPresent(self.max, forKey: .max)
+    try container.encodeIfPresent(self.divisions, forKey: .divisions)
+    try container.encodeIfPresent(self.keyboard, forKey: .keyboard)
+    try container.encodeIfPresent(self.passwordRole, forKey: .passwordRole)
+    try container.encodeIfPresent(self.filterAllLabel, forKey: .filterAllLabel)
+    try container.encodeIfPresent(self.opens, forKey: .opens)
+    try container.encodeIfPresent(self.showsDisclosure, forKey: .showsDisclosure)
+    try container.encode(self.destructive, forKey: .destructive)
+    try container.encode(self.accent, forKey: .accent)
+    try container.encode(self.checked, forKey: .checked)
+    try container.encode(self.disabled, forKey: .disabled)
+    try container.encodeIfPresent(self.confirmMessage, forKey: .confirmMessage)
+  }
+}
+
+public struct SettingsSection: Codable, Equatable, Sendable {
+  public var rows: [SettingsRow]
+  public var title: String?
+  public var footer: String?
+  /// The rows can be dragged into another order, which is sent as
+  /// `settingsPages.act` on this id with [SettingsValue.order].
+  public var reorderId: String?
+
+  public init(
+    rows: [SettingsRow] = [],
+    title: String? = nil,
+    footer: String? = nil,
+    reorderId: String? = nil
+  ) {
+    self.rows = rows
+    self.title = title
+    self.footer = footer
+    self.reorderId = reorderId
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case rows
+    case title
+    case footer
+    case reorderId
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.rows = try container.decodeIfPresent([SettingsRow].self, forKey: .rows) ?? []
+    self.title = try container.decodeIfPresent(String.self, forKey: .title)
+    self.footer = try container.decodeIfPresent(String.self, forKey: .footer)
+    self.reorderId = try container.decodeIfPresent(String.self, forKey: .reorderId)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.rows, forKey: .rows)
+    try container.encodeIfPresent(self.title, forKey: .title)
+    try container.encodeIfPresent(self.footer, forKey: .footer)
+    try container.encodeIfPresent(self.reorderId, forKey: .reorderId)
+  }
+}
+
+/// The question a page asks before unsaved changes are dropped.
+public struct SettingsDiscardPrompt: Codable, Equatable, Sendable {
+  public var title: String
+  public var message: String
+  public var discardLabel: String
+  public var keepLabel: String
+
+  public init(
+    title: String,
+    message: String,
+    discardLabel: String,
+    keepLabel: String
+  ) {
+    self.title = title
+    self.message = message
+    self.discardLabel = discardLabel
+    self.keepLabel = keepLabel
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case title
+    case message
+    case discardLabel
+    case keepLabel
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.title = try container.decode(String.self, forKey: .title)
+    self.message = try container.decode(String.self, forKey: .message)
+    self.discardLabel = try container.decode(String.self, forKey: .discardLabel)
+    self.keepLabel = try container.decode(String.self, forKey: .keepLabel)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.title, forKey: .title)
+    try container.encode(self.message, forKey: .message)
+    try container.encode(self.discardLabel, forKey: .discardLabel)
+    try container.encode(self.keepLabel, forKey: .keepLabel)
+  }
+}
+
+/// One Settings page, whole: the reply to `settingsPages.open` and
+/// `settingsPages.act`, and the payload of `settingsPages.changed`. A
+/// client draws the newest one it was sent; one equal to what it shows
+/// changes nothing.
+public struct SettingsPage: Codable, Equatable, Sendable {
+  public var id: String
+  public var title: String
+  public var sections: [SettingsSection]
+  /// The row id Done sends, for a page that saves as a whole.
+  public var confirmId: String?
+  public var confirmLabel: String?
+  /// Asked when the page is left holding text not committed, or [edited].
+  /// With none, leaving drops it unasked.
+  public var discardPrompt: SettingsDiscardPrompt?
+  /// Working on what Done sent: Done waits, and the rows take no taps.
+  public var busy: Bool
+  /// Holds changes not saved yet: leaving asks [discardPrompt].
+  public var edited: Bool
+
+  public init(
+    id: String,
+    title: String,
+    sections: [SettingsSection] = [],
+    confirmId: String? = nil,
+    confirmLabel: String? = nil,
+    discardPrompt: SettingsDiscardPrompt? = nil,
+    busy: Bool = false,
+    edited: Bool = false
+  ) {
+    self.id = id
+    self.title = title
+    self.sections = sections
+    self.confirmId = confirmId
+    self.confirmLabel = confirmLabel
+    self.discardPrompt = discardPrompt
+    self.busy = busy
+    self.edited = edited
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id
+    case title
+    case sections
+    case confirmId
+    case confirmLabel
+    case discardPrompt
+    case busy
+    case edited
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.id = try container.decode(String.self, forKey: .id)
+    self.title = try container.decode(String.self, forKey: .title)
+    self.sections = try container.decodeIfPresent([SettingsSection].self, forKey: .sections) ?? []
+    self.confirmId = try container.decodeIfPresent(String.self, forKey: .confirmId)
+    self.confirmLabel = try container.decodeIfPresent(String.self, forKey: .confirmLabel)
+    self.discardPrompt = try container.decodeIfPresent(SettingsDiscardPrompt.self, forKey: .discardPrompt)
+    self.busy = try container.decodeIfPresent(Bool.self, forKey: .busy) ?? false
+    self.edited = try container.decodeIfPresent(Bool.self, forKey: .edited) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.id, forKey: .id)
+    try container.encode(self.title, forKey: .title)
+    try container.encode(self.sections, forKey: .sections)
+    try container.encodeIfPresent(self.confirmId, forKey: .confirmId)
+    try container.encodeIfPresent(self.confirmLabel, forKey: .confirmLabel)
+    try container.encodeIfPresent(self.discardPrompt, forKey: .discardPrompt)
+    try container.encode(self.busy, forKey: .busy)
+    try container.encode(self.edited, forKey: .edited)
+  }
+}
+
+/// Params for `settingsPages.open`.
+public struct SettingsPageOpen: Codable, Equatable, Sendable {
+  public var pageId: String
+  public var platform: SettingsPlatform
+  /// The row kinds this client draws. A row of any other kind arrives as
+  /// the nearest simpler kind listed, or as an `info` row with its title
+  /// and a line saying this version cannot show it. `navigation` and
+  /// `info` are drawn by every client, listed or not.
+  public var kinds: [SettingsRowKind]
+
+  public init(
+    pageId: String,
+    platform: SettingsPlatform,
+    kinds: [SettingsRowKind]
+  ) {
+    self.pageId = pageId
+    self.platform = platform
+    self.kinds = kinds
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case pageId
+    case platform
+    case kinds
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.pageId = try container.decode(String.self, forKey: .pageId)
+    self.platform = try container.decode(SettingsPlatform.self, forKey: .platform)
+    self.kinds = try container.decode([SettingsRowKind].self, forKey: .kinds)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.pageId, forKey: .pageId)
+    try container.encode(self.platform, forKey: .platform)
+    try container.encode(self.kinds, forKey: .kinds)
+  }
+}
+
+/// Params for `settingsPages.act`: a row tapped, or changed to [value].
+public struct SettingsPageAct: Codable, Equatable, Sendable {
+  public var pageId: String
+  /// A row's id, or a section's [SettingsSection.reorderId].
+  public var rowId: String
+  public var value: SettingsValue?
+
+  public init(
+    pageId: String,
+    rowId: String,
+    value: SettingsValue? = nil
+  ) {
+    self.pageId = pageId
+    self.rowId = rowId
+    self.value = value
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case pageId
+    case rowId
+    case value
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.pageId = try container.decode(String.self, forKey: .pageId)
+    self.rowId = try container.decode(String.self, forKey: .rowId)
+    self.value = try container.decodeIfPresent(SettingsValue.self, forKey: .value)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.pageId, forKey: .pageId)
+    try container.encode(self.rowId, forKey: .rowId)
+    try container.encodeIfPresent(self.value, forKey: .value)
+  }
+}
+
+/// Params for `settingsPages.leave`.
+public struct SettingsPageRef: Codable, Equatable, Sendable {
+  public var pageId: String
+
+  public init(
+    pageId: String
+  ) {
+    self.pageId = pageId
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case pageId
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.pageId = try container.decode(String.self, forKey: .pageId)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.pageId, forKey: .pageId)
+  }
+}
+
 /// Where a reading is: the phone's `TtsPlaybackStatus`.
 public enum SpeechStatus: Codable, Hashable, Sendable {
   case idle
@@ -39756,7 +40598,8 @@ public struct UiRequest: Codable, Equatable, Sendable {
   public var requestId: String
   public var kind: UiRequestKind
   /// Localization key for the prompt, resolved by the UI. The daemon has no
-  /// locale, so it never sends prose.
+  /// locale, so it never sends prose (`settingsPages.*`, which it does not
+  /// serve, is the one place the core does: see `RpcError`).
   public var messageCode: String
   public var messageArgs: [String: String]
   /// Kind-specific detail: the tool name and arguments, the MCP scopes, the
@@ -41256,6 +42099,23 @@ public struct SendTurn: Codable, Equatable, Sendable {
   /// such as the desktop's daemon; refused (`conflict`) once another chat
   /// is open.
   public var openChat: Bool
+  /// With [openChat]: what the message takes from the app composer's tray,
+  /// as the page showed it: the key of each finished file and each context
+  /// attachment (the core's `composerTrayFileKey` and
+  /// `composerTrayContextKey`). They leave the tray once the message is
+  /// admitted; a file still uploading is not named, and stays. Refused
+  /// (`conflict`), writing nothing, when the tray no longer matches, as
+  /// checked again when the send takes it: `trayChanged` (a named item is
+  /// gone, or one ready to send is not named), `trayNotReady` (a named file
+  /// has not finished uploading), `hermesFiles` (Hermes files outside a
+  /// Hermes chat); `rpc.unsupported` with `contextNotOffered` when context
+  /// goes to a model that takes none: a Hermes agent, a LibreChat model or
+  /// a Direct connection on the device. Null keeps the rule without it: a
+  /// send in the open chat is refused (`composerHolds`) while the tray
+  /// holds anything.
+  /// Not with [fileIds], [context], [knowledge] or [compareModels], nor
+  /// without [openChat] (`invalidParams`).
+  public var shownTray: [String]?
 
   public init(
     chatId: String? = nil,
@@ -41274,7 +42134,8 @@ public struct SendTurn: Codable, Equatable, Sendable {
     temporary: Bool = false,
     folderId: String? = nil,
     chatParams: [String: JSONValue]? = nil,
-    openChat: Bool = false
+    openChat: Bool = false,
+    shownTray: [String]? = nil
   ) {
     self.chatId = chatId
     self.model = model
@@ -41293,6 +42154,7 @@ public struct SendTurn: Codable, Equatable, Sendable {
     self.folderId = folderId
     self.chatParams = chatParams
     self.openChat = openChat
+    self.shownTray = shownTray
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -41313,6 +42175,7 @@ public struct SendTurn: Codable, Equatable, Sendable {
     case folderId
     case chatParams
     case openChat
+    case shownTray
   }
 
   public init(from decoder: Decoder) throws {
@@ -41334,6 +42197,7 @@ public struct SendTurn: Codable, Equatable, Sendable {
     self.folderId = try container.decodeIfPresent(String.self, forKey: .folderId)
     self.chatParams = try container.decodeIfPresent([String: JSONValue].self, forKey: .chatParams)
     self.openChat = try container.decodeIfPresent(Bool.self, forKey: .openChat) ?? false
+    self.shownTray = try container.decodeIfPresent([String].self, forKey: .shownTray)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -41355,6 +42219,7 @@ public struct SendTurn: Codable, Equatable, Sendable {
     try container.encodeIfPresent(self.folderId, forKey: .folderId)
     try container.encodeIfPresent(self.chatParams, forKey: .chatParams)
     try container.encode(self.openChat, forKey: .openChat)
+    try container.encodeIfPresent(self.shownTray, forKey: .shownTray)
   }
 }
 
@@ -46841,6 +47706,40 @@ public enum Methods {
     public typealias Result = ConduitProtocol.AboutInfo
   }
 
+  /// A page as it is now, for the platform and the row kinds the client
+  /// names, and from then on `settingsPages.changed` whenever it changes.
+  /// `resource.notFound` for a page the core does not describe. Opening a
+  /// page again replaces what the session said it draws.
+  ///
+  /// `settingsPages.open`: SettingsPageOpen -> SettingsPage.
+  public enum SettingsPagesOpen: ConduitMethod {
+    public static let name = "settingsPages.open"
+    public typealias Params = ConduitProtocol.SettingsPageOpen
+    public typealias Result = ConduitProtocol.SettingsPage
+  }
+
+  /// A row was tapped or changed. Answers with the page as it is after,
+  /// which a client that already shows it has nothing to do with. A row
+  /// the page no longer has changes nothing. `rpc.invalidParams` for a
+  /// page this session has not opened.
+  ///
+  /// `settingsPages.act`: SettingsPageAct -> SettingsPage.
+  public enum SettingsPagesAct: ConduitMethod {
+    public static let name = "settingsPages.act"
+    public typealias Params = ConduitProtocol.SettingsPageAct
+    public typealias Result = ConduitProtocol.SettingsPage
+  }
+
+  /// The page is gone from the screen: no more `settingsPages.changed` for
+  /// it.
+  ///
+  /// `settingsPages.leave`: SettingsPageRef -> no result.
+  public enum SettingsPagesLeave: ConduitMethod {
+    public static let name = "settingsPages.leave"
+    public typealias Params = ConduitProtocol.SettingsPageRef
+    public typealias Result = EmptyResult
+  }
+
   /// `profile.get`: no params -> ProfileDto.
   public enum ProfileGet: ConduitMethod {
     public static let name = "profile.get"
@@ -47343,6 +48242,24 @@ public enum Methods {
     public typealias Result = ConduitProtocol.ChatList
   }
 
+  /// Mark All as Read: the active chats of the account in charge read, as
+  /// Open WebUI's chat list menu does (archived chats are left, as its
+  /// server leaves them): its server's own first, then each such chat this
+  /// device holds for it, filed or not, listed or not, through its date
+  /// before the server was asked (news stored here meanwhile is not read by
+  /// this write; whether it ends read follows the server); a LibreChat
+  /// account's and on-device chats here alone. Refused with nothing marked
+  /// when the server refuses, or with no signed-in user known yet;
+  /// `retryable` when it may pass. Asked twice, both run. Offered while
+  /// `ChatList.markAllRead`. Returns the whole list again.
+  ///
+  /// `chats.markAllRead`: no params -> ChatList.
+  public enum ChatsMarkAllRead: ConduitMethod {
+    public static let name = "chats.markAllRead"
+    public typealias Params = EmptyParams
+    public typealias Result = ConduitProtocol.ChatList
+  }
+
   /// Pulls the chats now and removes those deleted elsewhere, as the phone's
   /// pull to refresh does, then lists them. Unlike `chats.list` it is never
   /// skipped for a pull that ran moments before. It pulls for the account in
@@ -47789,6 +48706,15 @@ public enum Methods {
     public static let name = "messages.answerText"
     public typealias Params = ConduitProtocol.AnswerRef
     public typealias Result = ConduitProtocol.AnswerText
+  }
+
+  /// The text Copy and Share give for a message or a grouped response.
+  ///
+  /// `messages.copyText`: MessageCopyRef -> MessageCopyText.
+  public enum MessagesCopyText: ConduitMethod {
+    public static let name = "messages.copyText"
+    public typealias Params = ConduitProtocol.MessageCopyRef
+    public typealias Result = ConduitProtocol.MessageCopyText
   }
 
   /// Saves an edited answer in place, or as another version of it.
@@ -51098,6 +52024,9 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "settings.quickPills", params: nil, result: "QuickPillOptions"),
   MethodSpec(name: "settings.voiceProviders", params: nil, result: "VoiceProviderOptions"),
   MethodSpec(name: "settings.about", params: nil, result: "AboutInfo"),
+  MethodSpec(name: "settingsPages.open", params: "SettingsPageOpen", result: "SettingsPage"),
+  MethodSpec(name: "settingsPages.act", params: "SettingsPageAct", result: "SettingsPage"),
+  MethodSpec(name: "settingsPages.leave", params: "SettingsPageRef", result: nil),
   MethodSpec(name: "profile.get", params: nil, result: "ProfileDto"),
   MethodSpec(name: "profile.update", params: "ProfileEdit", result: "ProfileDto"),
   MethodSpec(name: "profile.setImage", params: "ProfileImageEdit", result: "ProfileDto"),
@@ -51153,6 +52082,7 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "chats.list", params: nil, result: "ChatList"),
   MethodSpec(name: "chats.loadMore", params: nil, result: "ChatList"),
   MethodSpec(name: "chats.loadMoreArchived", params: nil, result: "ChatList"),
+  MethodSpec(name: "chats.markAllRead", params: nil, result: "ChatList"),
   MethodSpec(name: "chats.refresh", params: nil, result: "ChatList"),
   MethodSpec(name: "chats.get", params: "ChatRef", result: "ChatResult"),
   MethodSpec(name: "chats.loadOlder", params: "ChatRef", result: "ChatOlderResult"),
@@ -51199,6 +52129,7 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "chats.runCode", params: "RunCode", result: "CodeRunResult"),
   MethodSpec(name: "messages.delete", params: "DeleteMessages", result: "MessagesDeleted"),
   MethodSpec(name: "messages.answerText", params: "AnswerRef", result: "AnswerText"),
+  MethodSpec(name: "messages.copyText", params: "MessageCopyRef", result: "MessageCopyText"),
   MethodSpec(name: "messages.editAnswer", params: "EditAnswer", result: "ChatResult"),
   MethodSpec(name: "messages.addPair", params: "AddMessagePair", result: "MessagePairAdded"),
   MethodSpec(name: "models.list", params: "ModelListQuery", result: "ModelList"),
@@ -51728,6 +52659,11 @@ public enum EventNames {
   /// Embedded Tailscale config, connection state, auth URL, or peer list
   /// changed. Payload [TailscaleSnapshotDto], session-wide.
   public static let tailscaleChanged = "tailscale.changed"
+  /// A Settings page this session has open (`settingsPages.open`) is not
+  /// what it was last sent: a setting changed, what the server lists
+  /// arrived, another account took over, or the app's language changed.
+  /// Payload [SettingsPage], whole, to the sessions that have it open.
+  public static let settingsPagesChanged = "settingsPages.changed"
 }
 
 /// Every event, with its payload DTO by name and whether it is scoped.
@@ -51787,6 +52723,7 @@ public let eventSpecs: [EventSpec] = [
   EventSpec(name: "location.command", payload: "LocationCommand", scoped: false),
   EventSpec(name: "composer.insertText", payload: "ComposerInsertText", scoped: true),
   EventSpec(name: "tailscale.changed", payload: "TailscaleSnapshotDto", scoped: false),
+  EventSpec(name: "settingsPages.changed", payload: "SettingsPage", scoped: false),
 ]
 
 /// An event the core pushed, decoded from its envelope by name.
@@ -52061,6 +52998,13 @@ public enum ConduitEvent: Equatable, Sendable {
   ///
   /// `tailscale.changed`.
   case tailscaleChanged(TailscaleSnapshotDto)
+  /// A Settings page this session has open (`settingsPages.open`) is not
+  /// what it was last sent: a setting changed, what the server lists
+  /// arrived, another account took over, or the app's language changed.
+  /// Payload [SettingsPage], whole, to the sessions that have it open.
+  ///
+  /// `settingsPages.changed`.
+  case settingsPagesChanged(SettingsPage)
   /// An event this build does not know, from a newer core, kept as it came.
   case unknown(name: String, payload: JSONValue)
 
@@ -52126,6 +53070,7 @@ public enum ConduitEvent: Equatable, Sendable {
     case EventNames.locationCommand: return .locationCommand(try payload.decode(LocationCommand.self))
     case EventNames.composerInsertText: return .composerInsertText(try payload.decode(ComposerInsertText.self))
     case EventNames.tailscaleChanged: return .tailscaleChanged(try payload.decode(TailscaleSnapshotDto.self))
+    case EventNames.settingsPagesChanged: return .settingsPagesChanged(try payload.decode(SettingsPage.self))
     default: return .unknown(name: name, payload: payload)
     }
   }
@@ -52188,6 +53133,7 @@ public enum ConduitEvent: Equatable, Sendable {
     case .locationCommand: return EventNames.locationCommand
     case .composerInsertText: return EventNames.composerInsertText
     case .tailscaleChanged: return EventNames.tailscaleChanged
+    case .settingsPagesChanged: return EventNames.settingsPagesChanged
     case .unknown(let name, _): return name
     }
   }
@@ -52260,6 +53206,7 @@ public enum ConduitEvent: Equatable, Sendable {
     case .locationCommand(let payload): return try JSONValue(encoding: payload)
     case .composerInsertText(let payload): return try JSONValue(encoding: payload)
     case .tailscaleChanged(let payload): return try JSONValue(encoding: payload)
+    case .settingsPagesChanged(let payload): return try JSONValue(encoding: payload)
     case .unknown(_, let payload): return payload
     }
   }
@@ -52791,6 +53738,8 @@ public enum Conformance {
     "MergeStarted",
     "MergeTurn",
     "MessageBlockDto",
+    "MessageCopyRef",
+    "MessageCopyText",
     "MessagePairAdded",
     "MessageStatusDto",
     "MessagesDeleted",
@@ -52923,6 +53872,15 @@ public enum Conformance {
     "SetModelControl",
     "SetModelPinned",
     "SetReasoningEffort",
+    "SettingsDiscardPrompt",
+    "SettingsOption",
+    "SettingsPage",
+    "SettingsPageAct",
+    "SettingsPageOpen",
+    "SettingsPageRef",
+    "SettingsRow",
+    "SettingsSection",
+    "SettingsValue",
     "ShareChat",
     "SharedChatDto",
     "SharedChatList",
@@ -53602,6 +54560,8 @@ public enum Conformance {
     case "MergeStarted": return try json.roundTrip(MergeStarted.self)
     case "MergeTurn": return try json.roundTrip(MergeTurn.self)
     case "MessageBlockDto": return try json.roundTrip(MessageBlockDto.self)
+    case "MessageCopyRef": return try json.roundTrip(MessageCopyRef.self)
+    case "MessageCopyText": return try json.roundTrip(MessageCopyText.self)
     case "MessagePairAdded": return try json.roundTrip(MessagePairAdded.self)
     case "MessageStatusDto": return try json.roundTrip(MessageStatusDto.self)
     case "MessagesDeleted": return try json.roundTrip(MessagesDeleted.self)
@@ -53734,6 +54694,15 @@ public enum Conformance {
     case "SetModelControl": return try json.roundTrip(SetModelControl.self)
     case "SetModelPinned": return try json.roundTrip(SetModelPinned.self)
     case "SetReasoningEffort": return try json.roundTrip(SetReasoningEffort.self)
+    case "SettingsDiscardPrompt": return try json.roundTrip(SettingsDiscardPrompt.self)
+    case "SettingsOption": return try json.roundTrip(SettingsOption.self)
+    case "SettingsPage": return try json.roundTrip(SettingsPage.self)
+    case "SettingsPageAct": return try json.roundTrip(SettingsPageAct.self)
+    case "SettingsPageOpen": return try json.roundTrip(SettingsPageOpen.self)
+    case "SettingsPageRef": return try json.roundTrip(SettingsPageRef.self)
+    case "SettingsRow": return try json.roundTrip(SettingsRow.self)
+    case "SettingsSection": return try json.roundTrip(SettingsSection.self)
+    case "SettingsValue": return try json.roundTrip(SettingsValue.self)
     case "ShareChat": return try json.roundTrip(ShareChat.self)
     case "SharedChatDto": return try json.roundTrip(SharedChatDto.self)
     case "SharedChatList": return try json.roundTrip(SharedChatList.self)

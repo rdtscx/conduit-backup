@@ -54,6 +54,7 @@ import 'platform/just_audio_playback.dart';
 import 'platform/read_aloud_host.dart';
 import 'platform/record_audio_capture.dart';
 import 'platform/flutter_secure_key_value_store.dart';
+import 'platform/flutter_system_languages.dart';
 import 'platform/flutter_key_value_store.dart';
 import 'platform/flutter_log_sink.dart';
 import 'platform/flutter_worker_port.dart';
@@ -64,6 +65,8 @@ import 'platform/wakelock_plus_port.dart';
 
 import 'package:conduit_core/providers/app_providers.dart';
 
+import 'package:conduit_core/l10n/core_strings_locale.dart'
+    show systemLanguageTagsProvider;
 import 'package:conduit_core/providers/host_ports.dart';
 
 import 'package:conduit_core/network/conduit_user_agent.dart';
@@ -108,7 +111,7 @@ import 'features/chat/voice_mode/chat_voice_audio_session_coordinator.dart';
 import 'features/chat/voice_mode/chat_voice_mode_controller.dart';
 
 import 'package:conduit_core/features/chat/providers/attached_files_provider.dart'
-    show composerTrayCaptureProvider;
+    show composerTrayCaptureProvider, composerTraySendProvider;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     show
         chatWakelockCoordinatorProvider,
@@ -156,7 +159,8 @@ import 'features/hermes/widgets/hermes_model_switch_prompt.dart';
 import 'package:conduit_core/features/chat/providers/chat_handoff_providers.dart';
 
 import 'features/chat/services/chat_handoff_host.dart';
-import 'core/services/media_upload_controller.dart' show captureComposerTray;
+import 'core/services/media_upload_controller.dart'
+    show captureComposerTray, captureSentComposerTray;
 
 import 'package:conduit_core/providers/openwebui_accounts_controller.dart';
 import 'package:conduit_core/providers/openwebui_route_resolver.dart'
@@ -376,21 +380,13 @@ void main() {
       });
 
       // One WidgetsBindingObserver for the whole app; every engine that
-      // cares about foreground/background now shares it. Flutter's follows
-      // its view, which a native screen on iOS covers while the app stays in
-      // front: the app's lifecycle is kept in front under one.
-      final viewLifecycle = FlutterAppLifecycle();
-      final AppLifecyclePort appLifecycle;
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-        final coverable = CoverableAppLifecycle(viewLifecycle);
-        NativeScreens.instance.attach(coverable);
-        if (kNativeScreensBuilt) {
-          NativeDrawer.instance.attach();
-          NativeChatPage.instance.attach();
-        }
-        appLifecycle = coverable;
-      } else {
-        appLifecycle = viewLifecycle;
+      // cares about foreground/background now shares it.
+      final appLifecycle = FlutterAppLifecycle();
+      if (kNativeScreensBuilt &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.iOS) {
+        NativeDrawer.instance.attach();
+        NativeChatPage.instance.attach();
       }
 
       final providerContainer = ProviderContainer(
@@ -404,7 +400,6 @@ void main() {
           nativeScreensOfferedProvider.overrideWith(
             (ref) => NativeScreens.instance.offered(),
           ),
-          viewLifecycleProvider.overrideWithValue(viewLifecycle),
           workerPortProvider.overrideWithValue(const FlutterWorkerPort()),
           connectivityPortProvider.overrideWithValue(FlutterConnectivityPort()),
           cookieJarProvider.overrideWithValue(const FlutterCookieJar()),
@@ -527,6 +522,10 @@ void main() {
           appLanguageTagProvider.overrideWith(
             (ref) => ref.watch(appLocaleProvider)?.toLanguageTag(),
           ),
+          // Every language the device prefers, in order: with none chosen
+          // in the app, the core words its text in the first one the app
+          // has, as the app's own strings are resolved below.
+          systemLanguageTagsProvider.overrideWith(flutterSystemLanguageTags),
           // What a push shows when it carries no title of its own, in the
           // app's language; the core cannot localize.
           pushLocalizedStringsProvider.overrideWith((ref) {
@@ -590,6 +589,10 @@ void main() {
           composerTrayCaptureProvider.overrideWith(
             (ref) =>
                 () => captureComposerTray(ref),
+          ),
+          composerTraySendProvider.overrideWith(
+            (ref) =>
+                () => captureSentComposerTray(ref),
           ),
           routeNavigatorProvider.overrideWithValue(const GoRouterNavigator()),
           openExternalUrlProvider.overrideWithValue(

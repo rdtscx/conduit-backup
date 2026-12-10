@@ -39,6 +39,7 @@ import 'queue.dart';
 import 'recordings.dart';
 import 'servers.dart';
 import 'settings.dart';
+import 'settings_pages.dart';
 import 'system.dart';
 import 'tailscale.dart';
 import 'terminal.dart';
@@ -379,6 +380,25 @@ abstract final class ConduitMethodSpecs {
     result: AboutInfo.fromJson,
   );
 
+  // settingsPages.*
+
+  static const settingsPagesOpen =
+      ConduitMethodSpec<SettingsPageOpen, SettingsPage>(
+        ConduitMethods.settingsPagesOpen,
+        params: SettingsPageOpen.fromJson,
+        result: SettingsPage.fromJson,
+      );
+  static const settingsPagesAct =
+      ConduitMethodSpec<SettingsPageAct, SettingsPage>(
+        ConduitMethods.settingsPagesAct,
+        params: SettingsPageAct.fromJson,
+        result: SettingsPage.fromJson,
+      );
+  static const settingsPagesLeave = ConduitMethodSpec<SettingsPageRef, void>(
+    ConduitMethods.settingsPagesLeave,
+    params: SettingsPageRef.fromJson,
+  );
+
   // profile.*
 
   static const profileGet = ConduitMethodSpec<void, ProfileDto>(
@@ -680,6 +700,10 @@ abstract final class ConduitMethodSpecs {
     ConduitMethods.chatsLoadMoreArchived,
     result: ChatList.fromJson,
   );
+  static const chatsMarkAllRead = ConduitMethodSpec<void, ChatList>(
+    ConduitMethods.chatsMarkAllRead,
+    result: ChatList.fromJson,
+  );
   static const chatsRefresh = ConduitMethodSpec<void, ChatList>(
     ConduitMethods.chatsRefresh,
     result: ChatList.fromJson,
@@ -915,6 +939,12 @@ abstract final class ConduitMethodSpecs {
     params: AnswerRef.fromJson,
     result: AnswerText.fromJson,
   );
+  static const messagesCopyText =
+      ConduitMethodSpec<MessageCopyRef, MessageCopyText>(
+        ConduitMethods.messagesCopyText,
+        params: MessageCopyRef.fromJson,
+        result: MessageCopyText.fromJson,
+      );
   static const messagesEditAnswer = ConduitMethodSpec<EditAnswer, ChatResult>(
     ConduitMethods.messagesEditAnswer,
     params: EditAnswer.fromJson,
@@ -3040,6 +3070,9 @@ abstract final class ConduitMethodSpecs {
         settingsQuickPills,
         settingsVoiceProviders,
         settingsAbout,
+        settingsPagesOpen,
+        settingsPagesAct,
+        settingsPagesLeave,
         profileGet,
         profileUpdate,
         profileSetImage,
@@ -3095,6 +3128,7 @@ abstract final class ConduitMethodSpecs {
         chatsList,
         chatsLoadMore,
         chatsLoadMoreArchived,
+        chatsMarkAllRead,
         chatsRefresh,
         chatsGet,
         chatsLoadOlder,
@@ -3141,6 +3175,7 @@ abstract final class ConduitMethodSpecs {
         chatsRunCode,
         messagesDelete,
         messagesAnswerText,
+        messagesCopyText,
         messagesEditAnswer,
         messagesAddPair,
         modelsList,
@@ -3797,6 +3832,11 @@ abstract final class ConduitEventSpecs {
     payload: TailscaleSnapshotDto.fromJson,
     scoped: false,
   );
+  static const settingsPagesChanged = ConduitEventSpec<SettingsPage>(
+    ConduitEvents.settingsPagesChanged,
+    payload: SettingsPage.fromJson,
+    scoped: false,
+  );
 
   /// Every event, once.
   static const List<ConduitEventSpec<Object?>> all =
@@ -3856,6 +3896,7 @@ abstract final class ConduitEventSpecs {
         locationCommand,
         composerInsertText,
         tailscaleChanged,
+        settingsPagesChanged,
       ];
 
   static final Map<String, ConduitEventSpec<Object?>> _byName =

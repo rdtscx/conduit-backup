@@ -1,5 +1,6 @@
 import ConduitProtocol
 import ConduitStrings
+import CoreText
 import XCTest
 
 @testable import ConduitScreens
@@ -214,6 +215,23 @@ final class ChatComposerRulesTests: XCTestCase {
     XCTAssertEqual(NotSent(CancellationError()), .failed)
   }
 
+  func testATrayRefusalSaysWhatChanged() {
+    func reason(_ code: ErrorCode, _ args: [String: String] = [:]) -> NotSent {
+      NotSent(RpcError(code: code, args: args))
+    }
+    XCTAssertEqual(reason(.conflict, ["reason": "trayChanged"]), .trayChanged)
+    XCTAssertEqual(reason(.conflict, ["reason": "trayNotReady"]), .trayNotReady)
+    XCTAssertEqual(
+      reason(.conflict, ["reason": "hermesFiles", "refusal": "notItsOwnChat"]), .hermesFiles(notAHermesModel: false))
+    XCTAssertEqual(
+      reason(.conflict, ["reason": "hermesFiles", "refusal": "notAHermesModel"]), .hermesFiles(notAHermesModel: true))
+    XCTAssertEqual(reason(.unsupported, ["reason": "contextNotOffered"]), .contextNotOffered, "not a missing model")
+    for refused in [NotSent.trayChanged, .trayNotReady, .hermesFiles(notAHermesModel: false), .contextNotOffered] {
+      XCTAssertTrue(SendRecovery.putsTextBack(refused, sameConversation: true), "the text and the tray stay")
+      XCTAssertFalse(SendRecovery.stepsAside(refused, sameConversation: true), "the page shows the tray")
+    }
+  }
+
   func testTheFieldNeverAsksLessThanThePillAndScrollsPastFiveLines() {
     // The body text at the default size: a 20.3 pt line and 8 + 8 insets.
     let one = ComposerLayout.fieldHeight(fits: 37, lineHeight: 20.3, insets: 16, maxLines: 5)
@@ -245,6 +263,47 @@ final class ChatComposerRulesTests: XCTestCase {
       "a follow-up refused otherwise is the not-sent row's")
     XCTAssertNil(
       SendRecovery.textBack(.composerHolds, typed: nil, words: "Explain the math", sameConversation: false))
+
+    // Given back once its chat was known (here a new chat shown again). The
+    // page's facts come before Flutter's composer has bound that chat, which
+    // refuses an edit for it until then and tells its draft once bound.
+    var held = SendRecovery.HeldText(text: "First words", chatId: nil, conversation: 4)
+    func now(
+      _ flutterChat: String?, _ flutterDraft: String, _ revision: Int, field: String = "", conversation: Int = 4,
+      page: Int? = nil, read: ChatPageFacts.DraftRead = .read
+    ) -> SendRecovery.HeldText.Now {
+      held.now(
+        shownChat: nil, flutterChat: flutterChat, flutterRead: read, flutterDraft: flutterDraft,
+        flutterRevision: revision, pageRevision: page ?? held.sentAt ?? revision, conversation: conversation,
+        field: field)
+    }
+    XCTAssertEqual(now("chat-reef", "", 3), .wait, "Flutter's composer still holds the chat shown before")
+    XCTAssertEqual(now(nil, "", 3, read: .unknown), .wait, "a cold new chat: its draft is still being read")
+    XCTAssertEqual(
+      now(nil, "", 3, read: .unread), .wait,
+      "its read failed: a stored draft may exist, so the text stays held")
+    XCTAssertEqual(
+      now(nil, "", 3, field: "Low tide?", read: .unread), .wait,
+      "the field is the person's own meanwhile; the text waits for a read that succeeds")
+    XCTAssertEqual(now(nil, "", 3), .put("First words"), "bound to the new chat")
+    held.sentAt = 4
+    XCTAssertEqual(now(nil, "", 3, field: "First words"), .wait, "the edit's answer is not back")
+    XCTAssertEqual(
+      now("chat-reef", "", 4, field: "First words"), .wait, "refused: the composer moved; tried again once bound")
+    XCTAssertEqual(now(nil, "", 4), .put("First words"), "bound again, the field emptied by its draft")
+    held.sentAt = 5
+    XCTAssertEqual(now(nil, "First words", 5, field: "First words"), .taken, "in Flutter's draft: done")
+    XCTAssertEqual(now(nil, "", 3, field: "Low tide?"), .wait, "waits without looking at the field")
+    // Put back, then cleared or sent by the person before Flutter answered:
+    // their edit is newer than the put, and the text never comes back.
+    XCTAssertEqual(now(nil, "", 6, page: 6), .drop, "cleared since it was put: not put again")
+    XCTAssertEqual(now(nil, "", 5, page: 6), .drop, "even before Flutter has that edit")
+    held.sentAt = nil
+    XCTAssertEqual(now(nil, "", 3, field: "Low tide?"), .drop, "never over what was typed since")
+    XCTAssertEqual(now(nil, "", 3, conversation: 5), .drop, "another conversation shows by now")
+    XCTAssertEqual(
+      now(nil, "Saved notes", 3), .drop,
+      "the chat's own saved draft stays: never written over, even before the field shows it")
   }
 
   func testTheSharedDraftTakesWhatFlutterHoldsOnlyOnceFlutterHasEveryEditMadeHere() {
@@ -264,12 +323,40 @@ final class ChatComposerRulesTests: XCTestCase {
     XCTAssertTrue(draft.show(chat: "chat-reef"), "another chat clears what showed")
     XCTAssertEqual(draft.text, "")
     XCTAssertEqual(draft.told(draft: "Reef draft", chatId: "chat-reef", revision: 2), "Reef draft")
+
+    // Named, but its draft not read yet: a cold new chat's id is nil, as is
+    // the draft's chat before the composer has told anything.
+    var cold = SharedDraft()
+    XCTAssertFalse(cold.show(chat: nil))
+    XCTAssertNil(cold.told(draft: "", chatId: nil, revision: 0, read: .unknown))
+    XCTAssertFalse(cold.composerHolds, "unknown: the field takes no typing")
+    XCTAssertNil(cold.told(draft: "", chatId: nil, revision: 0, read: .unread))
+    XCTAssertTrue(cold.composerHolds, "its read failed: the field is the person's own")
+    XCTAssertNil(cold.told(draft: "", chatId: nil, revision: 0, read: .read))
+    XCTAssertTrue(cold.composerHolds)
+
+    // The field takes typing only while Flutter's composer holds its chat's
+    // draft: until then a saved draft may still arrive, and an edit for it
+    // would be refused and then replaced by it.
+    XCTAssertTrue(draft.composerHolds)
+    XCTAssertTrue(draft.show(chat: "chat-cove"))
+    XCTAssertFalse(draft.composerHolds, "another chat shows; the composer has not named it")
+    XCTAssertNil(draft.told(draft: "Reef draft", chatId: "chat-reef", revision: 2))
+    XCTAssertFalse(draft.composerHolds, "still reading the cove's saved draft")
+    XCTAssertEqual(draft.told(draft: "Cove draft", chatId: "chat-cove", revision: 2), "Cove draft")
+    XCTAssertTrue(draft.composerHolds)
+    XCTAssertTrue(draft.show(chat: nil))
+    XCTAssertNil(draft.told(draft: "", chatId: nil, revision: 2))
+    XCTAssertTrue(draft.composerHolds, "a new chat is a chat too")
   }
 
-  func testRegenerateFollowsTheCoresFooterRule() throws {
-    let url = TranscriptGroupingTests.fixture.deletingLastPathComponent()
-      .appendingPathComponent("footer_actions.json")
-    let file = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+  private func sharedCases(_ name: String) throws -> [String: Any] {
+    let url = TranscriptGroupingTests.fixture.deletingLastPathComponent().appendingPathComponent(name)
+    return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+  }
+
+  func testTheBarFollowsTheCoresFooterRule() throws {
+    let file = try sharedCases("footer_actions.json")
     let base = file["base"] as! [String: Any]
     let cases = file["cases"] as! [[String: Any]]
     XCTAssertEqual(cases.count, 28)
@@ -277,23 +364,311 @@ final class ChatComposerRulesTests: XCTestCase {
       let name = testCase["name"] as! String
       let facts = base.merging(testCase["facts"] as! [String: Any]) { $1 }
       func fact(_ key: String) -> Bool { facts[key] as! Bool }
-      let expected = (testCase["expected"] as! [[String: Any]]).first {
-        ["regenerate", "retry"].contains($0["id"] as! String)
+      let chosen = FooterActions.choose(
+        FooterFacts(
+          responseCompleted: fact("responseCompleted"), uiStreaming: fact("uiStreaming"),
+          rowStreaming: fact("rowStreaming"), chatStreaming: fact("chatStreaming"),
+          readOnly: fact("readOnly"), voiceReply: fact("voiceReply"),
+          allowsRegenerate: fact("allowsRegenerate"), regenerateAvailable: fact("regenerateAvailable"),
+          copyAvailable: fact("copyAvailable"), deleteAvailable: fact("deleteAvailable"),
+          hasError: fact("hasError"), hasText: fact("hasText"),
+          textLooksLikeError: fact("textLooksLikeError"), hasMessageId: fact("hasMessageId"),
+          ttsInitialized: fact("ttsInitialized"), ttsAvailable: fact("ttsAvailable"),
+          ttsActiveHere: fact("ttsActiveHere"), ttsPlaying: fact("ttsPlaying"),
+          preparingTts: fact("preparingTts"), mergeRunningHere: fact("mergeRunningHere"),
+          canMerge: fact("canMerge"), hasUsageReport: fact("hasUsageReport"), canFork: fact("canFork"),
+          hermesBranch: fact("hermesBranch"), hermesUndo: fact("hermesUndo"),
+          previewingVersion: fact("previewingVersion"), hasShareableText: fact("hasShareableText")),
+        rejectsReasoningEffort: { fact("rejectsReasoningEffort") })
+      let expected = (testCase["expected"] as! [[String: Any]]).map {
+        AnswerActionState(
+          action: AnswerAction(rawValue: $0["id"] as! String)!, enabled: $0["enabled"] as! Bool,
+          showsStop: $0["stop"] as! Bool)
       }
-      let offer = RegenerateOffer.choose(
-        readOnly: fact("readOnly"), voiceReply: fact("voiceReply"),
-        allowsRegenerate: fact("allowsRegenerate"), regenerateAvailable: fact("regenerateAvailable"),
-        chatStreaming: fact("chatStreaming"), rowStreaming: fact("rowStreaming"),
-        responseCompleted: fact("responseCompleted"),
-        isError: fact("hasError") || fact("textLooksLikeError"))
-      if let expected {
-        XCTAssertEqual(
-          offer,
-          .offered(enabled: expected["enabled"] as! Bool, retry: expected["id"] as! String == "retry"),
-          name)
-      } else {
-        XCTAssertEqual(offer, .hidden, name)
-      }
+      XCTAssertEqual(chosen, expected, name)
+    }
+  }
+
+  func testAQuestionsMenuFollowsTheCoresRule() throws {
+    let cases = try sharedCases("message_gates.json")["userMenu"] as! [[String: Any]]
+    XCTAssertFalse(cases.isEmpty)
+    for testCase in cases {
+      XCTAssertEqual(
+        QuestionMenu.actions(
+          editing: testCase["editing"] as! Bool, readOnly: testCase["readOnly"] as! Bool,
+          allowsEdit: testCase["allowsEdit"] as! Bool, deletable: testCase["deletable"] as! Bool
+        ).map(\.rawValue),
+        testCase["expected"] as! [String], testCase["name"] as! String)
+    }
+  }
+
+  func testTheFieldTakesNoTypingWhileAnEditIsOnItsWay() {
+    XCTAssertTrue(ComposerRules.takesTyping(editing: .typing, composerHolds: false), "an edit is the field's own")
+    XCTAssertFalse(
+      ComposerRules.takesTyping(editing: .sending, composerHolds: true),
+      "what is typed after Send would be lost when the draft comes back")
+    XCTAssertTrue(ComposerRules.takesTyping(editing: nil, composerHolds: true))
+    XCTAssertFalse(ComposerRules.takesTyping(editing: nil, composerHolds: false), "the draft is still being read")
+  }
+
+  func testTheFieldTakesNoTypingWhileDictationWritesTheDraft() {
+    XCTAssertFalse(
+      ComposerRules.takesTyping(editing: nil, composerHolds: true, dictation: .listening),
+      "dictation applies its words only while the draft is what it last wrote")
+    XCTAssertFalse(ComposerRules.takesTyping(editing: nil, composerHolds: true, dictation: .starting))
+    XCTAssertFalse(ComposerRules.takesTyping(editing: nil, composerHolds: true, dictation: .transcribing))
+    XCTAssertTrue(ComposerRules.takesTyping(editing: nil, composerHolds: true, dictation: .idle))
+  }
+
+  func testNothingSendsWhileDictationWritesTheDraft() {
+    XCTAssertTrue(ComposerRules.sends(dictation: .idle))
+    for state in [ChatPageFacts.Dictation.starting, .listening, .transcribing] {
+      XCTAssertFalse(ComposerRules.sends(dictation: state), "Done finishes it first: a follow-up waits too")
+    }
+  }
+
+  func testThePillWhileDictating() {
+    XCTAssertEqual(
+      DictationFace(.idle),
+      DictationFace(leading: .plus, trailing: .microphone, primary: .button, status: nil))
+    XCTAssertEqual(
+      DictationFace(.starting),
+      DictationFace(leading: .cancel(enabled: true), trailing: .done(enabled: false), primary: .meter, status: nil),
+      "nothing is recorded yet (a permission prompt may be up): the capsule says nothing and no clock runs")
+    XCTAssertEqual(
+      DictationFace(.listening),
+      DictationFace(leading: .cancel(enabled: true), trailing: .done(enabled: true), primary: .meter, status: .recording))
+    XCTAssertEqual(
+      DictationFace(.transcribing),
+      DictationFace(leading: .cancel(enabled: false), trailing: .working, primary: .meter, status: .transcribing),
+      "the words are on their way: nothing to cancel or finish")
+  }
+
+  func testSendFollowsTheStandardComposersRuleWithFiles() {
+    func file(_ status: ChatPageFacts.TrayItem.Status) -> ChatPageFacts.TrayItem {
+      ChatPageFacts.TrayItem(key: "file:/tmp/\(status)", name: "shore.png", status: status)
+    }
+    let page = ChatPageFacts.TrayItem(key: "context:c1", name: "Tides", context: true, status: .completed)
+    XCTAssertTrue(ComposerRules.sendable(text: "", tray: [file(.completed)]), "a file alone is a message")
+    XCTAssertFalse(ComposerRules.sendable(text: "", tray: [page]), "context alone is not")
+    XCTAssertTrue(ComposerRules.sendable(text: "Tides?", tray: [page]))
+    XCTAssertFalse(
+      ComposerRules.sendable(text: "Tides?", tray: [file(.completed), file(.uploading)]),
+      "Send waits for every file, as the standard page's")
+    XCTAssertFalse(ComposerRules.sendable(text: "Tides?", tray: [file(.failed)]), "a failed file is removed first")
+    XCTAssertFalse(ComposerRules.sendable(text: " ", tray: []))
+    XCTAssertEqual(ComposerRules.button(text: "", tray: [file(.completed)], answering: false), .send(enabled: true))
+    XCTAssertEqual(ComposerRules.button(text: "", tray: [file(.completed)], answering: true), .stop)
+    XCTAssertEqual(ComposerRules.tap(text: " ", tray: [file(.completed)], answering: false), .send(""))
+    XCTAssertEqual(ComposerRules.tap(text: "Tides?", tray: [file(.pending)], answering: false), .none)
+    // While an answer runs, typed words go to the standard page's queue,
+    // which takes a file still uploading.
+    XCTAssertEqual(
+      ComposerRules.button(text: "Tides?", tray: [file(.uploading)], answering: true), .send(enabled: true))
+    XCTAssertEqual(ComposerRules.tap(text: "Tides?", tray: [file(.uploading)], answering: true), .stepAside)
+    XCTAssertEqual(ComposerRules.tap(text: "", tray: [file(.uploading)], answering: true), .stop)
+  }
+
+  func testASendNamesEveryReadyFileAndAllContextNeverAFileOnItsWay() {
+    let tray = [
+      ChatPageFacts.TrayItem(key: "file:/tmp/a", name: "a.png", status: .completed),
+      ChatPageFacts.TrayItem(key: "file:/tmp/b", name: "b.png", status: .uploading, progress: 40),
+      ChatPageFacts.TrayItem(key: "file:/tmp/c", name: "c.txt", status: .failed, error: "Upload failed"),
+      ChatPageFacts.TrayItem(key: "context:w1", name: "Tides", context: true, status: .completed),
+    ]
+    XCTAssertEqual(ComposerRules.shownTray(tray), ["file:/tmp/a", "context:w1"])
+    XCTAssertEqual(ComposerRules.shownTray([]), [], "named, and empty: the tray is known to be empty")
+  }
+
+  func testAFollowUpTakesNothingFromTheTrayAndNamesNone() {
+    let tray = [
+      ChatPageFacts.TrayItem(key: "file:/tmp/a", name: "a.png", status: .completed),
+      ChatPageFacts.TrayItem(key: "file:/tmp/b", name: "b.png", status: .uploading, progress: 40),
+      ChatPageFacts.TrayItem(key: "context:w1", name: "Tides", context: true, status: .completed),
+    ]
+    let draft = ComposerRules.sendTakes(tray, draft: true)
+    XCTAssertEqual(draft.files.map(\.key), ["file:/tmp/a"], "the question is drawn with its ready files")
+    XCTAssertEqual(draft.shown, ["file:/tmp/a", "context:w1"])
+    let followUp = ComposerRules.sendTakes(tray, draft: false)
+    XCTAssertEqual(followUp.files.map(\.key), [], "a suggestion is not the draft: its files stay")
+    XCTAssertNil(followUp.shown, "and it names no tray, so a held one is refused, not taken")
+    XCTAssertNil(ComposerRules.sendTakes([], draft: false).shown)
+    XCTAssertEqual(ComposerRules.sendTakes([], draft: true).shown, [])
+  }
+
+  func testAFileChipGrowsWithTheTextSizeAndAPhotoChipKeepsItsSide() {
+    // The caption at the default size (caption 2) and at the largest
+    // accessibility size, scaled by the system.
+    let regular = 11.0
+    let largest = 40.0
+    XCTAssertEqual(ChipSize.caption(regular), 11)
+    XCTAssertEqual(ChipSize.caption(largest), ChipSize.captionCap, "capped, as the code box's header is")
+    XCTAssertEqual(ChipSize.size(image: false, caption: regular), .init(width: 72, height: 72))
+    XCTAssertEqual(ChipSize.size(image: true, caption: regular), .init(width: 72, height: 72))
+    let file = ChipSize.size(image: false, caption: ChipSize.caption(largest))
+    XCTAssertGreaterThan(file.height, 72, "taller: two lines of the name under the symbol")
+    XCTAssertGreaterThan(file.width, 72, "wider, so a name keeps more than a few letters a line")
+    XCTAssertEqual(
+      ChipSize.size(image: true, caption: ChipSize.caption(largest)), .init(width: 72, height: 72),
+      "the picture says what it is; VoiceOver has the name")
+    XCTAssertEqual(
+      ChipSize.rowHeight(images: [true, false], caption: ChipSize.caption(largest)), file.height,
+      "one row, as tall as its tallest chip")
+    XCTAssertEqual(ChipSize.rowHeight(images: [], caption: regular), 72)
+  }
+
+  func testAChipsRemoveTargetIsWholeInsideTheStrip() {
+    // Remove's 44-point target, centred `removeInset` inside the chip's
+    // corner, reaches past the chip by the rest of its half.
+    let reach = ChipSize.removeTarget / 2 - ChipSize.removeInset
+    XCTAssertEqual(ChipSize.removeTarget, 44)
+    XCTAssertLessThanOrEqual(reach, ChipSize.rowTop, "not cut off above the row")
+    XCTAssertLessThanOrEqual(reach, ChipSize.rowTrailing, "not cut off after the last chip")
+    XCTAssertLessThanOrEqual(reach, ChipSize.spacing, "not under the next chip")
+  }
+
+  func testPlusShowsUntilTheAppSaysItOffersNothing() {
+    XCTAssertTrue(ComposerRules.plusShown(attachOffered: nil), "not told yet is not nothing offered")
+    XCTAssertFalse(ComposerRules.plusShown(attachOffered: false))
+    XCTAssertTrue(ComposerRules.plusShown(attachOffered: true))
+  }
+
+  func testTheRecordingTimeReadsAsMinutesAndSeconds() {
+    XCTAssertEqual(DictationFace.elapsed(0), "0:00")
+    XCTAssertEqual(DictationFace.elapsed(7.9), "0:07")
+    XCTAssertEqual(DictationFace.elapsed(65), "1:05")
+    XCTAssertEqual(DictationFace.elapsed(-3), "0:00")
+  }
+
+  func testAnEditsAnswerEndsOnlyItsOwnSession() {
+    var edits = ComposerEditing()
+    edits.begin("q1", original: "Low?", conversation: 1)
+    let first = edits.send()!
+    XCTAssertNil(edits.send(), "one send at a time")
+    XCTAssertEqual(edits.state, .sending)
+    edits.end()
+    edits.begin("q1", original: "Low?", conversation: 1)
+    XCTAssertEqual(edits.answered(first, accepted: true), .stale, "a cancelled edit's answer leaves the new one")
+    XCTAssertEqual(edits.answered(first, accepted: false), .stale)
+    XCTAssertEqual(edits.state, .typing)
+    let second = edits.send()!
+    XCTAssertEqual(edits.answered(second, accepted: false), .refused)
+    XCTAssertEqual(edits.current?.messageId, "q1", "a refused edit stays open with its words")
+    XCTAssertEqual(edits.state, .typing)
+    let third = edits.send()!
+    XCTAssertEqual(edits.answered(third, accepted: true), .accepted)
+    XCTAssertNil(edits.current)
+  }
+
+  func testARefusedEditIsSaidWithoutLeavingForTheStandardPage() {
+    let english = ConduitStrings(languageTag: "en", preferredLanguages: [])
+    let words = TranscriptWords(english)
+    XCTAssertEqual(words.editRefusal(.composerHolds), english.nativeChatPageNotSent, "said, and the edit stays")
+    XCTAssertEqual(words.editRefusal(.notReady), english.nativeChatPageNotSent)
+    XCTAssertEqual(words.editRefusal(.replyRunning), english.chatDataControlsResponseRunning)
+    XCTAssertNil(words.editRefusal(.chatClosed))
+    XCTAssertNil(words.editRefusal(.stopped))
+  }
+
+  func testARefusalIsLoggedByItsFixedWordsOnly() {
+    let gateway = RpcError(
+      code: .conflict, args: ["reason": "generating", "detail": "gull.example said no"],
+      debugMessage: "Hermes gateway at gull.example: the tide run is busy")
+    XCTAssertEqual(
+      RefusalLog.line("edit", gateway, answering: true),
+      "edit-refused code=resource.conflict reason=generating page-answering=true held-aside=false")
+    XCTAssertEqual(
+      RefusalLog.line("send", RpcError(code: .other("gull.custom"), args: ["reason": "Ask the tide desk"]), answering: false),
+      "send-refused code=other reason=other page-answering=false held-aside=false",
+      "a code or a reason this build does not know is not repeated")
+    XCTAssertEqual(
+      RefusalLog.line("delete", DeleteTargetChanged(), answering: false, heldAside: true),
+      "delete-refused code=none reason=none error=DeleteTargetChanged page-answering=false held-aside=true")
+  }
+
+  func testWhatPlaysAlwaysHasAStopOverTheComposer() {
+    XCTAssertTrue(ReadingStop.showsOverComposer(.speaking), "the answer's own Stop may be gone or scrolled away")
+    XCTAssertTrue(ReadingStop.showsOverComposer(.preparing))
+    XCTAssertFalse(ReadingStop.showsOverComposer(.idle))
+    XCTAssertFalse(ReadingStop.showsOverComposer(.failed))
+  }
+
+  func testTheBarKeepsInlineWhatFitsAndMovesTheRestIntoMore() {
+    // Six 44-point actions, the sources capsule, then the pager and More.
+    let six = [Double](repeating: 44, count: 6)
+    let all = ActionFit.fit(inline: six, sources: 90, fixed: 44 * 3 + 40, available: 600)
+    XCTAssertEqual(all, ActionFit.Fit(inline: 6, sourcesInline: true))
+    let iPhoneSE = ActionFit.fit(inline: six, sources: 90, fixed: 44 * 3 + 40, available: 288)
+    XCTAssertEqual(iPhoneSE, ActionFit.Fit(inline: 0, sourcesInline: true), "the trailing actions go first")
+    XCTAssertEqual(
+      ActionFit.fit(inline: six, sources: 90, fixed: 44 * 3 + 40, available: 343),
+      ActionFit.Fit(inline: 1, sourcesInline: true))
+    XCTAssertEqual(
+      ActionFit.fit(inline: six, sources: 90, fixed: 44 * 3 + 40, available: 230),
+      ActionFit.Fit(inline: 1, sourcesInline: false), "then the sources, which More lists; their room goes to an action")
+    XCTAssertEqual(
+      ActionFit.fit(inline: [], sources: nil, fixed: 400, available: 300),
+      ActionFit.Fit(inline: 0, sourcesInline: false), "what cannot go into More stays")
+    // At every width, what is drawn fits, or nothing more can move.
+    for available in stride(from: 100.0, through: 700, by: 7) {
+      let fit = ActionFit.fit(inline: six, sources: 90, fixed: 172, available: available)
+      let used = six.prefix(fit.inline).reduce(0, +) + (fit.sourcesInline ? 90 : 0) + 172
+      XCTAssertTrue(used <= available || (fit.inline == 0 && !fit.sourcesInline), "\(available)")
+      if fit.inline < 6 { XCTAssertGreaterThan(used + six[fit.inline], available, "kept as many as fit") }
+      XCTAssertEqual(fit.sourcesInline, available >= 262, "the sources go only when they cannot fit at all")
+    }
+    // The version pager counts at its label's one-line width, measured from
+    // its text in the footnote style's font (13 points by default, 44 at the
+    // largest size): ‹, the label, › and More.
+    func count(_ text: String, size: Double) -> Double {
+      let font = CTFontCreateUIFontForLanguage(.system, size, nil)!
+      return ActionFit.lineWidth(text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+    }
+    // On a 402-point iPhone, five actions beside "2 / 2" do not all fit:
+    // one goes into More.
+    XCTAssertEqual(count("2 / 2", size: 13), 27, accuracy: 1)
+    XCTAssertEqual(
+      ActionFit.fit(
+        inline: [Double](repeating: 44, count: 5), sources: nil, fixed: 44 + count("2 / 2", size: 13) + 44 + 44,
+        available: 370),
+      ActionFit.Fit(inline: 4, sourcesInline: false))
+    // At the largest size "12 / 12" and More (61) still fit the smallest
+    // iPhone (320 points, 288 inside).
+    XCTAssertGreaterThan(count("12 / 12", size: 44), count("2 / 2", size: 44), "it grows with the count")
+    for available in [288.0, 343, 370, 408] {
+      let fixed = 44 + count("12 / 12", size: 44) + 44 + 61
+      let fit = ActionFit.fit(inline: [Double](repeating: 72, count: 5), sources: 60, fixed: fixed, available: available)
+      let used = Double(fit.inline) * 72 + (fit.sourcesInline ? 60 : 0) + fixed
+      XCTAssertLessThanOrEqual(used, available, "\(available)")
+    }
+  }
+
+  func testUsageListsWhatFlutterListsInItsOrder() {
+    let english = ConduitStrings(languageTag: "en", preferredLanguages: [])
+    let rows = UsageRows.rows(
+      ChatUsageDto(
+        generationPerSecond: 42.25, generationTokens: 300, promptTokens: 1_200, totalSeconds: 7.5,
+        contextLength: 131_072, contextTokens: 32_000),
+      strings: english)
+    XCTAssertEqual(
+      rows.map(\.label),
+      [english.usageContextWindow, english.usageTokenGeneration, english.usagePromptEval, english.usageTotalDuration])
+    XCTAssertEqual(rows[0].value, "24% · 32K of 128K", "131,072 tokens are named 128K, as models advertise them")
+    XCTAssertEqual(rows[1].value, "42.2 t/s")
+    XCTAssertEqual(rows[1].detail, "300 tokens", "a rate leads, its count under it")
+    XCTAssertEqual(rows[2].value, "1,200 tokens")
+    XCTAssertEqual(rows[3].value, "7.50s")
+  }
+
+  func testTheBarIsLaidOutByTheCoresRule() throws {
+    let cases = try sharedCases("message_action_layout.json")["cases"] as! [[String: Any]]
+    XCTAssertEqual(cases.count, 8)
+    for testCase in cases {
+      let layout = ActionLayout.layout(
+        testCase["available"] as! [String], preferred: testCase["preferred"] as? [String])
+      let name = testCase["name"] as! String
+      XCTAssertEqual(layout.inline, testCase["inline"] as! [String], name)
+      XCTAssertEqual(layout.more, testCase["more"] as! [String], name)
     }
   }
 
@@ -321,7 +696,41 @@ final class ChatComposerRulesTests: XCTestCase {
       .message(id: "q2", offset: 40), "not the long answer above it, cut at the top")
     XCTAssertEqual(
       ReadingPlace.choose(rows: [ReadingPlace.Row(id: "a2", top: -800, bottom: 1_600)], listTop: 0, listBottom: 700, atEnd: false),
-      .message(id: "a2", offset: -800), "inside one long answer")
+      .inside(id: "a2", fraction: 800.0 / 2_400), "inside one long answer: how far through it, not points")
+    XCTAssertEqual(
+      ReadingPlace.choose(rows: [ReadingPlace.Row(id: "a2", top: -900, bottom: 1_100)], listTop: 100, listBottom: 700, atEnd: false),
+      .inside(id: "a2", fraction: 0.5), "measured from the list's top")
     XCTAssertNil(ReadingPlace.choose(rows: [], listTop: 0, listBottom: 700, atEnd: false))
+
+    // One long answer in chunks: only the chunk at the list's top is drawn,
+    // the others carry absurd estimated heights. How far through is read
+    // from the text: 1,000 units above, a tenth of the next 1,000, of 4,000.
+    let pieces = [
+      ReadingPlace.Piece(text: 1_000, top: -5_040, bottom: -40, measured: false),
+      ReadingPlace.Piece(text: 1_000, top: -40, bottom: 360, measured: true),
+      ReadingPlace.Piece(text: 2_000, top: 360, bottom: 100_360, measured: false),
+    ]
+    let long = ReadingPlace.Row(id: "a2", top: -5_040, bottom: 100_360, pieces: pieces)
+    guard
+      case .inside(let id, let fraction) = ReadingPlace.choose(
+        rows: [long], listTop: 0, listBottom: 700, atEnd: false)
+    else { return XCTFail("inside the answer") }
+    XCTAssertEqual(id, "a2")
+    XCTAssertEqual(fraction, 0.275, accuracy: 1e-9, "by its text, not its estimated heights")
+    // Still streaming: 2,000 units received are not drawn yet here, and
+    // Flutter draws everything received.
+    let streaming = ReadingPlace.Row(
+      id: "a2", top: -5_040, bottom: 360, pieces: Array(pieces.prefix(2)), unreleased: 2_000)
+    guard
+      case .inside(_, let live) = ReadingPlace.choose(
+        rows: [streaming], listTop: 0, listBottom: 700, atEnd: false)
+    else { return XCTFail("inside the streaming answer") }
+    XCTAssertEqual(live, 0.275, accuracy: 1e-9, "over all the text received")
+    // A message whose top shows still wins, in points (exact in both pages).
+    XCTAssertEqual(
+      ReadingPlace.choose(
+        rows: [long, ReadingPlace.Row(id: "q3", top: 650, bottom: 690)], listTop: 0, listBottom: 700,
+        atEnd: false),
+      .message(id: "q3", offset: 650))
   }
 }

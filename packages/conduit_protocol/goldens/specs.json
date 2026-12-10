@@ -1,5 +1,5 @@
 {
-  "protocolVersion": "1.134.0",
+  "protocolVersion": "wire-eaf1b97c0956",
   "appOrigin": "app://conduit",
   "subprotocol": "conduit.v1",
   "subprotocolsExample": {
@@ -265,6 +265,21 @@
       "name": "settings.about",
       "params": null,
       "result": "AboutInfo"
+    },
+    {
+      "name": "settingsPages.open",
+      "params": "SettingsPageOpen",
+      "result": "SettingsPage"
+    },
+    {
+      "name": "settingsPages.act",
+      "params": "SettingsPageAct",
+      "result": "SettingsPage"
+    },
+    {
+      "name": "settingsPages.leave",
+      "params": "SettingsPageRef",
+      "result": null
     },
     {
       "name": "profile.get",
@@ -542,6 +557,11 @@
       "result": "ChatList"
     },
     {
+      "name": "chats.markAllRead",
+      "params": null,
+      "result": "ChatList"
+    },
+    {
       "name": "chats.refresh",
       "params": null,
       "result": "ChatList"
@@ -770,6 +790,11 @@
       "name": "messages.answerText",
       "params": "AnswerRef",
       "result": "AnswerText"
+    },
+    {
+      "name": "messages.copyText",
+      "params": "MessageCopyRef",
+      "result": "MessageCopyText"
     },
     {
       "name": "messages.editAnswer",
@@ -2846,6 +2871,11 @@
     {
       "name": "tailscale.changed",
       "payload": "TailscaleSnapshotDto",
+      "scoped": false
+    },
+    {
+      "name": "settingsPages.changed",
+      "payload": "SettingsPage",
       "scoped": false
     }
   ]

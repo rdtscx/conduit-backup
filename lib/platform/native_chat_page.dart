@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:conduit_core/database/models/chat_transcript_window.dart';
 import 'package:conduit_core/features/native_screens/native_screen_choice.dart';
 import 'package:conduit_core/navigation/routes.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
@@ -55,6 +56,17 @@ class NativeChatPageHandOffs {
     required this.applyDraft,
     required this.openAttachments,
     required this.startDictation,
+    required this.stopDictation,
+    required this.cancelDictation,
+    required this.sendStarted,
+    required this.sendSettled,
+    required this.runAttachAction,
+    required this.attachActionNeedsStandardPage,
+    required this.attachFiles,
+    required this.removeAttachment,
+    required this.attachWebPage,
+    required this.readAloud,
+    required this.stopReadAloud,
     required this.keepReadingPosition,
   });
 
@@ -82,13 +94,59 @@ class NativeChatPageHandOffs {
   /// Opens the composer's attach menu, as its plus does.
   final void Function() openAttachments;
 
-  /// Starts dictation, as the composer's microphone does.
+  /// Starts dictation, as the composer's microphone does, without
+  /// focusing Flutter's field: the page draws it.
   final void Function() startDictation;
 
-  /// Opens Flutter's transcript at [messageId], whose top stands [offset]
-  /// points below the list's top, once it shows again; at the latest
-  /// message when [messageId] is null.
-  final void Function(String? messageId, double offset) keepReadingPosition;
+  /// Stops dictating; the words so far stay.
+  final void Function() stopDictation;
+
+  /// Stops dictating and puts the draft back as it was before; the
+  /// recording goes.
+  final void Function() cancelDictation;
+
+  /// The page is about to send the draft as its send [send].
+  final void Function(int send) sendStarted;
+
+  /// The page's send [send] was taken ([accepted]) or refused.
+  final void Function(int send, bool accepted) sendSettled;
+
+  /// Runs the attach panel's action [id], as the standard page's panel
+  /// does.
+  final void Function(String id) runAttachAction;
+
+  /// Whether the action [id] is drawn by Flutter's page: it runs once the
+  /// page has stepped aside.
+  final bool Function(String id) attachActionNeedsStandardPage;
+
+  /// Attaches the files the page's pickers picked and copied ([paths],
+  /// shown as [names]; photos when [images]) for the picker [token].
+  final void Function(
+    List<String> paths,
+    List<String> names,
+    bool images,
+    int token,
+  )
+  attachFiles;
+
+  /// Takes the tray item [key] out of the composer's tray.
+  final void Function(String key) removeAttachment;
+
+  /// Reads the web page at [url] into the composer's context, for the
+  /// picker [token]; null when it did, else why not.
+  final Future<String?> Function(String url, int token) attachWebPage;
+
+  /// Reads the answer [messageIds] names aloud (a grouped response's in
+  /// order), or the [version] shown in its place, as its footer's Read aloud
+  /// does; false when there is nothing to read.
+  final bool Function(List<String> messageIds, int? version) readAloud;
+
+  /// Stops reading aloud.
+  final void Function() stopReadAloud;
+
+  /// Opens Flutter's transcript at [anchor] once it shows again; at the
+  /// latest message when it is null.
+  final void Function(ChatScrollAnchor? anchor) keepReadingPosition;
 }
 
 /// The native chat page over the live Flutter view
@@ -127,7 +185,30 @@ class NativeChatPage implements NativeChatPageFlutterApi {
   /// the chat it holds it for, and the last of the page's own edits it took.
   String _draft = '';
   String? _draftChatId;
+
+  /// What the composer knows of [_draftChatId]'s draft: unknown until it
+  /// tells the chat shown, and again once another chat shows that it has
+  /// not told (its saved draft is being read).
+  PlatformNativeChatDraftRead _draftRead = PlatformNativeChatDraftRead.unknown;
   int _draftRevision = 0;
+
+  /// The composer's dictation, and the last passing notice it would have
+  /// shown under the page (each counted, so the page says it once).
+  PlatformNativeChatDictation _dictation = PlatformNativeChatDictation.idle;
+  String? _notice;
+  int _noticeRevision = 0;
+
+  /// The composer's attach panel (null until the composer has listed it;
+  /// kept across pages and chats until it lists it again) and tray.
+  List<PlatformKeyboardAttachmentActionConfig>? _attachActions;
+  List<PlatformNativeChatTrayItem> _tray = const [];
+
+  /// The dictation's level: the last sent, and the latest waiting for the
+  /// next slot.
+  int? _levelSent;
+  int? _levelWaiting;
+  Timer? _levelSlot;
+  static const _levelInterval = Duration(milliseconds: 50);
 
   /// What iOS has the page show: shown with it, or an update it answered.
   PlatformNativeChatPageState? _told;
@@ -188,18 +269,98 @@ class NativeChatPage implements NativeChatPageFlutterApi {
             _current == _sending)) {
       return;
     }
+    if (state.chatId != _state?.chatId && state.chatId != _draftChatId) {
+      _draftRead = PlatformNativeChatDraftRead.unknown;
+    }
     _state = state;
     _scheduleSync();
   }
 
   /// What Flutter's composer holds now, for the chat [chatId] (null: a new
   /// chat), changed by anything but the page: a chat's draft loaded, a
-  /// prefill, a dictation, its own send.
-  void composerDraft(String? chatId, String text) {
-    if (text == _draft && chatId == _draftChatId) return;
+  /// prefill, a dictation, its own send. [read] is false when the chat's
+  /// saved draft could not be read: the field is the person's own.
+  void composerDraft(String? chatId, String text, {bool read = true}) {
+    final known = read
+        ? PlatformNativeChatDraftRead.read
+        : PlatformNativeChatDraftRead.unread;
+    if (text == _draft && chatId == _draftChatId && known == _draftRead) {
+      return;
+    }
     _draft = text;
     _draftChatId = chatId;
+    _draftRead = known;
     _scheduleSync();
+  }
+
+  /// The composer's dictation changed.
+  void composerDictation(PlatformNativeChatDictation dictation) {
+    if (dictation == _dictation) return;
+    _dictation = dictation;
+    _scheduleSync();
+  }
+
+  /// The composer's attach panel and tray changed (or not: the same again
+  /// sends nothing). Null [actions]: the composer cannot tell yet, and the
+  /// last list stays; null [tray]: unchanged.
+  void composerAttach(
+    List<PlatformKeyboardAttachmentActionConfig>? actions,
+    List<PlatformNativeChatTrayItem>? tray,
+  ) {
+    final listed = actions ?? _attachActions;
+    final held = tray ?? _tray;
+    if (listEquals(listed, _attachActions) && listEquals(held, _tray)) return;
+    _attachActions = listed;
+    _tray = held;
+    _scheduleSync();
+  }
+
+  /// Has the page present [picker] for the composer, while it is up; what
+  /// it picks comes back with [token].
+  void presentPicker(
+    PlatformNativeChatPicker picker,
+    List<String>? extensions,
+    int token,
+  ) {
+    if (_phase != _Phase.showing) return;
+    unawaited(
+      api.presentPicker(picker, extensions, token).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        _logFailure('present-picker', error, stack);
+      }),
+    );
+  }
+
+  /// A passing notice the composer would show, said on the page instead.
+  void composerNotice(String message) {
+    _notice = message;
+    _noticeRevision++;
+    _scheduleSync();
+  }
+
+  /// How loud the dictation hears the person, 0 to 10: to the page while it
+  /// is up, a changed level at most every [_levelInterval].
+  void dictationLevel(int level) {
+    if (_phase != _Phase.showing) return;
+    if (_levelSlot != null) {
+      _levelWaiting = level;
+      return;
+    }
+    if (level == _levelSent) return;
+    _levelSent = level;
+    unawaited(
+      api.dictationLevel(level).catchError((Object error, StackTrace stack) {
+        _logFailure('dictation-level', error, stack);
+      }),
+    );
+    _levelSlot = Timer(_levelInterval, () {
+      _levelSlot = null;
+      final waiting = _levelWaiting;
+      _levelWaiting = null;
+      if (waiting != null) dictationLevel(waiting);
+    });
   }
 
   /// [_state] with the shared draft.
@@ -223,9 +384,20 @@ class NativeChatPage implements NativeChatPageFlutterApi {
       pageTextColor: state.pageTextColor,
       draft: _draft,
       draftChatId: _draftChatId,
+      draftRead: _draftRead,
       draftRevision: _draftRevision,
       sendOnEnter: state.sendOnEnter,
       regenerates: state.regenerates,
+      deletes: state.deletes,
+      inlineActions: state.inlineActions,
+      readAloudMessageId: state.readAloudMessageId,
+      readAloud: state.readAloud,
+      readAloudUsable: state.readAloudUsable,
+      dictation: _dictation,
+      composerNotice: _notice,
+      composerNoticeRevision: _noticeRevision,
+      attachActions: _attachActions,
+      tray: _tray,
     );
   }
 
@@ -376,8 +548,14 @@ class NativeChatPage implements NativeChatPageFlutterApi {
     _phase = _Phase.idle;
     _told = null;
     _sending = null;
-    // The next page shown counts its edits from the start.
+    // The next page shown counts its edits from the start, and has nothing
+    // to say yet.
     _draftRevision = 0;
+    _notice = null;
+    _levelSlot?.cancel();
+    _levelSlot = null;
+    _levelSent = null;
+    _levelWaiting = null;
     covering.value = false;
     final more = _pendingMore;
     _pendingMore = null;
@@ -408,9 +586,15 @@ class NativeChatPage implements NativeChatPageFlutterApi {
     }
     try {
       if (request.anchorAtEnd ?? false) {
-        handOffs.keepReadingPosition(null, 0);
+        handOffs.keepReadingPosition(null);
       } else if (request.anchorMessageId case final messageId?) {
-        handOffs.keepReadingPosition(messageId, request.anchorOffset ?? 0);
+        handOffs.keepReadingPosition(
+          ChatScrollAnchor(
+            messageId: messageId,
+            offsetWithinMessage: request.anchorOffset ?? 0,
+            fractionWithinMessage: request.anchorFraction,
+          ),
+        );
       }
       switch (request.kind) {
         case PlatformNativeChatPageHandOffKind.sidebar:
@@ -462,13 +646,68 @@ class NativeChatPage implements NativeChatPageFlutterApi {
           return applied;
         case PlatformNativeChatPageHandOffKind.attach:
           _pressAfterLeaving(handOffs, (owner) => owner.openAttachments());
+        // Dictation runs in Flutter's composer under the page, which draws
+        // it from what the composer tells.
         case PlatformNativeChatPageHandOffKind.dictate:
-          _pressAfterLeaving(handOffs, (owner) => owner.startDictation());
+          handOffs.startDictation();
+        case PlatformNativeChatPageHandOffKind.stopDictation:
+          handOffs.stopDictation();
+        case PlatformNativeChatPageHandOffKind.cancelDictation:
+          handOffs.cancelDictation();
+        case PlatformNativeChatPageHandOffKind.sendStarted:
+          final send = request.revision;
+          if (send == null) return false;
+          handOffs.sendStarted(send);
+        case PlatformNativeChatPageHandOffKind.sendSettled:
+          final send = request.revision;
+          if (send == null) return false;
+          handOffs.sendSettled(send, request.accepted ?? false);
+        case PlatformNativeChatPageHandOffKind.attachAction:
+          final id = request.text;
+          if (id == null || id.isEmpty) return false;
+          // What Flutter's page draws runs once the page has gone.
+          if (handOffs.attachActionNeedsStandardPage(id)) {
+            _pressAfterLeaving(handOffs, (owner) => owner.runAttachAction(id));
+          } else {
+            handOffs.runAttachAction(id);
+          }
+        case PlatformNativeChatPageHandOffKind.attachFiles:
+          final paths = [...?request.paths];
+          final names = [...?request.names];
+          final token = request.revision;
+          if (paths.isEmpty || paths.length != names.length || token == null) {
+            return false;
+          }
+          handOffs.attachFiles(paths, names, request.images ?? false, token);
+        case PlatformNativeChatPageHandOffKind.removeAttachment:
+          final key = request.text;
+          if (key == null) return false;
+          handOffs.removeAttachment(key);
+        // The app's own speech reads; nothing of it is drawn under the page.
+        case PlatformNativeChatPageHandOffKind.readAloud:
+          final ids = [...?request.messageIds];
+          if (ids.isEmpty) return false;
+          return handOffs.readAloud(ids, request.version);
+        case PlatformNativeChatPageHandOffKind.stopReadAloud:
+          handOffs.stopReadAloud();
       }
       return true;
     } on Object catch (error, stackTrace) {
       _logFailure('hand-off', error, stackTrace);
       return false;
+    }
+  }
+
+  @override
+  Future<String?> attachWebPage(String url, int token) async {
+    final handOffs = this.handOffs;
+    // The page says the app's error wording for a failure it is told.
+    if (handOffs == null) throw StateError('no chat page');
+    try {
+      return await handOffs.attachWebPage(url, token);
+    } on Object catch (error, stackTrace) {
+      _logFailure('attach-web-page', error, stackTrace);
+      rethrow;
     }
   }
 

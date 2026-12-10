@@ -5,6 +5,7 @@ import 'package:conduit/platform/conduit_platform_apis.g.dart';
 import 'package:conduit/platform/native_chat_page.dart';
 import 'package:conduit/platform/native_drawer.dart'
     show nativeDrawerChosenProvider;
+import 'package:conduit_core/database/models/chat_transcript_window.dart';
 import 'package:conduit_core/features/native_screens/native_screen_choice.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart'
@@ -19,7 +20,10 @@ class _MockPageApi extends Mock implements NativeChatPageHostApi {}
 typedef _Kind = PlatformNativeChatPageHandOffKind;
 
 void main() {
-  setUpAll(() => registerFallbackValue(_state()));
+  setUpAll(() {
+    registerFallbackValue(_state());
+    registerFallbackValue(PlatformNativeChatPicker.files);
+  });
 
   late _MockPageApi api;
   late NativeChatPage page;
@@ -57,8 +61,31 @@ void main() {
         },
         openAttachments: () => did.add('attach'),
         startDictation: () => did.add('dictate'),
-        keepReadingPosition: (messageId, offset) =>
-            did.add('read at ${messageId ?? 'latest'} $offset'),
+        stopDictation: () => did.add('stop dictating'),
+        cancelDictation: () => did.add('cancel dictating'),
+        sendStarted: (send) => did.add('send $send started'),
+        sendSettled: (send, accepted) =>
+            did.add('send $send ${accepted ? 'taken' : 'refused'}'),
+        runAttachAction: (id) => did.add('panel $id'),
+        attachActionNeedsStandardPage: (id) => id == 'compareModels',
+        attachFiles: (paths, names, images, token) => did.add(
+          'attach ${names.join(',')}${images ? ' as photos' : ''} for $token',
+        ),
+        removeAttachment: (key) => did.add('remove $key'),
+        attachWebPage: (url, token) async =>
+            url.startsWith('https:') && token == 7 ? null : 'Bad',
+        readAloud: (messageIds, version) {
+          did.add('read ${messageIds.join(',')} version $version');
+          return messageIds.isNotEmpty;
+        },
+        stopReadAloud: () => did.add('stop reading'),
+        keepReadingPosition: (anchor) => did.add(switch (anchor) {
+          null => 'read at latest',
+          ChatScrollAnchor(:final messageId, fractionWithinMessage: final f?) =>
+            'read $f through $messageId',
+          ChatScrollAnchor(:final messageId, :final offsetWithinMessage) =>
+            'read at $messageId $offsetWithinMessage',
+        }),
       );
 
   /// The page as Flutter's chat page has it once it has drawn: chosen,
@@ -429,6 +456,48 @@ void main() {
       });
     });
 
+    test('what the composer knows of the draft is unknown until it tells the '
+        'chat shown, a cold new chat included, and again after a switch to a '
+        'chat it has not told', () {
+      fakeAsync((async) {
+        const read = PlatformNativeChatDraftRead.read;
+        const unknown = PlatformNativeChatDraftRead.unknown;
+        // A new chat's id is null, as the draft's chat is before any tell.
+        shownOn(page, _state());
+        async.flushMicrotasks();
+        verify(() => api.show(_state(draftRead: unknown))).called(1);
+
+        page.composerDraft(null, '');
+        async.flushMicrotasks();
+        verify(() => api.update(_state(draftRead: read))).called(1);
+
+        page.show(_state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+        verify(() => api.update(_state(chatId: 'chat-ebb', draftRead: unknown)))
+            .called(1);
+
+        // Its read failed: the field is the person's own.
+        page.composerDraft('chat-ebb', '', read: false);
+        async.flushMicrotasks();
+        verify(
+          () => api.update(
+            _state(
+              chatId: 'chat-ebb',
+              draftChatId: 'chat-ebb',
+              draftRead: PlatformNativeChatDraftRead.unread,
+            ),
+          ),
+        ).called(1);
+
+        // Back to the new chat, whose draft the composer reads again.
+        page.show(_state());
+        async.flushMicrotasks();
+        verify(
+          () => api.update(_state(draftChatId: 'chat-ebb', draftRead: unknown)),
+        ).called(1);
+      });
+    });
+
     test('an edit made for a chat the composer no longer holds is not '
         'taken, and still counts, so the page shows the composer\'s draft', () {
       fakeAsync((async) {
@@ -486,14 +555,21 @@ void main() {
         async.flushMicrotasks();
         verify(
           () => api.show(
-            _state(chatId: 'chat-ebb', draft: 'Ebb', draftChatId: 'chat-ebb'),
+            _state(
+              chatId: 'chat-ebb',
+              draft: 'Ebb',
+              draftChatId: 'chat-ebb',
+              // An edit taken says nothing of the saved draft's read; the
+              // composer tells that once its bind has landed.
+              draftRead: PlatformNativeChatDraftRead.unknown,
+            ),
           ),
         ).called(1);
       });
     });
 
-    test('the page\'s plus and microphone step aside, then press the '
-        'composer\'s own once the page has gone', () {
+    test('the page\'s plus steps aside, then presses the composer\'s own '
+        'once the page has gone', () {
       fakeAsync((async) {
         shownOn(page, _state(chatId: 'chat-ebb'));
         async.flushMicrotasks();
@@ -504,15 +580,217 @@ void main() {
         check(did).isEmpty();
         page.gone();
         check(did).deepEquals(['attach']);
+      });
+    });
 
-        did.clear();
-        page.show(_state(chatId: 'chat-ebb'));
-        page.handOff(PlatformNativeChatPageHandOff(kind: _Kind.dictate));
+    test('dictation starts, stops and is cancelled with the page up', () {
+      fakeAsync((async) {
+        shownOn(page, _state(chatId: 'chat-ebb'));
         async.flushMicrotasks();
-        check(
-          because: 'the page is away already: pressed at once',
-          did,
-        ).deepEquals(['dictate']);
+
+        for (final kind in [
+          _Kind.dictate,
+          _Kind.stopDictation,
+          _Kind.cancelDictation,
+        ]) {
+          page.handOff(PlatformNativeChatPageHandOff(kind: kind)).ignore();
+        }
+        async.flushMicrotasks();
+        check(did)
+            .deepEquals(['dictate', 'stop dictating', 'cancel dictating']);
+        verifyNever(() => api.dismiss(any()));
+      });
+    });
+
+    test('the composer\'s dictation and its notices reach the page with the '
+        'chat, and a notice already said is not said again', () {
+      fakeAsync((async) {
+        shownOn(page, _state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+        verify(() => api.show(_state(chatId: 'chat-ebb'))).called(1);
+
+        page.composerDictation(PlatformNativeChatDictation.listening);
+        async.flushMicrotasks();
+        verify(
+          () => api.update(
+            _state(
+              chatId: 'chat-ebb',
+              dictation: PlatformNativeChatDictation.listening,
+            ),
+          ),
+        ).called(1);
+
+        page.composerNotice('Voice input is not available');
+        async.flushMicrotasks();
+        verify(
+          () => api.update(
+            _state(
+              chatId: 'chat-ebb',
+              dictation: PlatformNativeChatDictation.listening,
+              composerNotice: 'Voice input is not available',
+              composerNoticeRevision: 1,
+            ),
+          ),
+        ).called(1);
+
+        // The chat page builds again with the same facts: nothing new.
+        page.show(_state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+        verifyNever(() => api.update(any()));
+      });
+    });
+
+    test('the dictation\'s level goes to the page only while it is up, and '
+        'not each repeat', () {
+      fakeAsync((async) {
+        when(() => api.dictationLevel(any())).thenAnswer((_) async {});
+        page.dictationLevel(4);
+        async.flushMicrotasks();
+        verifyNever(() => api.dictationLevel(any()));
+
+        shownOn(page, _state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+        page
+          ..dictationLevel(4)
+          ..dictationLevel(4);
+        async.elapse(const Duration(milliseconds: 100));
+        page.dictationLevel(6);
+        async.elapse(const Duration(milliseconds: 100));
+        verify(() => api.dictationLevel(4)).called(1);
+        verify(() => api.dictationLevel(6)).called(1);
+      });
+    });
+
+    test('a panel action runs in place, and one Flutter\'s page draws '
+        'runs once the page has stepped aside', () {
+      fakeAsync((async) {
+        shownOn(page, _state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+
+        page
+            .handOff(
+              PlatformNativeChatPageHandOff(
+                kind: _Kind.attachAction,
+                text: 'webSearch',
+              ),
+            )
+            .ignore();
+        async.flushMicrotasks();
+        check(did).deepEquals(['panel webSearch']);
+        verifyNever(() => api.dismiss(any()));
+
+        page
+            .handOff(
+              PlatformNativeChatPageHandOff(
+                kind: _Kind.attachAction,
+                text: 'compareModels',
+              ),
+            )
+            .ignore();
+        async.flushMicrotasks();
+        verify(() => api.dismiss(true)).called(1);
+        check(did).deepEquals(['panel webSearch']);
+        page.gone();
+        check(did).deepEquals(['panel webSearch', 'panel compareModels']);
+      });
+    });
+
+    test('picked files, a removal and a web page reach the composer; a pick '
+        'with a name missing is refused', () async {
+      page.handOffs = handOffs();
+      check(
+        await page.handOff(
+          PlatformNativeChatPageHandOff(
+            kind: _Kind.attachFiles,
+            paths: ['/tmp/a', '/tmp/b'],
+            names: ['shore.png', 'dune.png'],
+            images: true,
+            revision: 7,
+          ),
+        ),
+      ).isTrue();
+      check(
+        await page.handOff(
+          PlatformNativeChatPageHandOff(
+            kind: _Kind.attachFiles,
+            paths: ['/tmp/a'],
+            names: [],
+            revision: 7,
+          ),
+        ),
+      ).isFalse();
+      check(
+        await page.handOff(
+          PlatformNativeChatPageHandOff(
+            kind: _Kind.removeAttachment,
+            text: 'file:/tmp/a',
+          ),
+        ),
+      ).isTrue();
+      check(await page.attachWebPage('https://example.com/tides', 7)).isNull();
+      check(await page.attachWebPage('example', 7)).equals('Bad');
+      check(did).deepEquals([
+        'attach shore.png,dune.png as photos for 7',
+        'remove file:/tmp/a',
+      ]);
+    });
+
+    test('the composer\'s panel and tray reach the page, the same again '
+        'sends nothing, and a picker is asked for only while it is up', () {
+      fakeAsync((async) {
+        when(() => api.presentPicker(any(), any(), any()))
+            .thenAnswer((_) async {});
+        page.presentPicker(PlatformNativeChatPicker.photos, null, 1);
+        verifyNever(() => api.presentPicker(any(), any(), any()));
+
+        shownOn(page, _state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+        final actions = [_action('photo')];
+        final tray = [_trayItem('file:/tmp/shore.png')];
+        page.composerAttach(actions, tray);
+        async.flushMicrotasks();
+        verify(
+          () => api.update(
+            _state(chatId: 'chat-ebb', attachActions: actions, tray: tray),
+          ),
+        ).called(1);
+        page.composerAttach(
+          [_action('photo')],
+          [_trayItem('file:/tmp/shore.png')],
+        );
+        async.flushMicrotasks();
+        verifyNever(() => api.update(any()));
+
+        page.presentPicker(PlatformNativeChatPicker.files, ['txt'], 2);
+        verify(
+          () => api.presentPicker(PlatformNativeChatPicker.files, ['txt'], 2),
+        ).called(1);
+      });
+    });
+
+    test('the panel is unknown until the composer lists it, and its last '
+        'list stays when the page shows again for another chat', () {
+      fakeAsync((async) {
+        shownOn(page, _state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+        verify(() => api.show(_state(chatId: 'chat-ebb'))).called(1);
+
+        final actions = [_action('photo')];
+        page.composerAttach(actions, const []);
+        async.flushMicrotasks();
+        page
+          ..gone()
+          ..show(_state(chatId: 'chat-flow'));
+        async.flushMicrotasks();
+        verify(
+          () => api.show(_state(chatId: 'chat-flow', attachActions: actions)),
+        ).called(1);
+
+        // The composer cannot tell yet (a chat loading): the list stays.
+        clearInteractions(api);
+        page.composerAttach(null, const []);
+        async.flushMicrotasks();
+        verifyNever(() => api.update(any()));
       });
     });
 
@@ -539,6 +817,23 @@ void main() {
           ..handOff(
             PlatformNativeChatPageHandOff(
               kind: _Kind.stepAside,
+              anchorMessageId: 'msg-reef',
+              anchorFraction: 0.25,
+            ),
+          )
+          ..show(_state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+        check(
+          because: 'inside one long answer: how far through it, not points',
+          did,
+        ).deepEquals(['read 0.25 through msg-reef']);
+
+        page.gone();
+        did.clear();
+        page
+          ..handOff(
+            PlatformNativeChatPageHandOff(
+              kind: _Kind.stepAside,
               anchorAtEnd: true,
             ),
           )
@@ -547,7 +842,7 @@ void main() {
         check(
           because: 'at the end both pages open at the latest message',
           did,
-        ).deepEquals(['read at latest 0.0']);
+        ).deepEquals(['read at latest']);
       });
     });
   });
@@ -567,6 +862,56 @@ void main() {
       check(
         await page.handOff(PlatformNativeChatPageHandOff(kind: _Kind.sidebar)),
       ).isFalse();
+    });
+
+    test('read aloud and its stop act with the page up, and what the app '
+        'reads and the person\'s layout reach the page', () {
+      fakeAsync((async) {
+        final reading = _state(
+          chatId: 'chat-ebb',
+          readAloudMessageId: 'a2',
+          readAloud: PlatformNativeChatReadAloud.speaking,
+          inlineActions: const ['delete', 'copy'],
+        );
+        shownOn(page, reading);
+        async.flushMicrotasks();
+        verify(() => api.show(reading)).called(1);
+
+        bool? answered;
+        page
+            .handOff(
+              PlatformNativeChatPageHandOff(
+                kind: _Kind.readAloud,
+                messageIds: ['a1', 'a2'],
+              ),
+            )
+            .then((value) => answered = value);
+        async.flushMicrotasks();
+        check(answered).equals(true);
+        page
+            .handOff(
+              PlatformNativeChatPageHandOff(
+                kind: _Kind.readAloud,
+                messageIds: ['a3'],
+                version: 0,
+              ),
+            )
+            .ignore();
+        page
+            .handOff(PlatformNativeChatPageHandOff(kind: _Kind.readAloud))
+            .then((value) => answered = value);
+        page
+            .handOff(PlatformNativeChatPageHandOff(kind: _Kind.stopReadAloud))
+            .ignore();
+        async.flushMicrotasks();
+        check(answered, because: 'nothing named to read').equals(false);
+        check(did).deepEquals([
+          'read a1,a2 version null',
+          'read a3 version 0',
+          'stop reading',
+        ]);
+        verifyNever(() => api.dismiss(any()));
+      });
     });
 
     test('a More item runs once the page has stepped aside, and one from a '
@@ -705,7 +1050,16 @@ PlatformNativeChatPageState _state({
   int moreRevision = 0,
   String draft = '',
   String? draftChatId,
+  PlatformNativeChatDraftRead? draftRead,
   int draftRevision = 0,
+  String? readAloudMessageId,
+  PlatformNativeChatReadAloud readAloud = PlatformNativeChatReadAloud.idle,
+  List<String>? inlineActions,
+  PlatformNativeChatDictation dictation = PlatformNativeChatDictation.idle,
+  String? composerNotice,
+  int composerNoticeRevision = 0,
+  List<PlatformKeyboardAttachmentActionConfig>? attachActions,
+  List<PlatformNativeChatTrayItem> tray = const [],
 }) => PlatformNativeChatPageState(
   chatId: chatId,
   title: title,
@@ -729,7 +1083,44 @@ PlatformNativeChatPageState _state({
   pageTextColor: 0xFF000000,
   draft: draft,
   draftChatId: draftChatId,
+  // Told by the composer once it names a chat; unknown before.
+  draftRead:
+      draftRead ??
+      (draftChatId == null
+          ? PlatformNativeChatDraftRead.unknown
+          : PlatformNativeChatDraftRead.read),
   draftRevision: draftRevision,
   sendOnEnter: false,
   regenerates: true,
+  deletes: true,
+  inlineActions: inlineActions,
+  readAloudMessageId: readAloudMessageId,
+  readAloud: readAloud,
+  readAloudUsable: true,
+  dictation: dictation,
+  composerNotice: composerNotice,
+  composerNoticeRevision: composerNoticeRevision,
+  attachActions: attachActions,
+  tray: tray,
+);
+
+PlatformKeyboardAttachmentActionConfig _action(String id) =>
+    PlatformKeyboardAttachmentActionConfig(
+      id: id,
+      label: id,
+      sfSymbol: 'photo',
+      section: 'attachments',
+      kind: PlatformKeyboardAttachmentActionKind.command,
+      enabled: true,
+      selected: false,
+      dismissesKeyboard: true,
+    );
+
+PlatformNativeChatTrayItem _trayItem(String key) => PlatformNativeChatTrayItem(
+  key: key,
+  name: 'shore.png',
+  image: true,
+  context: false,
+  status: PlatformNativeChatTrayStatus.uploading,
+  progress: 40,
 );

@@ -7,7 +7,8 @@ import '../../../shared/theme/theme_extensions.dart';
 import '../../../shared/utils/platform_scroll_physics.dart';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, listEquals, visibleForTesting;
 import 'package:conduit/core/services/haptic_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -16,7 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/utils/model_logos.dart'
     show ModelLogos, modelLogoCatalogRevisionProvider;
 
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 import 'dart:collection';
 import 'dart:math' as math;
 
@@ -35,7 +36,7 @@ import 'package:conduit_core/features/chat/models/model_selector_layout.dart';
 import 'package:conduit_core/ports/app_lifecycle.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/host_ports.dart'
-    show viewLifecycleProvider;
+    show appLifecycleProvider;
 import 'package:conduit_core/providers/primary_account_providers.dart';
 
 import 'package:conduit_core/services/interaction_activity.dart';
@@ -109,11 +110,12 @@ import 'package:conduit_core/utils/user_display_name.dart'
 import '../../../core/utils/model_icon_utils.dart';
 import '../../../shared/widgets/markdown/markdown_compile_service.dart';
 
-import 'package:conduit_markdown/conduit_markdown.dart';
-
 import '../../../platform/android_assistant_handler.dart';
+import '../../../platform/conduit_platform_apis.g.dart'
+    show PlatformNativeChatPicker, PlatformNativeChatReadAloud;
 import '../../../platform/native_chat_page.dart';
 import '../../../platform/native_drawer.dart' show NativeDrawer;
+import '../../../platform/native_screens.dart' show nativeScreenPushedProvider;
 import '../../navigation/widgets/drawer_shell_page.dart' show openAppSettings;
 import 'native_chat_page_link.dart';
 import '../widgets/chat_backend_not_ready_notice.dart';
@@ -131,6 +133,11 @@ import '../widgets/context_attachment_widget.dart';
 import '../widgets/server_file_picker_sheet.dart';
 import '../services/clipboard_attachment_service.dart';
 import '../services/file_attachment_service.dart';
+import '../widgets/composer_overflow_items.dart'
+    show composerActionNeedsStandardPage;
+import 'package:conduit_core/features/chat/composer/attach_owner.dart';
+import 'package:conduit_core/services/share_staging_cleanup.dart'
+    show cleanupTerminalAttachmentFile;
 
 import 'package:conduit_core/features/chat/services/chat_message_actions.dart';
 import 'package:conduit_core/features/chat/services/chat_send_route.dart';
@@ -169,6 +176,11 @@ import 'package:conduit_core/features/chat/views/chat_bottom_anchor_controller.d
 import 'package:conduit_core/features/chat/views/chat_timeline_render_model.dart';
 import 'package:conduit_core/features/chat/views/chat_turn_render_state.dart';
 import 'package:conduit_core/features/chat/views/transcript_actions.dart';
+import 'package:conduit_core/features/chat/read_aloud/text_to_speech_controller.dart'
+    show
+        TtsPlaybackStatus,
+        readAloudTextOfMessages,
+        textToSpeechControllerProvider;
 import 'package:conduit_core/features/chat/views/transcript_rows.dart';
 
 import '../widgets/streaming_turn_footer.dart';
@@ -683,6 +695,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   StreamSubscription<AppLifecyclePhase>? _appLifecycleSub;
   bool _appResumed = true;
   bool _pageVisible = false;
+  // A native screen pushed over this page hides the chat, although the app
+  // stays in front and the page keeps drawing.
+  late final ValueListenable<bool> _nativeScreenPushed;
 
   /// The native chat page over this one, in a build with native screens.
   NativeChatPageLink? _nativePage;
@@ -817,6 +832,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   void startNewChat() {
+    _attachGenerations.newChat();
     clearHermesTrayForNewChat(ref);
     resetHermesForNewChat(ref);
     resetDirectRunsForNewChat(ref);
@@ -991,14 +1007,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       );
     }
     _providers = ProviderScope.containerOf(context, listen: false);
-    // The view's: a native screen over this page hides the chat, although
-    // the app stays in front.
-    final viewLifecycle = ref.read(viewLifecycleProvider);
-    _appResumed = _isResumed(viewLifecycle.current);
-    _appLifecycleSub = viewLifecycle.changes.listen((phase) {
+    final appLifecycle = ref.read(appLifecycleProvider);
+    _appResumed = _isResumed(appLifecycle.current);
+    _appLifecycleSub = appLifecycle.changes.listen((phase) {
       _appResumed = _isResumed(phase);
       _reportShownChat();
     });
+    _nativeScreenPushed = ref.read(nativeScreenPushedProvider)
+      ..addListener(_reportShownChat);
 
     _screenContextSub = ref.listenManual(screenContextProvider, (_, next) {
       if (next == null || next.isEmpty) {
@@ -1028,7 +1044,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       (conversation) =>
           conversation == null ? null : conversationScopedId(conversation),
     );
+    _attachModelSub = ref.listenManual(
+      selectedModelProvider.select((model) => model?.id),
+      (_, _) => _observeAttachOwner(),
+      fireImmediately: true,
+    );
     _conversationIdSub = ref.listenManual(conversationIdListenable, (_, next) {
+      _observeAttachOwner();
       _handleConversationChanged(next);
       _reportShownChat();
     });
@@ -1123,7 +1145,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       (phase ?? AppLifecyclePhase.resumed) == AppLifecyclePhase.resumed;
 
   /// Whether the page is on screen with the app in the foreground.
-  bool get _onScreen => _pageVisible && _appResumed;
+  bool get _onScreen =>
+      _pageVisible && _appResumed && !_nativeScreenPushed.value;
 
   /// Tells the core which chat this page shows, so it keeps that chat read
   /// while it does: the open chat while the page is on screen and the app in
@@ -1149,12 +1172,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       scheduleMicrotask(() => markConversationRead(_providers, left));
     }
     _appLifecycleSub?.cancel();
+    _nativeScreenPushed.removeListener(_reportShownChat);
     scheduleMicrotask(() => _shownChats.show(_shownChatView, null));
     _livePromptNotifier.cancel();
     _screenContextSub?.close();
     _conversationLoadingSub?.close();
     _reviewerModeSub?.close();
     _conversationIdSub?.close();
+    _attachModelSub?.close();
     _authEpochSub?.close();
     _apiOwnerSub?.close();
     _databaseOwnerSub?.close();
@@ -2127,15 +2152,198 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   void _showHermesFilesOnlyInHermesChats() {
     if (!mounted) return;
+    // Under the native chat page a snack bar would be drawn under it.
+    if (_nativePage?.composerNotice(
+          hermesFilesRefusedMessage(
+            AppLocalizations.of(context)!,
+            HermesFilesRefusal.notItsOwnChat,
+          ),
+        ) ??
+        false) {
+      return;
+    }
     showHermesFilesRefused(context, HermesFilesRefusal.notItsOwnChat);
   }
 
+  /// Takes the tray item [key] (as the native page names it) out of the
+  /// composer's tray, as its card's remove does.
+  void _removeTrayItem(String key) {
+    for (final file in ref.read(attachedFilesProvider)) {
+      if (composerTrayFileKey(file) == key) {
+        unawaited(
+          ref
+              .read(mediaUploadControllerProvider)
+              .removeAttachment(file.file.path),
+        );
+        return;
+      }
+    }
+    for (final attachment in ref.read(contextAttachmentsProvider)) {
+      if (composerTrayContextKey(attachment) == key) {
+        ref.read(contextAttachmentsProvider.notifier).remove(attachment.id);
+        return;
+      }
+    }
+  }
+
+  /// Whether the native chat page covers this page: its own pickers and
+  /// alerts present over it, where this page's would be drawn under it.
+  bool get _nativePageCovers => _nativePage?.covered ?? false;
+
+  /// The Files picker's types for the selected model.
+  List<String>? _localFilePickerExtensions() => chatLocalFilePickerExtensions(
+    ref.read(selectedModelProvider),
+    desktopHermes:
+        ref.read(hermesConfigProvider).mode == HermesBackendMode.desktopGateway,
+    hermesResponsesFiles:
+        ref.read(hermesCapabilitiesProvider).asData?.value.inputFiles == true,
+  );
+
+  /// Moves on with every chat, model and New Chat: a pick or a page read
+  /// belongs to the one it was asked in, even if the person comes back.
+  final _attachGenerations = AttachGenerations();
+  ProviderSubscription<String?>? _attachModelSub;
+
+  void _observeAttachOwner() => _attachGenerations.observe(
+    chat: switch (ref.read(activeConversationProvider)) {
+      final conversation? => conversationScopedId(conversation),
+      null => null,
+    },
+    model: ref.read(selectedModelProvider)?.id,
+  );
+
+  /// The native page's picker that is open, and what it was opened for.
+  ({int token, _AttachOwner owner})? _nativePick;
+  int _nativePickTokens = 0;
+
+  /// What a picker or a page read is asked for: the account and its
+  /// session, the chat, and the model, whose backend decides where a pick
+  /// goes.
+  _AttachOwner _captureAttachOwner() {
+    _observeAttachOwner();
+    return (
+      send: captureChatSendOwner(ref),
+      generation: _attachGenerations.current,
+    );
+  }
+
+  bool _attachOwnerIsCurrent(_AttachOwner owner) {
+    if (!mounted) return false;
+    _observeAttachOwner();
+    return _attachGenerations.holds(owner.generation) &&
+        chatSendOwnerIsCurrent(ref, owner.send);
+  }
+
+  /// A pick or a page read that came back for another chat, account or
+  /// model: nothing was attached, and the person is told.
+  void _sayAttachOwnerChanged() {
+    if (!mounted) return;
+    final message = AppLocalizations.of(context)!.attachmentOwnerChanged;
+    if (_nativePage?.composerNotice(message) ?? false) return;
+    AdaptiveSnackBar.show(
+      context,
+      message: message,
+      type: AdaptiveSnackBarType.warning,
+    );
+  }
+
+  /// Presents the native page's [picker], remembering what it is for.
+  void _presentNativePicker(
+    PlatformNativeChatPicker picker,
+    List<String>? extensions,
+  ) {
+    final token = ++_nativePickTokens;
+    _nativePick = (token: token, owner: _captureAttachOwner());
+    _nativePage!.presentPicker(picker, extensions, token);
+  }
+
+  /// What the native picker [token] was opened for; null when another has
+  /// been opened since.
+  _AttachOwner? _nativePickOwner(int token) {
+    final pick = _nativePick;
+    return pick != null && pick.token == token ? pick.owner : null;
+  }
+
+  /// Takes what a picker picked, as every way into the composer's tray
+  /// from a picker does ([acceptPickedAttachments]), while [owner] still
+  /// shows.
+  Future<bool> _acceptPicked(
+    List<LocalAttachment> picked, {
+    required bool convertImages,
+    required _AttachOwner owner,
+    Future<void> Function(String path)? discardStaged,
+  }) async {
+    final upload = ref.read(mediaUploadControllerProvider);
+    final accepted = await acceptPickedAttachments(
+      picked,
+      convertImages: convertImages,
+      owns: () => _attachOwnerIsCurrent(owner),
+      addFiles: ref.read(attachedFilesProvider.notifier).addFiles,
+      upload: (attachment, size) => upload.upload(
+        filePath: attachment.file.path,
+        fileName: attachment.displayName,
+        fileSize: size,
+      ),
+      discardStaged: discardStaged,
+    );
+    if (!accepted && !_attachOwnerIsCurrent(owner)) _sayAttachOwnerChanged();
+    return accepted;
+  }
+
+  /// What the native chat page's pickers picked and copied ([paths], shown
+  /// as [names]): taken as this page's own picks are, after the same
+  /// Hermes check its plus runs before a picker opens; the copies go when
+  /// they are not taken.
+  Future<void> _attachNativePicks(
+    List<String> paths,
+    List<String> names, {
+    required bool images,
+    required int token,
+  }) async {
+    Future<void> discard(String path) async {
+      await cleanupTerminalAttachmentFile(path);
+    }
+
+    final owner = _nativePickOwner(token);
+    if (owner == null ||
+        !_attachOwnerIsCurrent(owner) ||
+        paths.isEmpty ||
+        paths.length != names.length ||
+        _refuseHermesFilesHere()) {
+      for (final path in paths) {
+        await discard(path);
+      }
+      if (owner == null || !_attachOwnerIsCurrent(owner)) {
+        _sayAttachOwnerChanged();
+      }
+      return;
+    }
+    await _acceptPicked(
+      [
+        for (var i = 0; i < paths.length; i++)
+          LocalAttachment(file: File(paths[i]), displayName: names[i]),
+      ],
+      convertImages: images,
+      owner: owner,
+      discardStaged: discard,
+    );
+  }
+
   void _handleFileAttachment() async {
+    final owner = _captureAttachOwner();
     if (_refuseHermesFilesHere()) return;
     // Check if selected model supports file upload
     final fileUploadCapableModels = ref.read(fileUploadCapableModelsProvider);
     if (fileUploadCapableModels.isEmpty) {
       if (!mounted) return;
+      return;
+    }
+
+    if (_nativePageCovers) {
+      _presentNativePicker(
+        PlatformNativeChatPicker.files,
+        _localFilePickerExtensions(),
+      );
       return;
     }
 
@@ -2146,46 +2354,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
     try {
       final attachments = await fileService.pickFiles(
-        allowedExtensions: chatLocalFilePickerExtensions(
-          ref.read(selectedModelProvider),
-          desktopHermes:
-              ref.read(hermesConfigProvider).mode ==
-              HermesBackendMode.desktopGateway,
-          hermesResponsesFiles:
-              ref.read(hermesCapabilitiesProvider).asData?.value.inputFiles ==
-              true,
-        ),
+        allowedExtensions: _localFilePickerExtensions(),
       );
-      if (attachments.isEmpty) return;
-
-      // Keep the 20 MB guardrail for images; non-image uploads can be larger.
-      for (final attachment in attachments) {
-        final fileSize = await attachment.file.length();
-        if (attachment.isImage && !validateFileSize(fileSize, 20)) {
-          if (!mounted) return;
-          return;
-        }
-      }
-
-      // Add files to the attachment list
-      ref.read(attachedFilesProvider.notifier).addFiles(attachments);
-
-      // Drive uploads via the shared media-upload controller (fold-out, not an
-      // outbox op) for unified retry/progress.
-      for (final attachment in attachments) {
-        unawaited(
-          ref
-              .read(mediaUploadControllerProvider)
-              .upload(
-                filePath: attachment.file.path,
-                fileName: attachment.displayName,
-                fileSize: await attachment.file.length(),
-              )
-              .catchError((Object e) {
-                DebugLogger.log('Upload failed: $e', scope: 'chat/page');
-              }),
-        );
-      }
+      if (attachments.isEmpty || !mounted) return;
+      await _acceptPicked(attachments, convertImages: false, owner: owner);
     } catch (e) {
       if (!mounted) return;
       DebugLogger.log('File selection failed: $e', scope: 'chat/page');
@@ -2205,6 +2377,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           return;
         }
         try {
+          // From the top view controller: over the native chat page too.
           final selectedId = await NativeSheetBridge.instance
               .presentOptionsSelector(
                 title: AppLocalizations.of(context)!.files,
@@ -2234,6 +2407,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             return;
           }
         }
+        // This page's sheet would be drawn under the native chat page.
+        if (_nativePage?.composerNotice(
+              AppLocalizations.of(context)!.errorMessage,
+            ) ??
+            false) {
+          return;
+        }
+        if (!mounted) return;
         ThemedSheets.showCustom<void>(
           context: context,
           isScrollControlled: true,
@@ -2263,12 +2444,23 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       'Starting image attachment process - fromCamera: $fromCamera',
       scope: 'chat/page',
     );
+    final owner = _captureAttachOwner();
     if (_refuseHermesFilesHere()) return;
 
     // Check if selected model supports vision
     final visionCapableModels = ref.read(visionCapableModelsProvider);
     if (visionCapableModels.isEmpty) {
       if (!mounted) return;
+      return;
+    }
+
+    if (_nativePageCovers) {
+      _presentNativePicker(
+        fromCamera
+            ? PlatformNativeChatPicker.camera
+            : PlatformNativeChatPicker.photos,
+        null,
+      );
       return;
     }
 
@@ -2302,52 +2494,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         return;
       }
 
-      final imageSizes = <LocalAttachment, int>{};
-      for (final attachment in attachments) {
-        DebugLogger.log(
-          'Image selected: ${attachment.file.path}',
-          scope: 'chat/page',
-        );
-        DebugLogger.log(
-          'Image display name: ${attachment.displayName}',
-          scope: 'chat/page',
-        );
-        final imageSize = await attachment.file.length();
-        imageSizes[attachment] = imageSize;
-        DebugLogger.log('Image size: $imageSize bytes', scope: 'chat/page');
-
-        // Validate file size (default 20MB limit like OpenWebUI)
-        if (!validateFileSize(imageSize, 20)) {
-          if (!mounted) return;
-          return;
-        }
-      }
-
-      // Add images to the attachment list
-      ref.read(attachedFilesProvider.notifier).addFiles(attachments);
-      DebugLogger.log(
-        'Images added to attachment list: ${attachments.length}',
-        scope: 'chat/page',
-      );
-
-      // Drive uploads via the shared media-upload controller for unified
-      // retry/progress.
-      DebugLogger.log('Uploading image(s)...', scope: 'chat/page');
-      for (final attachment in attachments) {
-        unawaited(
-          ref
-              .read(mediaUploadControllerProvider)
-              .upload(
-                filePath: attachment.file.path,
-                fileName: attachment.displayName,
-                fileSize:
-                    imageSizes[attachment] ?? await attachment.file.length(),
-              )
-              .catchError((Object e) {
-                DebugLogger.log('Image upload failed: $e', scope: 'chat/page');
-              }),
-        );
-      }
+      if (!mounted) return;
+      // The picker converted as it picked.
+      await _acceptPicked(attachments, convertImages: false, owner: owner);
     } catch (e) {
       DebugLogger.log('Image attachment error: $e', scope: 'chat/page');
       if (!mounted) return;
@@ -2393,9 +2542,45 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     );
   }
 
+  /// Reads the web page at [url] into the composer's context; null when it
+  /// did, else why not, in the app's words. The Web Page dialog, and the
+  /// native chat page's own, both read through here. The page lands only
+  /// in the chat, account and model it was asked for ([owner]; the ones
+  /// shown now when null).
+  Future<String?> _attachWebPage(String url, {_AttachOwner? owner}) async {
+    final asked = owner ?? _captureAttachOwner();
+    final api = ref.read(apiServiceProvider);
+    final l10n = AppLocalizations.of(context)!;
+    if (!_attachOwnerIsCurrent(asked)) return l10n.attachmentOwnerChanged;
+    if (api == null) return l10n.failedToAttachContent;
+    final trimmedUrl = url.trim();
+    final parsed = Uri.tryParse(trimmedUrl);
+    if (parsed == null ||
+        !(parsed.isScheme('http') || parsed.isScheme('https'))) {
+      return l10n.invalidHttpUrl;
+    }
+    try {
+      final page = await readUrlContext(api, trimmedUrl);
+      if (page.content.isEmpty) {
+        return page.youtube
+            ? l10n.youtubeTranscriptFetchFailed
+            : l10n.webpageNoReadableContent;
+      }
+      if (!_attachOwnerIsCurrent(asked)) return l10n.attachmentOwnerChanged;
+      ref.read(contextAttachmentsProvider.notifier).addUrlContext(page);
+      return null;
+    } catch (_) {
+      return l10n.failedToAttachContent;
+    }
+  }
+
   Future<void> _promptAttachWebpage() async {
     final api = ref.read(apiServiceProvider);
     if (api == null) return;
+    if (_nativePageCovers) {
+      _presentNativePicker(PlatformNativeChatPicker.webPage, null);
+      return;
+    }
     final l10n = AppLocalizations.of(context)!;
     String url = '';
     bool submitting = false;
@@ -2470,29 +2655,15 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                             errorText = null;
                           });
                           try {
-                            final trimmedUrl = url.trim();
-                            final page = await readUrlContext(
-                              api,
-                              trimmedUrl,
-                            );
-                            if (page.content.isEmpty) {
-                              setError(
-                                page.youtube
-                                    ? l10n.youtubeTranscriptFetchFailed
-                                    : l10n.webpageNoReadableContent,
-                              );
+                            final failure = await _attachWebPage(url);
+                            if (failure != null) {
+                              setError(failure);
                               return;
                             }
-                            ref
-                                .read(contextAttachmentsProvider.notifier)
-                                .addUrlContext(page);
-
                             if (!mounted || !dialogContext.mounted) {
                               return;
                             }
                             Navigator.of(dialogContext).pop();
-                          } catch (_) {
-                            setError(l10n.failedToAttachContent);
                           } finally {
                             if (mounted) {
                               setState(() => submitting = false);
@@ -4009,10 +4180,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 chatMessageByIdProvider(messageId),
               );
               if (currentMessage != null) {
-                // User content is stored raw (never presentation-escaped) and
-                // owns its markup; copy it verbatim — the assistant clipboard
-                // sanitizer would decode entities the user actually typed.
-                Clipboard.setData(ClipboardData(text: currentMessage.content));
+                Clipboard.setData(
+                  ClipboardData(
+                    text: messageCopyText([
+                      currentMessage.content,
+                    ], question: true),
+                  ),
+                );
               }
             },
             onDelete: _messagesDeletable(rowRef)
@@ -4182,16 +4356,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   ///
   /// Read on demand rather than cached with the layout metadata, whose
   /// signature deliberately ignores message content.
-  String _joinGroupedResponseText(WidgetRef rowRef, List<String> groupIds) {
-    final parts = <String>[];
-    for (final id in groupIds) {
-      final content = rowRef.read(chatMessageByIdProvider(id))?.content.trim();
-      if (content != null && content.isNotEmpty) {
-        parts.add(content);
-      }
-    }
-    return parts.join('\n\n');
-  }
+  String _joinGroupedResponseText(WidgetRef rowRef, List<String> groupIds) =>
+      joinGroupedResponseText([
+        for (final id in groupIds)
+          rowRef.read(chatMessageByIdProvider(id))?.content,
+      ]);
 
   void _scheduleMarkdownPrewarm(
     List<ChatMessage> messages, {
@@ -4239,10 +4408,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   void _copyMessage(String content) {
-    final cleanedContent = ConduitMarkdownPreprocessor.sanitizeForClipboard(
-      content,
-    );
-    Clipboard.setData(ClipboardData(text: cleanedContent));
+    Clipboard.setData(ClipboardData(text: messageCopyText([content])));
   }
 
   /// Deletes every row of one grouped assistant response.
@@ -4574,17 +4740,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   /// Whether this page holds something the native chat page over it cannot
-  /// show: a prompt or approval the composer shows, files or context in
-  /// its tray (from a share or an intent), or a draft with a model or a
-  /// skill picked into it.
+  /// show: a prompt or approval the composer shows, or a draft with a model
+  /// or a skill picked into it. Files and context in the tray show on the
+  /// page.
   bool _nativePageNeedsFlutter(WidgetRef watchRef) {
     if (_nativePage?.composer?.holdsMentions ?? false) return true;
-    if (watchRef.watch(attachedFilesProvider.select((f) => f.isNotEmpty)) ||
-        watchRef.watch(
-          contextAttachmentsProvider.select((a) => a.isNotEmpty),
-        )) {
-      return true;
-    }
     final prompts = _watchComposerPrompts(watchRef);
     return prompts.persisted != null ||
         prompts.live != null ||
@@ -5101,6 +5261,17 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }) {
     final theme = context.conduitTheme;
     final title = activeConversation?.title.trim();
+    // Which answer reads and how, not each word it reaches.
+    final speech = ref.watch(
+      textToSpeechControllerProvider.select(
+        (state) => (
+          messageId: state.activeMessageId,
+          status: state.status,
+          initialized: state.initialized,
+          available: state.available,
+        ),
+      ),
+    );
     return NativeChatFacts(
       chatId: activeConversation?.id,
       title: title == null || title.isEmpty ? null : title,
@@ -5127,6 +5298,22 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       pageTextColor: theme.textPrimary.toARGB32(),
       sendOnEnter: ref.watch(appSettingsProvider.select((s) => s.sendOnEnter)),
       regenerates: !ref.watch(activeChatUsesTerminalAgentProvider),
+      deletes: chatMessagesDeletable(
+        libreChatChat: isLibreChatConversation(activeConversation),
+      ),
+      inlineActions: ref.watch(
+        appSettingsProvider.select((s) => s.inlineMessageActions),
+      ),
+      readAloudMessageId: speech.messageId,
+      readAloud: switch (speech.status) {
+        TtsPlaybackStatus.idle => PlatformNativeChatReadAloud.idle,
+        TtsPlaybackStatus.initializing ||
+        TtsPlaybackStatus.loading => PlatformNativeChatReadAloud.preparing,
+        TtsPlaybackStatus.speaking ||
+        TtsPlaybackStatus.paused => PlatformNativeChatReadAloud.speaking,
+        TtsPlaybackStatus.error => PlatformNativeChatReadAloud.failed,
+      },
+      readAloudUsable: !speech.initialized || speech.available,
     );
   }
 
@@ -5159,33 +5346,76 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             link.composer?.applyDraft(chatId, text) ?? false,
         openAttachments: () => link.composer?.openAttachments(),
         startDictation: () => link.composer?.startDictation(),
+        stopDictation: () => link.composer?.stopDictation(),
+        cancelDictation: () => unawaited(link.composer?.cancelDictation()),
+        sendStarted: (send) => link.composer?.sendStarted(send),
+        sendSettled: (send, accepted) =>
+            link.composer?.sendSettled(send, accepted),
+        runAttachAction: (id) => link.composer?.runAttachAction(id),
+        attachActionNeedsStandardPage: composerActionNeedsStandardPage,
+        attachFiles: (paths, names, images, token) {
+          if (mounted) {
+            unawaited(
+              _attachNativePicks(paths, names, images: images, token: token),
+            );
+          }
+        },
+        removeAttachment: (key) {
+          if (mounted) _removeTrayItem(key);
+        },
+        attachWebPage: (url, token) async {
+          if (!mounted) return null;
+          final owner = _nativePickOwner(token);
+          if (owner == null) {
+            return AppLocalizations.of(context)!.attachmentOwnerChanged;
+          }
+          return _attachWebPage(url, owner: owner);
+        },
+        readAloud: (messageIds, version) {
+          if (!mounted) return false;
+          // What the answer's own footer reads, from the app's transcript,
+          // by the id it reads by: its response's last row.
+          final text = readAloudTextOfMessages(
+            ref.read(chatMessagesProvider),
+            messageIds,
+            version: version,
+          );
+          if (text.trim().isEmpty) return false;
+          unawaited(
+            ref
+                .read(textToSpeechControllerProvider.notifier)
+                .toggleForMessage(messageId: messageIds.last, text: text),
+          );
+          return true;
+        },
+        stopReadAloud: () {
+          if (mounted) {
+            unawaited(ref.read(textToSpeechControllerProvider.notifier).stop());
+          }
+        },
         keepReadingPosition: _keepNativeReadingPosition,
       );
 
-  /// The native page steps aside while the person reads [messageId]: the
+  /// The native page steps aside while the person reads at [anchor]: the
   /// transcript, built again as the page goes, opens there. With no
-  /// [messageId] the person was at the latest message, and it opens there,
+  /// [anchor] the person was at the latest message, and it opens there,
   /// wherever this page's own list was left.
-  void _keepNativeReadingPosition(String? messageId, double offset) {
+  void _keepNativeReadingPosition(ChatScrollAnchor? anchor) {
     if (!mounted) return;
     // The native page had the scroll: a pin this page set before it came is
     // over, and would otherwise keep the list from following.
     _clearPinToTopAnchor(
-      nextMode: messageId == null
+      nextMode: anchor == null
           ? _ChatTimelineScrollMode.followingLatest
           : _ChatTimelineScrollMode.freeScrolling,
     );
-    if (messageId == null) {
+    if (anchor == null) {
       _bottomAnchorController.resetForDetachedScroll();
       _timelineScrollMode = _ChatTimelineScrollMode.followingLatest;
       _initialScrollAnchor = null;
       if (_lastConversationId case final id?) _savedScrollAnchors.remove(id);
       return;
     }
-    final anchor = ChatScrollAnchor(
-      messageId: messageId,
-      offsetWithinMessage: offset,
-    );
     _bottomAnchorController.detachByUser();
     _timelineScrollMode = _ChatTimelineScrollMode.freeScrolling;
     _initialScrollAnchor = anchor;
@@ -7177,3 +7407,6 @@ typedef _ComposerPrompts = ({
   ChatMessage? libreChat,
   LibreChatPendingAction? libreChatAction,
 });
+
+/// What a picker or a page read was asked for ([_ChatPageState]).
+typedef _AttachOwner = ({ChatSendOwner send, int generation});

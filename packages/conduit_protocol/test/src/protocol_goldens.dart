@@ -7,7 +7,7 @@
 const Map<String, String> protocolGoldens = <String, String>{
   'handshakeRequest': r'''
 {
-  "protocolVersion": "1.134.0",
+  "protocolVersion": "wire-0123456789ab",
   "clientName": "conduit-desktop-ui",
   "clientVersion": "0.1.0",
   "windowKind": "main",
@@ -17,7 +17,7 @@ const Map<String, String> protocolGoldens = <String, String>{
 
   'handshakeRequestFeatures': r'''
 {
-  "protocolVersion": "1.134.0",
+  "protocolVersion": "wire-0123456789ab",
   "clientName": "protocol-probe",
   "clientVersion": "1",
   "windowKind": "main",
@@ -30,7 +30,7 @@ const Map<String, String> protocolGoldens = <String, String>{
 
   'handshakeResponseFeatures': r'''
 {
-  "protocolVersion": "1.134.0",
+  "protocolVersion": "wire-0123456789ab",
   "daemonVersion": "0.0.0",
   "sessionId": "phone-1",
   "capabilities": {
@@ -87,7 +87,7 @@ const Map<String, String> protocolGoldens = <String, String>{
 
   'handshakeResponse': r'''
 {
-  "protocolVersion": "1.134.0",
+  "protocolVersion": "wire-0123456789ab",
   "daemonVersion": "0.1.0",
   "sessionId": "0f9d1c2e-4b6a-4d8f-9a1b-2c3d4e5f6071",
   "capabilities": {
@@ -301,6 +301,48 @@ const Map<String, String> protocolGoldens = <String, String>{
     "calls",
     "apple",
     "location"
+  ]
+}''',
+
+  'capabilitiesDaemon': r'''
+{
+  "workspace": false,
+  "notes": true,
+  "channels": false,
+  "hermes": false,
+  "terminal": false,
+  "calendar": false,
+  "automations": false,
+  "scheduledTasks": false,
+  "adminPanel": false,
+  "adminGroups": false,
+  "hermesOnly": false,
+  "workspaceModels": false,
+  "workspaceKnowledge": false,
+  "workspacePrompts": false,
+  "workspaceTools": false,
+  "workspaceSkills": false,
+  "folders": false,
+  "webhooks": false,
+  "memories": false,
+  "codeInterpreter": false,
+  "codeExecution": false,
+  "imageGeneration": false,
+  "webSearch": false,
+  "directConnections": false,
+  "mcp": false,
+  "serverStt": false,
+  "onDeviceStt": false,
+  "serverTts": false,
+  "deviceTts": false,
+  "appleOnDeviceModels": false,
+  "applePcc": false,
+  "branchNavigation": false,
+  "messageRating": false,
+  "tags": false,
+  "bulkSelection": false,
+  "notOffered": [
+    "settingsPages"
   ]
 }''',
 
@@ -1065,6 +1107,28 @@ const Map<String, String> protocolGoldens = <String, String>{
   "openChat": true
 }''',
 
+  'sendTurnShownTray': r'''
+{
+  "chatId": "chat-1",
+  "text": "Compare these two",
+  "toolIds": [],
+  "knowledge": [],
+  "webSearch": false,
+  "imageGeneration": false,
+  "codeInterpreter": false,
+  "fileIds": [],
+  "context": [],
+  "mentions": [],
+  "filterIds": [],
+  "compareModels": [],
+  "temporary": false,
+  "openChat": true,
+  "shownTray": [
+    "file:/staging/7f3a/harbor.png",
+    "context:5b1e0c2a"
+  ]
+}''',
+
   'steerTurn': r'''
 {
   "chatId": "local:hermes_7c1f",
@@ -1671,6 +1735,243 @@ const Map<String, String> protocolGoldens = <String, String>{
     "127.0.0.1",
     "::1"
   ]
+}''',
+
+  'settingsValueFlag': r'''
+{
+  "flag": true
+}''',
+
+  'settingsValueText': r'''
+{
+  "text": "newChat"
+}''',
+
+  'settingsValueNumber': r'''
+{
+  "number": 1.25
+}''',
+
+  'settingsValueOrder': r'''
+{
+  "order": [
+    "message-action:copy",
+    "message-action:share"
+  ]
+}''',
+
+  'settingsOption': r'''
+{
+  "id": "overlay",
+  "label": "Show Overlay",
+  "enabled": true,
+  "destructive": false
+}''',
+
+  'settingsOptionFull': r'''
+{
+  "id": "sample-palette",
+  "label": "Sample Palette",
+  "subtitle": "Warm and quiet",
+  "symbol": "paintpalette",
+  "enabled": false,
+  "destructive": true,
+  "filterGroup": "Samples",
+  "swatches": [
+    4294967295,
+    4279312947
+  ],
+  "darkSwatches": [
+    4278190080,
+    4292734719
+  ]
+}''',
+
+  'settingsRow': r'''
+{
+  "id": "send-on-enter",
+  "kind": "toggle",
+  "title": "Send with Enter",
+  "symbol": "paperplane",
+  "value": {
+    "flag": false
+  },
+  "options": [],
+  "destructive": false,
+  "accent": false,
+  "checked": false,
+  "disabled": false
+}''',
+
+  'settingsRowFull': r'''
+{
+  "id": "sample-speed",
+  "kind": "slider",
+  "title": "Sample Speed",
+  "subtitle": "How fast the sample goes",
+  "symbol": "speedometer",
+  "value": {
+    "number": 1.5
+  },
+  "placeholder": "A speed",
+  "options": [
+    {
+      "id": "slow",
+      "label": "Slow",
+      "enabled": true,
+      "destructive": false
+    }
+  ],
+  "min": 0.5,
+  "max": 2.0,
+  "divisions": 6,
+  "keyboard": "decimal",
+  "passwordRole": "newPassword",
+  "filterAllLabel": "All",
+  "opens": "sample-speed-help",
+  "showsDisclosure": false,
+  "destructive": true,
+  "accent": true,
+  "checked": true,
+  "disabled": true,
+  "confirmMessage": "Change the sample speed?"
+}''',
+
+  'settingsSection': r'''
+{
+  "rows": [
+    {
+      "id": "message-action:copy",
+      "kind": "toggle",
+      "title": "Copy",
+      "symbol": "square.on.square",
+      "value": {
+        "flag": true
+      },
+      "options": [],
+      "destructive": false,
+      "accent": false,
+      "checked": false,
+      "disabled": false
+    }
+  ],
+  "title": "Below Responses",
+  "footer": "Drag to change the order.",
+  "reorderId": "message-actions-reorder"
+}''',
+
+  'settingsDiscardPrompt': r'''
+{
+  "title": "Discard Changes?",
+  "message": "What you changed on this page is not saved.",
+  "discardLabel": "Discard",
+  "keepLabel": "Keep Editing"
+}''',
+
+  'settingsPage': r'''
+{
+  "id": "chats",
+  "title": "Chats",
+  "sections": [
+    {
+      "rows": [
+        {
+          "id": "message-actions",
+          "kind": "navigation",
+          "title": "Message Actions",
+          "symbol": "ellipsis.circle",
+          "options": [],
+          "opens": "message-actions",
+          "destructive": false,
+          "accent": false,
+          "checked": false,
+          "disabled": false
+        }
+      ]
+    },
+    {
+      "rows": [
+        {
+          "id": "android-assistant-trigger",
+          "kind": "segment",
+          "title": "Android Digital Assistant",
+          "symbol": "sparkles",
+          "value": {
+            "text": "overlay"
+          },
+          "options": [
+            {
+              "id": "overlay",
+              "label": "Show Overlay",
+              "enabled": true,
+              "destructive": false
+            },
+            {
+              "id": "newChat",
+              "label": "Open a New Chat",
+              "enabled": true,
+              "destructive": false
+            }
+          ],
+          "destructive": false,
+          "accent": false,
+          "checked": false,
+          "disabled": false
+        }
+      ],
+      "footer": "Choose what happens when you trigger the assistant."
+    }
+  ],
+  "busy": false,
+  "edited": false
+}''',
+
+  'settingsPageDraft': r'''
+{
+  "id": "sample-draft",
+  "title": "Sample Draft",
+  "sections": [],
+  "confirmId": "sample-draft-save",
+  "confirmLabel": "Done",
+  "discardPrompt": {
+    "title": "Discard Changes?",
+    "message": "What you changed on this page is not saved.",
+    "discardLabel": "Discard",
+    "keepLabel": "Keep Editing"
+  },
+  "busy": true,
+  "edited": true
+}''',
+
+  'settingsPageOpen': r'''
+{
+  "pageId": "chats",
+  "platform": "ios",
+  "kinds": [
+    "navigation",
+    "toggle",
+    "info"
+  ]
+}''',
+
+  'settingsPageAct': r'''
+{
+  "pageId": "chats",
+  "rowId": "send-on-enter",
+  "value": {
+    "flag": true
+  }
+}''',
+
+  'settingsPageActTap': r'''
+{
+  "pageId": "message-actions",
+  "rowId": "message-actions-reset"
+}''',
+
+  'settingsPageRef': r'''
+{
+  "pageId": "chats"
 }''',
 
   'mcpApprovalSummary': r'''
@@ -6546,6 +6847,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "archivedCount": 0,
     "archivedVisible": false,
     "folders": [],
+    "markAllRead": false,
     "foldersEnabled": true
   },
   "failed": [
@@ -6664,6 +6966,7 @@ const Map<String, String> protocolGoldens = <String, String>{
         "canWrite": true
       }
     ],
+    "markAllRead": false,
     "foldersEnabled": true
   }
 }''',
@@ -6698,6 +7001,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "archivedCount": 0,
   "archivedVisible": false,
   "folders": [],
+  "markAllRead": false,
   "foldersEnabled": false
 }''',
 
@@ -6914,6 +7218,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "archivedCount": 12,
   "archivedVisible": false,
   "folders": [],
+  "markAllRead": true,
   "foldersEnabled": true
 }''',
 
@@ -9930,6 +10235,29 @@ const Map<String, String> protocolGoldens = <String, String>{
   'answerTextNone': r'''
 {
   "text": null
+}''',
+
+  'messageCopyRef': r'''
+{
+  "chatId": "chat-9a2e4d1b",
+  "messageIds": [
+    "msg-a1",
+    "msg-a2"
+  ]
+}''',
+
+  'messageCopyRefVersion': r'''
+{
+  "chatId": "chat-9a2e4d1b",
+  "messageIds": [
+    "msg-a1"
+  ],
+  "version": 0
+}''',
+
+  'messageCopyText': r'''
+{
+  "text": "Measure the pond first, then buy a 3 m liner."
 }''',
 
   'editAnswer': r'''

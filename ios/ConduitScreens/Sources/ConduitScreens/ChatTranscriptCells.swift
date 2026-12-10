@@ -18,6 +18,14 @@
       var previewImage: (ChatFileDto) -> Void
       var regenerate: () -> Void
       var followUp: (String) -> Void
+      /// A question's menu as the rule offers it now.
+      var questionMenu: () -> [UserMessageAction]
+      var edit: () -> Void
+      var delete: () -> Void
+      var readAloud: () -> Void
+      var stopReadAloud: () -> Void
+      /// The usage popover, pointing at the control that asked.
+      var usage: (UIView?) -> Void
     }
 
     /// The gap above a question's bubble within its item.
@@ -70,7 +78,9 @@
       case .questionFiles(let files):
         top = 14
         let strip = view("files", FileStrip.init)
-        strip.show(files, trailing: true, actions: actions, strings: context.strings)
+        strip.show(
+          files, trailing: true, actions: actions, strings: context.strings,
+          menu: row.map { $0.kind == .question && $0.parts.isEmpty } ?? false)
         install(strip)
       case .held:
         let label = view("held", CaptionLabel.init)
@@ -181,6 +191,13 @@
       self.actions = actions
       accessibilityTraits = header ? .header : .staticText
       hideWords()
+      // A question of files alone: its files are controls, so the first one
+      // says whose message it is and carries the message's actions.
+      if let strip = body as? FileStrip {
+        isAccessibilityElement = false
+        strip.speak(words, actions: actions)
+        return
+      }
       // With a box inside, the cell is a container: the message's words
       // and actions go on its first text, and the boxes follow.
       isAccessibilityElement = !((body as? ChunkView)?.hasBoxes ?? false)
@@ -266,8 +283,8 @@
   // MARK: Question
 
   /// The user's words in a bubble on the trailing side, at most 85% of the
-  /// width (all of it at the largest text sizes), with Copy and the way to
-  /// the standard page on a long press.
+  /// width (all of it at the largest text sizes), with Edit, Copy and Delete
+  /// on a long press where the core's rule offers each.
   private final class QuestionBubble: UIView, UIContextMenuInteractionDelegate {
     private let bubble = UIView()
     private let text = PageItemCell.label(.body, .label)
@@ -312,13 +329,27 @@
       _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
       guard let actions, let strings else { return nil }
+      return Self.menu(actions, strings: strings)
+    }
+
+    /// A question's long-press menu, as the core offers it; nil for none.
+    static func menu(_ actions: PageItemCell.Actions, strings: ConduitStrings) -> UIContextMenuConfiguration? {
+      let offered = actions.questionMenu()
+      guard !offered.isEmpty else { return nil }
       return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-        UIMenu(children: [
-          UIAction(title: strings.copy, image: UIImage(systemName: "doc.on.doc")) { _ in actions.copy() },
-          UIAction(title: strings.nativeChatPageStepAside, image: UIImage(systemName: "arrow.up.forward.app")) { _ in
-            actions.stepAside()
-          },
-        ])
+        UIMenu(
+          children: offered.map { action in
+            switch action {
+            case .edit:
+              UIAction(title: strings.edit, image: UIImage(systemName: "pencil")) { _ in actions.edit() }
+            case .copy:
+              UIAction(title: strings.copy, image: UIImage(systemName: "doc.on.doc")) { _ in actions.copy() }
+            case .delete:
+              UIAction(
+                title: strings.delete, image: UIImage(systemName: "trash"), attributes: .destructive
+              ) { _ in actions.delete() }
+            }
+          })
       }
     }
   }
@@ -328,8 +359,11 @@
   /// Files in a row: an image the chat holds inline shows its picture and
   /// opens in Quick Look; any other file is a card that opens the standard
   /// page, which loads it.
-  private final class FileStrip: UIView {
+  private final class FileStrip: UIView, UIContextMenuInteractionDelegate {
     private let scroll = UIScrollView()
+    private var names: [String] = []
+    /// A question of files alone has no bubble: its menu is here.
+    private var menu: (PageItemCell.Actions, ConduitStrings)?
     private let stack = UIStackView()
     private var trailing: NSLayoutConstraint!
     private var leading: NSLayoutConstraint!
@@ -356,13 +390,26 @@
         scroll.frameLayoutGuide.heightAnchor.constraint(equalTo: stack.heightAnchor),
       ])
       trailing = stack.widthAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor)
+      addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    func contextMenuInteraction(
+      _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+      guard let (actions, strings) = menu else { return nil }
+      return QuestionBubble.menu(actions, strings: strings)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func show(_ files: [ChatFileDto], trailing alignTrailing: Bool, actions: PageItemCell.Actions, strings: ConduitStrings) {
+    func show(
+      _ files: [ChatFileDto], trailing alignTrailing: Bool, actions: PageItemCell.Actions, strings: ConduitStrings,
+      menu: Bool = false
+    ) {
+      self.menu = menu ? (actions, strings) : nil
       stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+      names = files.map { $0.name.isEmpty ? strings.file : $0.name }
       // A question's files sit over its bubble, on the trailing side.
       if alignTrailing { stack.insertArrangedSubview(UIView(), at: 0) }
       trailing.isActive = alignTrailing
@@ -373,7 +420,7 @@
         if let data, let picture = InlineImage.thumbnail(data, side: 96) {
           configuration.background.image = picture
           configuration.background.imageContentMode = .scaleAspectFill
-          let button = UIButton(configuration: configuration)
+          let button = FileButton(configuration: configuration)
           button.accessibilityLabel = file.name
           button.addAction(UIAction { _ in actions.previewImage(file) }, for: .primaryActionTriggered)
           button.widthAnchor.constraint(equalToConstant: 96).isActive = true
@@ -385,13 +432,44 @@
           configuration.imagePadding = 6
           configuration.title = file.name.isEmpty ? strings.file : file.name
           configuration.titleLineBreakMode = .byTruncatingMiddle
-          let button = UIButton(configuration: configuration)
+          let button = FileButton(configuration: configuration)
           button.accessibilityHint = strings.nativeChatPageOpensStandardPage
           button.addAction(UIAction { _ in actions.stepAside() }, for: .primaryActionTriggered)
           button.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
           stack.addArrangedSubview(button)
         }
       }
+    }
+
+    /// The message's `words` said before the first file's name, with the
+    /// message's actions on it: both worked out when VoiceOver asks, as a
+    /// question's own words are, so a change of the row is heard.
+    func speak(_ words: @escaping () -> String, actions: @escaping () -> [UIAccessibilityCustomAction]) {
+      guard let first = stack.arrangedSubviews.first(where: { $0 is FileButton }) as? FileButton,
+        let name = names.first
+      else { return }
+      first.spoken = { [words] in
+        let said = words()
+        return said.isEmpty ? name : "\(said), \(name)"
+      }
+      first.spokenActions = actions
+    }
+  }
+
+  /// A file of a question; the first of a question of files alone also
+  /// says the question's words and carries its actions.
+  private final class FileButton: UIButton {
+    var spoken: (() -> String)?
+    var spokenActions: (() -> [UIAccessibilityCustomAction])?
+
+    override var accessibilityLabel: String? {
+      get { spoken?() ?? super.accessibilityLabel }
+      set { super.accessibilityLabel = newValue }
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+      get { spokenActions?() ?? super.accessibilityCustomActions }
+      set { super.accessibilityCustomActions = newValue }
     }
   }
 
@@ -591,22 +669,22 @@
 
   // MARK: Under an answer
 
-  /// The row under a finished answer: Copy, Share, its sources, its
-  /// versions, and More (Select Text; the standard page for everything
-  /// else).
+  /// The row under a finished answer: its actions by the core's rule, laid
+  /// out by the person's Message Actions setting (`BarActions`), its
+  /// sources, its versions, and More: the rest of the actions, Select Text,
+  /// and the standard page for what this page does not do.
   private final class ActionBar: UIStackView {
-    private var actions: PageItemCell.Actions?
-
     override init(frame: CGRect) {
       super.init(frame: frame)
       axis = .horizontal
-      spacing = 4
+      spacing = 0
       alignment = .center
     }
 
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// A small glyph in a 44-point target.
     private func icon(_ name: String, _ label: String, _ action: @escaping (UIButton) -> Void) -> UIButton {
       var configuration = UIButton.Configuration.plain()
       configuration.image = UIImage(systemName: name)
@@ -616,52 +694,122 @@
       let button = UIButton(configuration: configuration)
       button.accessibilityLabel = label
       button.addAction(UIAction { [weak button] _ in if let button { action(button) } }, for: .primaryActionTriggered)
-      button.widthAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
-      button.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
+      button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+      button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
       return button
     }
+
+    /// What the bar shows, kept so it can lay out again at another width.
+    private var shown:
+      (
+        pager: TranscriptRow.Pager?, sources: [ChatSourceDto], bar: BarActions, strings: ConduitStrings,
+        actions: PageItemCell.Actions
+      )?
+    /// The width the bar last laid its controls out for.
+    private var arrangedWidth: CGFloat = -1
+    /// At most this many inline actions, after the row as laid out came out
+    /// too narrow (`squeezed`); reset for another width or answer.
+    private var inlineCap = Int.max
+    /// The sources went into More after that as well: the actions are then
+    /// fitted again into the room the capsule gave back.
+    private var sourcesOut = false
+    /// What the last arrangement kept inline, and each control in the row
+    /// with the width it needs.
+    private var kept = (inline: 0, sources: false)
+    private var whole: [(view: UIView, needs: CGFloat)] = []
 
     func show(
       _ item: TranscriptItem.Content, row: TranscriptRow?, strings: ConduitStrings,
       actions: PageItemCell.Actions
     ) {
+      guard case .bar(let pager, let sources, let bar) = item else {
+        shown = nil
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+        return
+      }
+      shown = (pager ?? row?.pager, sources, bar, strings, actions)
+      inlineCap = .max
+      sourcesOut = false
+      arrange()
+    }
+
+    override func layoutSubviews() {
+      if bounds.width != arrangedWidth {
+        inlineCap = .max
+        sourcesOut = false
+        arrange()
+      }
+      super.layoutSubviews()
+      // A measure can miss: when the row as laid out squeezes a control or
+      // runs past the bar, it holds one action too many. Move one into More
+      // and lay out again.
+      while squeezed, kept.inline > 0 || kept.sources {
+        if kept.inline > 0 {
+          inlineCap = kept.inline - 1
+        } else {
+          sourcesOut = true
+          inlineCap = .max
+        }
+        arrange()
+        updateConstraintsIfNeeded()
+        super.layoutSubviews()
+      }
+    }
+
+    private var squeezed: Bool {
+      whole.contains { $0.view.bounds.width + 0.5 < $0.needs || $0.view.frame.maxX > bounds.width + 0.5 }
+    }
+
+    /// Lays the controls out for the bar's width: the inline actions as far
+    /// as they fit, the rest in More (`ActionFit`), so the bar holds at
+    /// every width and text size, whatever the person put inline.
+    private func arrange() {
       arrangedSubviews.forEach { $0.removeFromSuperview() }
-      self.actions = actions
-      let copy = icon("doc.on.doc", strings.copy) { button in
-        actions.copy()
-        button.configuration?.image = UIImage(systemName: "checkmark")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-          button.configuration?.image = UIImage(systemName: "doc.on.doc")
-        }
+      arrangedWidth = bounds.width
+      whole = []
+      guard let shown else { return }
+      let (pager, sources, bar, strings, actions) = shown
+      func width(_ view: UIView) -> Double {
+        Double(view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width)
       }
-      addArrangedSubview(copy)
-      if case .bar(_, _, .offered(let enabled, let retry)) = item {
-        let again = icon("arrow.clockwise", retry ? strings.retry : strings.regenerate) { _ in
-          actions.regenerate()
+      let inline = bar.inline.map { state in
+        let look = ActionBarWords.look(state, strings: strings)
+        let button = icon(look.symbol, look.title) { button in
+          ActionBarWords.run(state, from: button, actions: actions)
+          guard state.action == .copy else { return }
+          button.configuration?.image = UIImage(systemName: "checkmark")
+          DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            button.configuration?.image = UIImage(systemName: look.symbol)
+          }
         }
-        again.isEnabled = enabled
-        addArrangedSubview(again)
+        button.isEnabled = state.enabled
+        return button
       }
-      addArrangedSubview(icon("square.and.arrow.up", strings.shareSystemSheet) { actions.share($0) })
-      if let sources = row?.sources, !sources.isEmpty {
+      let sourceActions = sources.map { source in
+        let url = source.url.flatMap(URL.init(string:))
+        let action = UIAction(title: source.label, subtitle: url?.host) { _ in
+          if let url { actions.openSource(url) }
+        }
+        if url == nil { action.attributes.insert(.disabled) }
+        return action
+      }
+      var capsule: UIButton?
+      if !sources.isEmpty {
         var configuration = UIButton.Configuration.gray()
         configuration.cornerStyle = .capsule
         configuration.title = strings.nativeChatPageSources(count: sources.count)
         configuration.buttonSize = .mini
+        // One line too, so it measures at its whole width.
+        configuration.titleLineBreakMode = .byTruncatingTail
         let button = UIButton(configuration: configuration)
         button.showsMenuAsPrimaryAction = true
-        button.menu = UIMenu(
-          children: sources.map { source in
-            let url = source.url.flatMap(URL.init(string:))
-            let action = UIAction(title: source.label, subtitle: url?.host) { _ in
-              if let url { actions.openSource(url) }
-            }
-            if url == nil { action.attributes.insert(.disabled) }
-            return action
-          })
-        addArrangedSubview(button)
+        button.menu = UIMenu(children: sourceActions)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        capsule = button
       }
-      if let pager = row?.pager {
+      var paging: [UIView] = []
+      var count: (label: UILabel, needs: CGFloat, view: Double)?
+      if let pager {
         let previous = icon("chevron.backward", strings.previousLabel) { _ in actions.version(-1) }
         previous.isEnabled = pager.position > 0
         let next = icon("chevron.forward", strings.nextLabel) { _ in actions.version(1) }
@@ -669,22 +817,105 @@
         let label = PageItemCell.label(.footnote, .secondaryLabel)
         label.text = "\(pager.position + 1) / \(pager.count)"
         label.isAccessibilityElement = false
-        addArrangedSubview(previous)
-        addArrangedSubview(label)
-        addArrangedSubview(next)
+        // One line at its whole width: a label that may wrap measures at its
+        // narrowest, so the fit left it too little room and it broke.
+        label.numberOfLines = 1
+        label.font = .preferredFont(forTextStyle: .footnote, compatibleWith: traitCollection)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // Its width from its text, not from the view: a view measured out
+        // of the window may report less than its text needs.
+        let needs = ActionFit.lineWidth(label.text ?? "", attributes: [.font: label.font as Any])
+        count = (label, needs, width(label))
+        label.widthAnchor.constraint(greaterThanOrEqualToConstant: needs).isActive = true
+        paging = [previous, label, next]
       }
       let more = icon("ellipsis", strings.more) { _ in }
       more.showsMenuAsPrimaryAction = true
-      more.menu = UIMenu(children: [
-        UIAction(title: strings.nativeChatPageSelectText, image: UIImage(systemName: "selection.pin.in.out")) { _ in
-          actions.selectText()
-        },
-        UIAction(title: strings.nativeChatPageStepAside, image: UIImage(systemName: "arrow.up.forward.app")) { _ in
-          actions.stepAside()
-        },
-      ])
+      let measured = ActionFit.fit(
+        inline: inline.map(width), sources: sourcesOut ? nil : capsule.map(width),
+        fixed: paging.map(width).reduce(width(more), +),
+        available: bounds.width > 0 ? Double(bounds.width) : .greatestFiniteMagnitude)
+      let fit = ActionFit.Fit(inline: min(measured.inline, inlineCap), sourcesInline: measured.sourcesInline)
+      kept = (fit.inline, capsule != nil && fit.sourcesInline)
+      PageLog.log.debug(
+        "action-bar width=\(Double(self.bounds.width)) count-text=\(Double(count?.needs ?? 0)) count-view=\(count?.view ?? 0) inline=\(fit.inline)/\(inline.count) fitted=\(measured.inline) cap=\(self.inlineCap)"
+      )
+
+      let moved = bar.inline.dropFirst(fit.inline) + bar.more
+      let rest = moved.map { state in
+        let look = ActionBarWords.look(state, strings: strings)
+        let action = UIAction(title: look.title, image: UIImage(systemName: look.symbol)) { [weak more] _ in
+          ActionBarWords.run(state, from: more, actions: actions)
+        }
+        if state.action == .delete { action.attributes.insert(.destructive) }
+        if !state.enabled { action.attributes.insert(.disabled) }
+        return action
+      }
+      var sections: [UIMenuElement] = [UIMenu(options: .displayInline, children: rest)]
+      if capsule != nil, !fit.sourcesInline {
+        sections.append(
+          UIMenu(
+            title: strings.nativeChatPageSources(count: sources.count), image: UIImage(systemName: "link"),
+            children: sourceActions))
+      }
+      sections.append(
+        UIMenu(
+          options: .displayInline,
+          children: [
+            UIAction(title: strings.nativeChatPageSelectText, image: UIImage(systemName: "selection.pin.in.out")) {
+              _ in actions.selectText()
+            },
+            UIAction(title: strings.nativeChatPageStepAside, image: UIImage(systemName: "arrow.up.forward.app")) {
+              _ in actions.stepAside()
+            },
+          ]))
+      more.menu = UIMenu(children: sections)
+
+      for button in inline.prefix(fit.inline) { addArrangedSubview(button) }
+      if let capsule, fit.sourcesInline { addArrangedSubview(capsule) }
+      for view in paging { addArrangedSubview(view) }
       addArrangedSubview(more)
       addArrangedSubview(UIView())
+      whole = arrangedSubviews.compactMap { view in
+        if view === count?.label { return (view, count?.needs ?? 0) }
+        if view === capsule { return (view, view.intrinsicContentSize.width) }
+        return view is UIButton ? (view, max(44, view.intrinsicContentSize.width)) : nil
+      }
+    }
+  }
+
+  /// How an answer's action looks, what it is called, and what it does.
+  enum ActionBarWords {
+    static func look(_ state: AnswerActionState, strings: ConduitStrings) -> (symbol: String, title: String) {
+      switch state.action {
+      case .copy: ("doc.on.doc", strings.copy)
+      case .tts: state.showsStop ? ("stop.fill", strings.ttsStop) : ("speaker.wave.2", strings.ttsListen)
+      case .regenerate: ("arrow.clockwise", strings.regenerate)
+      case .retry: ("arrow.clockwise", strings.retry)
+      case .usage: ("info.circle", strings.usageInfo)
+      case .share: ("square.and.arrow.up", strings.shareSystemSheet)
+      case .delete: ("trash", strings.delete)
+      // Not served here (`BarActions.served`): never in a bar.
+      case .retryWithoutEffort, .stopMerge, .merge, .fork, .hermesBranch, .hermesUndo:
+        ("arrow.up.forward.app", strings.nativeChatPageStepAside)
+      }
+    }
+
+    static func title(_ state: AnswerActionState, strings: ConduitStrings) -> String {
+      look(state, strings: strings).title
+    }
+
+    /// Runs `state`'s action; `from` is the control it was picked from.
+    static func run(_ state: AnswerActionState, from view: UIView? = nil, actions: PageItemCell.Actions) {
+      switch state.action {
+      case .copy: actions.copy()
+      case .tts: state.showsStop ? actions.stopReadAloud() : actions.readAloud()
+      case .regenerate, .retry: actions.regenerate()
+      case .usage: actions.usage(view)
+      case .share: actions.share(view)
+      case .delete: actions.delete()
+      case .retryWithoutEffort, .stopMerge, .merge, .fork, .hermesBranch, .hermesUndo: actions.stepAside()
+      }
     }
   }
 
