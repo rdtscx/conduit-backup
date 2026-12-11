@@ -181,7 +181,8 @@ fn the_settings_list_moves_with_the_arrows(cx: &mut TestAppContext) {
     press("up", vcx);
     assert_eq!(selected.get(), 2, "↑ moves back");
     press("end", vcx);
-    assert_eq!(selected.get(), 8);
+    // The redesign's thirteen categories (four groups).
+    assert_eq!(selected.get(), 12);
 }
 
 /// A disabled button between two others, and a segmented control.
@@ -663,44 +664,6 @@ fn the_search_field_clears_with_its_cancel_button_only_while_it_has_text(cx: &mu
     assert_eq!(cleared.get(), 1, "the ⓧ clears the field");
 }
 
-/// The sidebar's top row matches the header's in each density (52, and
-/// 56 at Comfortable, 12 + 36 + 8), so the monogram and search line up
-/// with the header's buttons across the divider.
-#[gpui_kit::test]
-fn the_sidebar_top_row_matches_the_headers_height(cx: &mut TestAppContext) {
-    use conduit_components::theme::Density;
-    for (density, want) in [(Density::Standard, 52.), (Density::Comfortable, 56.)] {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            install(
-                ConduitTheme::new(
-                    "conduit",
-                    false,
-                    DesignPrefs {
-                        density,
-                        ..DesignPrefs::default()
-                    },
-                    gpui_kit::black(),
-                ),
-                cx,
-            );
-            cx.set_global(conduit_components::Strings::default());
-            cx.set_global(KeyboardAccess {
-                all_controls: false,
-            });
-        });
-        let (_, vcx) = cx.add_window_view(|_, _| SearchBench {
-            clear: false,
-            cleared: Rc::default(),
-        });
-        draw(vcx);
-        let row = vcx
-            .debug_bounds("sidebar-top-row")
-            .expect("the sidebar's top row");
-        assert_eq!(f32::from(row.size.height), want, "{density:?}");
-    }
-}
-
 /// A form field with two lines of help under it, as onboarding's Server
 /// Address.
 struct FormBench {
@@ -759,5 +722,46 @@ fn a_form_label_sits_on_its_fields_first_line(cx: &mut TestAppContext) {
             + row.control_height
             - 4.,
         row.row_height + 16.
+    );
+}
+
+/// A click in the category list selects without a keyboard focus ring;
+/// the arrows that follow bring the ring (it marks keyboard focus).
+#[gpui_kit::test]
+fn a_click_in_the_settings_list_leaves_no_focus_ring(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        install(
+            ConduitTheme::new("conduit", false, DesignPrefs::default(), gpui_kit::black()),
+            cx,
+        );
+        cx.set_global(conduit_components::Strings::default());
+        cx.set_global(KeyboardAccess { all_controls: true });
+    });
+    let selected = Rc::new(Cell::new(3));
+    let shared = selected.clone();
+    let (view, vcx) = cx.add_window_view(move |_, _| Pages { selected: shared });
+    draw(vcx);
+    let row = vcx
+        .debug_bounds("settings-selection")
+        .expect("the selection");
+    vcx.simulate_click(row.center(), Modifiers::none());
+    vcx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+    draw(vcx);
+    assert!(
+        vcx.debug_bounds("key-selection").is_none(),
+        "a click left a ring"
+    );
+    vcx.simulate_keystrokes("down");
+    vcx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+    draw(vcx);
+    assert_eq!(
+        selected.get(),
+        4,
+        "the click focused the list for the arrows"
+    );
+    assert!(
+        vcx.debug_bounds("key-selection").is_some(),
+        "the keyboard shows the ring"
     );
 }

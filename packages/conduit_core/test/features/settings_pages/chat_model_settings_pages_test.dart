@@ -82,11 +82,42 @@ final class _Api extends ApiService {
   Completer<void>? reading;
   var reads = 0;
 
+  /// Whether a read fails, as one with a sign-in that has run out does.
+  var failing = false;
+
+  /// When set, each read waits on a completer of its own, added here.
+  List<Completer<void>>? heldReads;
+  Completer<void>? updating;
+
+  /// Whether an update fails.
+  var updateFails = false;
+
+  @override
+  Future<Map<String, dynamic>?> getModelRecord(String modelId) async {
+    reads++;
+    // What the server holds when the read reaches it.
+    final record = switch (records[modelId]) {
+      null => null,
+      final record => {...record},
+    };
+    final failed = failing;
+    await reading?.future;
+    if (heldReads case final held?) {
+      final read = Completer<void>();
+      held.add(read);
+      await read.future;
+    }
+    if (failed) throw StateError('unreachable');
+    return record;
+  }
+
   @override
   Future<Map<String, dynamic>?> getModelDetails(String modelId) async {
-    reads++;
-    await reading?.future;
-    return records[modelId];
+    try {
+      return await getModelRecord(modelId);
+    } on StateError {
+      return null;
+    }
   }
 
   @override
@@ -95,11 +126,16 @@ final class _Api extends ApiService {
     String? systemPrompt,
   ) async {
     saved.add((modelId, systemPrompt));
+    await updating?.future;
+    if (updateFails) throw StateError('refused');
     final kept = systemPrompt?.trim() ?? '';
-    return records[modelId] = {
+    final record = records[modelId] = {
       ...records[modelId]!,
       'params': {if (kept.isNotEmpty) 'system': kept},
     };
+    // Open WebUI answers an update with the model alone, not what the
+    // account may do with it.
+    return {...record}..remove('write_access');
   }
 }
 
@@ -139,6 +175,9 @@ const _client = SettingsClient(
 
 SettingsPageRequest _page(String id) =>
     SettingsPageRequest(pageId: id, client: _client);
+
+/// A ref to act through, as the core's own callers do.
+final _ref = Provider<Ref>((ref) => ref);
 
 void main() {
   group('Default Model', () {
@@ -180,16 +219,21 @@ void main() {
         ..has(
           (row) => row.value,
           'value',
-        ).equals(const SettingsValue.text('auto-select'));
+        ).equals(const SettingsValue.text('server-choice'));
       check([for (final option in row(null).options) (option.id, option.label)])
           .deepEquals([
-            ('auto-select', _s.autoSelect),
-            ('sample/writer', 'Writer'),
-            ('reader', 'Reader'),
+            ('server-choice', _s.autoSelect),
+            ('model:sample/writer', 'Writer'),
+            ('model:reader', 'Reader'),
           ]);
-      check(row('reader').value).equals(const SettingsValue.text('reader'));
+      check(row('reader').value)
+          .equals(const SettingsValue.text('model:reader'));
       // A model no longer listed stays the saved choice, with no option.
-      check(row('retired').value).equals(const SettingsValue.text('retired'));
+      check(row('retired').value)
+          .equals(const SettingsValue.text('model:retired'));
+      // Not even a model named as the server's choice is taken for it.
+      check(row('server-choice').value)
+          .equals(const SettingsValue.text('model:server-choice'));
     });
   });
 
@@ -455,17 +499,38 @@ void main() {
       check(_only(prompts.last!).id).equals('advanced-prompt-overrides-error');
     });
 
-    test('a page whose id names no model is not described', () {
+    test('a page whose id names no model is not described', () async {
+      // One that does is a model's prompt page, by whatever id.
+      for (final model in ['m1', 'org/model:7b', 'auto-select']) {
+        check(
+          because: model,
+          isSettingsModelPromptPageId(settingsModelPromptPageId(model)),
+        ).isTrue();
+      }
+      check(isSettingsModelPromptPageId(settingsChatsPageId)).isFalse();
       final container = containerWith();
+      final ref = container.read(_ref);
       for (final id in [
         'model-prompt:',
         'model-prompt:%E0%A4%A',
+        // Bytes that are not UTF-8.
+        'model-prompt:%FF',
         'model-prompt',
       ]) {
+        check(because: id, isSettingsModelPromptPageId(id)).isFalse();
         check(
           because: id,
           container.read(settingsPageProvider(_page(id))),
         ).isNull();
+        check(
+          because: id,
+          await actOnChatModelSettingsPage(
+            ref,
+            id,
+            'model-system-prompt:x',
+            const SettingsValue.text('x'),
+          ),
+        ).isFalse();
       }
     });
 
@@ -477,7 +542,7 @@ void main() {
         container,
         settingsDefaultModelPageId,
         'default-model',
-        const SettingsValue.text('reader'),
+        const SettingsValue.text('model:reader'),
       );
       check(container.read(appSettingsProvider).defaultModel).equals('reader');
       // Not held back by a model picked by hand, and resolved again.
@@ -491,11 +556,29 @@ void main() {
         container,
         settingsDefaultModelPageId,
         'default-model',
-        const SettingsValue.text('auto-select'),
+        const SettingsValue.text('server-choice'),
       );
       check(container.read(appSettingsProvider).defaultModel).isNull();
       check(storage.defaultsCleared).equals(1);
       check(defaultResolved).equals(2);
+
+      // A model is saved by its id, whatever the id is.
+      await act(
+        container,
+        settingsDefaultModelPageId,
+        'default-model',
+        const SettingsValue.text('model:auto-select'),
+      );
+      check(container.read(appSettingsProvider).defaultModel)
+          .equals('auto-select');
+      check(defaultResolved).equals(3);
+      await act(
+        container,
+        settingsDefaultModelPageId,
+        'default-model',
+        const SettingsValue.text('server-choice'),
+      );
+      check(defaultResolved).equals(4);
 
       // Anything that is not a choice changes nothing.
       await act(
@@ -508,10 +591,27 @@ void main() {
         container,
         settingsDefaultModelPageId,
         'another-row',
-        const SettingsValue.text('reader'),
+        const SettingsValue.text('model:reader'),
       );
       check(container.read(appSettingsProvider).defaultModel).isNull();
-      check(defaultResolved).equals(2);
+      check(defaultResolved).equals(4);
+
+      // Another account taking over while the choice is written keeps its
+      // own model, picked by hand or not.
+      container.read(isManualModelSelectionProvider.notifier).set(true);
+      final choice = act(
+        container,
+        settingsDefaultModelPageId,
+        'default-model',
+        const SettingsValue.text('model:reader'),
+      );
+      // Right behind the change's turn in the queue: the write has begun.
+      scheduleMicrotask(
+        () => container.read(_account.notifier).becomes('user-2'),
+      );
+      await choice;
+      check(container.read(isManualModelSelectionProvider)).isTrue();
+      check(defaultResolved).equals(4);
     });
 
     test('the image model is saved as typed, and blank is none', () async {
@@ -569,18 +669,131 @@ void main() {
           'value',
         ).equals(const SettingsValue.text('Be brief.'));
 
+      // A save that fails puts back the prompt the server still has.
+      api.updateFails = true;
       await act(
         container,
         pageId,
         'model-system-prompt:sample%2Fwriter',
-        const SettingsValue.text('  Be thorough.\n'),
+        const SettingsValue.text('Be curt.'),
       );
       await pumpEventQueue();
-      check(api.saved).deepEquals([('sample/writer', '  Be thorough.\n')]);
+      check(_only(seen.last!).value)
+          .equals(const SettingsValue.text('Be brief.'));
+      api
+        ..updateFails = false
+        ..saved.clear();
+
+      // From the moment the save starts, the page holds the text as it will
+      // be kept, so what is typed after it is not taken for a change.
+      api.updating = Completer<void>();
+      final saving = container
+          .read(settingsPagesProvider)
+          .act(
+            pageId,
+            'model-system-prompt:sample%2Fwriter',
+            const SettingsValue.text('  Be thorough.\n'),
+          );
+      await pumpEventQueue();
       check(_only(seen.last!).value)
           .equals(const SettingsValue.text('Be thorough.'));
+      api.updating!.complete();
+      await saving;
+      await pumpEventQueue();
+      check(api.saved).deepEquals([('sample/writer', '  Be thorough.\n')]);
+      // What the update answered, not read again: the field stays though
+      // the answer does not say the account may write.
+      check(api.reads).equals(1);
+      check(_only(seen.last!))
+        ..has(
+          (row) => row.kind,
+          'kind',
+        ).equals(SettingsRowKind.multilineTextField)
+        ..has(
+          (row) => row.value,
+          'value',
+        ).equals(const SettingsValue.text('Be thorough.'));
       // The model list carries the prompt too.
       check(modelsRefreshed).equals(1);
+
+      // Changed elsewhere, then opened again while this page is still held:
+      // read again, with no field to type into until it is.
+      api.records['sample/writer']!['params'] = {'system': 'Changed.'};
+      seen.clear();
+      container.read(settingsPagesProvider).opened(pageId);
+      final again = follow(container, pageId);
+      check(_only(again.single!).id)
+          .equals('model-prompt-loading:sample%2Fwriter');
+      await pumpEventQueue();
+      check(api.reads).equals(2);
+      for (final page in [seen.last!, again.last!]) {
+        check(_only(page).value).equals(const SettingsValue.text('Changed.'));
+      }
+
+      // A read that fails keeps the record already known.
+      api.failing = true;
+      container.read(settingsPagesProvider).opened(pageId);
+      await pumpEventQueue();
+      check(api.reads).equals(3);
+      check(_only(again.last!))
+        ..has(
+          (row) => row.id,
+          'id',
+        ).equals('model-system-prompt:sample%2Fwriter')
+        ..has(
+          (row) => row.value,
+          'value',
+        ).equals(const SettingsValue.text('Changed.'));
+
+      Future<void> openAgain() async {
+        container.read(settingsPagesProvider).opened(pageId);
+        await pumpEventQueue();
+      }
+
+      Future<void> heldAfterAFailedRead(String prompt) async {
+        check(_only(again.last!).value).equals(SettingsValue.text(prompt));
+        api
+          ..heldReads = null
+          ..failing = true;
+        await openAgain();
+        check(_only(again.last!).value).equals(SettingsValue.text(prompt));
+      }
+
+      // Two reads that answer out of order: the one asked for last is the
+      // page's, and the record kept when a later read fails.
+      api
+        ..failing = false
+        ..heldReads = [];
+      api.records['sample/writer']!['params'] = {'system': 'Older.'};
+      await openAgain();
+      api.records['sample/writer']!['params'] = {'system': 'Newer.'};
+      await openAgain();
+      final [older, newer] = api.heldReads!;
+      newer.complete();
+      await pumpEventQueue();
+      older.complete();
+      await pumpEventQueue();
+      await heldAfterAFailedRead('Newer.');
+
+      // Opened again while a save waits for the server: the save is newer
+      // than the read, which answers with the prompt from before it.
+      api
+        ..failing = false
+        ..heldReads = []
+        ..updating = Completer<void>();
+      final save = act(
+        container,
+        pageId,
+        'model-system-prompt:sample%2Fwriter',
+        const SettingsValue.text('Saved.'),
+      );
+      await pumpEventQueue();
+      await openAgain();
+      api.updating!.complete();
+      await save;
+      api.heldReads!.single.complete();
+      await pumpEventQueue();
+      await heldAfterAFailedRead('Saved.');
     });
 
     test(
@@ -627,6 +840,126 @@ void main() {
       },
     );
 
+    test('a save that fails leaves a newer read of the prompt alone', () async {
+      final api = server({
+        'sample/writer': {
+          'id': 'sample/writer',
+          'write_access': true,
+          'params': {'system': 'Be brief.'},
+        },
+      });
+      final container = containerWith(api: api);
+      final pageId = settingsModelPromptPageId('sample/writer');
+      final seen = follow(container, pageId);
+      await pumpEventQueue();
+
+      api
+        ..updating = Completer<void>()
+        ..updateFails = true;
+      final saving = container
+          .read(settingsPagesProvider)
+          .act(
+            pageId,
+            'model-system-prompt:sample%2Fwriter',
+            const SettingsValue.text('Be curt.'),
+          );
+      await pumpEventQueue();
+      // Changed elsewhere meanwhile, and read again as the page reopens.
+      api.records['sample/writer']!['params'] = {'system': 'Changed.'};
+      container.read(settingsPagesProvider).opened(pageId);
+      await pumpEventQueue();
+      check(_only(seen.last!).value)
+          .equals(const SettingsValue.text('Changed.'));
+
+      api.updating!.complete();
+      await saving;
+      await pumpEventQueue();
+      check(_only(seen.last!).value)
+          .equals(const SettingsValue.text('Changed.'));
+    });
+
+    test('a save that fails puts back the prompt when a read meanwhile '
+        'failed too', () async {
+      final api = server({
+        'sample/writer': {
+          'id': 'sample/writer',
+          'write_access': true,
+          'params': {'system': 'Be brief.'},
+        },
+      });
+      final container = containerWith(api: api);
+      final pageId = settingsModelPromptPageId('sample/writer');
+      final seen = follow(container, pageId);
+      await pumpEventQueue();
+
+      api
+        ..updating = Completer<void>()
+        ..updateFails = true;
+      final saving = container
+          .read(settingsPagesProvider)
+          .act(
+            pageId,
+            'model-system-prompt:sample%2Fwriter',
+            const SettingsValue.text('Be curt.'),
+          );
+      await pumpEventQueue();
+      // The page reopens while the server cannot be reached: the read keeps
+      // what is held, which is the text still being saved.
+      api.failing = true;
+      container.read(settingsPagesProvider).opened(pageId);
+      await pumpEventQueue();
+
+      api.updating!.complete();
+      await saving;
+      await pumpEventQueue();
+      check(_only(seen.last!).value)
+          .equals(const SettingsValue.text('Be brief.'));
+    });
+
+    test('a read still on its way when a save fails is shown when it '
+        'answers', () async {
+      final api = server({
+        'sample/writer': {
+          'id': 'sample/writer',
+          'write_access': true,
+          'params': {'system': 'Be brief.'},
+        },
+      });
+      final container = containerWith(api: api);
+      final pageId = settingsModelPromptPageId('sample/writer');
+      final seen = follow(container, pageId);
+      await pumpEventQueue();
+
+      api
+        ..updating = Completer<void>()
+        ..updateFails = true;
+      final saving = container
+          .read(settingsPagesProvider)
+          .act(
+            pageId,
+            'model-system-prompt:sample%2Fwriter',
+            const SettingsValue.text('Be curt.'),
+          );
+      await pumpEventQueue();
+      // Changed elsewhere, and the page reopens: its read is still waiting
+      // when the save fails.
+      api.records['sample/writer']!['params'] = {'system': 'Changed.'};
+      final reads = api.heldReads = [];
+      container.read(settingsPagesProvider).opened(pageId);
+      await pumpEventQueue();
+
+      api.updating!.complete();
+      await saving;
+      await pumpEventQueue();
+
+      for (final read in reads) {
+        read.complete();
+      }
+      await pumpEventQueue();
+      check(_only(seen.last!).value)
+          .equals(const SettingsValue.text('Changed.'));
+    });
+
     test('a renewed sign-in keeps the field on the page, and the save '
         'goes through it', () async {
       Map<String, Map<String, dynamic>> records() => {
@@ -668,7 +1001,6 @@ void main() {
 
     test('a record that could not be read is asked for again when the '
         'sign-in is renewed', () async {
-      // A sign-in that has run out answers as a server with no record does.
       final expired = server({});
       final renewed = server({
         'reader': {
@@ -682,7 +1014,17 @@ void main() {
       final seen = follow(container, pageId);
       await container.read(modelOwnPromptProvider('reader').future);
       await pumpEventQueue();
-      check(_only(seen.last!).id).equals('model-prompt-error:reader');
+      check(_only(seen.last!).title).equals(_s.modelNoEditableServerRecord);
+
+      // Knowing there was no record is no record to keep: a read that
+      // fails after it is a read that failed.
+      expired.failing = true;
+      container.read(settingsPagesProvider).opened(pageId);
+      await pumpEventQueue();
+      // Said as a record that could not be read, not as no record.
+      check(_only(seen.last!))
+        ..has((row) => row.id, 'id').equals('model-prompt-error:reader')
+        ..has((row) => row.title, 'title').equals(_s.unableToLoadModels);
       seen.clear();
 
       container.read(_api.notifier).becomes(renewed);

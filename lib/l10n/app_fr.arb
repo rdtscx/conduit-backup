@@ -3585,6 +3585,7 @@
   ,"@directMcpContentResourceHeading": {"placeholders":{"serverName":{"type":"String"},"resourceUri":{"type":"String"}}}
   ,"directMcpContentRoleUser": "Utilisateur"
   ,"directMcpContentRoleAssistant": "Assistant"
+  ,"directMcpContentRoleSystem": "Système"
   ,"directMcpContentRequestFailed": "Impossible de charger ce contenu MCP. Réessayez."
   ,"directMcpContentUnsupported": "Cet élément est binaire ou non pris en charge. Choisissez un prompt ou une ressource texte."
   ,"directMcpContentChanged": "Cet élément a changé sur le serveur. Actualisez, puis choisissez-le à nouveau."
@@ -5416,6 +5417,7 @@
   "nativeChatPageAttachmentWaiting": "En attente d'envoi",
   "nativeChatPageAttachmentUploading": "Envoi en cours",
   "nativeChatPageTrayChanged": "Les pièces jointes ont changé. Vérifiez-les et renvoyez.",
+  "nativeChatPagePicksNotCopied": "{count, plural, one{Un fichier choisi n’a pas pu être joint.} other{{count} fichiers choisis n’ont pas pu être joints.}}",
   "nativeChatPageContextNotOffered": "Ce modèle n’accepte ni pages web ni connaissances. Retirez-les et renvoyez.",
   "attachmentOwnerChanged": "La discussion, le compte ou le modèle a changé pendant votre choix. Rien n’a été joint.",
   "chatListSectionExpanded": "Développé",
@@ -5475,5 +5477,9 @@
   "tailscaleIpLabel": "IP Tailscale",
   "tailscaleAddressCopied": "Adresse copiée",
   "tailscalePrivacyNote": "Lorsqu'il est activé, Conduit se connecte au plan de contrôle et aux relais DERP de Tailscale (ou à votre serveur Headscale personnalisé). La journalisation télémétrique Tailscale est désactivée et les clés du nœud restent dans le stockage sécurisé de votre appareil.",
-  "settingsRowNotAvailable": "Non disponible dans cette version"
+  "settingsRowNotAvailable": "Non disponible dans cette version",
+  "chatShareUnavailableOnDevice": "Cette conversation est conservée sur cet appareil, elle n'a donc pas de lien à partager.",
+  "chatShareUnavailableTemporary": "Une conversation temporaire n'est pas enregistrée, elle n'a donc pas de lien à partager.",
+  "chatShareUnavailableHermes": "Les conversations Hermes n'ont pas de liens à partager.",
+  "chatShareUnavailableReadOnly": "Cette conversation appartient à quelqu'un d'autre, vous ne pouvez donc pas la partager."
 }

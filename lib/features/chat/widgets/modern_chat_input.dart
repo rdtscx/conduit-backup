@@ -122,6 +122,7 @@ import '../controllers/composer_recording_session.dart';
 import '../providers/composer_draft_provider.dart';
 import 'composer_recordings.dart';
 import 'chat_draft_queue_sheet.dart';
+import 'chat_send_flight.dart';
 import 'chat_input_intents.dart';
 import 'expanded_text_editor.dart';
 import 'chat_comparison_widgets.dart';
@@ -701,6 +702,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
   ChatSendPlaceholderHandle? _draftSendOwner;
 
   bool _sendingDraft = false;
+  final ChatSendFlightDraft _flightDraft = ChatSendFlightDraft();
   ProviderSubscription<ComposerDraftContext>? _draftSubscription;
   StreamSubscription<String>? _voiceStreamSubscription;
   final Object _nativePasteHandlerOwner = Object();
@@ -834,9 +836,15 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
         final message = loading
             ? l10n.composerDraftLoadFailed
             : l10n.composerDraftSaveFailed;
-        // Under the native page: said there, without Retry, which the
-        // standard page offers once it shows.
-        if (widget.nativePage?.composerNotice(message) ?? false) return;
+        // Under the native page: said there, with its Retry.
+        if (widget.nativePage?.composerNotice(
+              message,
+              action: l10n.retry,
+              onAction: retry,
+            ) ??
+            false) {
+          return;
+        }
         AdaptiveSnackBar.show(
           context,
           message: message,
@@ -1777,6 +1785,13 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
 
   void _openToolSettings() {
     if (!mounted || _isDeactivated) return;
+    // Under the native page: its own sheet, for the same targets.
+    if (widget.nativePage case final page? when page.covered) {
+      if (ref.read(personalValvesCommandAvailableProvider)) {
+        page.presentToolSettings(ref.read(personalValvesTargetsProvider));
+      }
+      return;
+    }
     unawaited(showPersonalToolSettings(context, ref));
     _dismissFallbackAttachmentPanel();
   }
@@ -1884,6 +1899,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
       if (!handedOver) unawaited(media.releaseSentAttachments(files));
       _sendingDraft = false;
       _draftSendOwner = null;
+      _flightDraft.settle();
     }
   }
 
@@ -1914,6 +1930,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     }
     // Edits made after this point belong to a newer draft.
     final draftGeneration = _editGeneration;
+    _flightDraft.text = _controller.text;
     // The draft is the user's until the turn is durably admitted: a refusal
     // leaves its text, mentions and attachments exactly where they are.
     final originDraft = ref.read(composerDraftContextProvider);
@@ -1970,6 +1987,8 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
 
   Future<void> _openDirectMcpContent() async {
     if (!widget.enabled) return;
+    // Under the native page: its own sheet, which inserts at its caret.
+    if (widget.nativePage?.presentMcpContent() ?? false) return;
     final selection = _controller.selection;
     _dismissFallbackAttachmentPanel();
     await _hideNativeKeyboardAttachmentPanel();
@@ -5102,7 +5121,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     required EdgeInsetsGeometry contentPadding,
     required bool isActive,
   }) {
-    return GestureDetector(
+    final field = GestureDetector(
       key: _textFieldKey,
       behavior: HitTestBehavior.opaque,
       // Exclude from semantics so screen readers interact directly with the
@@ -5336,6 +5355,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
         ),
       ),
     );
+    return _flightDraft.source(_controller, field);
   }
 
   Widget _buildOverflowButton({

@@ -11,13 +11,12 @@
 //! setting shows and when it can change is
 //! [`crate::stores::hermes_agent_settings`]'s.
 
+use conduit_components::views::kit::settings_row;
 use std::rc::Rc;
 
 use conduit_components::ActiveConduitTheme as _;
 use conduit_components::assets::IconName;
-use conduit_components::views::kit::{
-    Button, IconButton, Switch, bare_input, field_frame, setting_row,
-};
+use conduit_components::views::kit::{Button, IconButton, Switch, bare_input, field_frame};
 use conduit_components::views::settings::settings_section;
 use conduit_protocol::HermesSettingValueDto;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -289,6 +288,10 @@ impl AgentFields {
 /// them as it draws.
 pub fn tab_shown(stores: &Stores, cx: &mut App) {
     stores.hermes_admin.update(cx, |a, cx| {
+        // A connection list that failed is asked again on showing the tab.
+        if a.connections.is_none() && a.connections_failed() {
+            a.refresh_connections(cx);
+        }
         if a.agent.section.is_some() {
             a.refresh_agent_settings(cx);
         }
@@ -336,8 +339,14 @@ pub fn sections(
                     l.desktop_hermes_settings_chat(),
                     None,
                     vec![
-                        setting_row(l.desktop_hermes_settings_read_failed(), None, again, cx)
-                            .into_any_element(),
+                        settings_row(
+                            None,
+                            l.desktop_hermes_settings_read_failed(),
+                            None,
+                            again,
+                            cx,
+                        )
+                        .into_any_element(),
                     ],
                     cx,
                 )
@@ -766,7 +775,8 @@ fn choice_row(
         window,
         cx,
     );
-    setting_row(
+    settings_row(
+        None,
         title.clone(),
         subtitle(s, &f.key, &title, help, l),
         control,
@@ -819,7 +829,8 @@ fn toggle_row(
     } else {
         switch.into_any_element()
     };
-    setting_row(
+    settings_row(
+        None,
         title.clone(),
         subtitle(s, &f.key, &title, help, l),
         control,
@@ -860,7 +871,8 @@ fn number_row(
                 .text_color(t.roles.text_subtle)
                 .child(SharedString::from(unit)),
         );
-    setting_row(
+    settings_row(
+        None,
         title.clone(),
         subtitle(s, &f.key, &title, help, l),
         field,
@@ -883,7 +895,8 @@ fn command_rows(
     let editable = s.can_change(&f.key);
     let list = f.value.items.clone().unwrap_or_default();
     let mut rows = vec![
-        setting_row(
+        settings_row(
+            None,
             title.clone(),
             subtitle(
                 s,

@@ -52,8 +52,8 @@ use crate::stores::chat::{
     Subscribe,
 };
 use crate::stores::composer::{
-    ComposerEvent, ComposerPrefs, ComposerStore, DraftKey, UploadError, UploadFuture,
-    UploadRequest, UploadTo, Uploader,
+    ComposerPrefs, ComposerStore, DraftKey, UploadError, UploadFuture, UploadRequest, UploadTo,
+    Uploader,
 };
 use crate::stores::connection::{ConnectionEvent, ConnectionStore};
 use crate::stores::layout::LayoutStore;
@@ -282,9 +282,10 @@ impl Handoff {
     }
 }
 
-/// `/upload` through the daemon's HTTP client, on its tokio runtime, or
-/// `/hermes-files` for a file a message takes to the Hermes gateway
-/// ([`UploadTo`]): never to Open WebUI.
+/// `/upload` through the daemon's HTTP client, on its tokio runtime;
+/// `/hermes-files` for a file a message takes to the Hermes gateway, or
+/// `/direct-files` for one a Direct model's own request carries
+/// ([`UploadTo`]): neither ever goes to Open WebUI.
 pub fn daemon_uploader() -> Uploader {
     Arc::new(|req: UploadRequest| -> UploadFuture {
         let (tx, rx) = futures::channel::oneshot::channel();
@@ -316,6 +317,23 @@ pub fn daemon_uploader() -> Uploader {
                             req.content_type.as_deref(),
                             body,
                             Some(progress),
+                            req.hold.as_ref().map(|(key, try_)| (key.as_str(), *try_)),
+                        )
+                        .await
+                    }
+                    UploadTo::Device => {
+                        let Some(target) = req.direct.as_ref() else {
+                            let _ = tx.send(Err(UploadError::manual("no model to hold it for")));
+                            return;
+                        };
+                        http.direct_file(
+                            &req.name,
+                            req.content_type.as_deref(),
+                            body,
+                            Some(progress),
+                            &target.model,
+                            target.chat.as_deref(),
+                            &target.tray,
                             req.hold.as_ref().map(|(key, try_)| (key.as_str(), *try_)),
                         )
                         .await
@@ -600,26 +618,17 @@ impl ChatPane {
             cx.observe(&stores.toasts, |_, _, cx| cx.notify()),
             cx.subscribe(&composer_store, |this, _, event, cx| {
                 let l10n = cx.l10n().clone();
-                let text = match event {
-                    ComposerEvent::AttachmentFailed { name } => {
-                        l10n.desktop_attachment_failed(name)
-                    }
-                    ComposerEvent::HermesFilesRefused => l10n.desktop_hermes_files_unavailable(),
-                    ComposerEvent::HermesFilesOnlyInHermesChats => {
-                        l10n.desktop_hermes_files_only_in_hermes_chats()
-                    }
-                    ComposerEvent::DirectFilesRefused => l10n.desktop_direct_files_unavailable(),
-                    ComposerEvent::LibreChatFilesRefused => {
-                        l10n.desktop_libre_chat_files_unavailable()
-                    }
-                    ComposerEvent::ModelNotSelected(_) => l10n.desktop_model_not_selected(),
-                    ComposerEvent::ControlNotSaved(_) => l10n.desktop_model_control_not_saved(),
-                    // The composer shows its drafts itself.
-                    ComposerEvent::DraftSwitched
-                    | ComposerEvent::DraftLoaded { .. }
-                    | ComposerEvent::DraftReadEnded => return,
+                // The composer shows its drafts itself.
+                let Some(text) = super::chat::composer::composer_notice(&l10n, event) else {
+                    return;
                 };
-                this.toast(NoticeLevel::Warning, text, cx);
+                // One notice per file: the newest about it replaces the last.
+                match super::chat::composer::composer_notice_about(event) {
+                    Some(about) => this.stores.toasts.update(cx, |t, cx| {
+                        t.show_about(NoticeLevel::Warning, about, text, cx)
+                    }),
+                    None => this.toast(NoticeLevel::Warning, text, cx),
+                }
             }),
         ];
         let account = stores.accounts.read(cx).scope_key();
@@ -1827,9 +1836,10 @@ impl ChatPane {
             let composer = self.composer.downgrade();
             let models = self.composer_store.downgrade();
             cx.spawn_in(window, async move |_, cx| {
-                if task.await.is_err() {
+                if let Err(e) = task.await {
                     let _ = composer
                         .update_in(cx, |c, window, cx| c.give_back(&text, used, window, cx));
+                    let _ = models.update(cx, |m, cx| m.refused_at_send(&e, cx));
                 } else {
                     let _ = composer.update(cx, |c, cx| c.recordings_taken(held, cx));
                 }
@@ -1935,8 +1945,14 @@ impl ChatPane {
                         log::warn!("turns.send (new chat): {e}");
                         this.composer
                             .update(cx, |c, cx| c.give_back(&text, used, window, cx));
-                        let msg = cx.l10n().desktop_action_failed();
-                        this.toast(NoticeLevel::Warning, msg, cx);
+                        // A file the daemon refused says so on its own chip.
+                        if !this
+                            .composer_store
+                            .update(cx, |m, cx| m.refused_at_send(&e, cx))
+                        {
+                            let msg = cx.l10n().desktop_action_failed();
+                            this.toast(NoticeLevel::Warning, msg, cx);
+                        }
                     }
                 }
                 this.composer_store.update(cx, |m, cx| m.refresh_models(cx));
@@ -5970,6 +5986,7 @@ mod tests {
     }
 
     mod pane {
+        mod picker;
         use conduit_protocol::methods;
         use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
@@ -5985,6 +6002,11 @@ mod tests {
             cx: &mut TestAppContext,
         ) -> (FakeDaemon, Stores, Entity<ChatPane>, &mut VisualTestContext) {
             let daemon = FakeDaemon::new();
+            // The core's verdict for the bench's model: its files go to
+            // Open WebUI.
+            daemon.on::<methods::ComposerOptions>(|_| {
+                Ok(serde_json::json!({"attachmentRoute": {"destination": "openWebUi"}}))
+            });
             // Each chat's list answers with a model to name.
             daemon.returns::<methods::ModelsList>(conduit_protocol::ModelList {
                 models: vec![conduit_protocol::ModelSummary {
@@ -6016,17 +6038,6 @@ mod tests {
                 ChatPane::new(s, layout, approvals, window, cx)
             });
             (daemon, stores, pane, vcx)
-        }
-
-        /// A new chat says only "Start Chatting" (the phone's empty chat),
-        /// not a greeting by the account's name.
-        #[gpui_kit::test]
-        fn a_new_chat_says_start_chatting(cx: &mut TestAppContext) {
-            let (_daemon, _stores, pane, vcx) = bench(cx);
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-            assert!(vcx.debug_bounds("empty-chat").is_some(), "nothing drawn");
-            let said = pane.read_with(vcx, |p, cx| p.greeting(cx));
-            assert_eq!(said, "Start Chatting");
         }
 
         fn uploaded(name: &str) -> Attachment {
@@ -7358,6 +7369,33 @@ mod tests {
             assert!(saves[0].get("ops").is_none(), "{:?}", saves[0]);
         }
 
+        /// Review (4873416462): a fresh request's content replaces the
+        /// composition, and the daemon lets go of the files it held for the
+        /// one it replaced.
+        #[gpui_kit::test]
+        fn a_fresh_composition_lets_go_of_the_files_held_for_the_last(cx: &mut TestAppContext) {
+            let (daemon, _stores, pane, vcx) = bench(cx);
+            pane.update_in(vcx, |p, window, cx| {
+                p.composer_store.update(cx, |s, _| {
+                    s.attachments
+                        .push(crate::stores::composer::Attachment::held_for_test(
+                            7,
+                            "Tide table.txt",
+                            "direct-local:held-7",
+                        ));
+                });
+                p.composer
+                    .update(cx, |c, cx| c.start_fresh("Fresh words", window, cx));
+            });
+            vcx.run_until_parked();
+            let released: Vec<_> = daemon
+                .calls::<methods::FilesReleaseHeld>()
+                .iter()
+                .map(|c| c["ids"].clone())
+                .collect();
+            assert_eq!(released, [serde_json::json!(["direct-local:held-7"])]);
+        }
+
         #[gpui_kit::test]
         fn words_from_the_core_land_only_in_the_composition_given_them(cx: &mut TestAppContext) {
             let (_daemon, _stores, pane, vcx) = bench(cx);
@@ -8126,31 +8164,6 @@ mod tests {
                 "the folder's prompt and knowledge were left out"
             );
             assert_eq!(sent[0]["model"], "trip-model", "not the folder's model");
-        }
-
-        /// The model picker stays inside the pane as it is this frame (a
-        /// narrow chat beside the side pane), not the window's width or a
-        /// width measured before: hung from the title block (54) it would
-        /// end at 374 in a 360 pt pane.
-        #[gpui_kit::test]
-        fn the_model_picker_is_clamped_by_this_frames_pane_width(cx: &mut TestAppContext) {
-            let (_, _, pane, vcx) = bench(cx);
-            vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(700.)));
-            vcx.update(|_, cx| {
-                cx.set_global(crate::views::main_window::PaneWidth(360.));
-            });
-            pane.update_in(vcx, |p, window, cx| {
-                p.composer.update(cx, |c, cx| c.toggle_picker(window, cx))
-            });
-            vcx.run_until_parked();
-            vcx.update(|window, _| window.refresh());
-            vcx.run_until_parked();
-            let picker = vcx.debug_bounds("model-menu").expect("the picker is open");
-            assert!(
-                f32::from(picker.right()) <= 360. - 8. + 0.5,
-                "the picker ends at {:?}, past the 360 pt pane",
-                picker.right()
-            );
         }
 
         /// The header's More › Temporary Chat in a new chat (it replaced the

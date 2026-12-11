@@ -5,8 +5,9 @@
   import os
 
   /// The native chat page: a page that owns the screen over the live Flutter
-  /// view, presented over full screen so Flutter keeps drawing under it (a
-  /// plain page meanwhile), and showing the app's open chat: a bar with the
+  /// view, a child of the window's root laid over Flutter's view, which keeps
+  /// drawing under it (a plain page meanwhile), and showing the app's open
+  /// chat: a bar with the
   /// sidebar, the chat's title and model, New Chat and More; the chat's
   /// transcript (`ChatTranscriptController`); and under it one floating
   /// stack of the chat's state and the composer, which sends text. What the
@@ -15,8 +16,9 @@
   /// The page asks the app for everything through `onHandOff`. Its own
   /// sideways drag, from anywhere a scroller does not keep it
   /// (`ChatPagePanGate`), goes to `onPan`, which the host turns into the
-  /// drawer's opening drag; the drawer is presented from this page and moves
-  /// its view as it moves Flutter's.
+  /// drawer's opening drag; the drawer moves this page with Flutter's view.
+  /// The host lays it and takes it away (`stop` as it goes); what it opened
+  /// over the window goes with it (`closeOpened`).
   @MainActor
   public final class NativeChatPageController: UINavigationController {
     /// What the page asks the app to do.
@@ -25,7 +27,18 @@
       case pickModel
       case newChat
       case openSettings
-      case moreItem(index: Int, revision: Int)
+      /// Turn the temporary chat switch on or off, as the top bar's does.
+      case setTemporary(Bool)
+      /// Open Computer: Flutter's page over the chat, which the page leaves
+      /// the screen to while it is up.
+      case openComputer
+      /// Open the chat with this id (a copy the page made), as the sidebar
+      /// does.
+      case openChat(String)
+      /// Flutter's Chat Settings sheet, and a Hermes chat's Context & Usage,
+      /// which the page leaves the screen to while they are up.
+      case chatSettings
+      case hermesContext
       case stepAside
       /// The composer now holds `text` for the chat `chatId` (nil: a new
       /// chat); `revision` counts the page's edits.
@@ -57,6 +70,9 @@
       case readAloud(messageIds: [String], version: Int?)
       /// Stop reading aloud; the page stays.
       case stopReadAloud
+      /// The person pressed the action the composer's notice `revision`
+      /// offered (Retry).
+      case composerNoticeAction(Int)
     }
 
     /// The page's own drag toward the drawer, in points toward open.
@@ -77,16 +93,18 @@
     }
 
     /// Reads a web page into the composer's context, for the picker token
-    /// it was asked with: the answer is nil when it did, else why not, in
-    /// the app's words.
-    public var onAttachWebPage: ((String, Int, @escaping (Result<String?, Error>) -> Void) -> Void)? {
+    /// it was asked with: the answer is nil when it did, else why not.
+    public var onAttachWebPage:
+      ((String, Int, @escaping (Result<WebPageRefusal?, Error>) -> Void) -> Void)?
+    {
       didSet { page.onAttachWebPage = onAttachWebPage }
     }
     public var onPan: ((Pan) -> Void)?
 
-    /// Called once the page has left the screen for good: dismissed, or gone
-    /// with its window.
-    public var onGone: (() -> Void)?
+    /// Flutter's view under the page.
+    public weak var flutterView: UIView?
+
+    let opened = OpenedPresentations()
 
     public private(set) var facts: ChatPageFacts
     private let page: ChatPageContentController
@@ -108,12 +126,9 @@
         TranscriptModel(
           client: $0, namesModels: true, unnamedTool: strings.markdownDetailsGroupUnnamedTool)
       }
-      page = ChatPageContentController(model: model, strings: strings)
+      page = ChatPageContentController(model: model, client: client, strings: strings)
       super.init(nibName: nil, bundle: nil)
       viewControllers = [page]
-      modalPresentationStyle = .overFullScreen
-      // The page's bar and its colours decide the status bar, not Flutter.
-      modalPresentationCapturesStatusBarAppearance = true
       isToolbarHidden = true
       page.handOff = { [weak self] in self?.handOff($0) }
     }
@@ -124,15 +139,16 @@
     private func handOff(_ request: HandOff) {
       switch request {
       case .draft, .readAloud, .stopReadAloud, .stopDictation, .cancelDictation, .sendStarted,
-        .sendSettled, .attachAction, .attachFiles, .removeAttachment:
+        .sendSettled, .attachAction, .attachFiles, .removeAttachment, .composerNoticeAction,
+        .setTemporary:
         break
       case .dictate:
         // The field takes no typing while dictation writes the draft.
         view.endEditing(true)
-      case .stepAside, .attach, .moreItem:
+      case .stepAside, .attach, .openComputer, .chatSettings, .hermesContext:
         page.cancelEdit()
         view.endEditing(true)
-      case .sidebar, .pickModel, .newChat, .openSettings:
+      case .sidebar, .pickModel, .newChat, .openSettings, .openChat:
         view.endEditing(true)
       }
       onHandOff?(request)
@@ -159,6 +175,20 @@
       page.askWebPage(token: token)
     }
 
+    /// Shows the personal settings of `targets` (the composer's tools,
+    /// filters and pipe that have them), in the page's own sheet.
+    public func presentToolSettings(_ targets: [ToolSettingsTarget]) {
+      guard isViewLoaded, presentedViewController == nil, !targets.isEmpty else { return }
+      page.presentToolSettings(targets)
+    }
+
+    /// Shows the person's MCP servers' prompts and resources, in the
+    /// page's own sheet; Insert puts one at the composer's caret.
+    public func presentMcpContent() {
+      guard isViewLoaded, presentedViewController == nil else { return }
+      page.presentMcpContent()
+    }
+
     /// Where the person is reading, for the standard page to open there.
     public func readingPlace() -> ReadingPlace? {
       page.readingPlace()
@@ -182,34 +212,36 @@
 
     public override func viewWillAppear(_ animated: Bool) {
       super.viewWillAppear(animated)
-      if underScrollers.isEmpty, let under = presentingViewController?.view {
-        underScrollers = NativeDrawerController.scrollingToTop(in: under)
-        for scrollView in underScrollers { scrollView.scrollsToTop = false }
-      }
+      quietFlutterScrollers()
+    }
+
+    /// Flutter's scrollers under the page stop answering a tap on the status
+    /// bar, which is the transcript's. Asked again once the drawer has gone:
+    /// a drawer that was up as the page came had quieted them itself, and
+    /// puts them back as it goes.
+    public func quietFlutterScrollers() {
+      guard !stopped, let under = flutterView else { return }
+      let found = NativeDrawerController.scrollingToTop(in: under)
+      for scrollView in found { scrollView.scrollsToTop = false }
+      underScrollers += found
     }
 
     public override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
-      // Its keys, not the app's under it.
-      becomeFirstResponder()
+      takeKeys()
       UIAccessibility.post(notification: .screenChanged, argument: nil)
     }
 
-    public override func viewDidDisappear(_ animated: Bool) {
-      super.viewDidDisappear(animated)
-      // A cover presented over it takes it out of the window for a while; it
-      // is gone only once dismissed, or with no presenter left.
-      guard isBeingDismissed || presentingViewController == nil else { return }
-      stop()
-      let onGone = self.onGone
-      self.onGone = nil
-      onGone?()
+    /// Takes the keys from the app's view under it, but not from a field in
+    /// a sheet over the window: UIKit gives them back to the page once that
+    /// goes.
+    public func takeKeys() {
+      if presentedViewController == nil { becomeFirstResponder() }
     }
 
     /// Lets go of the chat: no frame runs and nothing is followed for the
     /// page any more, and Flutter's scrollers answer the status bar again.
-    /// Once; the bridge calls it too when the page goes with its window,
-    /// where no disappearance comes.
+    /// Once, as the page goes.
     public func stop() {
       guard !stopped else { return }
       stopped = true
@@ -217,6 +249,12 @@
       for scrollView in underScrollers { scrollView.scrollsToTop = true }
       underScrollers = []
       if let model { Task { await model.stop() } }
+    }
+
+    /// Closes what the page opened over the window (its pickers, alerts and
+    /// sheets): what they were for belongs to the page.
+    public func closeOpened() {
+      opened.close(from: self)
     }
 
     public override var canBecomeFirstResponder: Bool { true }
@@ -272,7 +310,9 @@
       let text = Self.color(facts.pageTextColor)
       view.tintColor = text
       page.show(facts, content: content, page: Self.color(facts.pageColor), text: text)
+      // The root answers the status bar with this page's.
       setNeedsStatusBarAppearanceUpdate()
+      parent?.setNeedsStatusBarAppearanceUpdate()
     }
 
     // MARK: Leaving
@@ -331,6 +371,8 @@
         blue: CGFloat(argb & 0xFF) / 255, alpha: CGFloat((argb >> 24) & 0xFF) / 255)
     }
   }
+
+  extension NativeChatPageController: OpensPresentations {}
 
   extension NativeChatPageController: UIGestureRecognizerDelegate {
     public func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -398,7 +440,7 @@
   /// The page's content under its bar: the transcript, and under it one
   /// floating stack of the chat's state (a capsule) and the composer, which
   /// rides the keyboard. The transcript's end follows the stack.
-  private final class ChatPageContentController: UIViewController {
+  final class ChatPageContentController: UIViewController {
     var handOff: ((NativeChatPageController.HandOff) -> Void)? {
       didSet { transcript?.handOff = handOff }
     }
@@ -406,10 +448,15 @@
     /// The app's own hand-off, past the page: a send's answer reaches the
     /// app even when the page has gone meanwhile.
     var appHandOff: ((NativeChatPageController.HandOff) -> Void)?
-    var onAttachWebPage: ((String, Int, @escaping (Result<String?, Error>) -> Void) -> Void)?
+    var onAttachWebPage: ((String, Int, @escaping (Result<WebPageRefusal?, Error>) -> Void) -> Void)?
     private let picks = NativePicks()
 
-    private let model: TranscriptModel?
+    let model: TranscriptModel?
+    /// The app's client of the in-app host, for the page's own sheets.
+    let client: ScreenHostClient?
+    /// The sheets the page opened over itself, which close with it.
+    private weak var toolSettings: ToolSettingsSheet?
+    private weak var mcpContent: McpContentSheet?
     private let transcript: ChatTranscriptController?
     private let notice = UILabel()
     private let noticeBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
@@ -429,8 +476,8 @@
     private let composer = ChatComposerView()
     private let stack = UIStackView()
     private let titleButton = UIButton(type: .system)
-    private var facts = ChatPageFacts()
-    private var strings: ConduitStrings
+    var facts = ChatPageFacts()
+    var strings: ConduitStrings
     private var draft = SharedDraft()
     private var ink: UIColor = .label
     private var paper: UIColor = .systemBackground
@@ -454,11 +501,12 @@
     private var recordingClock: Timer?
     /// The dictation's state VoiceOver last heard of.
     private var announced: DictationFace.Status?
-    /// The last of the composer's notices said here.
-    private var saidNotice = 0
+    /// The notices to say here, each once it can be seen.
+    private var notices = PageNotices()
 
-    init(model: TranscriptModel?, strings: ConduitStrings) {
+    init(model: TranscriptModel?, client: ScreenHostClient?, strings: ConduitStrings) {
       self.model = model
+      self.client = client
       self.strings = strings
       transcript = model.map { ChatTranscriptController(model: $0, strings: strings) }
       super.init(nibName: nil, bundle: nil)
@@ -469,6 +517,13 @@
 
     static func strings(_ facts: ChatPageFacts) -> ConduitStrings {
       ConduitStrings(languageTag: facts.languageTag)
+    }
+
+    override func present(
+      _ presented: UIViewController, animated: Bool, completion: (() -> Void)? = nil
+    ) {
+      recordOpened(presented)
+      super.present(presented, animated: animated, completion: completion)
     }
 
     override func viewDidLoad() {
@@ -513,6 +568,12 @@
       composer.onShowAttachmentError = { [weak self] words in self?.say(words) }
       picks.onPicked = { [weak self] paths, names, images, token in
         self?.handOff?(.attachFiles(paths: paths, names: names, images: images, token: token))
+      }
+      picks.onNotCopied = { [weak self] count in
+        guard let self else { return }
+        PageLog.log.notice("pick-not-copied")
+        self.notices.page(self.strings.nativeChatPagePicksNotCopied(count: count))
+        self.sayWaiting()
       }
 
       stopReading.configuration?.image = UIImage(systemName: "speaker.wave.2")
@@ -617,8 +678,11 @@
 
     func show(_ facts: ChatPageFacts, content: ChatPageContent, page: UIColor, text: UIColor) {
       loadViewIfNeeded()
+      pageStyle = content.dark ? .dark : .light
       // `showDraft` takes the facts: it compares them with the last ones.
       strings = Self.strings(facts)
+      // Rename, Delete and Move's prompts in the app's language.
+      rowMenus?.strings = strings
       view.backgroundColor = page
       ink = text
       paper = page
@@ -640,7 +704,9 @@
       showReading()
       view.setNeedsLayout()
       transcript?.show(strings: strings)
+      lastBar = (content, strings, text)
       showBar(content, strings: strings, text: text)
+      dressOwnSheets()
     }
 
     /// What Flutter's composer holds, once it has every edit made here.
@@ -650,6 +716,8 @@
         refusedAsRunning = false
         if !facts.answering { model?.appIsIdle() }
       }
+      // Another chat: what More opened was the last one's.
+      if facts.chatId != self.facts.chatId { chatOpened.close(from: self) }
       self.facts = facts
       // Another chat: an edit of the last one's question ends.
       if let editingQuestion, editingQuestion.conversation != model?.conversation || draft.chatId != facts.chatId {
@@ -746,29 +814,152 @@
           let typed = alert?.textFields?.first?.text ?? ""
           onAttachWebPage(typed, token) { [weak self] result in
             guard let self else { return }
-            switch result {
-            case .success(nil): break
-            case .success(let words?): self.askWebPage(token: token, url: typed, message: words)
-            case .failure: self.askWebPage(token: token, url: typed, message: self.strings.errorMessage)
+            switch WebPageRefusal.next(result, failed: self.strings.errorMessage) {
+            case .done, .close(nil): break
+            case .askAgain(let words): self.askWebPage(token: token, url: typed, message: words)
+            // Its chat, account or model changed: that token never attaches.
+            case .close(let words?): self.say(words)
             }
           }
         })
-      topmost.present(alert, animated: true)
+      presentOnTop(alert)
     }
 
-    /// What is presented over the page now, or the page.
-    private var topmost: UIViewController {
+    func presentToolSettings(_ targets: [ToolSettingsTarget]) {
+      composer.endEditing()
+      guard let client else {
+        say(strings.errorMessage)
+        return
+      }
+      let sheet = ToolSettingsSheet(
+        model: ToolSettingsModel(client: client, targets: targets), strings: strings)
+      sheet.onClosed = { [weak self] words in
+        if let words { self?.say(words) }
+      }
+      dress(sheet)
+      toolSettings = sheet
+      present(sheet, animated: true)
+    }
+
+    func presentMcpContent() {
+      guard let client else {
+        say(strings.errorMessage)
+        return
+      }
+      // Where the content goes: the caret as the person left it, in the
+      // chat whose draft shows.
+      let selection = composer.selection
+      let place = McpInsertion.Place(
+        chatId: draft.chatId, start: selection.location, end: selection.location + selection.length)
+      composer.endEditing()
+      let sheet = McpContentSheet(
+        model: McpContentModel(client: client, strings: strings), strings: strings
+      ) { [weak self] content in
+        self?.insert(content, at: place)
+      }
+      dress(sheet)
+      mcpContent = sheet
+      present(sheet, animated: true)
+    }
+
+    /// Insert from the MCP Content sheet: at `place` on the field's text
+    /// now, sent to the app's composer as the page's next draft edit, as
+    /// typing is. Nil once the sheet may close, else why not.
+    private func insert(_ content: String, at place: McpInsertion.Place) -> String? {
+      let outcome = McpInsertion.outcome(
+        content, at: place, chatId: draft.chatId, text: composer.text,
+        takesTyping: composer.takesTyping && editingQuestion == nil)
+      if outcome == .tooLarge { return strings.directMcpContentComposerTooLarge }
+      mcpContent?.dismiss(animated: true)
+      switch outcome {
+      case .insert(let text, let caret):
+        composer.text = text
+        edited(text)
+        composer.focus(at: caret)
+      case .otherChat: say(strings.attachmentOwnerChanged)
+      case .notTyping: say(strings.errorMessage)
+      case .tooLarge: break
+      }
+      return nil
+    }
+
+    /// Light or dark as the app's theme has the page, which may not be the
+    /// system's.
+    private var pageStyle: UIUserInterfaceStyle = .unspecified
+
+    /// A sheet of the page's own looks as the page does, its light or dark
+    /// and its direction, for as long as it is up: the page's own style is
+    /// an override, which a presented sheet does not take from it.
+    private func dress(_ sheet: UINavigationController) {
+      sheet.overrideUserInterfaceStyle = pageStyle
+      let direction: UISemanticContentAttribute = facts.rightToLeft ? .forceRightToLeft : .forceLeftToRight
+      for view in [sheet.view, sheet.navigationBar] as [UIView?] {
+        if view?.semanticContentAttribute != direction { view?.semanticContentAttribute = direction }
+      }
+    }
+
+    /// The page's look changed (the app's theme, the system's appearance
+    /// it follows, the direction): its own sheets follow.
+    private func dressOwnSheets() {
+      if let toolSettings { dress(toolSettings) }
+      if let mcpContent { dress(mcpContent) }
+    }
+
+    /// Presents `alert` over what is presented over the window now, or over
+    /// the page.
+    func presentOnTop(_ alert: UIViewController) {
       var top: UIViewController = self
       while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
-      return top
+      recordOpened(alert)
+      top.present(alert, animated: true)
     }
 
-    /// Says `message` in an alert with OK.
-    private func say(_ message: String) {
-      let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-      alert.addAction(UIAlertAction(title: strings.ok, style: .cancel))
-      topmost.present(alert, animated: true)
+    /// Says `message` in an alert with OK, once it can be seen.
+    func say(_ message: String) {
+      notices.page(message)
+      sayWaiting()
     }
+
+    /// Whether a notice can be shown now: nothing over the page is coming
+    /// or going (UIKit presents nothing over a controller that is), and no
+    /// alert is up (one at a time).
+    private var settled: Bool {
+      var top: UIViewController = self
+      while let presented = top.presentedViewController {
+        if presented.isBeingPresented || presented.isBeingDismissed || presented is UIAlertController {
+          return false
+        }
+        top = presented
+      }
+      return true
+    }
+
+    /// Says the notices waiting, one at a time, each once nothing over the
+    /// page moves: one that came while a picker or an alert went waits.
+    private func sayWaiting() {
+      guard !notices.isEmpty, isViewLoaded else { return }
+      guard settled, let notice = notices.next(canPresent: true) else {
+        guard !waitingToSay else { return }
+        waitingToSay = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+          self?.waitingToSay = false
+          self?.sayWaiting()
+        }
+        return
+      }
+      let alert = UIAlertController(title: nil, message: notice.text, preferredStyle: .alert)
+      alert.addAction(
+        UIAlertAction(title: strings.ok, style: .cancel) { [weak self] _ in self?.sayWaiting() })
+      if let action = notice.action, let revision = notice.revision {
+        alert.addAction(
+          UIAlertAction(title: action, style: .default) { [weak self] _ in
+            self?.handOff?(.composerNoticeAction(revision))
+            self?.sayWaiting()
+          })
+      }
+      presentOnTop(alert)
+    }
+    private var waitingToSay = false
 
     // MARK: Dictation
 
@@ -823,11 +1014,12 @@
 
     /// A passing notice from the app's composer, said once.
     private func sayNotice() {
-      guard facts.composerNoticeRevision > saidNotice else { return }
-      saidNotice = facts.composerNoticeRevision
-      guard let message = facts.composerNotice else { return }
+      let before = notices
+      notices.composer(
+        facts.composerNotice, action: facts.composerNoticeAction, revision: facts.composerNoticeRevision)
+      guard notices != before else { return }
       PageLog.log.notice("composer-notice")
-      say(message)
+      sayWaiting()
     }
 
     /// What the app says about acting on the messages, for the model's
@@ -994,7 +1186,7 @@
 
     /// A reply runs: the app says so (its own transcript, by the core's
     /// rule), or the services refused a send for one the app does not show.
-    private var answering: Bool {
+    var answering: Bool {
       facts.answering || refusedAsRunning
     }
 
@@ -1108,7 +1300,7 @@
       }
     }
 
-    private func showBar(_ content: ChatPageContent, strings: ConduitStrings, text: UIColor) {
+    func showBar(_ content: ChatPageContent, strings: ConduitStrings, text: UIColor) {
       // The title, and under it the model, which picks another.
       var configuration = UIButton.Configuration.plain()
       configuration.titleAlignment = .center
@@ -1151,31 +1343,89 @@
       sidebar.accessibilityLabel = strings.sidebarButtonLabel
       navigationItem.leftBarButtonItem = sidebar
 
-      let newChat = UIBarButtonItem(
-        title: nil, image: UIImage(systemName: "square.and.pencil"),
-        primaryAction: UIAction { [weak self] _ in self?.handOff?(.newChat) }, menu: nil)
-      newChat.accessibilityLabel = strings.newChat
-      let revision = content.moreRevision
-      let actions = content.moreItems.enumerated().map { index, item in
-        let action = UIAction(
-          title: item.label, image: item.symbol.flatMap { UIImage(systemName: $0) }
-        ) { [weak self] _ in self?.handOff?(.moreItem(index: index, revision: revision)) }
-        if item.destructive { action.attributes.insert(.destructive) }
-        if !item.enabled { action.attributes.insert(.disabled) }
-        return action
+      var trailing: [UIBarButtonItem] = []
+      if facts.showsNewChat {
+        let newChat = UIBarButtonItem(
+          title: nil, image: UIImage(systemName: "square.and.pencil"),
+          primaryAction: UIAction { [weak self] _ in self?.handOff?(.newChat) }, menu: nil)
+        newChat.accessibilityLabel = strings.newChat
+        trailing.append(newChat)
       }
-      // The standard chat page, for everything this page has not got yet.
-      let stepAside = UIAction(
-        title: content.stepAside, image: UIImage(systemName: "arrow.up.forward.app")
-      ) { [weak self] _ in self?.handOff?(.stepAside) }
+      // Computer, then the temporary switch (or Save Chat) nearest the
+      // title, as Flutter's bar reads from the title out; folded into More
+      // when the title would run out of room.
+      let extras = barExtras(strings)
+      lastBarWidth = Double(navigationController?.navigationBar.bounds.width ?? view.bounds.width)
+      let folds =
+        !extras.isEmpty
+        && ChatBarLayout.collapses(
+          barWidth: lastBarWidth, buttons: 2 + trailing.count + extras.count,
+          accessibilityText: traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+      if !folds { trailing += extras.map(\.button) }
       let more = UIBarButtonItem(
         title: nil, image: UIImage(systemName: "ellipsis.circle"), primaryAction: nil,
-        menu: UIMenu(children: [
-          UIMenu(options: .displayInline, children: actions),
-          UIMenu(options: .displayInline, children: [stepAside]),
-        ]))
+        menu: moreMenu(content, extras: folds ? extras.map(\.action) : []))
       more.accessibilityLabel = strings.more
-      navigationItem.rightBarButtonItems = [more, newChat]
+      moreButton = more
+      navigationItem.rightBarButtonItems = [more] + trailing
     }
+
+    // MARK: Bar buttons
+
+    /// The bar's width the buttons were last laid out for.
+    var lastBarWidth = 0.0
+    /// What the bar last showed, to show again when its room changes.
+    var lastBar: (content: ChatPageContent, strings: ConduitStrings, text: UIColor)?
+    /// Save Chat is on its way.
+    var saving = false
+    /// The bar's More button, where what its menu opens comes from.
+    weak var moreButton: UIBarButtonItem?
+    /// What More opened for the chat (Share Chat's sheets, the chat
+    /// actions' prompts), which closes when the page's chat changes.
+    let chatOpened = OpenedPresentations()
+
+    override func viewWillLayoutSubviews() {
+      super.viewWillLayoutSubviews()
+      let width = Double(navigationController?.navigationBar.bounds.width ?? view.bounds.width)
+      if width != lastBarWidth, let lastBar {
+        showBar(lastBar.content, strings: lastBar.strings, text: lastBar.text)
+      }
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+      super.traitCollectionDidChange(previous)
+      if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory,
+        let lastBar
+      {
+        showBar(lastBar.content, strings: lastBar.strings, text: lastBar.text)
+      }
+    }
+
+    // MARK: More
+
+    lazy var pageActions: ChatPageActions? = client.map { client in
+      let actions = ChatPageActions(client: client) { [weak self] in
+        (self?.model?.chatId, self?.model?.conversation ?? -1)
+      }
+      actions.onFailure = { [weak self] failure in
+        guard let self else { return }
+        self.say(ChatRowMenus.message(failure, self.strings))
+      }
+      actions.onOpenChat = { [weak self] chatId in self?.handOff?(.openChat(chatId)) }
+      actions.onShare = { [weak self] chatId in self?.share(chatId) }
+      return actions
+    }
+
+    lazy var rowMenus: ChatRowMenus? = pageActions.map { actions in
+      let menus = ChatRowMenus(target: actions, presenter: self)
+      menus.strings = strings
+      menus.presentOnTop = { [weak self] in
+        self?.chatOpened.add($0)
+        self?.anchorToMore($0)
+        self?.presentOnTop($0)
+      }
+      return menus
+    }
+
   }
 #endif

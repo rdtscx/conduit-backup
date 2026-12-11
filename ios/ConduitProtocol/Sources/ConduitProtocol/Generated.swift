@@ -20,7 +20,7 @@ import Foundation
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-public let protocolVersion = "wire-eaf1b97c0956"
+public let protocolVersion = "wire-bbf9ad850f6e"
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -15988,6 +15988,52 @@ public enum ShareAudience: Codable, Hashable, Sendable {
   }
 }
 
+/// Why a chat has no link to share here (the core's
+/// `ShareLinkUnavailable`).
+public enum ChatShareUnavailable: Codable, Hashable, Sendable {
+  /// A Direct or Apple chat kept on this device: no server holds it.
+  case onDevice
+  /// A temporary chat: never stored, so no server holds it either.
+  case temporary
+  /// A Hermes session's chat: Hermes makes no links.
+  case hermes
+  /// Another user's chat, reached through a shared folder: its server
+  /// refuses every change to it.
+  case readOnly
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "onDevice": self = .onDevice
+    case "temporary": self = .temporary
+    case "hermes": self = .hermes
+    case "readOnly": self = .readOnly
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .onDevice: return "onDevice"
+    case .temporary: return "temporary"
+    case .hermes: return "hermes"
+    case .readOnly: return "readOnly"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
 /// Params for `chats.share`.
 public struct ShareChat: Codable, Equatable, Sendable {
   public var id: String
@@ -15996,21 +16042,31 @@ public struct ShareChat: Codable, Equatable, Sendable {
   public var publish: Bool
   /// Who may open it, chosen on purpose; null leaves it as it is.
   public var audience: ShareAudience?
+  /// For a publish after a read that was not [ChatShare.confirmed]: the
+  /// share id that read gave, empty for none. The server is asked first,
+  /// and a link other than this one is handed out as it is rather than
+  /// updated, which would show its recipients newer messages unasked; the
+  /// publish is refused while the server still cannot say. Null after a
+  /// confirmed read.
+  public var unconfirmedShareId: String?
 
   public init(
     id: String,
     publish: Bool = true,
-    audience: ShareAudience? = nil
+    audience: ShareAudience? = nil,
+    unconfirmedShareId: String? = nil
   ) {
     self.id = id
     self.publish = publish
     self.audience = audience
+    self.unconfirmedShareId = unconfirmedShareId
   }
 
   private enum CodingKeys: String, CodingKey {
     case id
     case publish
     case audience
+    case unconfirmedShareId
   }
 
   public init(from decoder: Decoder) throws {
@@ -16018,6 +16074,7 @@ public struct ShareChat: Codable, Equatable, Sendable {
     self.id = try container.decode(String.self, forKey: .id)
     self.publish = try container.decodeIfPresent(Bool.self, forKey: .publish) ?? true
     self.audience = try container.decodeIfPresent(ShareAudience.self, forKey: .audience)
+    self.unconfirmedShareId = try container.decodeIfPresent(String.self, forKey: .unconfirmedShareId)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -16025,6 +16082,7 @@ public struct ShareChat: Codable, Equatable, Sendable {
     try container.encode(self.id, forKey: .id)
     try container.encode(self.publish, forKey: .publish)
     try container.encodeIfPresent(self.audience, forKey: .audience)
+    try container.encodeIfPresent(self.unconfirmedShareId, forKey: .unconfirmedShareId)
   }
 }
 
@@ -16038,17 +16096,43 @@ public struct ChatShare: Codable, Equatable, Sendable {
   public var url: String?
   /// Who may open it, when the server said.
   public var audience: ShareAudience?
+  /// Why the chat has no link to share here; null when it can have one.
+  /// Every other field is then empty, and no server was asked.
+  public var unavailable: ChatShareUnavailable?
+  /// The chat's server said just now whether the chat has a link (Open
+  /// WebUI's chat, LibreChat's link for the chat). False when it could
+  /// not answer in time (`chats.share` waits five seconds): [shareId] is
+  /// then what this device holds, and a publish sends it back as
+  /// [ShareChat.unconfirmedShareId].
+  public var confirmed: Bool
+  /// This account may make a link, or update the one there is: an Open
+  /// WebUI chat of its own where the account is an admin or has
+  /// `chat.share`, or a LibreChat chat where the role may make public
+  /// links. A permission that cannot be read reads as no. A link there is
+  /// still shows, to copy as it is, and can be deleted either way.
+  public var canPublish: Bool
+  /// Who may open the link can be chosen ([audience]): an Open WebUI
+  /// chat's. A LibreChat link opens for whoever has it.
+  public var audienceOffered: Bool
 
   public init(
     chatId: String,
     shareId: String? = nil,
     url: String? = nil,
-    audience: ShareAudience? = nil
+    audience: ShareAudience? = nil,
+    unavailable: ChatShareUnavailable? = nil,
+    confirmed: Bool = false,
+    canPublish: Bool = false,
+    audienceOffered: Bool = false
   ) {
     self.chatId = chatId
     self.shareId = shareId
     self.url = url
     self.audience = audience
+    self.unavailable = unavailable
+    self.confirmed = confirmed
+    self.canPublish = canPublish
+    self.audienceOffered = audienceOffered
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -16056,6 +16140,10 @@ public struct ChatShare: Codable, Equatable, Sendable {
     case shareId
     case url
     case audience
+    case unavailable
+    case confirmed
+    case canPublish
+    case audienceOffered
   }
 
   public init(from decoder: Decoder) throws {
@@ -16064,6 +16152,10 @@ public struct ChatShare: Codable, Equatable, Sendable {
     self.shareId = try container.decodeIfPresent(String.self, forKey: .shareId)
     self.url = try container.decodeIfPresent(String.self, forKey: .url)
     self.audience = try container.decodeIfPresent(ShareAudience.self, forKey: .audience)
+    self.unavailable = try container.decodeIfPresent(ChatShareUnavailable.self, forKey: .unavailable)
+    self.confirmed = try container.decodeIfPresent(Bool.self, forKey: .confirmed) ?? false
+    self.canPublish = try container.decodeIfPresent(Bool.self, forKey: .canPublish) ?? false
+    self.audienceOffered = try container.decodeIfPresent(Bool.self, forKey: .audienceOffered) ?? false
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -16072,6 +16164,10 @@ public struct ChatShare: Codable, Equatable, Sendable {
     try container.encodeIfPresent(self.shareId, forKey: .shareId)
     try container.encodeIfPresent(self.url, forKey: .url)
     try container.encodeIfPresent(self.audience, forKey: .audience)
+    try container.encodeIfPresent(self.unavailable, forKey: .unavailable)
+    try container.encode(self.confirmed, forKey: .confirmed)
+    try container.encode(self.canPublish, forKey: .canPublish)
+    try container.encode(self.audienceOffered, forKey: .audienceOffered)
   }
 }
 
@@ -16993,6 +17089,15 @@ public struct ComposerOptions: Codable, Equatable, Sendable {
   /// null while the gateway has not said (not reached yet, or a model
   /// whose options do not wait for it): ask again.
   public var hermesFiles: Bool?
+  /// Where files attached now go for the next message, as the core decides
+  /// it for this chat and model (`attachmentRouteForChat`): the composer
+  /// sends a file where this says, or holds it, or refuses it with the
+  /// reason given, and keeps no rule of its own. Null while not known.
+  public var attachmentRoute: AttachmentRouteDto?
+  /// What one message to the model may carry, with
+  /// [AttachmentRouteDto.destination] `device` (a Direct or Apple model):
+  /// the core's `directAttachmentLimits`.
+  public var directLimits: DirectAttachmentLimitsDto?
   /// Image extensions (with the dot, lower case) the composer turns into a
   /// JPEG before uploading, as mobile does: HEIC, RAW and BMP (the core's
   /// `alwaysConvertImageFormats`).
@@ -17045,6 +17150,8 @@ public struct ComposerOptions: Codable, Equatable, Sendable {
     redirect: Bool = false,
     hermesPaths: Bool = false,
     hermesFiles: Bool? = nil,
+    attachmentRoute: AttachmentRouteDto? = nil,
+    directLimits: DirectAttachmentLimitsDto? = nil,
     imageConversions: [String] = [],
     compareModels: Bool = false,
     quickPills: [QuickPillOption] = [],
@@ -17070,6 +17177,8 @@ public struct ComposerOptions: Codable, Equatable, Sendable {
     self.redirect = redirect
     self.hermesPaths = hermesPaths
     self.hermesFiles = hermesFiles
+    self.attachmentRoute = attachmentRoute
+    self.directLimits = directLimits
     self.imageConversions = imageConversions
     self.compareModels = compareModels
     self.quickPills = quickPills
@@ -17097,6 +17206,8 @@ public struct ComposerOptions: Codable, Equatable, Sendable {
     case redirect
     case hermesPaths
     case hermesFiles
+    case attachmentRoute
+    case directLimits
     case imageConversions
     case compareModels
     case quickPills
@@ -17125,6 +17236,8 @@ public struct ComposerOptions: Codable, Equatable, Sendable {
     self.redirect = try container.decodeIfPresent(Bool.self, forKey: .redirect) ?? false
     self.hermesPaths = try container.decodeIfPresent(Bool.self, forKey: .hermesPaths) ?? false
     self.hermesFiles = try container.decodeIfPresent(Bool.self, forKey: .hermesFiles)
+    self.attachmentRoute = try container.decodeIfPresent(AttachmentRouteDto.self, forKey: .attachmentRoute)
+    self.directLimits = try container.decodeIfPresent(DirectAttachmentLimitsDto.self, forKey: .directLimits)
     self.imageConversions = try container.decodeIfPresent([String].self, forKey: .imageConversions) ?? []
     self.compareModels = try container.decodeIfPresent(Bool.self, forKey: .compareModels) ?? false
     self.quickPills = try container.decodeIfPresent([QuickPillOption].self, forKey: .quickPills) ?? []
@@ -17153,6 +17266,8 @@ public struct ComposerOptions: Codable, Equatable, Sendable {
     try container.encode(self.redirect, forKey: .redirect)
     try container.encode(self.hermesPaths, forKey: .hermesPaths)
     try container.encodeIfPresent(self.hermesFiles, forKey: .hermesFiles)
+    try container.encodeIfPresent(self.attachmentRoute, forKey: .attachmentRoute)
+    try container.encodeIfPresent(self.directLimits, forKey: .directLimits)
     try container.encode(self.imageConversions, forKey: .imageConversions)
     try container.encode(self.compareModels, forKey: .compareModels)
     try container.encode(self.quickPills, forKey: .quickPills)
@@ -17334,6 +17449,119 @@ public struct KnowledgeList: Codable, Equatable, Sendable {
 /// every kind but MCP content; a Direct model takes files, images and, with
 /// an enabled MCP server, MCP content; Hermes takes files, and images when
 /// the server reads them; LibreChat files and images.
+/// Where a message's files go (the core's `AttachmentRoute`).
+///
+/// [destination]: `openWebUi` (uploaded to the signed-in server, `/upload`),
+/// `hermes` (held for the Hermes gateway, `/hermes-files`), `device` (held on
+/// this computer and carried by the model's own request, `/direct-files`),
+/// `libreChat` (the LibreChat account's server), `pending` (keep the bytes,
+/// send nowhere yet) or `refused`. [refusal] (`hermesNotItsOwnChat`,
+/// `hermesTakesNoFiles`) or [sendRefusal] (the core's `ChatSendRefusal`,
+/// when the message itself would be refused) says why.
+public struct AttachmentRouteDto: Codable, Equatable, Sendable {
+  public var destination: String
+  public var refusal: String?
+  public var sendRefusal: String?
+
+  public init(
+    destination: String,
+    refusal: String? = nil,
+    sendRefusal: String? = nil
+  ) {
+    self.destination = destination
+    self.refusal = refusal
+    self.sendRefusal = sendRefusal
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case destination
+    case refusal
+    case sendRefusal
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.destination = try container.decode(String.self, forKey: .destination)
+    self.refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
+    self.sendRefusal = try container.decodeIfPresent(String.self, forKey: .sendRefusal)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.destination, forKey: .destination)
+    try container.encodeIfPresent(self.refusal, forKey: .refusal)
+    try container.encodeIfPresent(self.sendRefusal, forKey: .sendRefusal)
+  }
+}
+
+/// What one message to a Direct (or Apple) model may carry (the core's
+/// `DirectAttachmentLimits`). [documentExtensions] are without the dot.
+public struct DirectAttachmentLimitsDto: Codable, Equatable, Sendable {
+  public var images: Bool
+  public var pdf: Bool
+  public var maxImages: Int
+  public var maxDocuments: Int
+  public var maxDocumentBytes: Int
+  public var maxPdfBytesTotal: Int
+  public var maxImageBytesTotal: Int
+  public var documentExtensions: [String]
+
+  public init(
+    images: Bool,
+    pdf: Bool,
+    maxImages: Int,
+    maxDocuments: Int,
+    maxDocumentBytes: Int,
+    maxPdfBytesTotal: Int,
+    maxImageBytesTotal: Int,
+    documentExtensions: [String] = []
+  ) {
+    self.images = images
+    self.pdf = pdf
+    self.maxImages = maxImages
+    self.maxDocuments = maxDocuments
+    self.maxDocumentBytes = maxDocumentBytes
+    self.maxPdfBytesTotal = maxPdfBytesTotal
+    self.maxImageBytesTotal = maxImageBytesTotal
+    self.documentExtensions = documentExtensions
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case images
+    case pdf
+    case maxImages
+    case maxDocuments
+    case maxDocumentBytes
+    case maxPdfBytesTotal
+    case maxImageBytesTotal
+    case documentExtensions
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.images = try container.decode(Bool.self, forKey: .images)
+    self.pdf = try container.decode(Bool.self, forKey: .pdf)
+    self.maxImages = try container.decode(Int.self, forKey: .maxImages)
+    self.maxDocuments = try container.decode(Int.self, forKey: .maxDocuments)
+    self.maxDocumentBytes = try container.decode(Int.self, forKey: .maxDocumentBytes)
+    self.maxPdfBytesTotal = try container.decode(Int.self, forKey: .maxPdfBytesTotal)
+    self.maxImageBytesTotal = try container.decode(Int.self, forKey: .maxImageBytesTotal)
+    self.documentExtensions = try container.decodeIfPresent([String].self, forKey: .documentExtensions) ?? []
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.images, forKey: .images)
+    try container.encode(self.pdf, forKey: .pdf)
+    try container.encode(self.maxImages, forKey: .maxImages)
+    try container.encode(self.maxDocuments, forKey: .maxDocuments)
+    try container.encode(self.maxDocumentBytes, forKey: .maxDocumentBytes)
+    try container.encode(self.maxPdfBytesTotal, forKey: .maxPdfBytesTotal)
+    try container.encode(self.maxImageBytesTotal, forKey: .maxImageBytesTotal)
+    try container.encode(self.documentExtensions, forKey: .documentExtensions)
+  }
+}
+
 public struct AttachmentAvailability: Codable, Equatable, Sendable {
   public var files: Bool
   /// Files already on the Open WebUI server (`files.list`).
@@ -19918,6 +20146,34 @@ public struct UploadedFile: Codable, Equatable, Sendable {
   }
 }
 
+/// Params for `files.releaseHeld`: files held on this computer for a message
+/// not sent (`/direct-files`, `/hermes-files`), let go at once: removed from
+/// the composer, the draft cleared, or the message now going elsewhere.
+/// Ids not held are ignored.
+public struct HeldFileIds: Codable, Equatable, Sendable {
+  public var ids: [String]
+
+  public init(
+    ids: [String] = []
+  ) {
+    self.ids = ids
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case ids
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.ids = try container.decodeIfPresent([String].self, forKey: .ids) ?? []
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.ids, forKey: .ids)
+  }
+}
+
 /// Payload of `handoff.requested`: the server (an Open WebUI function, with
 /// `chat:handoff`) suggests carrying on in a new chat with another model.
 /// Nothing happens unless the user agrees, and then only this: a new chat
@@ -20783,6 +21039,40 @@ public struct HermesSessionDto: Codable, Equatable, Sendable {
     try container.encodeIfPresent(self.source, forKey: .source)
     try container.encode(self.running, forKey: .running)
     try container.encodeIfPresent(self.unread, forKey: .unread)
+  }
+}
+
+/// Reply to `hermes.markAllRead`.
+public struct HermesMarkedAllRead: Codable, Equatable, Sendable {
+  /// The sessions as they are after it.
+  public var sessions: HermesSessions
+  /// Sessions with news the gateway would not mark read: they keep their
+  /// mark.
+  public var notMarked: Int
+
+  public init(
+    sessions: HermesSessions,
+    notMarked: Int = 0
+  ) {
+    self.sessions = sessions
+    self.notMarked = notMarked
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case sessions
+    case notMarked
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.sessions = try container.decode(HermesSessions.self, forKey: .sessions)
+    self.notMarked = try container.decodeIfPresent(Int.self, forKey: .notMarked) ?? 0
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.sessions, forKey: .sessions)
+    try container.encode(self.notMarked, forKey: .notMarked)
   }
 }
 
@@ -38933,6 +39223,39 @@ public enum SettingsPasswordRole: Codable, Hashable, Sendable {
 }
 
 /// Where a client draws Settings: some rows are one platform's alone.
+/// A colour a row's symbol is drawn in, by what it means; each client draws
+/// its own platform's colour for it.
+public enum SettingsSymbolTint: Codable, Hashable, Sendable {
+  /// On, working, reachable: an online device.
+  case positive
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "positive": self = .positive
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .positive: return "positive"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
 public enum SettingsPlatform: Codable, Hashable, Sendable {
   case ios
   case android
@@ -39121,6 +39444,10 @@ public struct SettingsRow: Codable, Equatable, Sendable {
   /// Marked as the one in use.
   public var checked: Bool
   public var disabled: Bool
+  /// Working on what it does: a spinner beside it.
+  public var pending: Bool
+  /// The colour of its symbol; absent is the page's.
+  public var symbolTint: SettingsSymbolTint?
   /// Asked before the row acts; the title is the answer that goes ahead.
   public var confirmMessage: String?
 
@@ -39145,6 +39472,8 @@ public struct SettingsRow: Codable, Equatable, Sendable {
     accent: Bool = false,
     checked: Bool = false,
     disabled: Bool = false,
+    pending: Bool = false,
+    symbolTint: SettingsSymbolTint? = nil,
     confirmMessage: String? = nil
   ) {
     self.id = id
@@ -39167,6 +39496,8 @@ public struct SettingsRow: Codable, Equatable, Sendable {
     self.accent = accent
     self.checked = checked
     self.disabled = disabled
+    self.pending = pending
+    self.symbolTint = symbolTint
     self.confirmMessage = confirmMessage
   }
 
@@ -39191,6 +39522,8 @@ public struct SettingsRow: Codable, Equatable, Sendable {
     case accent
     case checked
     case disabled
+    case pending
+    case symbolTint
     case confirmMessage
   }
 
@@ -39216,6 +39549,8 @@ public struct SettingsRow: Codable, Equatable, Sendable {
     self.accent = try container.decodeIfPresent(Bool.self, forKey: .accent) ?? false
     self.checked = try container.decodeIfPresent(Bool.self, forKey: .checked) ?? false
     self.disabled = try container.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
+    self.pending = try container.decodeIfPresent(Bool.self, forKey: .pending) ?? false
+    self.symbolTint = try container.decodeIfPresent(SettingsSymbolTint.self, forKey: .symbolTint)
     self.confirmMessage = try container.decodeIfPresent(String.self, forKey: .confirmMessage)
   }
 
@@ -39241,6 +39576,8 @@ public struct SettingsRow: Codable, Equatable, Sendable {
     try container.encode(self.accent, forKey: .accent)
     try container.encode(self.checked, forKey: .checked)
     try container.encode(self.disabled, forKey: .disabled)
+    try container.encode(self.pending, forKey: .pending)
+    try container.encodeIfPresent(self.symbolTint, forKey: .symbolTint)
     try container.encodeIfPresent(self.confirmMessage, forKey: .confirmMessage)
   }
 }
@@ -48540,7 +48877,9 @@ public enum Methods {
   }
 
   /// Creates or updates a public share link, or reads it (and sets who
-  /// may open it); `chats.unshare` deletes it.
+  /// may open it); `chats.unshare` deletes it. Each answer is what the
+  /// chat's server holds, asked for then, and whether this account may make
+  /// a link; a chat that cannot have one says why without asking a server.
   ///
   /// `chats.share`: ShareChat -> ChatShare.
   public enum ChatsShare: ConduitMethod {
@@ -49029,6 +49368,16 @@ public enum Methods {
     public static let name = "files.list"
     public typealias Params = ConduitProtocol.ComposerSearch
     public typealias Result = ConduitProtocol.ServerFileList
+  }
+
+  /// Lets go of files held on this computer for a message not sent
+  /// ([ConduitHttpRoutes.directFiles], [ConduitHttpRoutes.hermesFiles]).
+  ///
+  /// `files.releaseHeld`: HeldFileIds -> OkResult.
+  public enum FilesReleaseHeld: ConduitMethod {
+    public static let name = "files.releaseHeld"
+    public typealias Params = ConduitProtocol.HeldFileIds
+    public typealias Result = ConduitProtocol.OkResult
   }
 
   /// The account's saved prompts, for the composer's `/` menu.
@@ -50872,6 +51221,20 @@ public enum Methods {
     public typealias Result = ConduitProtocol.HermesSessions
   }
 
+  /// Mark All as Read on Hermes's side: every listed session with news
+  /// (conversations and bot chats, archived ones too) marked read on the
+  /// gateway, and every room read up to what was last said. A session the
+  /// gateway refuses keeps its mark and is counted; the rest go on. Answers
+  /// with the sessions as they are after it; the rooms' list follows as
+  /// `hermes.rooms.listChanged`.
+  ///
+  /// `hermes.markAllRead`: no params -> HermesMarkedAllRead.
+  public enum HermesMarkAllRead: ConduitMethod {
+    public static let name = "hermes.markAllRead"
+    public typealias Params = EmptyParams
+    public typealias Result = ConduitProtocol.HermesMarkedAllRead
+  }
+
   /// Continues a read-only session's chat in a session this app owns:
   /// Hermes's fork (Continue Here) or a copy; answers with the session to
   /// open.
@@ -52164,6 +52527,7 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "context.search", params: "ComposerSearch", result: "ContextSuggestions"),
   MethodSpec(name: "context.fetchUrl", params: "FetchUrl", result: "FetchedUrl"),
   MethodSpec(name: "files.list", params: "ComposerSearch", result: "ServerFileList"),
+  MethodSpec(name: "files.releaseHeld", params: "HeldFileIds", result: "OkResult"),
   MethodSpec(name: "prompts.list", params: nil, result: "PromptList"),
   MethodSpec(name: "prompts.render", params: "RenderPrompt", result: "RenderedPrompt"),
   MethodSpec(name: "direct.list", params: nil, result: "DirectConnectionList"),
@@ -52366,6 +52730,7 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "hermes.deleteSession", params: "HermesRef", result: "HermesSessions"),
   MethodSpec(name: "hermes.forkSession", params: "HermesRef", result: "HermesSessionDto"),
   MethodSpec(name: "hermes.sessions.update", params: "HermesSessionUpdate", result: "HermesSessions"),
+  MethodSpec(name: "hermes.markAllRead", params: nil, result: "HermesMarkedAllRead"),
   MethodSpec(name: "hermes.sessions.continue", params: "HermesContinue", result: "HermesSessionDto"),
   MethodSpec(name: "hermes.hidden.list", params: nil, result: "HermesSessions"),
   MethodSpec(name: "hermes.history.branch", params: "HermesBranch", result: "HermesSessionDto"),
@@ -53308,6 +53673,7 @@ public enum Conformance {
     "ArchivedVisibility",
     "ArtifactDto",
     "AttachmentAvailability",
+    "AttachmentRouteDto",
     "AuthSnapshot",
     "AuthUser",
     "AutomationDetail",
@@ -53477,6 +53843,7 @@ public enum Conformance {
     "DictationStatus",
     "DictationTarget",
     "DiffLineDto",
+    "DirectAttachmentLimitsDto",
     "DirectConnectionEdit",
     "DirectConnectionList",
     "DirectConnectionSummary",
@@ -53525,6 +53892,7 @@ public enum Conformance {
     "HandoffSettled",
     "HandshakeRequest",
     "HandshakeResponse",
+    "HeldFileIds",
     "HermesAccessHeaderEdit",
     "HermesApprovalModeDto",
     "HermesApprovalModeSet",
@@ -53591,6 +53959,7 @@ public enum Conformance {
     "HermesJobRef",
     "HermesJobToggle",
     "HermesJobs",
+    "HermesMarkedAllRead",
     "HermesMcpAdd",
     "HermesMcpApiKey",
     "HermesMcpCatalog",
@@ -54130,6 +54499,7 @@ public enum Conformance {
     case "ArchivedVisibility": return try json.roundTrip(ArchivedVisibility.self)
     case "ArtifactDto": return try json.roundTrip(ArtifactDto.self)
     case "AttachmentAvailability": return try json.roundTrip(AttachmentAvailability.self)
+    case "AttachmentRouteDto": return try json.roundTrip(AttachmentRouteDto.self)
     case "AuthSnapshot": return try json.roundTrip(AuthSnapshot.self)
     case "AuthUser": return try json.roundTrip(AuthUser.self)
     case "AutomationDetail": return try json.roundTrip(AutomationDetail.self)
@@ -54299,6 +54669,7 @@ public enum Conformance {
     case "DictationStatus": return try json.roundTrip(DictationStatus.self)
     case "DictationTarget": return try json.roundTrip(DictationTarget.self)
     case "DiffLineDto": return try json.roundTrip(DiffLineDto.self)
+    case "DirectAttachmentLimitsDto": return try json.roundTrip(DirectAttachmentLimitsDto.self)
     case "DirectConnectionEdit": return try json.roundTrip(DirectConnectionEdit.self)
     case "DirectConnectionList": return try json.roundTrip(DirectConnectionList.self)
     case "DirectConnectionSummary": return try json.roundTrip(DirectConnectionSummary.self)
@@ -54347,6 +54718,7 @@ public enum Conformance {
     case "HandoffSettled": return try json.roundTrip(HandoffSettled.self)
     case "HandshakeRequest": return try json.roundTrip(HandshakeRequest.self)
     case "HandshakeResponse": return try json.roundTrip(HandshakeResponse.self)
+    case "HeldFileIds": return try json.roundTrip(HeldFileIds.self)
     case "HermesAccessHeaderEdit": return try json.roundTrip(HermesAccessHeaderEdit.self)
     case "HermesApprovalModeDto": return try json.roundTrip(HermesApprovalModeDto.self)
     case "HermesApprovalModeSet": return try json.roundTrip(HermesApprovalModeSet.self)
@@ -54413,6 +54785,7 @@ public enum Conformance {
     case "HermesJobRef": return try json.roundTrip(HermesJobRef.self)
     case "HermesJobToggle": return try json.roundTrip(HermesJobToggle.self)
     case "HermesJobs": return try json.roundTrip(HermesJobs.self)
+    case "HermesMarkedAllRead": return try json.roundTrip(HermesMarkedAllRead.self)
     case "HermesMcpAdd": return try json.roundTrip(HermesMcpAdd.self)
     case "HermesMcpApiKey": return try json.roundTrip(HermesMcpApiKey.self)
     case "HermesMcpCatalog": return try json.roundTrip(HermesMcpCatalog.self)

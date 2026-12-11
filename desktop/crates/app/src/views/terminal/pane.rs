@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use conduit_components::ActiveConduitTheme as _;
 use conduit_components::assets::{IconName, icon};
+use conduit_components::strings::ActiveStrings as _;
 use conduit_components::theme::with_alpha;
 use conduit_components::views::focus::ControlExt as _;
 use conduit_components::views::kit::{Button, IconButton, Segment, Segmented, bare_input};
@@ -146,7 +147,8 @@ impl TerminalPane {
     ) -> Self {
         let console = cx.new(Console::new);
         let files = cx.new(|cx| FilesView::new(stores.clone(), window, cx));
-        let find_input = cx.new(|cx| InputState::new(window, cx));
+        let hint = cx.l10n().desktop_terminal_find();
+        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let meta = option_as_meta(cx);
         console.update(cx, |c, _| c.option_as_meta = meta);
         stores.connection.update(cx, |c, _| {
@@ -733,17 +735,19 @@ impl TerminalPane {
                     ),
             )
             .child(
-                div().w(px(240.)).child(
-                    conduit_components::views::kit::field_frame(focused, 28., cx)
-                        .rounded_full()
-                        .child(icon(IconName::Search, 13., r.text_subtle))
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                bare_input(&self.find_input, l.desktop_terminal_find(), m.control)
-                                    .accessibility_id("terminal-find-query"),
-                            ),
+                div()
+                    .w(px(240.))
+                    .child(conduit_components::views::sidebar::search_pill(
+                        Some(
+                            bare_input(&self.find_input, l.desktop_terminal_find(), m.control)
+                                .accessibility_id("terminal-find-query")
+                                .into_any_element(),
                         ),
-                ),
+                        focused,
+                        &t,
+                        cx.strings(),
+                        None,
+                    )),
             )
             .child(Button::new("terminal-find-done", l.done()).on_click(done))
             .into_any_element()
@@ -941,6 +945,9 @@ impl Render for TerminalPane {
         let r = t.roles;
         // Focus that came into the console from the keyboard (not a click)
         // shows the way out until it leaves.
+        // Find's placeholder in the language shown now.
+        let hint = cx.l10n().desktop_terminal_find();
+        crate::views::forms::follow_placeholder(&self.find_input, hint, window, cx);
         let focused = self.console.read(cx).is_focused(window);
         if focused && !self.console_focused {
             self.keyboard_entry = window.last_input_was_keyboard();

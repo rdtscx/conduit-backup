@@ -129,6 +129,23 @@ pub struct SelectChats;
 #[action(namespace = conduit_sidebar, no_json)]
 pub struct MarkAllChatsRead;
 
+/// Mark All as Read, from the menu of Hermes's Conversations heading.
+#[derive(Clone, Debug, PartialEq, Default, gpui_kit::Action)]
+#[action(namespace = conduit_sidebar, no_json)]
+pub struct MarkAllHermesRead;
+
+/// An item of the menu of Hermes's Conversations heading, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HermesMenuItem {
+    /// A filter, ticked while on.
+    Filter(HermesFilter, bool),
+    Separator,
+    /// Greyed while nothing is unread.
+    MarkAllRead {
+        enabled: bool,
+    },
+}
+
 /// An item of the Chats heading's menu, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatsMenuItem {
@@ -161,6 +178,9 @@ use crate::views::accounts::account_row;
 use crate::views::forms::host_of;
 use crate::views::privacy;
 use conduit_components::views::focus::ControlExt as _;
+
+mod hermes_footer;
+pub use hermes_footer::hermes_caption;
 
 /// A chat-row command, from the context menu or a hover button.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -448,6 +468,7 @@ pub fn area_label(area: Area, l: &L10n) -> String {
 /// A top row's name, as Go names it too.
 pub fn top_label(row: TopRow, l: &L10n) -> String {
     match (row, row.area()) {
+        (TopRow::HermesCapabilities, _) => l.hermes_capabilities_title(),
         (TopRow::HermesJobs, _) => l.hermes_scheduled_agents_title(),
         (TopRow::HermesHidden, _) => l.hermes_hidden_chats_title(),
         (_, Some(area)) => area_label(area, l),
@@ -464,6 +485,7 @@ pub fn top_icon(row: TopRow) -> IconName {
         TopRow::ScheduledTasks => IconName::CalendarClock,
         TopRow::Terminal => IconName::SquareTerminal,
         TopRow::Channels => IconName::Hash,
+        TopRow::HermesCapabilities => item_icon(&AreaItem::HermesCapabilities),
         TopRow::HermesJobs => item_icon(&AreaItem::HermesJobs),
         TopRow::HermesHidden => item_icon(&AreaItem::HermesHidden),
     }
@@ -491,6 +513,7 @@ pub fn item_icon(item: &AreaItem) -> IconName {
         AreaItem::HermesBot(_) => IconName::Bot,
         AreaItem::HermesRoom(_) => IconName::Users,
         AreaItem::HermesJobs => IconName::CalendarClock,
+        AreaItem::HermesCapabilities => IconName::Blocks,
         AreaItem::WorkspaceSections => IconName::LayoutGrid,
         AreaItem::Workspace(WorkspaceSection::Models) => IconName::Network,
         AreaItem::Workspace(WorkspaceSection::Knowledge) => IconName::LibraryBig,
@@ -516,6 +539,7 @@ pub fn item_title(item: &AreaItem, listed: Option<&str>, l: &L10n) -> String {
         AreaItem::HermesHidden => l.hermes_hidden_chats_title(),
         AreaItem::AllNotes => l.desktop_all_notes(),
         AreaItem::HermesJobs => l.hermes_scheduled_agents_title(),
+        AreaItem::HermesCapabilities => l.hermes_capabilities_title(),
         AreaItem::HermesSession(_) => named
             .map(String::from)
             .unwrap_or_else(|| l.hermes_session_untitled()),
@@ -630,9 +654,11 @@ pub fn badge_for(setup: crate::views::account_menu::MenuSetup, account: &Account
                 AccountBadge::Initials(initials.into())
             }
         }
-        MenuSetup::Hermes => match account.name.chars().find(|c| c.is_alphanumeric()) {
+        // The connection's first letter (never an address's digit), else
+        // Hermes's glyph.
+        MenuSetup::Hermes => match account.name.chars().find(|c| c.is_alphabetic()) {
             Some(c) => AccountBadge::Plate(c.to_uppercase().collect::<String>().into()),
-            None => AccountBadge::App,
+            None => AccountBadge::Glyph,
         },
         MenuSetup::Direct | MenuSetup::Other => AccountBadge::App,
     }
@@ -799,6 +825,11 @@ pub struct SidebarView {
     /// The history just shown kept no keyboard row: one is chosen once its
     /// rows are built, while the list has the keyboard.
     place_cursor: bool,
+    /// Whether the Hermes connection answers, as its latest finished read
+    /// said (status or conversations), and the reads seen so far.
+    hermes_reach: (Option<bool>, u64, u64),
+    /// The connection [`Self::hermes_reach`] was read for.
+    hermes_reach_for: Option<String>,
     /// The list had focus when it was last drawn (its selection is drawn
     /// darker, and is the cursor's row).
     list_focused: bool,
@@ -858,16 +889,23 @@ impl SidebarView {
             cx.observe(&stores.navigation, |_, _, cx| cx.notify()),
             cx.observe(&stores.areas, |this, _, cx| {
                 this.resume_note_reveal(cx);
+                this.follow_hermes_reads(cx);
                 cx.notify()
             }),
             cx.observe(&stores.hermes_rooms, |_, _, cx| cx.notify()),
             // A paused LibreChat reply's row is marked while its card waits.
             cx.observe(&stores.ui_requests, |_, _, cx| cx.notify()),
-            cx.observe(&stores.hermes_admin, |_, _, cx| cx.notify()),
+            cx.observe(&stores.hermes_admin, |this, _, cx| {
+                this.ask_hermes_status(cx);
+                this.follow_hermes_reads(cx);
+                cx.notify()
+            }),
             cx.observe(&stores.sections, |_, _, cx| cx.notify()),
             // Each account keeps its own sections.
             cx.observe(&stores.session, |this, _, cx| {
                 this.sync_scope(cx);
+                // Hermes alone may come after its connections were read.
+                this.ask_hermes_status(cx);
                 cx.notify()
             }),
             cx.observe(&stores.accounts, |this, accounts, cx| {
@@ -1024,6 +1062,8 @@ impl SidebarView {
             history_places: vec![],
             pending_offset: None,
             place_cursor: false,
+            hermes_reach: (None, 0, 0),
+            hermes_reach_for: None,
             list_focused: false,
             selected_row: None,
             drop_target: None,
@@ -1129,6 +1169,7 @@ impl SidebarView {
         top_rows(
             &self.areas(cx),
             hermes_jobs_shown(self.stores.hermes_admin.read(cx)),
+            self.shown_history(cx) == Some(History::Hermes),
         )
     }
 
@@ -1151,6 +1192,7 @@ impl SidebarView {
                 TerminalRow::Opens(id) => AreaItem::Terminal(id),
                 _ => AreaItem::TerminalServers,
             }),
+            TopRow::HermesCapabilities => Some(AreaItem::HermesCapabilities),
             TopRow::HermesJobs => Some(AreaItem::HermesJobs),
             TopRow::HermesHidden => Some(AreaItem::HermesHidden),
         }
@@ -1178,12 +1220,12 @@ impl SidebarView {
     /// row.
     pub fn go_to_top(&mut self, row: TopRow, window: &mut Window, cx: &mut Context<Self>) {
         self.end_search(window, cx);
-        // Go › Channels: its list open under it, on the account's side
-        // (Hermes's has no Channels row).
+        // Each side leads with its own rows: the row's side shows first.
+        if self.shown_history(cx).is_some() {
+            self.show_history(row.history(), cx);
+        }
+        // Go › Channels: its list open under it.
         if row == TopRow::Channels {
-            if self.shown_history(cx).is_some() {
-                self.show_history(History::Chats, cx);
-            }
             self.stores
                 .sections
                 .update(cx, |s, cx| s.set_collapsed(Area::Channels.id(), false, cx));
@@ -1456,7 +1498,6 @@ impl SidebarView {
                 channels: lists.channels.as_deref(),
                 hermes: lists.hermes.as_ref(),
                 hermes_connection: connection.as_deref().map(|name| (name, connections)),
-                hermes_jobs: hermes_jobs_shown(admin),
                 failed: &failed,
                 bots: hermes_rooms.bot_list(),
                 rooms: hermes_rooms.rooms.as_ref(),
@@ -3410,17 +3451,111 @@ impl SidebarView {
     }
 
     /// Hermes's filter menu, under its button.
+    /// The menu of Hermes's Conversations heading: its filters, then Mark
+    /// All as Read where the Hermes server keeps read state.
+    pub fn hermes_menu_items(&self, cx: &App) -> Vec<HermesMenuItem> {
+        let mut items: Vec<HermesMenuItem> = self
+            .hermes_filters(cx)
+            .into_iter()
+            .map(|(filter, on)| HermesMenuItem::Filter(filter, on))
+            .collect();
+        if self.hermes_keeps_read_state(cx) {
+            items.push(HermesMenuItem::Separator);
+            items.push(HermesMenuItem::MarkAllRead {
+                enabled: self.hermes_any_unread(cx)
+                    && !self.stores.areas.read(cx).marking_all_hermes(),
+            });
+        }
+        items
+    }
+
     fn hermes_filter_menu(&self, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
         let l = cx.l10n().clone();
         let mut menu = NativeMenu::new();
-        for (filter, on) in self.hermes_filters(cx) {
-            let label = match filter {
-                HermesFilter::Archived => l.desktop_hermes_show_archived(),
-                HermesFilter::ScheduledRuns => l.hermes_show_scheduled_runs(),
+        for item in self.hermes_menu_items(cx) {
+            menu = match item {
+                HermesMenuItem::Filter(filter, on) => {
+                    let label = match filter {
+                        HermesFilter::Archived => l.desktop_hermes_show_archived(),
+                        HermesFilter::ScheduledRuns => l.hermes_show_scheduled_runs(),
+                    };
+                    menu.menu_with_check(label, on, Box::new(HermesListFilter { filter, on: !on }))
+                }
+                HermesMenuItem::Separator => menu.separator(),
+                HermesMenuItem::MarkAllRead { enabled } => menu.menu_with_disabled(
+                    l.desktop_mark_all_read(),
+                    !enabled,
+                    Box::new(MarkAllHermesRead),
+                ),
             };
-            menu = menu.menu_with_check(label, on, Box::new(HermesListFilter { filter, on: !on }));
         }
         menu.show(position, window, cx);
+    }
+
+    /// Whether the Hermes server keeps read state: a session says read or
+    /// unread, or there are rooms (whose read state this Mac keeps).
+    fn hermes_keeps_read_state(&self, cx: &App) -> bool {
+        let sessions = self.stores.areas.read(cx).hermes.iter().any(|h| {
+            h.sessions
+                .iter()
+                .chain(h.archived.iter())
+                .any(|s| s.unread.is_some())
+        });
+        sessions || !self.stores.hermes_rooms.read(cx).room_list().is_empty()
+    }
+
+    /// Whether Mark All as Read on Hermes's side has anything to read: a
+    /// session (archived ones too) or a room with its dot.
+    fn hermes_any_unread(&self, cx: &App) -> bool {
+        let areas = self.stores.areas.read(cx);
+        let sessions = areas
+            .hermes
+            .iter()
+            .flat_map(|h| h.sessions.iter().chain(h.archived.iter()))
+            .any(|s| self.hermes_shows_unread(s, cx));
+        sessions
+            || self
+                .stores
+                .hermes_rooms
+                .read(cx)
+                .room_list()
+                .iter()
+                .any(|r| r.unread)
+    }
+
+    /// Mark All as Read on Hermes's side: every session's and room's dot
+    /// goes at once; one the Hermes server would not mark comes back, and
+    /// a toast says how many.
+    pub fn mark_all_hermes_read(&mut self, cx: &mut Context<Self>) {
+        if !self.hermes_any_unread(cx) || self.stores.areas.read(cx).marking_all_hermes() {
+            return;
+        }
+        let Some(task) = self
+            .stores
+            .areas
+            .update(cx, |a, cx| a.mark_all_hermes_read(cx))
+        else {
+            return;
+        };
+        let rooms = self.stores.hermes_rooms.clone();
+        rooms.update(cx, |r, cx| r.hold_read(cx));
+        let toasts = self.stores.toasts.clone();
+        cx.spawn(async move |_, cx| {
+            let result = task.await;
+            cx.update(|cx| {
+                rooms.update(cx, |r, cx| r.release_read_hold(result.is_err(), cx));
+                let l = cx.l10n().clone();
+                let text = match result {
+                    Ok(marked) if marked.not_marked > 0 => {
+                        l.desktop_hermes_mark_all_read_partly(marked.not_marked)
+                    }
+                    Ok(_) => return,
+                    Err(_) => l.desktop_chat_change_failed(),
+                };
+                toasts.update(cx, |t, cx| t.show(NoticeLevel::Error, text, cx));
+            });
+        })
+        .detach();
     }
 
     /// Opens what holds Hermes session `session`'s row: Pinned, or its
@@ -5730,7 +5865,7 @@ impl SidebarView {
         let task = self
             .stores
             .chat_list
-            .update(cx, |c, cx| c.share(chat_id, true, None, cx));
+            .update(cx, |c, cx| c.share(chat_id, true, None, None, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let Ok(share) = task.await else {
                 return;
@@ -6379,6 +6514,7 @@ pub fn area_item_id(item: &AreaItem) -> String {
         AreaItem::HermesBot(name) => format!("bot-{name}"),
         AreaItem::HermesRoom(id) => format!("room-{id}"),
         AreaItem::HermesJobs => "hermes-jobs".into(),
+        AreaItem::HermesCapabilities => "hermes-capabilities".into(),
         AreaItem::Workspace(section) => format!("workspace-{}", section.id()),
         AreaItem::WorkspaceSections => "workspace".into(),
         AreaItem::Terminal(id) => format!("terminal-{id}"),
@@ -6534,8 +6670,15 @@ impl Render for SidebarView {
         self.selected_row = self.selection(cx);
         let t = cx.conduit().clone();
         let l = cx.l10n().clone();
-        let sync = sync_state(self.stores.chat_list.read(cx), &l);
         let account = footer_account(&self.stores, cx);
+        self.follow_hermes_reads(cx);
+        let sync = if crate::views::account_menu::setup(&self.stores, cx)
+            == crate::views::account_menu::MenuSetup::Hermes
+        {
+            hermes_caption(&account.name, self.hermes_reach(cx), &l)
+        } else {
+            sync_state(self.stores.chat_list.read(cx), &l)
+        };
         let banner = self.selection_bar(&t, cx);
         let list = v_virtual_list(
             cx.entity(),
@@ -6695,6 +6838,7 @@ impl Render for SidebarView {
 
 #[cfg(test)]
 mod selection_tests {
+    mod hermes_footer;
     use gpui_kit::{TestAppContext, VisualTestContext};
 
     use super::*;
@@ -8247,8 +8391,8 @@ mod selection_tests {
     }
 
     /// A switch with the keyboard in the list leaves it on a row of the
-    /// side shown (the row focus would start on: Hermes's first, Hidden
-    /// Chats, beside the account), so VoiceOver hears one;
+    /// side shown (the row focus would start on: the first of Hermes's list
+    /// under its top rows, as on the account's side), so VoiceOver hears one;
     /// without the keyboard in the list, no row is chosen (rule B). A side
     /// comes back on its kept row while that row is still listed, and on
     /// another once it is gone.
@@ -8273,7 +8417,7 @@ mod selection_tests {
         view.read_with(vcx, |s, _| {
             assert_eq!(
                 s.cursor(),
-                Some(&KeyRow::Item(AreaItem::HermesHidden)),
+                Some(&KeyRow::HermesGroup(HermesGroup::Conversations)),
                 "{:?}",
                 s.rows
             )
@@ -8795,6 +8939,47 @@ mod selection_tests {
 
     /// Hermes's list in a view: two sessions today, one yesterday, one
     /// pinned, one archived; Hermes's side shown.
+    /// The Conversations heading's menu offers Mark All as Read where the
+    /// Hermes server keeps read state: greyed while nothing is unread, and
+    /// then it asks nothing of the daemon.
+    #[gpui_kit::test]
+    fn hermes_mark_all_read_is_offered_where_read_state_is_kept(cx: &mut TestAppContext) {
+        use conduit_protocol::methods;
+        let daemon = FakeDaemon::new();
+        let (stores, view, vcx) = hermes_body(daemon.clone(), cx);
+        let mark = |view: &Entity<SidebarView>, vcx: &mut VisualTestContext| {
+            view.read_with(vcx, |s, cx| {
+                s.hermes_menu_items(cx).into_iter().find_map(|i| match i {
+                    HermesMenuItem::MarkAllRead { enabled } => Some(enabled),
+                    _ => None,
+                })
+            })
+        };
+        assert_eq!(mark(&view, vcx), None, "no read state kept");
+        let listed = |unread: bool| -> conduit_protocol::HermesSessions {
+            serde_json::from_value(serde_json::json!({
+                "sessions": [
+                    {"id": "t1", "chatId": "local:hermes_t1", "title": "Ferry times",
+                     "unread": unread},
+                    {"id": "t2", "chatId": "local:hermes_t2", "title": "Tide pools",
+                     "unread": false},
+                ],
+            }))
+            .unwrap()
+        };
+        stores
+            .areas
+            .update(vcx, |a, cx| a.adopt_hermes(listed(true), cx));
+        assert_eq!(mark(&view, vcx), Some(true), "one unread");
+        stores
+            .areas
+            .update(vcx, |a, cx| a.adopt_hermes(listed(false), cx));
+        assert_eq!(mark(&view, vcx), Some(false), "all read: greyed");
+        view.update(vcx, |s, cx| s.mark_all_hermes_read(cx));
+        vcx.run_until_parked();
+        assert!(daemon.calls::<methods::HermesMarkAllRead>().is_empty());
+    }
+
     fn hermes_body(
         daemon: FakeDaemon,
         cx: &mut TestAppContext,
@@ -9091,7 +9276,8 @@ mod selection_tests {
     #[gpui_kit::test]
     fn with_hermes_alone_the_footers_row_is_the_connection_switcher(cx: &mut TestAppContext) {
         use crate::views::account_menu::{self, HermesChoice};
-        let (stores, view, vcx) = bench(cx);
+        let daemon = FakeDaemon::new();
+        let (stores, view, vcx) = bench_on(daemon.clone(), cx);
         // Beside an account the row is the account's, and says so.
         assert_eq!(vcx.update(|_, cx| footer_role(&stores, cx)), None);
         // No account: Hermes alone.
@@ -9138,6 +9324,17 @@ mod selection_tests {
             cx.notify();
         });
         vcx.run_until_parked();
+        // The bottom bar's caption says whether it answers: its status is
+        // read once, not on every redraw.
+        view.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        assert_eq!(
+            daemon
+                .calls::<conduit_protocol::methods::HermesStatus>()
+                .len(),
+            1,
+            "the caption's status"
+        );
         let footer = vcx.update(|_, cx| footer_account(&stores, cx));
         assert_eq!(footer.name.as_ref(), "Shed gateway");
         // Its tooltip and VoiceOver's description say what it is now, not
@@ -9232,9 +9429,10 @@ mod selection_tests {
         });
     }
 
-    /// Go › a destination from Hermes's side lands on its row: Channels,
-    /// the account's, shows the account's side first (its row is not on
-    /// Hermes's); a shared destination leaves the side as it is.
+    /// Go › a destination lands on its row: an account's destination from
+    /// Hermes's side shows the account's side first, and a Hermes row from
+    /// the account's side shows Hermes's (each side leads with its own
+    /// rows).
     #[gpui_kit::test]
     fn go_to_a_destination_from_hermes_side_lands_on_its_row(cx: &mut TestAppContext) {
         let (stores, view, vcx) = two_histories(cx);
@@ -9248,12 +9446,13 @@ mod selection_tests {
             });
             cx.notify()
         });
-        for (row, side) in [
-            (TopRow::Notes, History::Hermes),
-            (TopRow::Calendar, History::Hermes),
-            (TopRow::Channels, History::Chats),
+        for (from, row, side) in [
+            (History::Hermes, TopRow::Notes, History::Chats),
+            (History::Hermes, TopRow::Calendar, History::Chats),
+            (History::Hermes, TopRow::Channels, History::Chats),
+            (History::Chats, TopRow::HermesCapabilities, History::Hermes),
         ] {
-            view.update(vcx, |s, cx| s.show_history(History::Hermes, cx));
+            view.update(vcx, |s, cx| s.show_history(from, cx));
             view.update_in(vcx, |s, window, cx| s.go_to_top(row, window, cx));
             vcx.run_until_parked();
             view.update(vcx, |s, cx| s.rebuild_if_needed(cx));
@@ -10504,6 +10703,16 @@ mod tests {
         assert_eq!(
             badge_for(MenuSetup::Hermes, &named("harbour box")),
             AccountBadge::Plate("H".into())
+        );
+        // A connection named by its address: its first letter, never a
+        // digit; none at all, Hermes's glyph.
+        assert_eq!(
+            badge_for(MenuSetup::Hermes, &named("10.0.0.7 lab")),
+            AccountBadge::Plate("L".into())
+        );
+        assert_eq!(
+            badge_for(MenuSetup::Hermes, &named("127.0.0.1")),
+            AccountBadge::Glyph
         );
         for setup in [MenuSetup::Direct, MenuSetup::Other] {
             assert_eq!(

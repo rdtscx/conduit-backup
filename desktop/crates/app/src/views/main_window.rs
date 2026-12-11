@@ -713,7 +713,7 @@ impl MainWindow {
         }
         // Its trailing edge, while it shows whole: drag, double-click, keys.
         if reveal >= 1. {
-            frame = frame.overlay(self.sidebar_edge(window, cx));
+            frame = frame.sidebar_edge(self.sidebar_edge(window, cx));
         }
         // Always drawn: it fades out after it closes (and draws nothing
         // once gone).
@@ -1065,6 +1065,22 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &AllowRequest, _, cx| {
                 this.answer_request(true, cx);
             }))
+            // The MCP servers' menus shown from Capabilities (Add from
+            // Catalog's picks): taken here, where the page lives.
+            .on_action(
+                cx.listener(|this, a: &crate::actions::SettingsChoice, window, cx| {
+                    use crate::views::settings::hermes::{CATALOG_MENU, MCP_MENU};
+                    if a.menu == CATALOG_MENU || a.menu == MCP_MENU {
+                        crate::views::settings::hermes::choose(
+                            &this.stores,
+                            &a.menu,
+                            &a.value,
+                            window,
+                            cx,
+                        );
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &DenyRequest, _, cx| {
                 this.answer_request(false, cx);
             }))
@@ -1172,6 +1188,11 @@ impl Render for MainWindow {
                     this.sidebar.update(cx, |s, cx| s.mark_all_chats_read(cx));
                 }),
             )
+            .on_action(cx.listener(
+                |this, _: &crate::views::sidebar::MarkAllHermesRead, _, cx| {
+                    this.sidebar.update(cx, |s, cx| s.mark_all_hermes_read(cx));
+                },
+            ))
             .on_action(
                 cx.listener(|this, _: &crate::views::sidebar::SelectChats, window, cx| {
                     this.sidebar.update(cx, |s, cx| s.select_chats(window, cx));
@@ -2472,7 +2493,7 @@ mod chat_menu_tests {
         })
     }
 
-    fn bench<'a>(
+    pub(super) fn bench<'a>(
         daemon: &FakeDaemon,
         cx: &'a mut TestAppContext,
     ) -> (Stores, Entity<MainWindow>, &'a mut VisualTestContext) {
@@ -3731,3 +3752,6 @@ mod chat_menu_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod capabilities_tests;

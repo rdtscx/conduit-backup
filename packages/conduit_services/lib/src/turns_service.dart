@@ -11,6 +11,8 @@ import 'package:conduit_core/features/chat/models/chat_context_attachment.dart';
 import 'package:conduit_core/features/chat/providers/attached_files_provider.dart';
 import 'package:conduit_core/features/chat/providers/chat_model_choice.dart'
     show chatModelPickProvider, modelForId;
+import 'package:conduit_core/features/chat/attachments/attachment_routing.dart'
+    show AttachmentDestination;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
 import 'package:conduit_core/features/chat/providers/openwebui_chat_prompt_provider.dart';
@@ -108,6 +110,7 @@ import 'event_bus.dart';
 import 'files_service.dart';
 import 'hermes_cards_service.dart';
 import 'hermes_connection.dart' show HermesConnectionKey;
+import 'direct_files_service.dart';
 import 'hermes_files_service.dart';
 import 'hermes_service.dart';
 import 'block_parser_worker.dart';
@@ -171,6 +174,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     HermesService? hermes,
     FilesService? files,
     HermesFilesService? hermesFiles,
+    DirectFilesService? directFiles,
     ChatPromptsService? chatPrompts,
     QueuedCompletionsService? queued,
     BlockParser? blockParser,
@@ -187,6 +191,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
        _hermes = hermes,
        _files = files,
        _hermesFiles = hermesFiles,
+       _directFiles = directFiles,
        _chatPrompts = chatPrompts,
        _queuedCompletions = queued,
        _blockParser = blockParser ?? BlockParserWorker(),
@@ -297,6 +302,23 @@ final class TurnsService implements ChatTurns, AddressReplies {
   /// A Hermes chat's files held on this computer: read only for a turn to
   /// a Hermes agent ([send]), never for any other.
   final HermesFilesService? _hermesFiles;
+
+  /// A Direct (or Apple) model's files held on this computer: read only for
+  /// a turn whose files the core keeps on this device ([send]).
+  final DirectFilesService? _directFiles;
+
+  /// The model a message to [id] goes to, as [send] finds it.
+  Future<Model> modelForTurn(String id) => _resolveModel(id);
+
+  /// `files.releaseHeld`: lets go of files held on this computer for a
+  /// message not sent, for a Direct model or a Hermes gateway.
+  Future<OkResult> releaseHeld(HeldFileIds request) async {
+    await Future.wait(<Future<void>>[
+      ?_directFiles?.release(request.ids.where(DirectFilesService.holds)),
+      ?_hermesFiles?.release(request.ids.where(HermesFilesService.holds)),
+    ]);
+    return const OkResult(ok: true);
+  }
 
   /// Where Open WebUI's prompts in a chat wait for an answer.
   final ChatPromptsService? _chatPrompts;
@@ -1265,6 +1287,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
         debugMessage: 'files held for Hermes go only to a Hermes agent',
       );
     }
+    // Files held on this computer go with one message, to the model whose
+    // own request carries them; never compared.
+    final directHeld = request.fileIds.where(DirectFilesService.holds).toList();
+    if (directHeld.isNotEmpty && request.compareModels.isNotEmpty) {
+      throw _directFilesElsewhere;
+    }
     if (request.chatId == null) {
       await _requireChatParamsAccess(model, request, account);
     }
@@ -1326,6 +1354,51 @@ final class TurnsService implements ChatTurns, AddressReplies {
             ),
           )) {
         throw _contextNotOffered;
+      }
+      // Where this message's files go is the core's: files held on this
+      // computer go only where it keeps them. Beside them the core takes
+      // what it takes for this model on the phone: a picture inline, or an
+      // Open WebUI upload it reads as a picture.
+      final route = attachmentRouteForChat(
+        scope,
+        chat: scope.read(activeConversationProvider),
+      );
+      if (directHeld.isNotEmpty &&
+          route.destination != AttachmentDestination.device) {
+        throw _directFilesElsewhere;
+      }
+      final serverFiles = request.fileIds
+          .where(
+            (id) =>
+                !DirectFilesService.holds(id) && !id.startsWith('data:image/'),
+          )
+          .toList();
+      // Asked of the server only when there is one to ask about: a send with
+      // none takes no wait here.
+      final readsServerFiles =
+          route.destination == AttachmentDestination.device &&
+          serverFiles.isNotEmpty;
+      if (readsServerFiles) {
+        await _refuseServerDocuments(scope, serverFiles);
+        account.require('the server files were read');
+      }
+      final DirectTurnFiles? directFiles;
+      if (directHeld.isEmpty) {
+        directFiles = null;
+      } else {
+        final store = _directFiles;
+        if (store == null) {
+          throw const RpcError(
+            code: ConduitErrorCodes.notFound,
+            debugMessage: 'a file held on this computer is no longer here',
+          );
+        }
+        directFiles = await store.forTurn(
+          request.fileIds,
+          model: model,
+          chatId: request.chatId,
+        );
+        account.require('the held files were read');
       }
       // Puts back what this send stored for a new chat, when it is refused
       // before anything is written: the next new chat must not take it.
@@ -1397,7 +1470,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
         heldFiles = await hermesFiles.forTurn(request.fileIds);
         account.require('the held files were read');
       }
-      final fileIds = heldFiles?.attachmentIds ?? request.fileIds;
+      final fileIds =
+          heldFiles?.attachmentIds ??
+          directFiles?.attachmentIds ??
+          request.fileIds;
       // The tools belong to the chat: the app's open chat sends with the
       // ones its composer has chosen, as the app's own send does.
       final tools = session.root
@@ -1418,7 +1494,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
               fileIds.isEmpty ? null : fileIds,
               toolIds: tools.isEmpty ? null : tools,
               contextAttachments: knowledge,
-              attachmentStates: heldFiles?.states,
+              attachmentStates: heldFiles?.states ?? directFiles?.states,
+              // Files held here, or read from the server, go to the model
+              // they were judged for, or nowhere: a model chosen meanwhile by
+              // another call refuses the send.
+              filesModelId: directFiles != null || readsServerFiles
+                  ? model.id
+                  : null,
               // The core refuses the turn on any other Hermes connection.
               filesHermesConnection: heldFiles?.hermesConnection,
               onAssistantPlaceholderCreated: onPlaceholder,
@@ -1438,6 +1520,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       );
       // The message has them now: a failed send keeps them to send again.
       unawaited(_hermesFiles?.release(held));
+      unawaited(_directFiles?.release(directHeld));
       return accepted;
     } finally {
       // Refused before its send began: the tray's files stay as they are.
@@ -1490,6 +1573,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
     }
     return scope.read(composerTraySendProvider)();
   }
+
+  static const _directFilesElsewhere = RpcError(
+    code: ConduitErrorCodes.invalidParams,
+    args: <String, String>{'reason': 'notDevice'},
+    debugMessage: 'files held on this computer go only to a model they stay on',
+  );
 
   static const _contextNotOffered = RpcError(
     code: ConduitErrorCodes.unsupported,
@@ -3194,6 +3283,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
         code: ConduitErrorCodes.invalidParams,
         debugMessage: 'files held for Hermes go only to a Hermes agent',
       );
+    }
+    // Nor files held on this computer: the queue is offered for Open WebUI's
+    // own models only.
+    if (request.fileIds.any(DirectFilesService.holds)) {
+      throw _directFilesElsewhere;
     }
     final session = _queueSession(request.chatId);
     final scope = session.scope.container;
@@ -5954,6 +6048,21 @@ final class TurnsService implements ChatTurns, AddressReplies {
     return session;
   }
 
+  /// The chat [chatId] names, as a turn in it would read it: as a session
+  /// open on it shows it, else as a scope opens it ([_conversation]) -- a
+  /// temporary chat, a native Hermes session, or the core's stored chat.
+  /// Throws when it cannot be read.
+  Future<Conversation> readChat(String chatId) async {
+    // A deleted temporary chat's scope may still be open: it is gone.
+    _refuseDeleted(chatId);
+    final open = _sessionOf(chatId);
+    if (open != null && !open.scope.isDisposed) {
+      final shown = open.scope.container.read(activeConversationProvider);
+      if (shown != null && shown.id == chatId) return shown;
+    }
+    return _conversation(chatId);
+  }
+
   /// The conversation [chatId] names, as a scope opens it.
   Future<Conversation> _conversation(String chatId) async {
     if (temporary.contains(chatId)) {
@@ -6715,6 +6824,8 @@ final class TurnsService implements ChatTurns, AddressReplies {
         await _settleBeforeTurn(session);
       }
       refuseWhileReserved();
+      // Another request may have started a turn during those waits.
+      if (_busy(session)) refuse();
       if (!session.scope.isDisposed && session.scope.isStreaming) refuse();
       if (merging()) refuse(merging: true);
     } on Object {
@@ -6722,6 +6833,47 @@ final class TurnsService implements ChatTurns, AddressReplies {
       rethrow;
     }
     return claim;
+  }
+
+  /// Refuses, before anything is written, an Open WebUI upload in [ids] that
+  /// is not a picture: a model whose files stay on this device takes a
+  /// server file only as a picture, and the core would otherwise refuse it
+  /// once the turn was written.
+  Future<void> _refuseServerDocuments(
+    ProviderContainer scope,
+    Iterable<String> ids,
+  ) async {
+    final api = scope.read(apiServiceProvider);
+    const unread = RpcError(
+      code: ConduitErrorCodes.serverError,
+      args: <String, String>{'reason': 'fileUnread'},
+      debugMessage: 'a server file could not be read',
+    );
+    // No server to ask: what the file is cannot be known.
+    if (api == null) throw unread;
+    for (final id in ids) {
+      String type;
+      try {
+        type = openWebUiFileContentType(await api.getFileInfo(id));
+      } on Object {
+        // The server did not say what it is: nothing is sent, and the
+        // caller is told it could not be read, not that it is a document.
+        throw const RpcError(
+          code: ConduitErrorCodes.serverError,
+          args: <String, String>{'reason': 'fileUnread'},
+          debugMessage: 'a server file could not be read',
+        );
+      }
+      // The server gave no type: not known, rather than not a picture.
+      if (type.isEmpty) throw unread;
+      if (!type.startsWith('image/')) {
+        throw const RpcError(
+          code: ConduitErrorCodes.invalidParams,
+          args: <String, String>{'reason': 'notPicture'},
+          debugMessage: 'this model takes a server file only as a picture',
+        );
+      }
+    }
   }
 
   /// A turn runs in [session], or one is on its way to its answer.

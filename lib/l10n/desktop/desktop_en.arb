@@ -988,6 +988,34 @@
   "@desktopShareFailed": {
     "description": "Toast when a chat’s share link could not be made."
   },
+  "desktopShareChatCopyOnly": "This link shows the chat as it was when it was shared. You can copy it, but your account can't update it.",
+  "@desktopShareChatCopyOnly": {
+    "description": "Share Chat, when the account may not make or update the chat's link: the link there can still be copied as it is."
+  },
+  "desktopShareChatOnDevice": "This chat is kept on this Mac, so there's no server to make a link on.",
+  "@desktopShareChatOnDevice": {
+    "description": "Share Chat, in place of its controls, for a chat kept only on this Mac (a Direct connection or an Apple model): no server holds it."
+  },
+  "desktopShareChatTemporary": "Temporary chats aren't saved, so they can't have a link.",
+  "@desktopShareChatTemporary": {
+    "description": "Share Chat, in place of its controls, for a temporary chat."
+  },
+  "desktopShareChatHermes": "Hermes chats can't be shared with a link.",
+  "@desktopShareChatHermes": {
+    "description": "Share Chat, in place of its controls, for a Hermes agent's chat: Hermes makes no share links."
+  },
+  "desktopShareChatReadOnly": "This chat was shared with you. Only its owner can make a link to it.",
+  "@desktopShareChatReadOnly": {
+    "description": "Share Chat, in place of its controls, for another person's chat reached through a folder they shared."
+  },
+  "desktopShareChatUnsupported": "This chat can't be shared here.",
+  "@desktopShareChatUnsupported": {
+    "description": "Share Chat, when the server refuses to share the chat for a reason the app has no sentence for."
+  },
+  "desktopShareChatAccountChanged": "The account changed while sharing. Open Share Chat again.",
+  "@desktopShareChatAccountChanged": {
+    "description": "Share Chat, when another account took over while the link was being read or made."
+  },
   "desktopLoadMore": "Load More",
   "@desktopLoadMore": {
     "description": "Button at the end of the sidebar that loads older chats."
@@ -1293,9 +1321,93 @@
   "@desktopHermesFilesOnlyInHermesChats": {
     "description": "Notice when files are added on the desktop (with +, a drop, a paste or Open With) for a Hermes agent in a chat that is not a Hermes chat of its own, such as an Open WebUI chat: that chat is stored on its server with its files, so the files are refused. 'Hermes' is a product name; keep it."
   },
-  "desktopDirectFilesUnavailable": "This version can't attach files to Direct models yet.",
-  "@desktopDirectFilesUnavailable": {
-    "description": "Notice when files are added on the desktop (with +, a drop, a paste or Open With) for a Direct connection's model, Apple's on-device one included: this version cannot send their files yet, and never uploads them to Open WebUI instead. 'Direct' is the Direct Connections feature."
+  "desktopAttachmentWaiting": "Waiting for model",
+  "@desktopAttachmentWaiting": {
+    "description": "Short line under an attachment in the desktop composer, in place of its size, while the file is read and kept until the core says where the next message's files go (its model is still being chosen or confirmed): Send waits. Keep it short: the chip shows about 18 characters."
+  },
+  "desktopFilesRefusedForMessage": "This model can't take this message now, so no files go with it. Choose another model.",
+  "@desktopFilesRefusedForMessage": {
+    "description": "Notice when files are added on the desktop for a message the chosen model cannot take now (for example a Direct connection that is no longer available): no file is taken or sent. Says what to do."
+  },
+  "desktopDirectFileUnsupported": "This model can't read {name}. Attach a text file or a Word (.docx) document instead.",
+  "@desktopDirectFileUnsupported": {
+    "description": "Notice when a file added on the desktop for a Direct or Apple model is a kind the model cannot read. {name} is the file name. Says what to do.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "desktopDirectFileTooManyDocuments": "{count, plural, =1{This model takes 1 document per message. Remove it to add another.} other{This model takes up to {count} documents per message. Remove one to add another.}}",
+  "@desktopDirectFileTooManyDocuments": {
+    "description": "Notice when a document added on the desktop would pass a Direct or Apple model's limit of documents per message. {count} is the limit. Says what to do.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "desktopDirectFileDocumentTooLarge": "{name} is too large for this model. Attach a smaller document.",
+  "@desktopDirectFileDocumentTooLarge": {
+    "description": "Notice when a document added on the desktop is larger than a Direct or Apple model takes. {name} is the file name. Says what to do.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "desktopDirectFilePdfsTooLarge": "These PDFs are too large together for this model. Remove one to add another.",
+  "@desktopDirectFilePdfsTooLarge": {
+    "description": "Notice when the PDFs attached on the desktop for a Direct model that reads PDFs would pass its total size limit. Says what to do."
+  },
+  "desktopDirectFileNoImages": "This model doesn't read pictures. Remove the picture, or choose a model that reads them.",
+  "@desktopDirectFileNoImages": {
+    "description": "Notice when a picture is added on the desktop for a Direct or Apple model that does not read pictures. Says what to do."
+  },
+  "desktopDirectFileTooManyImages": "{count, plural, =1{This model takes 1 picture per message. Remove it to add another.} other{This model takes up to {count} pictures per message. Remove one to add another.}}",
+  "@desktopDirectFileTooManyImages": {
+    "description": "Notice when a picture added on the desktop would pass a Direct or Apple model's limit of pictures per message. {count} is the limit. Says what to do.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "desktopDirectFileImagesTooLarge": "This message's pictures are over 20 MB together. Remove one, or attach smaller pictures.",
+  "@desktopDirectFileImagesTooLarge": {
+    "description": "Notice when the pictures attached on the desktop for a Direct or Apple model would pass 20 MB in total. The desktop sends pictures as they are (it does not scale them down), so it says what to do instead."
+  },
+  "desktopAttachmentLeftOut": "{name} was attached for another model, so it stays out of this message. Remove it, or choose Try Again to attach it for this one.",
+  "@desktopAttachmentLeftOut": {
+    "description": "Notice when a file attached on the desktop stays out of the next message because that message now goes to another model or backend than the one the file was attached (or held) for. {name} is the file name. Says what to do: Try Again is the button on the file's chip.",
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "desktopFilesVerdictUnavailable": "Conduit couldn't check where this message's files go, so it won't send them yet. It will try again.",
+  "@desktopFilesVerdictUnavailable": {
+    "description": "Notice when the desktop could not read where the next message's attached files go (a Direct model's, an Open WebUI model's or a Hermes agent's): the files wait in the draft (those already on the server stay there), none is sent, and the check is tried again on its own."
+  },
+  "desktopAttachmentHeldUntilSent": "Held until sent",
+  "@desktopAttachmentHeldUntilSent": {
+    "description": "Short line under an attachment in the desktop composer, in place of its size, for a file held on this computer until the message is sent (a Direct or Apple model's file); the chip's tooltip says where it then goes. Keep it short: the chip shows about 18 characters."
+  },
+  "desktopAttachmentHeldFor": "Held on this Mac. Goes to {connection} with your message.",
+  "@desktopAttachmentHeldFor": {
+    "description": "Tooltip and accessible description of a held attachment chip in the desktop composer: the file stays on this computer until Send, then goes with the message to the Direct connection named {connection}, which may be a remote provider.",
+    "placeholders": {
+      "connection": {
+        "type": "String"
+      }
+    }
+  },
+  "desktopAttachmentHeldForModel": "Held on this Mac. Goes to the model's provider with your message.",
+  "@desktopAttachmentHeldForModel": {
+    "description": "As desktopAttachmentHeldFor, when the Direct connection's name is not known."
+  },
+  "desktopAttachmentHeldForApple": "Held on this Mac. Goes to Apple's on-device model with your message.",
+  "@desktopAttachmentHeldForApple": {
+    "description": "Tooltip and accessible description of a held attachment chip for Apple's on-device model: the file is kept on this computer and goes to that model with the message. It must not say the file never leaves the Mac: a chat kept on an Open WebUI server keeps the message, the file's text included."
   },
   "desktopLibreChatFilesUnavailable": "This version can't attach files to LibreChat models yet.",
   "@desktopLibreChatFilesUnavailable": {
@@ -1303,7 +1415,7 @@
   },
   "desktopAttachmentNotForThisModel": "Not for this model",
   "@desktopAttachmentNotForThisModel": {
-    "description": "Short line under an attachment in the desktop composer, in place of its size, when it is left out because the next message goes to a Direct, Apple or LibreChat model whose files this version cannot send yet. Keep it short: the chip shows about 18 characters."
+    "description": "Short line under an attachment in the desktop composer, in place of its size, when it is left out because the next message's model does not take it: a LibreChat model, whose files this version cannot send yet, a message the model cannot take now, or a file kept on this computer for another Direct or Apple model (Try Again sends it where the message goes now). Keep it short: the chip shows about 18 characters."
   },
   "desktopAttachmentOpenWebUiOnly": "Open WebUI only",
   "@desktopAttachmentOpenWebUiOnly": {
@@ -3276,6 +3388,13 @@
   "@desktopAllNotes": {
     "description": "The title of the notes list pane, which the sidebar's Notes row opens: every note, searchable, in time groups. Title Case."
   },
+  "desktopNoNoteSelected": "No note selected",
+  "@desktopNoNoteSelected": {"description": "What the note area beside All Notes says while no note is open (the desktop's two-column Notes)."},
+  "desktopNotesCount": "{count, plural, =1{1 note} other{{count} notes}}",
+  "@desktopNotesCount": {
+    "description": "How many notes the account has, under the Notes title over the desktop's notes list.",
+    "placeholders": { "count": { "type": "int", "example": "5" } }
+  },
   "desktopMenuSettings": "Settings…",
   "@desktopMenuSettings": {
     "description": "App menu item that opens Settings."
@@ -3473,6 +3592,10 @@
   "desktopSettingsDirectTab": "Direct Connections",
   "@desktopSettingsDirectTab": {
     "description": "Settings tab for direct (OpenAI-compatible) connections."
+  },
+  "desktopSettingsConnectionsTab": "Connections",
+  "@desktopSettingsConnectionsTab": {
+    "description": "Settings: the category listing every connection (Open WebUI servers, Direct connections, Hermes), each opening its own page."
   },
   "desktopSettingsDataTab": "Data",
   "@desktopSettingsDataTab": {
@@ -4384,6 +4507,33 @@
   "@desktopSynced": {
     "description": "The desktop sidebar's sync status when every conversation is synced."
   },
+  "desktopHermesCaptionConnected": "{connection} · connected",
+  "@desktopHermesCaptionConnected": {
+    "description": "The desktop sidebar's caption at the bottom of the sidebar when Hermes is the only backend and its connection answers. {connection} is the Hermes connection's name.",
+    "placeholders": { "connection": { "type": "String" } }
+  },
+  "desktopHermesCaptionUnreachable": "{connection} · can't connect",
+  "@desktopHermesCaptionUnreachable": {
+    "description": "The desktop sidebar's caption at the bottom of the sidebar when Hermes is the only backend and its connection does not answer. {connection} is the Hermes connection's name.",
+    "placeholders": { "connection": { "type": "String" } }
+  },
+  "desktopHermesMcpToolsOnTitle": "Tools On",
+  "@desktopHermesMcpToolsOnTitle": {
+    "description": "On the desktop's Hermes Capabilities page, the switch on an MCP server's detail that offers its tools to the agent in new sessions."
+  },
+  "desktopHermesCapabilitiesLink": "Skills, Toolsets and MCP Servers",
+  "@desktopHermesCapabilitiesLink": {
+    "description": "A row in the desktop's Settings › Hermes that opens the Capabilities page in the main window, where the agent's skills, toolsets and MCP servers are."
+  },
+  "desktopHermesCapabilitiesSearch": "Search capabilities",
+  "@desktopHermesCapabilitiesSearch": {
+    "description": "The placeholder of the search field on the desktop's Hermes Capabilities page, which finds skills, toolsets and MCP servers by name or description."
+  },
+  "desktopBackTo": "Back to {page}",
+  "@desktopBackTo": {
+    "description": "The accessible name and tooltip of a back control on a desktop page whose detail is shown over its list, such as the Hermes Capabilities page in a narrow window. {page} is the list's name, such as MCP Servers.",
+    "placeholders": { "page": { "type": "String" } }
+  },
   "desktopChatChangeFailed": "That change didn't go through.",
   "@desktopChatChangeFailed": {
     "description": "A toast when renaming, pinning, archiving, moving or deleting a conversation failed (the reason goes to the log). One sentence: when the failure is retryable the toast carries its own Try Again button, so the text never asks again."
@@ -4391,6 +4541,15 @@
   "desktopBulkPartlyFailed": "{count, plural, =1{1 chat couldn't be changed.} other{{count} chats couldn't be changed.}}",
   "@desktopBulkPartlyFailed": {
     "description": "A toast when a change to several chosen conversations failed for some of them.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "desktopHermesMarkAllReadPartly": "{count, plural, =1{1 chat couldn't be marked as read.} other{{count} chats couldn't be marked as read.}}",
+  "@desktopHermesMarkAllReadPartly": {
+    "description": "A toast after Mark All as Read on Hermes's side of the sidebar when the Hermes server would not mark some chats as read; they keep their unread dot.",
     "placeholders": {
       "count": {
         "type": "int"

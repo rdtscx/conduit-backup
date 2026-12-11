@@ -316,7 +316,9 @@ abstract final class ConduitMethods {
   static const String chatsSetArchivedVisible = 'chats.setArchivedVisible';
 
   /// Creates or updates a public share link, or reads it (and sets who
-  /// may open it); `chats.unshare` deletes it.
+  /// may open it); `chats.unshare` deletes it. Each answer is what the
+  /// chat's server holds, asked for then, and whether this account may make
+  /// a link; a chat that cannot have one says why without asking a server.
   static const String chatsShare = 'chats.share';
   static const String chatsUnshare = 'chats.unshare';
 
@@ -521,6 +523,10 @@ abstract final class ConduitMethods {
   /// The account's files already on the Open WebUI server, for the
   /// server-file picker.
   static const String filesList = 'files.list';
+
+  /// Lets go of files held on this computer for a message not sent
+  /// ([ConduitHttpRoutes.directFiles], [ConduitHttpRoutes.hermesFiles]).
+  static const String filesReleaseHeld = 'files.releaseHeld';
 
   /// The account's saved prompts, for the composer's `/` menu.
   static const String promptsList = 'prompts.list';
@@ -1522,6 +1528,14 @@ abstract final class ConduitMethods {
   /// sessions.
   static const String hermesSessionsUpdate = 'hermes.sessions.update';
 
+  /// Mark All as Read on Hermes's side: every listed session with news
+  /// (conversations and bot chats, archived ones too) marked read on the
+  /// gateway, and every room read up to what was last said. A session the
+  /// gateway refuses keeps its mark and is counted; the rest go on. Answers
+  /// with the sessions as they are after it; the rooms' list follows as
+  /// `hermes.rooms.listChanged`.
+  static const String hermesMarkAllRead = 'hermes.markAllRead';
+
   /// Continues a read-only session's chat in a session this app owns:
   /// Hermes's fork (Continue Here) or a copy; answers with the session to
   /// open.
@@ -2006,86 +2020,4 @@ abstract final class ConduitMethods {
   /// Whether [method] sits in a namespace this protocol version defines.
   static bool isReserved(String method) =>
       reservedPrefixes.any(method.startsWith);
-}
-
-/// HTTP paths served next to the RPC socket, for payloads that do not belong
-/// in JSON-RPC frames.
-abstract final class ConduitHttpRoutes {
-  /// `POST` multipart; streamed straight to the attachment queue so a 2 GB
-  /// file never lands in a JSON string.
-  static const String upload = '/upload';
-
-  /// `GET /files/{serverId}/{fileId}` — proxied with the server's auth, TLS
-  /// policy, and cookie jar applied, so `<img src>` works without the
-  /// renderer ever holding a credential.
-  static String file(String serverId, String fileId) =>
-      '/files/$serverId/$fileId';
-
-  /// `GET /files/{serverId}/models/{modelId}` -- a model's profile image
-  /// ([WorkspaceImageSource.server]), asked of the server with the
-  /// account's credential: the image the model keeps, or a picture at an
-  /// address on the server itself. 404 when it has none (the window draws
-  /// the model's initial); never an address on another site.
-  static String modelImage(String serverId, String modelId) =>
-      '/files/$serverId/models/${Uri.encodeComponent(modelId)}';
-
-  /// `GET /tts/{jobId}` — audio for an `<audio>` element.
-  static String tts(String jobId) => '/tts/$jobId';
-
-  /// `POST` a recording as the body, its type as `content-type`: its
-  /// transcription as a `VoiceTranscript`, by the active server or, with
-  /// the local engine, by whisper on this computer -- which takes 16 kHz
-  /// mono WAV only. The saved language applies.
-  ///
-  /// Query: `engine` (`server` or `local`; the saved one when absent) and
-  /// `model` (a model id: its backend transcribes on the server -- an Open
-  /// WebUI server, the Voice Provider, a Hermes gateway or a LibreChat
-  /// server; the account's server when absent).
-  static const String transcribe = '/transcribe';
-
-  /// `GET /recordings/{id}?chatId=&folderId=` -- a saved recording
-  /// (`recordings.*`) as 16 kHz mono WAV, for Export and for transcribing
-  /// it on this computer.
-  ///
-  /// `GET /recordings/{id}?noteId=` -- one of a note's recordings still
-  /// waiting to go to the server (`notes.recordings`), as it was recorded
-  /// (its type as `content-type`), for playing it.
-  static String recording(String id) => '/recordings/$id';
-
-  /// `WS /terminal/{handle}` — raw byte tunnel to the Open WebUI terminal
-  /// socket with auth added.
-  static String terminal(String handle) => '/terminal/$handle';
-
-  /// `POST` with the headers `x-conduit-terminal` (a handle) and
-  /// `x-conduit-directory`: an upload into a terminal's files rather than
-  /// to Open WebUI. Same body as [upload].
-  static const String terminalUpload = '/terminal-upload';
-
-  /// `POST`, the file's bytes as the raw body: a file or image for a
-  /// message to the Hermes gateway in use, kept on this computer until that
-  /// message is sent (`turns.send` names it by the id this answers, as an
-  /// `UploadedFile`). Never sent to Open WebUI: a turn to any other model
-  /// that names it is refused. Refused (400) while the connection takes no
-  /// files (`ComposerOptions.hermesFiles`), and past the Hermes limits.
-  ///
-  /// Headers: `authorization` (the bearer token); `x-conduit-filename`,
-  /// the file's name, percent-encoded (required); `content-type`, the
-  /// file's type (optional: an image is also known by its name);
-  /// `content-length` (optional: one that declares a body past the
-  /// per-file limit is refused before the body is read; without it the body
-  /// is read until it passes that limit, then refused);
-  /// `x-conduit-hold-key`, the composer's file, and
-  /// `x-conduit-hold-sequence`, this try of it (optional: one copy is held
-  /// per key, the newest try's, and a newer try lets the older copy go
-  /// before it is counted).
-  static const String hermesFiles = '/hermes-files';
-
-  /// `GET /media/image?url=` and `GET /media/pdf?url=` -- a picture or a
-  /// PDF an answer links to on another site, fetched for the window: no
-  /// cookies or credentials, no `Referer`, never retried, and refused past
-  /// a size or a time limit, or when the bytes are not what was asked for.
-  static const String media = '/media';
-
-  /// The JSON-RPC WebSocket itself.
-  static const String rpc = '/rpc';
 }

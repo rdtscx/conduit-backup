@@ -3625,6 +3625,7 @@
   ,"@directMcpContentResourceHeading": {"placeholders":{"serverName":{"type":"String"},"resourceUri":{"type":"String"}}}
   ,"directMcpContentRoleUser": "Пользователь"
   ,"directMcpContentRoleAssistant": "Ассистент"
+  ,"directMcpContentRoleSystem": "Системный"
   ,"directMcpContentRequestFailed": "Не удалось загрузить этот контент MCP. Повторите попытку."
   ,"directMcpContentUnsupported": "Этот элемент двоичный или не поддерживается. Выберите текстовый промпт или текстовый ресурс."
   ,"directMcpContentChanged": "Этот элемент изменился на сервере. Обновите список и выберите его снова."
@@ -5453,6 +5454,7 @@
   "nativeChatPageAttachmentWaiting": "Ожидает загрузки",
   "nativeChatPageAttachmentUploading": "Загрузка",
   "nativeChatPageTrayChanged": "Вложения изменились. Проверьте их и отправьте снова.",
+  "nativeChatPagePicksNotCopied": "{count, plural, one{Не удалось прикрепить {count} выбранный файл.} few{Не удалось прикрепить {count} выбранных файла.} many{Не удалось прикрепить {count} выбранных файлов.} other{Не удалось прикрепить {count} выбранного файла.}}",
   "nativeChatPageContextNotOffered": "Эта модель не принимает веб-страницы и знания. Удалите их и отправьте снова.",
   "attachmentOwnerChanged": "Чат, аккаунт или модель изменились, пока вы выбирали. Ничего не прикреплено.",
   "chatListSectionExpanded": "Развёрнуто",
@@ -5512,5 +5514,9 @@
   "tailscaleIpLabel": "Tailscale IP",
   "tailscaleAddressCopied": "Адрес скопирован",
   "tailscalePrivacyNote": "При включении Conduit подключается к серверу управления и ретрансляторам DERP Tailscale (или к вашему серверу Headscale). Отправка телеметрии Tailscale отключена, а ключи узла хранятся в защищённом хранилище устройства.",
-  "settingsRowNotAvailable": "Недоступно в этой версии"
+  "settingsRowNotAvailable": "Недоступно в этой версии",
+  "chatShareUnavailableOnDevice": "Этот чат хранится на этом устройстве, поэтому у него нет ссылки для общего доступа.",
+  "chatShareUnavailableTemporary": "Временный чат не сохраняется, поэтому у него нет ссылки для общего доступа.",
+  "chatShareUnavailableHermes": "У чатов Hermes нет ссылок для общего доступа.",
+  "chatShareUnavailableReadOnly": "Этот чат принадлежит другому пользователю, поэтому вы не можете им поделиться."
 }

@@ -1567,21 +1567,16 @@ abstract class NativeDrawerFlutterApi {
   void historySelected(String history);
 }
 
-/// An item of the chat page's More menu, as Flutter's top bar lists it.
-class PlatformNativeChatPageMoreItem {
-  PlatformNativeChatPageMoreItem({
-    required this.label,
-    this.symbol,
-    required this.destructive,
-    required this.enabled,
-  });
+/// What the chat page's top bar offers in the temporary switch's place
+/// (the core's `chatBarActions`).
+enum PlatformNativeChatTemporaryAction {
+  none,
 
-  String label;
+  /// The switch: [PlatformNativeChatPageState.temporary] is its state.
+  toggle,
 
-  /// An SF Symbol name.
-  String? symbol;
-  bool destructive;
-  bool enabled;
+  /// Save Chat: the temporary chat with messages becomes a stored one.
+  save,
 }
 
 /// What the native chat page shows of the app's open chat: what Flutter's
@@ -1688,8 +1683,10 @@ class PlatformNativeChatPageState {
     required this.temporary,
     required this.hermes,
     required this.answering,
-    required this.moreItems,
-    required this.moreRevision,
+    required this.temporaryAction,
+    required this.temporaryActionEnabled,
+    required this.computer,
+    required this.showsNewChat,
     required this.rightToLeft,
     this.languageTag,
     required this.pageColor,
@@ -1708,6 +1705,7 @@ class PlatformNativeChatPageState {
     required this.dictation,
     this.composerNotice,
     required this.composerNoticeRevision,
+    this.composerNoticeAction,
     this.attachActions,
     required this.tray,
   });
@@ -1733,12 +1731,19 @@ class PlatformNativeChatPageState {
   /// An answer is streaming in the chat.
   bool answering;
 
-  /// The More menu's items, in order.
-  List<PlatformNativeChatPageMoreItem> moreItems;
+  /// The top bar's temporary switch, or Save Chat in its place, as
+  /// Flutter's bar offers it; [temporaryActionEnabled] false while the
+  /// switch cannot change the chat any more (its first message is being
+  /// sent).
+  PlatformNativeChatTemporaryAction temporaryAction;
+  bool temporaryActionEnabled;
 
-  /// Changes whenever [moreItems] may name other actions: a pick names the
-  /// item by its index and this revision.
-  int moreRevision;
+  /// The top bar offers Computer: the chosen terminal has a desktop or a
+  /// browser.
+  bool computer;
+
+  /// The top bar offers New Chat: there is a chat or a message to leave.
+  bool showsNewChat;
 
   /// Flutter's layout direction.
   bool rightToLeft;
@@ -1795,6 +1800,12 @@ class PlatformNativeChatPageState {
   String? composerNotice;
   int composerNoticeRevision;
 
+  /// What the composer's notice offers to do about it, as its button's
+  /// label (Retry, for a draft that could not be read or saved): pressed,
+  /// it comes back as a `composerNoticeAction` hand-off with the notice's
+  /// revision. Null: the notice only says.
+  String? composerNoticeAction;
+
   /// The composer's attach panel, as the standard page's plus lists it for
   /// the chat's backend and model; empty: plus is hidden; null: not listed
   /// yet (plus shows, with the last list the page had).
@@ -1817,9 +1828,25 @@ enum PlatformNativeChatPageHandOffKind {
   newChat,
   openSettings,
 
-  /// Run the More menu's item named by `index` and `revision`, once the page
-  /// has stepped aside.
-  moreItem,
+  /// Turn the temporary chat switch on (`accepted` true) or off, as the
+  /// top bar's switch does.
+  setTemporary,
+
+  /// Open Computer, as the top bar's button does: Flutter's page over the
+  /// chat, which the native page leaves the screen to while it is up.
+  openComputer,
+
+  /// Open the chat `chatId` (a copy just made), as a tap in the sidebar
+  /// does.
+  openChat,
+
+  /// Open the chat's settings in Flutter's sheet (the editor, or what
+  /// applies), which the native page leaves the screen to while it is up.
+  chatSettings,
+
+  /// Open the Hermes chat's Context & Usage in Flutter's sheet, which the
+  /// native page leaves the screen to while it is up.
+  hermesContext,
 
   /// Show Flutter's chat page for the same chat until the next chat opens.
   stepAside,
@@ -1871,12 +1898,15 @@ enum PlatformNativeChatPageHandOffKind {
 
   /// Stop reading aloud; the page stays.
   stopReadAloud,
+
+  /// The person pressed the action the composer's notice `revision`
+  /// offered ([PlatformNativeChatPageState.composerNoticeAction]).
+  composerNoticeAction,
 }
 
 class PlatformNativeChatPageHandOff {
   PlatformNativeChatPageHandOff({
     required this.kind,
-    this.index,
     this.revision,
     this.text,
     this.chatId,
@@ -1890,7 +1920,6 @@ class PlatformNativeChatPageHandOff {
   });
 
   PlatformNativeChatPageHandOffKind kind;
-  int? index;
   int? revision;
   String? text;
   String? chatId;
@@ -1928,6 +1957,22 @@ class PlatformNativeChatPageHandOff {
   bool? images;
 }
 
+/// A tool, filter or pipe whose personal settings the composer's Tool
+/// settings offers, for the native chat page's own sheet. Never a value:
+/// the sheet reads and saves them over the app's protocol host.
+class PlatformNativeChatValveTarget {
+  PlatformNativeChatValveTarget({
+    required this.function,
+    required this.id,
+    required this.label,
+  });
+
+  /// A function (a filter, or the pipe behind the model); else a tool.
+  bool function;
+  String id;
+  String label;
+}
+
 /// The native chat page, iOS only: a page that owns the screen over the live
 /// Flutter view and shows the app's open chat. Flutter keeps its view in the
 /// window and keeps drawing (a plain page while this one is up). Builds
@@ -1963,6 +2008,26 @@ abstract class NativeChatPageHostApi {
     List<String>? fileExtensions,
     int token,
   );
+
+  /// Shows Tool settings for [targets] (what the composer lists for the
+  /// chat's model, tools and filters) in the page's own sheet, over it.
+  void presentToolSettings(List<PlatformNativeChatValveTarget> targets);
+
+  /// Shows MCP Content (a Direct connection's MCP servers' prompts and
+  /// resources) in the page's own sheet; what is inserted reaches the
+  /// composer as the page's own draft edit.
+  void presentMcpContent();
+}
+
+/// Why a web page was not read into the chat, in the app's words, and
+/// whether asking again with another address can work: not once the chat,
+/// account or model it was asked for has changed.
+class PlatformNativeChatWebPageRefusal {
+  PlatformNativeChatWebPageRefusal({required this.words, required this.retry});
+
+  /// Empty: nothing to say (the chat page has gone).
+  String words;
+  bool retry;
 }
 
 @FlutterApi()
@@ -1976,9 +2041,9 @@ abstract class NativeChatPageFlutterApi {
 
   /// Reads the web page at [url] into the composer's context, as the
   /// standard page's Web Page does, for the address asked for with [token];
-  /// null when it did, else why not, in the app's words.
+  /// null when it did, else why not.
   @async
-  String? attachWebPage(String url, int token);
+  PlatformNativeChatWebPageRefusal? attachWebPage(String url, int token);
 }
 
 /// Android only. Writes images to the shared Pictures collection.

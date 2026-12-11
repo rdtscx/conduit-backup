@@ -237,6 +237,7 @@ attachmentLabel
 nativeChatPageAttachmentWaiting
 nativeChatPageAttachmentUploading
 nativeChatPageTrayChanged
+nativeChatPagePicksNotCopied
 nativeChatPageContextNotOffered
 queuedDraftUploading
 hermesFilesOnlyInHermesChats
@@ -273,3 +274,94 @@ usageTotalDuration
 usageSecondsFormat
 usageQueueTime
 usageLoadDuration
+
+# Tool settings over the native chat page
+# (lib/features/chat/widgets/personal_valves_sheet.dart and
+# lib/features/workspace/widgets/workspace_valve_form.dart).
+personalToolSettings
+personalToolSettingsUnavailable
+personalToolSettingsOwnerChanged
+personalToolSettingsInvalid
+personalToolSettingsSaved
+personalToolSettingsLoadFailed
+personalToolSettingsSaveFailed
+workspaceToolValvesEmpty
+workspaceValveRequired
+workspaceValveDefault
+workspaceValveCustom
+workspaceValveNone
+workspaceValveEnabled
+workspaceValveDisabled
+workspaceEditorDiscardTitle
+workspaceEditorDiscardMessage
+workspaceEditorDiscardConfirm
+workspaceEditorKeepEditing
+chatSettingErrorNotANumber
+chatSettingErrorNotAWholeNumber
+
+# MCP Content over the native chat page
+# (lib/features/direct_connections/views/direct_mcp_content_sheet.dart).
+directMcpContentTitle
+directMcpContentServer
+directMcpContentSearch
+directMcpContentPrompts
+directMcpContentResources
+directMcpContentEmpty
+directMcpContentNoMatches
+directMcpContentLoadFailed
+directMcpContentRefresh
+directMcpContentInsert
+directMcpContentPromptHeading
+directMcpContentResourceHeading
+directMcpContentRoleUser
+directMcpContentRoleAssistant
+directMcpContentRoleSystem
+directMcpContentRequestFailed
+directMcpContentUnsupported
+directMcpContentChanged
+directMcpContentTooLarge
+directMcpContentComposerTooLarge
+directMcpContentLoading
+requiredFieldHelper
+continueAction
+charCount
+attachmentOwnerChanged
+
+# The native chat page's own More menu, Share Chat sheet, Export and top
+# bar buttons (lib/features/chat/views/chat_page.dart,
+# lib/features/chat/widgets/chat_share_sheet.dart and chat_export_sheet.dart).
+saveChat
+chatSaved
+chatSaveFailed
+computerTitle
+enabled
+chatExportAction
+chatExportJson
+chatExportMarkdown
+chatExportFailed
+chatExportUnsentNote
+chatExportPreparing
+chatBranchWaitForResponse
+copyLink
+updateAndCopyLink
+chatShareAudience
+chatShareAudienceDescription
+shareChatDeleteLink
+shareChatDeleteAndCreate
+shareChatExisting
+shareChatDescription
+sharedChatCopied
+sharedLinkDeleted
+chatShareFailed
+deleteSharedLinkFailed
+chatSettingsTitle
+chatSettingsApplied
+hermesContextUsage
+libraryAccessOnlyPeopleAdded
+libraryAccessEveryoneOnServer
+libraryAccessAnyoneWithLink
+resourceSharingLoadFailed
+chatShareUnavailableOnDevice
+chatShareUnavailableTemporary
+chatShareUnavailableHermes
+chatShareUnavailableReadOnly

@@ -56,6 +56,13 @@ enum SettingsRowKind {
   code,
 }
 
+/// A colour a row's symbol is drawn in, by what it means: each renderer
+/// draws its own platform's colour for it.
+enum SettingsSymbolTint {
+  /// On, working, reachable: an online device.
+  positive,
+}
+
 /// The keyboard a text row brings up.
 enum SettingsKeyboard { url, email, number, decimal }
 
@@ -100,6 +107,59 @@ sealed class SettingsValue with _$SettingsValue {
   const factory SettingsValue.order(List<String> ids) = SettingsOrder;
 }
 
+/// The glyphs a Settings page may show, by their SF Symbol names: the
+/// iPhone draws a name as it is, and every other renderer maps it to an icon
+/// of its own. `test/fixtures/settings_symbols.json` lists the same names, and
+/// each renderer's tests check that it draws every one of them.
+enum SettingsSymbol {
+  arrowClockwise('arrow.clockwise'),
+  arrowCounterclockwise('arrow.counterclockwise'),
+  arrowTriangleBranch('arrow.triangle.branch'),
+  arrowTriangleMerge('arrow.triangle.merge'),
+  bolt('bolt'),
+  checkmarkCircle('checkmark.circle'),
+  circle('circle'),
+  circleFill('circle.fill'),
+  clockArrowCirclepath('clock.arrow.circlepath'),
+  cpu('cpu'),
+  cubeBox('cube.box'),
+  display('display'),
+  docOnDoc('doc.on.doc'),
+  ellipsisCircle('ellipsis.circle'),
+  exclamationmarkTriangle('exclamationmark.triangle'),
+  gearshape2('gearshape.2'),
+  globe('globe'),
+  infoCircle('info.circle'),
+  iphone('iphone'),
+  key('key'),
+  link('link'),
+  lock('lock'),
+  magnifyingglass('magnifyingglass'),
+  network('network'),
+  noteTextBadgePlus('note.text.badge.plus'),
+  number('number'),
+  paperplane('paperplane'),
+  photo('photo'),
+  photoOnRectangle('photo.on.rectangle'),
+  puzzlepieceExtension('puzzlepiece.extension'),
+  rectanglePortraitAndArrowRight('rectangle.portrait.and.arrow.right'),
+  slashCircle('slash.circle'),
+  sparkles('sparkles'),
+  speakerWave2('speaker.wave.2'),
+  squareAndArrowUp('square.and.arrow.up'),
+  squareOnSquare('square.on.square'),
+  textBubble('text.bubble'),
+  textCursor('text.cursor'),
+  trash('trash'),
+  wandAndStars('wand.and.stars'),
+  waveformPath('waveform.path'),
+  xmarkCircle('xmark.circle');
+
+  const SettingsSymbol(this.sfName);
+
+  final String sfName;
+}
+
 /// A choice of a picker, segment or tiles row.
 @freezed
 abstract class SettingsOption with _$SettingsOption {
@@ -107,7 +167,7 @@ abstract class SettingsOption with _$SettingsOption {
     required String id,
     required String label,
     String? subtitle,
-    String? symbol,
+    SettingsSymbol? symbol,
     @Default(true) bool enabled,
     @Default(false) bool destructive,
 
@@ -130,8 +190,7 @@ abstract class SettingsRow with _$SettingsRow {
     @Default(SettingsRowKind.navigation) SettingsRowKind kind,
     String? subtitle,
 
-    /// An SF Symbol name, the vocabulary every renderer maps from.
-    @Default('circle') String symbol,
+    @Default(SettingsSymbol.circle) SettingsSymbol symbol,
     SettingsValue? value,
     String? placeholder,
     @Default(<SettingsOption>[]) List<SettingsOption> options,
@@ -161,6 +220,12 @@ abstract class SettingsRow with _$SettingsRow {
     /// Marked as the one in use.
     @Default(false) bool checked,
     @Default(false) bool disabled,
+
+    /// Working on what it does: a spinner beside it.
+    @Default(false) bool pending,
+
+    /// The colour of its symbol; none is the page's.
+    SettingsSymbolTint? symbolTint,
 
     /// Asked before the row acts; the title is the answer that goes ahead.
     String? confirmMessage,

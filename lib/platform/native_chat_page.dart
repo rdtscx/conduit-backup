@@ -2,15 +2,23 @@ import 'dart:async';
 
 import 'package:conduit_core/database/models/chat_transcript_window.dart';
 import 'package:conduit_core/features/native_screens/native_screen_choice.dart';
+import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/navigation/routes.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show RouteInformation;
+import 'package:flutter/widgets.dart'
+    show
+        AnimationStatus,
+        NavigatorObserver,
+        Page,
+        Route,
+        RouteInformation,
+        TransitionRoute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart' show GoRouter;
 
 import 'conduit_platform_apis.g.dart';
-import 'native_drawer.dart' show nativeDrawerChosenProvider;
+import 'native_drawer.dart' show NativeDrawer, nativeDrawerChosenProvider;
 import 'native_screens.dart' show routeChangeClosesNativeScreen;
 
 /// Whether the native chat page shows over Flutter's: never in a release
@@ -43,6 +51,16 @@ final nativeChatPageChosenProvider = Provider<bool>(
 bool routeChangeOpensChatPage(RouteInformation route) =>
     routeChangeClosesNativeScreen(route) && route.uri.path == Routes.chat;
 
+/// Whether the native chat page or the native drawer is over Flutter's
+/// page: what Flutter draws over its page, such as an in-app banner, goes
+/// unseen under the page and half seen beside the drawer.
+final flutterPageCoveredProvider = Provider<bool Function()>(
+  (ref) =>
+      () =>
+          NativeChatPage.instance.covering.value ||
+          NativeDrawer.instance.isOpen,
+);
+
 /// What Flutter does when the native chat page hands something off, given
 /// by Flutter's chat page under it.
 class NativeChatPageHandOffs {
@@ -52,7 +70,12 @@ class NativeChatPageHandOffs {
     required this.pickModel,
     required this.newChat,
     required this.openSettings,
-    required this.runMoreItem,
+    required this.setTemporary,
+    required this.openComputer,
+    required this.resolveChat,
+    required this.openChat,
+    required this.openChatSettings,
+    required this.openHermesContext,
     required this.applyDraft,
     required this.openAttachments,
     required this.startDictation,
@@ -68,6 +91,7 @@ class NativeChatPageHandOffs {
     required this.readAloud,
     required this.stopReadAloud,
     required this.keepReadingPosition,
+    this.whereShown,
   });
 
   /// Opens the sidebar, as the top bar's button does.
@@ -81,10 +105,29 @@ class NativeChatPageHandOffs {
   final void Function() newChat;
   final void Function() openSettings;
 
-  /// Runs the item at [index] of the More menu listed with [revision], as
-  /// Flutter's top bar would. A menu listed since (another chat's, or other
-  /// items) runs nothing.
-  final void Function(int index, int revision) runMoreItem;
+  /// Turns the temporary chat switch on or off, as the top bar's does;
+  /// nothing while the switch cannot change the chat.
+  final void Function(bool on) setTemporary;
+
+  /// Opens Computer, as the top bar's button does. What it opens is drawn
+  /// over the chat route, which takes the page away while it is up.
+  final void Function() openComputer;
+
+  /// Finds the chat a copy the page made is, as the core's
+  /// `resolveHandedBackChat` does: at once when listed, else after a wait.
+  final FutureOr<Conversation?> Function(String chatId) resolveChat;
+
+  /// Opens [chat], as a tap in the sidebar does.
+  final Future<void> Function(Conversation chat) openChat;
+
+  /// What Flutter shows, compared by `==`: a lookup that has to wait is
+  /// dropped when this changed meanwhile, as `NativeScreens.present` does.
+  final Object? Function()? whereShown;
+
+  /// Opens the chat's settings, and a Hermes chat's Context & Usage, in
+  /// Flutter's sheets, which take the page away while they are up.
+  final void Function() openChatSettings;
+  final void Function() openHermesContext;
 
   /// Puts [text], typed on the native page for the chat [chatId] (null: a
   /// new chat), into Flutter's composer, which keeps the draft; false when
@@ -134,7 +177,11 @@ class NativeChatPageHandOffs {
 
   /// Reads the web page at [url] into the composer's context, for the
   /// picker [token]; null when it did, else why not.
-  final Future<String?> Function(String url, int token) attachWebPage;
+  final Future<PlatformNativeChatWebPageRefusal?> Function(
+    String url,
+    int token,
+  )
+  attachWebPage;
 
   /// Reads the answer [messageIds] names aloud (a grouped response's in
   /// order), or the [version] shown in its place, as its footer's Read aloud
@@ -198,6 +245,16 @@ class NativeChatPage implements NativeChatPageFlutterApi {
   String? _notice;
   int _noticeRevision = 0;
 
+  /// What each notice offers to do about it, by its revision: its button's
+  /// label, and what the button does. An alert stays up, or waits its turn,
+  /// after a later notice comes, so each keeps its own until pressed, the
+  /// page goes, or [keptNoticeActions] later ones push it out.
+  final Map<int, ({String label, void Function() run})> _noticeActions = {};
+
+  /// How many notices' actions are kept: only a draft read or save that
+  /// failed offers one (Retry), and the page says one notice at a time.
+  static const keptNoticeActions = 4;
+
   /// The composer's attach panel (null until the composer has listed it;
   /// kept across pages and chats until it lists it again) and tray.
   List<PlatformKeyboardAttachmentActionConfig>? _attachActions;
@@ -217,10 +274,6 @@ class NativeChatPage implements NativeChatPageFlutterApi {
   PlatformNativeChatPageState? _sending;
 
   _Phase _phase = _Phase.idle;
-
-  /// A More item to run once the page has gone: where it stood in which
-  /// menu, and whose menu that was.
-  ({int index, int revision, NativeChatPageHandOffs owner})? _pendingMore;
 
   /// The composer's plus or microphone to press once the page has gone,
   /// and whose composer that is.
@@ -333,10 +386,46 @@ class NativeChatPage implements NativeChatPageFlutterApi {
     );
   }
 
-  /// A passing notice the composer would show, said on the page instead.
-  void composerNotice(String message) {
+  /// Has the page show Tool settings for [targets] in its own sheet, while
+  /// it is up.
+  void presentToolSettings(List<PlatformNativeChatValveTarget> targets) {
+    if (_phase != _Phase.showing || targets.isEmpty) return;
+    unawaited(
+      api.presentToolSettings(targets).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        _logFailure('present-tool-settings', error, stack);
+      }),
+    );
+  }
+
+  /// Has the page show MCP Content in its own sheet, while it is up.
+  void presentMcpContent() {
+    if (_phase != _Phase.showing) return;
+    unawaited(
+      api.presentMcpContent().catchError((Object error, StackTrace stack) {
+        _logFailure('present-mcp-content', error, stack);
+      }),
+    );
+  }
+
+  /// A passing notice the composer would show, said on the page instead,
+  /// with what it offers to do about it ([action] labels the button that
+  /// runs [onAction]).
+  void composerNotice(
+    String message, {
+    String? action,
+    void Function()? onAction,
+  }) {
     _notice = message;
     _noticeRevision++;
+    if (action != null && onAction != null) {
+      _noticeActions[_noticeRevision] = (label: action, run: onAction);
+      _noticeActions.removeWhere(
+        (revision, _) => revision <= _noticeRevision - keptNoticeActions,
+      );
+    }
     _scheduleSync();
   }
 
@@ -376,8 +465,10 @@ class NativeChatPage implements NativeChatPageFlutterApi {
       temporary: state.temporary,
       hermes: state.hermes,
       answering: state.answering,
-      moreItems: state.moreItems,
-      moreRevision: state.moreRevision,
+      temporaryAction: state.temporaryAction,
+      temporaryActionEnabled: state.temporaryActionEnabled,
+      computer: state.computer,
+      showsNewChat: state.showsNewChat,
       rightToLeft: state.rightToLeft,
       languageTag: state.languageTag,
       pageColor: state.pageColor,
@@ -396,6 +487,7 @@ class NativeChatPage implements NativeChatPageFlutterApi {
       dictation: _dictation,
       composerNotice: _notice,
       composerNoticeRevision: _noticeRevision,
+      composerNoticeAction: _noticeActions[_noticeRevision]?.label,
       attachActions: _attachActions,
       tray: _tray,
     );
@@ -452,7 +544,26 @@ class NativeChatPage implements NativeChatPageFlutterApi {
   }
 
   bool get _wanted =>
-      _chosen && _visible && _onChatRoute && !_aside && _state != null;
+      _chosen &&
+      _visible &&
+      _onChatRoute &&
+      !_aside &&
+      _state != null &&
+      !_flutterOver;
+
+  /// What Flutter shows over its chat page by itself, per navigator.
+  final Map<String, _OverChatPage> _over = {};
+
+  bool get _flutterOver => _over.values.any((over) => over.routes.isNotEmpty);
+
+  /// Watches the navigator [name] that Flutter's chat page sits in for what
+  /// Flutter shows over the page by itself: a sheet, a dialog, or a page
+  /// pushed without the router (one a native sheet's row hands off, say).
+  /// The router does not move for those, and the page would hide them, so
+  /// it goes while one is up and comes back once the last has slid out. A
+  /// new watch of the same navigator replaces the last.
+  NavigatorObserver watchNavigator(String name) =>
+      _over[name] = _OverChatPage(_scheduleSync);
 
   /// Changes reach iOS once the frame that made them is done: Flutter's chat
   /// page reports from its build, and [covering] rebuilds it.
@@ -552,18 +663,12 @@ class NativeChatPage implements NativeChatPageFlutterApi {
     // to say yet.
     _draftRevision = 0;
     _notice = null;
+    _noticeActions.clear();
     _levelSlot?.cancel();
     _levelSlot = null;
     _levelSent = null;
     _levelWaiting = null;
     covering.value = false;
-    final more = _pendingMore;
-    _pendingMore = null;
-    // Another chat page took over while the page left: its menu is not the
-    // one the item was picked from.
-    if (more != null && identical(handOffs, more.owner)) {
-      more.owner.runMoreItem(more.index, more.revision);
-    }
     final composer = _pendingComposer;
     _pendingComposer = null;
     if (composer != null && identical(handOffs, composer.owner)) {
@@ -571,6 +676,25 @@ class NativeChatPage implements NativeChatPageFlutterApi {
     }
     // Gone by itself (its window went) while still wanted: ask again.
     _scheduleSync();
+  }
+
+  /// Opens a copy the page made. One whose lookup had to wait is dropped
+  /// when the person picked another chat or went elsewhere meanwhile, and
+  /// that stays.
+  Future<void> _openHandedChat(
+    NativeChatPageHandOffs handOffs,
+    String chatId,
+  ) async {
+    final shownAsked = handOffs.whereShown?.call();
+    final resolving = handOffs.resolveChat(chatId);
+    final Conversation? chat;
+    if (resolving is Future<Conversation?>) {
+      chat = await resolving;
+      if (handOffs.whereShown?.call() != shownAsked) return;
+    } else {
+      chat = resolving;
+    }
+    if (chat != null) await handOffs.openChat(chat);
   }
 
   @override
@@ -607,29 +731,22 @@ class NativeChatPage implements NativeChatPageFlutterApi {
           handOffs.newChat();
         case PlatformNativeChatPageHandOffKind.openSettings:
           handOffs.openSettings();
-        case PlatformNativeChatPageHandOffKind.moreItem:
-          final index = request.index;
-          final state = _state;
-          // A menu read before the bar changed may name another action.
-          if (index == null ||
-              state == null ||
-              request.revision != state.moreRevision ||
-              index < 0 ||
-              index >= state.moreItems.length) {
-            return false;
-          }
-          // The item may show a sheet or a dialog Flutter draws, which the
-          // page would hide: it runs once the page has gone.
-          if (_phase == _Phase.idle) {
-            handOffs.runMoreItem(index, state.moreRevision);
-          } else {
-            _pendingMore = (
-              index: index,
-              revision: state.moreRevision,
-              owner: handOffs,
-            );
-            _stepAside();
-          }
+        case PlatformNativeChatPageHandOffKind.setTemporary:
+          final on = request.accepted;
+          if (on == null) return false;
+          handOffs.setTemporary(on);
+        // Each draws over the chat route, which the page leaves to while it
+        // is up and comes back to after (`watchNavigator`): no step aside.
+        case PlatformNativeChatPageHandOffKind.openComputer:
+          handOffs.openComputer();
+        case PlatformNativeChatPageHandOffKind.chatSettings:
+          handOffs.openChatSettings();
+        case PlatformNativeChatPageHandOffKind.hermesContext:
+          handOffs.openHermesContext();
+        case PlatformNativeChatPageHandOffKind.openChat:
+          final chatId = request.chatId;
+          if (chatId == null || chatId.isEmpty) return false;
+          unawaited(_openHandedChat(handOffs, chatId));
         case PlatformNativeChatPageHandOffKind.stepAside:
           _stepAside();
         case PlatformNativeChatPageHandOffKind.draft:
@@ -690,6 +807,11 @@ class NativeChatPage implements NativeChatPageFlutterApi {
           return handOffs.readAloud(ids, request.version);
         case PlatformNativeChatPageHandOffKind.stopReadAloud:
           handOffs.stopReadAloud();
+        case PlatformNativeChatPageHandOffKind.composerNoticeAction:
+          // Each runs once: its alert's Retry, pressed.
+          final action = _noticeActions.remove(request.revision);
+          if (action == null) return false;
+          action.run();
       }
       return true;
     } on Object catch (error, stackTrace) {
@@ -699,7 +821,10 @@ class NativeChatPage implements NativeChatPageFlutterApi {
   }
 
   @override
-  Future<String?> attachWebPage(String url, int token) async {
+  Future<PlatformNativeChatWebPageRefusal?> attachWebPage(
+    String url,
+    int token,
+  ) async {
     final handOffs = this.handOffs;
     // The page says the app's error wording for a failure it is told.
     if (handOffs == null) throw StateError('no chat page');
@@ -741,9 +866,58 @@ enum _Phase {
   /// Asked iOS to show it; waiting for the answer.
   presenting,
 
-  /// Up, or waiting in iOS for what is presented over Flutter to go.
+  /// Up, or waiting in iOS for a pushed native screen to go.
   showing,
 
   /// Asked iOS to take it away; waiting for it to say it has gone.
   leaving,
+}
+
+/// The routes a navigator shows that the router did not push.
+class _OverChatPage extends NavigatorObserver {
+  _OverChatPage(this._changed);
+
+  final VoidCallback _changed;
+  final Set<Route<dynamic>> routes = {};
+
+  void _add(Route<dynamic> route) {
+    // The router's own pages: its stack, which the page follows already.
+    if (route.settings is Page) return;
+    if (routes.add(route)) _changed();
+  }
+
+  void _remove(Route<dynamic>? route) {
+    if (route != null && routes.remove(route)) _changed();
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _add(route);
+
+  /// The page comes back once [route] has slid out, not over it as it goes.
+  void _popped(Route<dynamic> route) {
+    final animation = route is TransitionRoute ? route.animation : null;
+    if (animation == null || animation.isDismissed) return _remove(route);
+    void outOfSight(AnimationStatus status) {
+      if (!status.isDismissed) return;
+      animation.removeStatusListener(outOfSight);
+      _remove(route);
+    }
+
+    animation.addStatusListener(outOfSight);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _popped(route);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _remove(route);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _remove(oldRoute);
+    if (newRoute != null) _add(newRoute);
+  }
 }

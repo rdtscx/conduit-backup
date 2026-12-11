@@ -70,6 +70,13 @@ Most changes here are made by agents, often several at once on one machine.
 Other worktrees, simulators, emulators, and builds probably belong to someone
 else's task.
 
+When a tool, a build step, a simulator, or a doc costs you time, record it in
+one sentence led by a topic: `dart run tool/friction.dart note "ios build: …"`.
+Say what went wrong with the tool, with a short error line at most; never chat
+content, prompts, server addresses, tokens, file contents, or screenshots. The
+tool writes one local file and makes no network call, and
+`dart run tool/friction.dart` shows which notes recur.
+
 ## A small glossary
 
 - **you** means the agent reading this file.
@@ -92,7 +99,7 @@ else's task.
 - **reference sources** means the `openwebui-src`, `librechat-src`, and
   `hermes-src` submodules: upstream code kept to read, never built or shipped.
 
-## The three ways to hurt yourself
+## The four ways to hurt yourself
 
 1. **Acting on what you did not start.** Never `pkill -f`, `killall`, or kill a
    process you found by matching a name or a path. Never shut down, erase, or
@@ -120,6 +127,9 @@ else's task.
    `bin/export_theme_swift.dart` and commit the Mac app's `palettes.json` and
    `ios/ConduitTheme`'s `Generated.swift` with it. The phone's computed
    colours (`lib/src/color_tokens.dart` there) are in `Generated.swift` too.
+4. **Using `git stash`.** Every worktree of the repository shares one stash
+   stack, so a pop can take another agent's work. Never stash; set work aside
+   with a temporary commit.
 
 ## Hit every surface
 
@@ -152,6 +162,9 @@ and say which entries applied:
 - **The seam.** No new `material_ui` or `cupertino_ui` import, and no raw
   platform control, outside `lib/shared/widgets/platform_ui`.
   `tool/platform_ui_allowlist.yaml` only shrinks.
+- **Native styling.** The native iPhone screens take colours from the
+  palette or UIKit's semantic colours, and type from text styles, never from
+  raw values. `tool/native_styling_allowlist.yaml` only shrinks.
 - **Languages.** A new string goes in `lib/l10n/app_en.arb` with an `@key`
   description, and is translated in every other locale in the same change.
   The Mac app reads those files too, and keeps its own strings in
@@ -199,6 +212,9 @@ and say which entries applied:
   not what the wire schema gives. It ends by naming the CI jobs it left out.
 - While you iterate, run `flutter test <file>` for the app, or `dart test
   <file>` from a package's own directory.
+- When a test fails and you did not expect it, run `dart run
+  tool/known_failures.dart <results.json | test>` before debugging: it says
+  whether main fails it too, and how often.
 - **Do not run the whole suite** (`dart run tool/run_test_shards.dart`, or a
   bare `flutter test`) unless the maintainer asks, or the change is broad: a
   dependency bump, shared test setup, or `test/flutter_test_config.dart`. CI
@@ -223,6 +239,22 @@ and say which entries applied:
 - A user-visible change gets one pass in the real app, on a simulator, an
   emulator, or the Mac, after everything is integrated. The primary agent does
   it once. Subagents do not boot devices or start builds of their own.
+- After a build, run `dart run tool/evidence.dart built <target>` (`ios-sim`,
+  `android-play`, `android-foss` or `mac`), and before driving it run
+  `dart run tool/evidence.dart check <target>`. When it fails, the build is
+  older than its sources: rebuild with the command it prints instead of
+  driving what is there.
+- `check_changed.dart` records its steps in a local ledger. Record a
+  real-app pass or another check yourself with
+  `dart run tool/evidence.dart record <target> "<short label>" pass`, where
+  the target is a build or `source`; the label never holds output, an
+  address or a path.
+- On that pass, dump each screen you changed from the debug build and run
+  `dart run tool/screen_check.dart <dump.json>`, in light and in dark: it
+  names clipped text, small tap targets, controls under a bar or the
+  keyboard, low contrast, and controls VoiceOver cannot name. Its usage text
+  says how each UI takes a dump. A dump holds the screen's own text, so it is
+  scratch: never commit, paste, or attach one.
 
 ## Pull requests
 
@@ -232,6 +264,9 @@ and say which entries applied:
   the top bars clear of a side safe area". No prefixes and no internal names.
 - Body: the problem in a sentence or two, then how you fixed it, then how you
   checked it and what you could not check.
+  `dart run tool/evidence.dart --draft` drafts that last part: what ran on
+  these exact sources, what ran only on older ones, and what the change
+  reaches that nothing covered. Rerun what is stale before you trust it.
 - UI changes need before and after images. Motion or timing needs a short
   recording. Upload them to the pull request. Never commit them.
 - One request is one pull request, with one exception: a feature that needs
@@ -243,6 +278,9 @@ and say which entries applied:
   contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
 - Check every bot finding against the source. Fix the real ones and answer the
   false ones with the reason.
+- A review or CI fix loop gets three rounds. If it is not resolved after the
+  third, stop and tell the maintainer what is left, rather than iterating
+  until it is green.
 
 ### Privacy review before pull requests
 
@@ -341,7 +379,12 @@ Most code changes need no documentation change. Agents can read the code.
   an invariant the code cannot show. Do not restate names, narrate steps,
   record history, or explain the fix you just made; the pull request carries
   that.
-- Never add or widen an `// ignore:`, an `analysis_options.yaml` exclusion, or
-  an allow-list entry to make a check pass without the maintainer's sign-off.
+- Hand-written Dart, Swift, Rust, and Kotlin files, tests included, stay under
+  1,500 lines. `tool/file_length_allowlist.yaml` lists the files already over
+  it, and that list only shrinks: split a file rather than raise its ceiling.
+- Remove apparatus freely: a lint, a check script, a config file, an
+  allow-list, or a doc page. Add one, or add or widen an `// ignore:`, an
+  `analysis_options.yaml` exclusion, or an allow-list entry, only with the
+  maintainer's sign-off.
 - If a rule here fights the task in front of you, say so plainly and get the
   maintainer's sign-off before breaking it.

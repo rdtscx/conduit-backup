@@ -34,11 +34,18 @@ final class SettingsPagesService {
       ),
     );
     final open = _OpenPage(asked);
+    _container.read(core.settingsPagesProvider).opened(request.pageId);
     final subscription = _container.listen<core.SettingsPage?>(
       core.settingsPageProvider(asked),
       (_, next) => _changed(sessionId, open, next),
     );
-    final page = subscription.read();
+    final core.SettingsPage? page;
+    try {
+      page = subscription.read();
+    } catch (_) {
+      subscription.close();
+      rethrow;
+    }
     if (page == null) {
       subscription.close();
       throw RpcError(
@@ -193,7 +200,7 @@ SettingsRow _row(core.SettingsRow row) => SettingsRow(
   kind: SettingsRowKind.values.byName(row.kind.name),
   title: row.title,
   subtitle: row.subtitle,
-  symbol: row.symbol,
+  symbol: row.symbol.sfName,
   value: switch (row.value) {
     null => null,
     core.SettingsFlag(:final on) => SettingsValue(flag: on),
@@ -208,7 +215,7 @@ SettingsRow _row(core.SettingsRow row) => SettingsRow(
         id: option.id,
         label: option.label,
         subtitle: option.subtitle,
-        symbol: option.symbol,
+        symbol: option.symbol?.sfName,
         enabled: option.enabled,
         destructive: option.destructive,
         filterGroup: option.filterGroup,
@@ -234,5 +241,10 @@ SettingsRow _row(core.SettingsRow row) => SettingsRow(
   accent: row.accent,
   checked: row.checked,
   disabled: row.disabled,
+  pending: row.pending,
+  symbolTint: switch (row.symbolTint) {
+    null => null,
+    core.SettingsSymbolTint.positive => SettingsSymbolTint.positive,
+  },
   confirmMessage: row.confirmMessage,
 );

@@ -1,4 +1,5 @@
 import 'package:conduit_core/features/chat/models/chat_context_attachment.dart';
+import 'package:conduit_core/features/chat/models/personal_valves.dart';
 import 'package:conduit_core/features/chat/providers/attached_files_provider.dart';
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
 import 'package:conduit_core/features/hermes/models/hermes_files_rule.dart'
@@ -10,8 +11,6 @@ import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import '../../../l10n/app_localizations.dart';
 import '../../../platform/conduit_platform_apis.g.dart';
 import '../../../platform/native_chat_page.dart';
-import '../../../shared/widgets/adaptive_toolbar_components.dart'
-    show ConduitNativeToolbarMenuItem;
 
 /// Flutter's chat page's side of the native chat page ([NativeChatPage]):
 /// what the page tells it, and whether Flutter's page is covered by it.
@@ -34,17 +33,6 @@ class NativeChatPageLink {
   final NativeChatPage _page;
   final VoidCallback _onCoveredChanged;
   late final NativeChatPageHandOffs _handOffs;
-
-  /// The More menu as the top bar last listed it, and the chat it was
-  /// listed for. The bar may list it more than once a build (a narrow bar
-  /// tries a compact one); the last listing is the one it shows.
-  List<ConduitNativeToolbarMenuItem> _listed = const [];
-  String? _listedChatId;
-
-  /// The menu the page was last told, under [_moreRevision].
-  List<ConduitNativeToolbarMenuItem> _more = const [];
-  String? _moreChatId;
-  int _moreRevision = 0;
 
   bool get _owns => identical(_page.handOffs, _handOffs);
 
@@ -74,11 +62,16 @@ class NativeChatPageLink {
   }
 
   /// Says [message], a passing notice the composer would draw under the
-  /// page, on the page; false when the page does not cover it (the
-  /// composer shows it itself).
-  bool composerNotice(String message) {
+  /// page, on the page, with a button labelled [action] that runs
+  /// [onAction]; false when the page does not cover it (the composer shows
+  /// it itself).
+  bool composerNotice(
+    String message, {
+    String? action,
+    void Function()? onAction,
+  }) {
     if (!covered) return false;
-    _page.composerNotice(message);
+    _page.composerNotice(message, action: action, onAction: onAction);
     return true;
   }
 
@@ -90,6 +83,29 @@ class NativeChatPageLink {
     int token,
   ) {
     if (covered) _page.presentPicker(picker, extensions, token);
+  }
+
+  /// Has the page show Tool settings for [targets] in its own sheet; false
+  /// when the page does not cover the composer (it opens its own).
+  bool presentToolSettings(List<PersonalValvesTarget> targets) {
+    if (!covered) return false;
+    _page.presentToolSettings([
+      for (final target in targets)
+        PlatformNativeChatValveTarget(
+          function: target.kind == PersonalValvesTargetKind.function,
+          id: target.id,
+          label: target.label,
+        ),
+    ]);
+    return true;
+  }
+
+  /// Has the page show MCP Content in its own sheet; false when the page
+  /// does not cover the composer (it opens its own).
+  bool presentMcpContent() {
+    if (!covered) return false;
+    _page.presentMcpContent();
+    return true;
   }
 
   /// What the composer's plus and tray hold, as the cover over Flutter's
@@ -121,54 +137,12 @@ class NativeChatPageLink {
     if (_owns) _page.pageVisible(visible);
   }
 
-  /// The top bar's More menu, as it lists it for the chat [chatId].
-  void moreListed(List<ConduitNativeToolbarMenuItem> items, String? chatId) {
-    _listed = items;
-    _listedChatId = chatId;
-  }
-
-  /// Takes the bar's last listing as the menu the page is told. The
-  /// revision changes only when its items or its chat do.
-  void _settleMore() {
-    final same =
-        _listedChatId == _moreChatId &&
-        _listed.length == _more.length &&
-        [
-          for (var i = 0; i < _listed.length; i++)
-            _sameItem(_listed[i], _more[i]),
-        ].every((same) => same);
-    _more = _listed;
-    _moreChatId = _listedChatId;
-    if (!same) _moreRevision++;
-  }
-
-  static bool _sameItem(
-    ConduitNativeToolbarMenuItem a,
-    ConduitNativeToolbarMenuItem b,
-  ) =>
-      a.label == b.label &&
-      a.iosSymbol == b.iosSymbol &&
-      a.isDestructive == b.isDestructive &&
-      a.enabled == b.enabled;
-
-  /// Runs the item at [index] of the menu told with [revision], as the top
-  /// bar would. The page runs an item only once it has slid away, and the
-  /// bar may have listed another menu by then (another chat opened, or the
-  /// chat changed): the item was picked from the old one, and does not run.
-  void runMoreItem(int index, int revision) {
-    if (revision != _moreRevision) return;
-    if (index < 0 || index >= _more.length) return;
-    final item = _more[index];
-    if (item.enabled) item.onSelected();
-  }
-
   /// Whether the page is chosen, and what it shows of the open chat when it
   /// is. Called from Flutter's page's build; the page acts after it.
   void update({required bool chosen, required NativeChatFacts? facts}) {
     if (!_owns) return;
     _page.choose(chosen);
     if (!chosen || facts == null) return;
-    _settleMore();
     _page.show(
       PlatformNativeChatPageState(
         chatId: facts.chatId,
@@ -179,16 +153,10 @@ class NativeChatPageLink {
         temporary: facts.temporary,
         hermes: facts.hermes,
         answering: facts.answering,
-        moreItems: [
-          for (final item in _more)
-            PlatformNativeChatPageMoreItem(
-              label: item.label,
-              symbol: item.iosSymbol,
-              destructive: item.isDestructive,
-              enabled: item.enabled,
-            ),
-        ],
-        moreRevision: _moreRevision,
+        temporaryAction: facts.temporaryAction,
+        temporaryActionEnabled: facts.temporaryActionEnabled,
+        computer: facts.computer,
+        showsNewChat: facts.showsNewChat,
         rightToLeft: facts.rightToLeft,
         languageTag: facts.languageTag,
         pageColor: facts.pageColor,
@@ -240,6 +208,10 @@ final class NativeChatFacts {
     required this.temporary,
     required this.hermes,
     required this.answering,
+    required this.temporaryAction,
+    required this.temporaryActionEnabled,
+    required this.computer,
+    required this.showsNewChat,
     required this.rightToLeft,
     required this.languageTag,
     required this.pageColor,
@@ -261,6 +233,14 @@ final class NativeChatFacts {
   final bool temporary;
   final bool hermes;
   final bool answering;
+
+  /// The top bar's temporary switch or Save Chat, whether the switch can
+  /// still change the chat, Computer, and New Chat, as Flutter's bar has
+  /// them (the core's `chatBarActions`).
+  final PlatformNativeChatTemporaryAction temporaryAction;
+  final bool temporaryActionEnabled;
+  final bool computer;
+  final bool showsNewChat;
   final bool rightToLeft;
   final String? languageTag;
   final int pageColor;

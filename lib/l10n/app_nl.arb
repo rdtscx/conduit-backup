@@ -3584,6 +3584,7 @@
   ,"@directMcpContentResourceHeading": {"placeholders":{"serverName":{"type":"String"},"resourceUri":{"type":"String"}}}
   ,"directMcpContentRoleUser": "Gebruiker"
   ,"directMcpContentRoleAssistant": "Assistent"
+  ,"directMcpContentRoleSystem": "Systeem"
   ,"directMcpContentRequestFailed": "Kan deze MCP-inhoud niet laden. Probeer het opnieuw."
   ,"directMcpContentUnsupported": "Dit item is binair of wordt niet ondersteund. Kies een tekstprompt of tekstbron."
   ,"directMcpContentChanged": "Dit item is op de server gewijzigd. Vernieuw en kies het opnieuw."
@@ -5415,6 +5416,7 @@
   "nativeChatPageAttachmentWaiting": "Wacht op uploaden",
   "nativeChatPageAttachmentUploading": "Bezig met uploaden",
   "nativeChatPageTrayChanged": "De bijlagen zijn gewijzigd. Controleer ze en verstuur opnieuw.",
+  "nativeChatPagePicksNotCopied": "{count, plural, one{Een gekozen bestand kon niet worden bijgevoegd.} other{{count} gekozen bestanden konden niet worden bijgevoegd.}}",
   "nativeChatPageContextNotOffered": "Dit model kan geen webpagina’s of kennis ontvangen. Verwijder ze en verstuur opnieuw.",
   "attachmentOwnerChanged": "De chat, het account of het model is gewijzigd terwijl je koos. Er is niets bijgevoegd.",
   "chatListSectionExpanded": "Uitgevouwen",
@@ -5474,5 +5476,9 @@
   "tailscaleIpLabel": "Tailscale-IP",
   "tailscaleAddressCopied": "Adres gekopieerd",
   "tailscalePrivacyNote": "Wanneer ingeschakeld maakt Conduit verbinding met het Tailscale-besturingsvlak en DERP-relays (of je eigen Headscale-server). Tailscale-telemetrielogging is uitgeschakeld en knooppuntsleutels blijven in de beveiligde opslag van je apparaat.",
-  "settingsRowNotAvailable": "Niet beschikbaar in deze versie"
+  "settingsRowNotAvailable": "Niet beschikbaar in deze versie",
+  "chatShareUnavailableOnDevice": "Deze chat staat op dit apparaat, dus er is geen link om te delen.",
+  "chatShareUnavailableTemporary": "Een tijdelijke chat wordt niet opgeslagen, dus er is geen link om te delen.",
+  "chatShareUnavailableHermes": "Hermes-chats hebben geen links om te delen.",
+  "chatShareUnavailableReadOnly": "Deze chat is van iemand anders, dus je kunt hem niet delen."
 }

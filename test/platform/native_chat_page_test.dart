@@ -7,9 +7,18 @@ import 'package:conduit/platform/native_drawer.dart'
     show nativeDrawerChosenProvider;
 import 'package:conduit_core/database/models/chat_transcript_window.dart';
 import 'package:conduit_core/features/native_screens/native_screen_choice.dart';
+import 'package:conduit_core/models/conversation.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart'
-    show Color, RouteInformation, SizedBox, WidgetsApp;
+    show
+        Color,
+        GlobalKey,
+        NavigatorObserver,
+        NavigatorState,
+        RouteInformation,
+        SizedBox,
+        WidgetsApp,
+        showGeneralDialog;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -19,10 +28,18 @@ class _MockPageApi extends Mock implements NativeChatPageHostApi {}
 
 typedef _Kind = PlatformNativeChatPageHandOffKind;
 
+Conversation _chat(String id) => Conversation(
+  id: id,
+  title: 'Tide tables',
+  createdAt: DateTime.utc(2026, 1, 1),
+  updatedAt: DateTime.utc(2026, 1, 1),
+);
+
 void main() {
   setUpAll(() {
     registerFallbackValue(_state());
     registerFallbackValue(PlatformNativeChatPicker.files);
+    registerFallbackValue(<PlatformNativeChatValveTarget>[]);
   });
 
   late _MockPageApi api;
@@ -43,50 +60,60 @@ void main() {
     composerChat = 'chat-ebb';
   });
 
-  NativeChatPageHandOffs handOffs({bool drags = true}) =>
-      NativeChatPageHandOffs(
-        openSidebar: () => did.add('sidebar'),
-        dragSidebar: () {
-          did.add('drag');
-          return drags;
-        },
-        pickModel: () => did.add('model'),
-        newChat: () => did.add('new chat'),
-        openSettings: () => did.add('settings'),
-        runMoreItem: (index, revision) => did.add('more $index of $revision'),
-        applyDraft: (chatId, text) {
-          if (chatId != composerChat) return false;
-          did.add('draft $text');
-          return true;
-        },
-        openAttachments: () => did.add('attach'),
-        startDictation: () => did.add('dictate'),
-        stopDictation: () => did.add('stop dictating'),
-        cancelDictation: () => did.add('cancel dictating'),
-        sendStarted: (send) => did.add('send $send started'),
-        sendSettled: (send, accepted) =>
-            did.add('send $send ${accepted ? 'taken' : 'refused'}'),
-        runAttachAction: (id) => did.add('panel $id'),
-        attachActionNeedsStandardPage: (id) => id == 'compareModels',
-        attachFiles: (paths, names, images, token) => did.add(
-          'attach ${names.join(',')}${images ? ' as photos' : ''} for $token',
-        ),
-        removeAttachment: (key) => did.add('remove $key'),
-        attachWebPage: (url, token) async =>
-            url.startsWith('https:') && token == 7 ? null : 'Bad',
-        readAloud: (messageIds, version) {
-          did.add('read ${messageIds.join(',')} version $version');
-          return messageIds.isNotEmpty;
-        },
-        stopReadAloud: () => did.add('stop reading'),
-        keepReadingPosition: (anchor) => did.add(switch (anchor) {
-          null => 'read at latest',
-          ChatScrollAnchor(:final messageId, fractionWithinMessage: final f?) =>
-            'read $f through $messageId',
-          ChatScrollAnchor(:final messageId, :final offsetWithinMessage) =>
-            'read at $messageId $offsetWithinMessage',
-        }),
-      );
+  NativeChatPageHandOffs handOffs({
+    bool drags = true,
+    FutureOr<Conversation?> Function(String chatId)? resolveChat,
+    Object? Function()? whereShown,
+  }) => NativeChatPageHandOffs(
+    openSidebar: () => did.add('sidebar'),
+    dragSidebar: () {
+      did.add('drag');
+      return drags;
+    },
+    pickModel: () => did.add('model'),
+    newChat: () => did.add('new chat'),
+    openSettings: () => did.add('settings'),
+    setTemporary: (on) => did.add('temporary ${on ? 'on' : 'off'}'),
+    openComputer: () => did.add('computer'),
+    resolveChat: resolveChat ?? _chat,
+    openChat: (chat) async => did.add('open ${chat.id}'),
+    whereShown: whereShown,
+    openChatSettings: () => did.add('chat settings'),
+    openHermesContext: () => did.add('context'),
+    applyDraft: (chatId, text) {
+      if (chatId != composerChat) return false;
+      did.add('draft $text');
+      return true;
+    },
+    openAttachments: () => did.add('attach'),
+    startDictation: () => did.add('dictate'),
+    stopDictation: () => did.add('stop dictating'),
+    cancelDictation: () => did.add('cancel dictating'),
+    sendStarted: (send) => did.add('send $send started'),
+    sendSettled: (send, accepted) =>
+        did.add('send $send ${accepted ? 'taken' : 'refused'}'),
+    runAttachAction: (id) => did.add('panel $id'),
+    attachActionNeedsStandardPage: (id) => id == 'compareModels',
+    attachFiles: (paths, names, images, token) => did.add(
+      'attach ${names.join(',')}${images ? ' as photos' : ''} for $token',
+    ),
+    removeAttachment: (key) => did.add('remove $key'),
+    attachWebPage: (url, token) async => url.startsWith('https:') && token == 7
+        ? null
+        : PlatformNativeChatWebPageRefusal(words: 'Bad', retry: true),
+    readAloud: (messageIds, version) {
+      did.add('read ${messageIds.join(',')} version $version');
+      return messageIds.isNotEmpty;
+    },
+    stopReadAloud: () => did.add('stop reading'),
+    keepReadingPosition: (anchor) => did.add(switch (anchor) {
+      null => 'read at latest',
+      ChatScrollAnchor(:final messageId, fractionWithinMessage: final f?) =>
+        'read $f through $messageId',
+      ChatScrollAnchor(:final messageId, :final offsetWithinMessage) =>
+        'read at $messageId $offsetWithinMessage',
+    }),
+  );
 
   /// The page as Flutter's chat page has it once it has drawn: chosen,
   /// visible, told the open chat.
@@ -361,6 +388,60 @@ void main() {
       router.go('/notes');
       await tester.pump();
       verify(() => api.dismiss(false)).called(1);
+    });
+
+    // A sheet or a dialog Flutter shows over its chat page by itself (one a
+    // native sheet's row hands off) does not move the router: the page
+    // would hide it.
+    testWidgets('a sheet or dialog Flutter shows over the chat takes the '
+        'page away, and it comes back once the last has slid out', (
+      tester,
+    ) async {
+      final navigator = GlobalKey<NavigatorState>();
+      final router = _router(
+        navigatorKey: navigator,
+        observers: [page.watchNavigator('root')],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        WidgetsApp.router(routerConfig: router, color: const Color(0xFF000000)),
+      );
+      page.followRouter(router);
+      shownOn(page);
+      await tester.pump();
+      verify(() => api.show(any())).called(1);
+
+      void showDialog() => unawaited(
+        showGeneralDialog<void>(
+          context: navigator.currentContext!,
+          transitionDuration: const Duration(milliseconds: 200),
+          pageBuilder: (_, _, _) => const SizedBox(),
+        ),
+      );
+      showDialog();
+      await tester.pump();
+      verify(() => api.dismiss(false)).called(1);
+      page.gone();
+      await tester.pumpAndSettle();
+
+      // Not over a dialog still sliding out. Its exit starts on the next
+      // frame.
+      navigator.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      verifyNever(() => api.show(any()));
+      // Another one up meanwhile keeps the page away.
+      showDialog();
+      await tester.pumpAndSettle();
+      verifyNever(() => api.show(any()));
+
+      // Back once the last has slid out.
+      navigator.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      verifyNever(() => api.show(any()));
+      await tester.pumpAndSettle();
+      verify(() => api.show(any())).called(1);
     });
 
     testWidgets('a step aside lasts through a pop and a refresh, and ends at '
@@ -640,6 +721,99 @@ void main() {
       });
     });
 
+    test('a notice\'s action (Retry for a draft not read) reaches the page, '
+        'and pressed runs once, only for the notice on screen', () {
+      fakeAsync((async) {
+        var retried = 0;
+        page.handOffs = handOffs();
+        shownOn(page, _state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+
+        page.composerNotice(
+          'The draft could not be read',
+          action: 'Retry',
+          onAction: () => retried++,
+        );
+        async.flushMicrotasks();
+        verify(
+          () => api.update(
+            _state(
+              chatId: 'chat-ebb',
+              composerNotice: 'The draft could not be read',
+              composerNoticeRevision: 1,
+              composerNoticeAction: 'Retry',
+            ),
+          ),
+        ).called(1);
+
+        Future<bool> press(int revision) => page.handOff(
+          PlatformNativeChatPageHandOff(
+            kind: _Kind.composerNoticeAction,
+            revision: revision,
+          ),
+        );
+        late bool first, again;
+        press(1).then((value) => first = value);
+        async.flushMicrotasks();
+        press(1).then((value) => again = value);
+        async.flushMicrotasks();
+        check(first).isTrue();
+        check(again).isFalse();
+        check(retried).equals(1);
+
+        // A later notice comes while the earlier alert is still up or
+        // waiting: the earlier one's Retry still runs, once.
+        var saved = 0;
+        page.composerNotice(
+          'The draft could not be saved',
+          action: 'Retry',
+          onAction: () => saved++,
+        );
+        page.composerNotice('Voice input is not available');
+        late bool earlier, later, again2;
+        press(2).then((value) => earlier = value);
+        async.flushMicrotasks();
+        press(3).then((value) => later = value);
+        async.flushMicrotasks();
+        press(2).then((value) => again2 = value);
+        async.flushMicrotasks();
+        check(earlier).isTrue();
+        check(saved).equals(1);
+        check(later).isFalse();
+        check(again2).isFalse();
+
+        // Only the last few unanswered Retry buttons are kept.
+        final pressed = <int>[];
+        for (var i = 0; i < NativeChatPage.keptNoticeActions + 1; i++) {
+          page.composerNotice(
+            'Not saved',
+            action: 'Retry',
+            onAction: () {
+              pressed.add(i);
+            },
+          );
+        }
+        late bool oldest, newest;
+        press(4).then((value) => oldest = value);
+        async.flushMicrotasks();
+        press(4 + NativeChatPage.keptNoticeActions)
+            .then((value) => newest = value);
+        async.flushMicrotasks();
+        check(oldest).isFalse();
+        check(newest).isTrue();
+        check(pressed).deepEquals([NativeChatPage.keptNoticeActions]);
+
+        // The page gone, none is kept.
+        page.composerNotice('Not read', action: 'Retry', onAction: () {});
+        page.gone();
+        late bool afterGone;
+        press(5 + NativeChatPage.keptNoticeActions)
+            .then((value) => afterGone = value);
+        async.flushMicrotasks();
+        check(afterGone).isFalse();
+      });
+    });
+
     test('the dictation\'s level goes to the page only while it is up, and '
         'not each repeat', () {
       fakeAsync((async) {
@@ -728,7 +902,10 @@ void main() {
         ),
       ).isTrue();
       check(await page.attachWebPage('https://example.com/tides', 7)).isNull();
-      check(await page.attachWebPage('example', 7)).equals('Bad');
+      check(await page.attachWebPage('example', 7))
+          .isNotNull()
+          .has((refusal) => refusal.words, 'words')
+          .equals('Bad');
       check(did).deepEquals([
         'attach shore.png,dune.png as photos for 7',
         'remove file:/tmp/a',
@@ -765,6 +942,35 @@ void main() {
         verify(
           () => api.presentPicker(PlatformNativeChatPicker.files, ['txt'], 2),
         ).called(1);
+      });
+    });
+
+    test('Tool settings and MCP Content are asked of the page only while it '
+        'is up, Tool settings only with something to set', () {
+      fakeAsync((async) {
+        when(() => api.presentToolSettings(any())).thenAnswer((_) async {});
+        when(() => api.presentMcpContent()).thenAnswer((_) async {});
+        final targets = [
+          PlatformNativeChatValveTarget(
+            function: false,
+            id: 'tide-tables',
+            label: 'Tide Tables',
+          ),
+        ];
+        page
+          ..presentToolSettings(targets)
+          ..presentMcpContent();
+        verifyNever(() => api.presentToolSettings(any()));
+        verifyNever(() => api.presentMcpContent());
+
+        shownOn(page, _state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+        page
+          ..presentToolSettings(const [])
+          ..presentToolSettings(targets)
+          ..presentMcpContent();
+        verify(() => api.presentToolSettings(targets)).called(1);
+        verify(() => api.presentMcpContent()).called(1);
       });
     });
 
@@ -914,66 +1120,75 @@ void main() {
       });
     });
 
-    test('a More item runs once the page has stepped aside, and one from a '
-        'menu that has changed since does not', () {
+    test('the bar\'s switch, Computer, a copy and the chat\'s sheets run at '
+        'once, the page staying up until what Flutter draws covers it', () {
       fakeAsync((async) {
-        shownOn(page, _state(moreRevision: 3));
+        shownOn(page);
         async.flushMicrotasks();
 
-        bool? stale;
-        page
-            .handOff(
-              PlatformNativeChatPageHandOff(
-                kind: _Kind.moreItem,
-                index: 0,
-                revision: 2,
-              ),
-            )
-            .then((taken) => stale = taken);
-        async.flushMicrotasks();
-        check(stale).equals(false);
+        final answers = <bool>[];
+        for (final request in [
+          PlatformNativeChatPageHandOff(
+            kind: _Kind.setTemporary,
+            accepted: true,
+          ),
+          PlatformNativeChatPageHandOff(kind: _Kind.openComputer),
+          PlatformNativeChatPageHandOff(kind: _Kind.openChat, chatId: 'c2'),
+          PlatformNativeChatPageHandOff(kind: _Kind.chatSettings),
+          PlatformNativeChatPageHandOff(kind: _Kind.hermesContext),
+          // Nothing to act on: refused, nothing run.
+          PlatformNativeChatPageHandOff(kind: _Kind.setTemporary),
+          PlatformNativeChatPageHandOff(kind: _Kind.openChat),
+        ]) {
+          page.handOff(request).then(answers.add);
+          async.flushMicrotasks();
+        }
+        check(answers).deepEquals([true, true, true, true, true, false, false]);
+        check(did).deepEquals([
+          'temporary on',
+          'computer',
+          'open c2',
+          'chat settings',
+          'context',
+        ]);
         verifyNever(() => api.dismiss(any()));
-
-        bool? taken;
-        page
-            .handOff(
-              PlatformNativeChatPageHandOff(
-                kind: _Kind.moreItem,
-                index: 1,
-                revision: 3,
-              ),
-            )
-            .then((value) => taken = value);
-        async.flushMicrotasks();
-        check(taken).equals(true);
-        verify(() => api.dismiss(true)).called(1);
-        check(did).isEmpty();
-
-        page.gone();
-        check(did).deepEquals(['more 1 of 3']);
       });
     });
 
-    test('a More item waiting for the page to go is dropped when another '
-        'chat page has taken over by then', () {
+    test('a copy past the loaded list opens once found, unless another chat '
+        'was picked meanwhile', () {
       fakeAsync((async) {
-        shownOn(page, _state(moreRevision: 3));
+        shownOn(page);
         async.flushMicrotasks();
-        unawaited(
-          page.handOff(
-            PlatformNativeChatPageHandOff(
-              kind: _Kind.moreItem,
-              index: 1,
-              revision: 3,
-            ),
-          ),
+        var shown = 'chat c1';
+        final lookups = <Completer<Conversation?>>[];
+        page.handOffs = handOffs(
+          resolveChat: (_) {
+            lookups.add(Completer());
+            return lookups.last.future;
+          },
+          whereShown: () => shown,
         );
-        async.flushMicrotasks();
-        verify(() => api.dismiss(true)).called(1);
+        final copy = PlatformNativeChatPageHandOff(
+          kind: _Kind.openChat,
+          chatId: 'c2',
+        );
 
-        page.handOffs = handOffs();
-        page.gone();
-        check(did).isEmpty();
+        page.handOff(copy).ignore();
+        async.flushMicrotasks();
+        lookups.last.complete(_chat('c2'));
+        async.flushMicrotasks();
+        check(did).deepEquals(['open c2']);
+
+        page.handOff(copy).ignore();
+        async.flushMicrotasks();
+        shown = 'chat c5';
+        lookups.last.complete(_chat('c2'));
+        async.flushMicrotasks();
+        check(
+          did,
+          because: 'the pick made meanwhile stays',
+        ).deepEquals(['open c2']);
       });
     });
 
@@ -1036,7 +1251,12 @@ void main() {
   });
 }
 
-GoRouter _router() => GoRouter(
+GoRouter _router({
+  GlobalKey<NavigatorState>? navigatorKey,
+  List<NavigatorObserver>? observers,
+}) => GoRouter(
+  navigatorKey: navigatorKey,
+  observers: observers,
   initialLocation: '/chat',
   routes: [
     for (final path in ['/chat', '/notes', '/settings'])
@@ -1047,7 +1267,6 @@ GoRouter _router() => GoRouter(
 PlatformNativeChatPageState _state({
   String? chatId,
   String? title,
-  int moreRevision = 0,
   String draft = '',
   String? draftChatId,
   PlatformNativeChatDraftRead? draftRead,
@@ -1058,6 +1277,7 @@ PlatformNativeChatPageState _state({
   PlatformNativeChatDictation dictation = PlatformNativeChatDictation.idle,
   String? composerNotice,
   int composerNoticeRevision = 0,
+  String? composerNoticeAction,
   List<PlatformKeyboardAttachmentActionConfig>? attachActions,
   List<PlatformNativeChatTrayItem> tray = const [],
 }) => PlatformNativeChatPageState(
@@ -1069,15 +1289,10 @@ PlatformNativeChatPageState _state({
   temporary: false,
   hermes: false,
   answering: false,
-  moreItems: [
-    for (final label in ['Pin', 'Rename'])
-      PlatformNativeChatPageMoreItem(
-        label: label,
-        destructive: false,
-        enabled: true,
-      ),
-  ],
-  moreRevision: moreRevision,
+  temporaryAction: PlatformNativeChatTemporaryAction.none,
+  temporaryActionEnabled: true,
+  computer: false,
+  showsNewChat: true,
   rightToLeft: false,
   pageColor: 0xFFFFFFFF,
   pageTextColor: 0xFF000000,
@@ -1100,6 +1315,7 @@ PlatformNativeChatPageState _state({
   dictation: dictation,
   composerNotice: composerNotice,
   composerNoticeRevision: composerNoticeRevision,
+  composerNoticeAction: composerNoticeAction,
   attachActions: attachActions,
   tray: tray,
 );

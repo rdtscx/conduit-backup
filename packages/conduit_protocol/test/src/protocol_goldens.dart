@@ -1800,7 +1800,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "destructive": false,
   "accent": false,
   "checked": false,
-  "disabled": false
+  "disabled": false,
+  "pending": false
 }''',
 
   'settingsRowFull': r'''
@@ -1834,6 +1835,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "accent": true,
   "checked": true,
   "disabled": true,
+  "pending": true,
+  "symbolTint": "positive",
   "confirmMessage": "Change the sample speed?"
 }''',
 
@@ -1852,7 +1855,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "destructive": false,
       "accent": false,
       "checked": false,
-      "disabled": false
+      "disabled": false,
+      "pending": false
     }
   ],
   "title": "Below Responses",
@@ -1885,7 +1889,8 @@ const Map<String, String> protocolGoldens = <String, String>{
           "destructive": false,
           "accent": false,
           "checked": false,
-          "disabled": false
+          "disabled": false,
+          "pending": false
         }
       ]
     },
@@ -1916,7 +1921,8 @@ const Map<String, String> protocolGoldens = <String, String>{
           "destructive": false,
           "accent": false,
           "checked": false,
-          "disabled": false
+          "disabled": false,
+          "pending": false
         }
       ],
       "footer": "Choose what happens when you trigger the assistant."
@@ -3677,6 +3683,38 @@ const Map<String, String> protocolGoldens = <String, String>{
   ],
   "archivedFailed": false,
   "hiddenScheduledRuns": 4
+}''',
+
+  'hermesMarkedAllRead': r'''
+{
+  "sessions": {
+    "sessions": [
+      {
+        "id": "s2",
+        "chatId": "local:hermes_s2",
+        "title": "",
+        "pinned": false,
+        "archived": false,
+        "hidden": false,
+        "running": false,
+        "unread": false
+      },
+      {
+        "id": "s6",
+        "chatId": "local:hermes_s6",
+        "title": "",
+        "pinned": false,
+        "archived": false,
+        "hidden": false,
+        "running": false,
+        "unread": true
+      }
+    ],
+    "archived": [],
+    "archivedFailed": false,
+    "hiddenScheduledRuns": 0
+  },
+  "notMarked": 1
 }''',
 
   'hermesSessionsSetAside': r'''
@@ -6818,6 +6856,113 @@ const Map<String, String> protocolGoldens = <String, String>{
   "contentType": "application/pdf"
 }''',
 
+  'heldFileIds': r'''
+{
+  "ids": [
+    "direct-local:held-0011223344556677"
+  ]
+}''',
+
+  'composerOptionsDirect': r'''
+{
+  "webSearch": false,
+  "imageGeneration": false,
+  "tools": [],
+  "mcpTools": [],
+  "filters": [],
+  "filterDefaults": [],
+  "codeInterpreter": false,
+  "attachments": {
+    "files": true,
+    "serverFiles": false,
+    "images": true,
+    "webPage": false,
+    "mcpContent": false
+  },
+  "skills": false,
+  "context": false,
+  "notes": false,
+  "mentions": false,
+  "steer": false,
+  "redirect": false,
+  "hermesPaths": false,
+  "attachmentRoute": {
+    "destination": "device"
+  },
+  "directLimits": {
+    "images": true,
+    "pdf": false,
+    "maxImages": 5,
+    "maxDocuments": 4,
+    "maxDocumentBytes": 8388608,
+    "maxPdfBytesTotal": 16777216,
+    "maxImageBytesTotal": 20971520,
+    "documentExtensions": [
+      "md",
+      "txt"
+    ]
+  },
+  "imageConversions": [],
+  "compareModels": false,
+  "quickPills": [],
+  "voiceCall": false,
+  "agentChat": false,
+  "ownEffortControl": false
+}''',
+
+  'composerOptionsRefusedFiles': r'''
+{
+  "webSearch": false,
+  "imageGeneration": false,
+  "tools": [],
+  "mcpTools": [],
+  "filters": [],
+  "filterDefaults": [],
+  "codeInterpreter": false,
+  "attachments": {
+    "files": true,
+    "serverFiles": false,
+    "images": true,
+    "webPage": false,
+    "mcpContent": false
+  },
+  "skills": false,
+  "context": false,
+  "notes": false,
+  "mentions": false,
+  "steer": false,
+  "redirect": false,
+  "hermesPaths": false,
+  "attachmentRoute": {
+    "destination": "refused",
+    "sendRefusal": "libreChatChatOtherModel"
+  },
+  "imageConversions": [],
+  "compareModels": false,
+  "quickPills": [],
+  "voiceCall": false,
+  "agentChat": false,
+  "ownEffortControl": false
+}''',
+
+  'attachmentRouteDto': r'''
+{
+  "destination": "refused",
+  "refusal": "hermesTakesNoFiles"
+}''',
+
+  'directAttachmentLimitsDto': r'''
+{
+  "images": false,
+  "pdf": true,
+  "maxImages": 1,
+  "maxDocuments": 4,
+  "maxDocumentBytes": 8388608,
+  "maxPdfBytesTotal": 16777216,
+  "maxImageBytesTotal": 20971520,
+  "documentExtensions": []
+}''',
+
   'networkReport': r'''
 {
   "online": false
@@ -7427,12 +7572,18 @@ const Map<String, String> protocolGoldens = <String, String>{
   'chatShare': r'''
 {
   "chatId": "chat-7c1f0b2a",
-  "shareId": "3f0b2a7c-1d4e-4a9c-8b7e-2d3f4a5b6c7d"
+  "shareId": "3f0b2a7c-1d4e-4a9c-8b7e-2d3f4a5b6c7d",
+  "confirmed": false,
+  "canPublish": false,
+  "audienceOffered": false
 }''',
 
   'chatShareRemoved': r'''
 {
-  "chatId": "chat-7c1f0b2a"
+  "chatId": "chat-7c1f0b2a",
+  "confirmed": false,
+  "canPublish": false,
+  "audienceOffered": false
 }''',
 
   'sharedChatDto': r'''
@@ -10000,7 +10151,26 @@ const Map<String, String> protocolGoldens = <String, String>{
   "chatId": "chat-9a2e4d1b",
   "shareId": "b5c6d7e8-1f2a-4b3c-9d0e-6a7b8c9d0e1f",
   "url": "http://127.0.0.1:19060/s/b5c6d7e8-1f2a-4b3c-9d0e-6a7b8c9d0e1f",
-  "audience": "public"
+  "audience": "public",
+  "confirmed": true,
+  "canPublish": true,
+  "audienceOffered": true
+}''',
+
+  'shareChatUnconfirmed': r'''
+{
+  "id": "chat-9a2e4d1b",
+  "publish": true,
+  "unconfirmedShareId": "b5c6d7e8-1f2a-4b3c-9d0e-6a7b8c9d0e1f"
+}''',
+
+  'chatShareUnavailable': r'''
+{
+  "chatId": "direct-local:chat-4e5f6a7b",
+  "unavailable": "onDevice",
+  "confirmed": false,
+  "canPublish": false,
+  "audienceOffered": false
 }''',
 
   'forkChat': r'''

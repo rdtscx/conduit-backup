@@ -7627,6 +7627,10 @@
   "@directMcpContentRoleUser": {"description":"Role label for a user message returned by an MCP prompt."},
   "directMcpContentRoleAssistant": "Assistant",
   "@directMcpContentRoleAssistant": {"description":"Role label for an assistant message returned by an MCP prompt."},
+  "directMcpContentRoleSystem": "System",
+  "@directMcpContentRoleSystem": {
+    "description": "Label before a system message in the text an MCP prompt inserts into the composer (Direct connections), as 'System:'."
+  },
   "directMcpContentRequestFailed": "Could not load this MCP content. Try again.",
   "@directMcpContentRequestFailed": {"description":"Sanitized failure while loading an MCP prompt or resource preview."},
   "directMcpContentUnsupported": "This item is binary or unsupported. Choose a text prompt or text resource.",
@@ -12299,6 +12303,15 @@
   "@nativeChatPageTrayChanged": {
     "description": "After 'Not sent ·' on the native iPhone chat page: the message was not sent because its attachments changed after the person looked at them (a file finished uploading, or one arrived from the share sheet). The page now shows them as they are."
   },
+  "nativeChatPagePicksNotCopied": "{count, plural, one{A file you picked couldn't be attached.} other{{count} files you picked couldn't be attached.}}",
+  "@nativeChatPagePicksNotCopied": {
+    "description": "Alert on the native iPhone chat page after a pick: some of the files or photos the person picked could not be copied for the app, so they were left out; the others were attached. {count} is how many were left out.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "nativeChatPageContextNotOffered": "This model cannot take web pages or knowledge. Remove them and send again.",
   "@nativeChatPageContextNotOffered": {
     "description": "After 'Not sent ·' on the native iPhone chat page: the message was not sent because the chat's model cannot take attached web pages or knowledge bases (a LibreChat model, or a connection on this device)."
@@ -12526,5 +12539,21 @@
   "settingsRowNotAvailable": "Not available in this version",
   "@settingsRowNotAvailable": {
     "description": "Shown under a Settings row's title when this version of the app cannot draw that row."
+  },
+  "chatShareUnavailableOnDevice": "This chat is kept on this device, so it has no link to share.",
+  "@chatShareUnavailableOnDevice": {
+    "description": "Shown on the native iPhone chat page when Share Chat is asked for a Direct or Apple chat kept on this device: no server holds it, so there is no link."
+  },
+  "chatShareUnavailableTemporary": "A temporary chat is not saved, so it has no link to share.",
+  "@chatShareUnavailableTemporary": {
+    "description": "Shown on the native iPhone chat page when Share Chat is asked for a temporary chat, which is never stored."
+  },
+  "chatShareUnavailableHermes": "Hermes chats have no links to share.",
+  "@chatShareUnavailableHermes": {
+    "description": "Shown on the native iPhone chat page when Share Chat is asked for a Hermes chat: Hermes makes no share links."
+  },
+  "chatShareUnavailableReadOnly": "This chat belongs to someone else, so you can't share it.",
+  "@chatShareUnavailableReadOnly": {
+    "description": "Shown on the native iPhone chat page when Share Chat is asked for another user's chat reached through a shared folder: its server refuses any change."
   }
 }

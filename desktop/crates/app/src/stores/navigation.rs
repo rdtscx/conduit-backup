@@ -112,6 +112,9 @@ pub enum AreaItem {
     HermesRoom(String),
     /// Hermes's Scheduled Agents: its cron jobs, their runs and history.
     HermesJobs,
+    /// What the Hermes connection in use can do: its skills, toolsets and
+    /// MCP servers.
+    HermesCapabilities,
     Workspace(WorkspaceSection),
     /// The workspace while the sections the account may manage are not
     /// known yet: its pane says so, then shows the one the row opens.
@@ -135,7 +138,8 @@ impl AreaItem {
             | Self::HermesHidden
             | Self::HermesBot(_)
             | Self::HermesRoom(_)
-            | Self::HermesJobs => Area::Hermes,
+            | Self::HermesJobs
+            | Self::HermesCapabilities => Area::Hermes,
             Self::Workspace(_) | Self::WorkspaceSections => Area::Workspace,
             Self::Terminal(_) | Self::TerminalServers => Area::Terminal,
             Self::Calendar => Area::Calendar,
@@ -280,6 +284,12 @@ impl NavigationStore {
     /// Shows `item` in its area's pane.
     pub fn open_item(&mut self, item: AreaItem, cx: &mut Context<Self>) {
         self.set(Selection::Area(item), cx);
+    }
+
+    /// Shows `item` in place of what shows: not a step of history (the
+    /// Notes list column's arrows, passing notes on the way to one).
+    pub fn show_in_place(&mut self, item: AreaItem, cx: &mut Context<Self>) {
+        self.set_quietly(Selection::Area(item), cx);
     }
 
     pub fn new_chat(&mut self, temporary: bool, cx: &mut Context<Self>) {

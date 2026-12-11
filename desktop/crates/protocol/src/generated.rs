@@ -20,7 +20,7 @@ use crate::{EventSpec, MethodSpec};
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-pub const PROTOCOL_VERSION: &str = "wire-eaf1b97c0956";
+pub const PROTOCOL_VERSION: &str = "wire-bbf9ad850f6e";
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -6789,6 +6789,29 @@ pub enum ShareAudience {
     Unknown,
 }
 
+/// Why a chat has no link to share here (the core's
+/// `ShareLinkUnavailable`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChatShareUnavailable {
+    /// A Direct or Apple chat kept on this device: no server holds it.
+    #[serde(rename = "onDevice")]
+    OnDevice,
+    /// A temporary chat: never stored, so no server holds it either.
+    #[serde(rename = "temporary")]
+    Temporary,
+    /// A Hermes session's chat: Hermes makes no links.
+    #[serde(rename = "hermes")]
+    Hermes,
+    /// Another user's chat, reached through a shared folder: its server
+    /// refuses every change to it.
+    #[serde(rename = "readOnly")]
+    ReadOnly,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
 /// Params for `chats.share`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -6801,6 +6824,14 @@ pub struct ShareChat {
     /// Who may open it, chosen on purpose; null leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<ShareAudience>,
+    /// For a publish after a read that was not `ChatShare.confirmed`: the
+    /// share id that read gave, empty for none. The server is asked first,
+    /// and a link other than this one is handed out as it is rather than
+    /// updated, which would show its recipients newer messages unasked; the
+    /// publish is refused while the server still cannot say. Null after a
+    /// confirmed read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unconfirmed_share_id: Option<String>,
 }
 
 fn default_share_chat_publish() -> bool {
@@ -6822,6 +6853,28 @@ pub struct ChatShare {
     /// Who may open it, when the server said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<ShareAudience>,
+    /// Why the chat has no link to share here; null when it can have one.
+    /// Every other field is then empty, and no server was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<ChatShareUnavailable>,
+    /// The chat's server said just now whether the chat has a link (Open
+    /// WebUI's chat, LibreChat's link for the chat). False when it could
+    /// not answer in time (`chats.share` waits five seconds): `shareId` is
+    /// then what this device holds, and a publish sends it back as
+    /// `ShareChat.unconfirmedShareId`.
+    #[serde(default)]
+    pub confirmed: bool,
+    /// This account may make a link, or update the one there is: an Open
+    /// WebUI chat of its own where the account is an admin or has
+    /// `chat.share`, or a LibreChat chat where the role may make public
+    /// links. A permission that cannot be read reads as no. A link there is
+    /// still shows, to copy as it is, and can be deleted either way.
+    #[serde(default)]
+    pub can_publish: bool,
+    /// Who may open the link can be chosen (`audience`): an Open WebUI
+    /// chat's. A LibreChat link opens for whoever has it.
+    #[serde(default)]
+    pub audience_offered: bool,
 }
 
 /// A chat the account has made a link for, in `chats.shared`.
@@ -7248,6 +7301,17 @@ pub struct ComposerOptions {
     /// whose options do not wait for it): ask again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hermes_files: Option<bool>,
+    /// Where files attached now go for the next message, as the core decides
+    /// it for this chat and model (`attachmentRouteForChat`): the composer
+    /// sends a file where this says, or holds it, or refuses it with the
+    /// reason given, and keeps no rule of its own. Null while not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_route: Option<AttachmentRouteDto>,
+    /// What one message to the model may carry, with
+    /// `AttachmentRouteDto.destination` `device` (a Direct or Apple model):
+    /// the core's `directAttachmentLimits`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_limits: Option<DirectAttachmentLimitsDto>,
     /// Image extensions (with the dot, lower case) the composer turns into a
     /// JPEG before uploading, as mobile does: HEIC, RAW and BMP (the core's
     /// `alwaysConvertImageFormats`).
@@ -7353,6 +7417,41 @@ pub struct KnowledgeList {
 /// every kind but MCP content; a Direct model takes files, images and, with
 /// an enabled MCP server, MCP content; Hermes takes files, and images when
 /// the server reads them; LibreChat files and images.
+/// Where a message's files go (the core's `AttachmentRoute`).
+///
+/// `destination`: `openWebUi` (uploaded to the signed-in server, `/upload`),
+/// `hermes` (held for the Hermes gateway, `/hermes-files`), `device` (held on
+/// this computer and carried by the model's own request, `/direct-files`),
+/// `libreChat` (the LibreChat account's server), `pending` (keep the bytes,
+/// send nowhere yet) or `refused`. `refusal` (`hermesNotItsOwnChat`,
+/// `hermesTakesNoFiles`) or `sendRefusal` (the core's `ChatSendRefusal`,
+/// when the message itself would be refused) says why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentRouteDto {
+    pub destination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_refusal: Option<String>,
+}
+
+/// What one message to a Direct (or Apple) model may carry (the core's
+/// `DirectAttachmentLimits`). `documentExtensions` are without the dot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectAttachmentLimitsDto {
+    pub images: bool,
+    pub pdf: bool,
+    pub max_images: i64,
+    pub max_documents: i64,
+    pub max_document_bytes: i64,
+    pub max_pdf_bytes_total: i64,
+    pub max_image_bytes_total: i64,
+    #[serde(default)]
+    pub document_extensions: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentAvailability {
@@ -8422,6 +8521,17 @@ pub struct UploadedFile {
     pub content_type: Option<String>,
 }
 
+/// Params for `files.releaseHeld`: files held on this computer for a message
+/// not sent (`/direct-files`, `/hermes-files`), let go at once: removed from
+/// the composer, the draft cleared, or the message now going elsewhere.
+/// Ids not held are ignored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldFileIds {
+    #[serde(default)]
+    pub ids: Vec<String>,
+}
+
 /// Payload of `handoff.requested`: the server (an Open WebUI function, with
 /// `chat:handoff`) suggests carrying on in a new chat with another model.
 /// Nothing happens unless the user agrees, and then only this: a new chat
@@ -8803,6 +8913,18 @@ pub struct HermesSessionDto {
     /// Mark as Unread are not offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<bool>,
+}
+
+/// Reply to `hermes.markAllRead`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HermesMarkedAllRead {
+    /// The sessions as they are after it.
+    pub sessions: HermesSessions,
+    /// Sessions with news the gateway would not mark read: they keep their
+    /// mark.
+    #[serde(default)]
+    pub not_marked: i64,
 }
 
 /// Reply to `hermes.sessions`.
@@ -16305,6 +16427,19 @@ pub enum SettingsPasswordRole {
 }
 
 /// Where a client draws Settings: some rows are one platform's alone.
+/// A colour a row's symbol is drawn in, by what it means; each client draws
+/// its own platform's colour for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SettingsSymbolTint {
+    /// On, working, reachable: an online device.
+    #[serde(rename = "positive")]
+    Positive,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SettingsPlatform {
     #[serde(rename = "ios")]
@@ -16414,6 +16549,12 @@ pub struct SettingsRow {
     pub checked: bool,
     #[serde(default)]
     pub disabled: bool,
+    /// Working on what it does: a spinner beside it.
+    #[serde(default)]
+    pub pending: bool,
+    /// The colour of its symbol; absent is the page's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_tint: Option<SettingsSymbolTint>,
     /// Asked before the row acts; the title is the answer that goes ahead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm_message: Option<String>,
@@ -21499,7 +21640,9 @@ pub mod methods {
     }
 
     /// Creates or updates a public share link, or reads it (and sets who
-    /// may open it); `chats.unshare` deletes it.
+    /// may open it); `chats.unshare` deletes it. Each answer is what the
+    /// chat's server holds, asked for then, and whether this account may make
+    /// a link; a chat that cannot have one says why without asking a server.
     ///
     /// `chats.share`: ShareChat -> ChatShare.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -22144,6 +22287,19 @@ pub mod methods {
         const NAME: &'static str = "files.list";
         type Params = super::ComposerSearch;
         type Result = super::ServerFileList;
+    }
+
+    /// Lets go of files held on this computer for a message not sent
+    /// (`ConduitHttpRoutes.directFiles`, `ConduitHttpRoutes.hermesFiles`).
+    ///
+    /// `files.releaseHeld`: HeldFileIds -> OkResult.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct FilesReleaseHeld;
+
+    impl RpcMethod for FilesReleaseHeld {
+        const NAME: &'static str = "files.releaseHeld";
+        type Params = super::HeldFileIds;
+        type Result = super::OkResult;
     }
 
     /// The account's saved prompts, for the composer's `/` menu.
@@ -24593,6 +24749,23 @@ pub mod methods {
         type Result = super::HermesSessions;
     }
 
+    /// Mark All as Read on Hermes's side: every listed session with news
+    /// (conversations and bot chats, archived ones too) marked read on the
+    /// gateway, and every room read up to what was last said. A session the
+    /// gateway refuses keeps its mark and is counted; the rest go on. Answers
+    /// with the sessions as they are after it; the rooms' list follows as
+    /// `hermes.rooms.listChanged`.
+    ///
+    /// `hermes.markAllRead`: no params -> HermesMarkedAllRead.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct HermesMarkAllRead;
+
+    impl RpcMethod for HermesMarkAllRead {
+        const NAME: &'static str = "hermes.markAllRead";
+        type Params = NoParams;
+        type Result = super::HermesMarkedAllRead;
+    }
+
     /// Continues a read-only session's chat in a session this app owns:
     /// Hermes's fork (Continue Here) or a copy; answers with the session to
     /// open.
@@ -27013,6 +27186,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("ServerFileList"),
     },
     MethodSpec {
+        name: "files.releaseHeld",
+        params: Some("HeldFileIds"),
+        result: Some("OkResult"),
+    },
+    MethodSpec {
         name: "prompts.list",
         params: None,
         result: Some("PromptList"),
@@ -28021,6 +28199,11 @@ pub const METHODS: &[MethodSpec] = &[
         name: "hermes.sessions.update",
         params: Some("HermesSessionUpdate"),
         result: Some("HermesSessions"),
+    },
+    MethodSpec {
+        name: "hermes.markAllRead",
+        params: None,
+        result: Some("HermesMarkedAllRead"),
     },
     MethodSpec {
         name: "hermes.sessions.continue",
@@ -29708,6 +29891,7 @@ pub mod conformance {
         "ArchivedVisibility",
         "ArtifactDto",
         "AttachmentAvailability",
+        "AttachmentRouteDto",
         "AuthSnapshot",
         "AuthUser",
         "AutomationDetail",
@@ -29877,6 +30061,7 @@ pub mod conformance {
         "DictationStatus",
         "DictationTarget",
         "DiffLineDto",
+        "DirectAttachmentLimitsDto",
         "DirectConnectionEdit",
         "DirectConnectionList",
         "DirectConnectionSummary",
@@ -29925,6 +30110,7 @@ pub mod conformance {
         "HandoffSettled",
         "HandshakeRequest",
         "HandshakeResponse",
+        "HeldFileIds",
         "HermesAccessHeaderEdit",
         "HermesApprovalModeDto",
         "HermesApprovalModeSet",
@@ -29991,6 +30177,7 @@ pub mod conformance {
         "HermesJobRef",
         "HermesJobToggle",
         "HermesJobs",
+        "HermesMarkedAllRead",
         "HermesMcpAdd",
         "HermesMcpApiKey",
         "HermesMcpCatalog",
@@ -30544,6 +30731,7 @@ pub mod conformance {
             "ArchivedVisibility" => roundtrip::<super::ArchivedVisibility>(json),
             "ArtifactDto" => roundtrip::<super::ArtifactDto>(json),
             "AttachmentAvailability" => roundtrip::<super::AttachmentAvailability>(json),
+            "AttachmentRouteDto" => roundtrip::<super::AttachmentRouteDto>(json),
             "AuthSnapshot" => roundtrip::<super::AuthSnapshot>(json),
             "AuthUser" => roundtrip::<super::AuthUser>(json),
             "AutomationDetail" => roundtrip::<super::AutomationDetail>(json),
@@ -30713,6 +30901,7 @@ pub mod conformance {
             "DictationStatus" => roundtrip::<super::DictationStatus>(json),
             "DictationTarget" => roundtrip::<super::DictationTarget>(json),
             "DiffLineDto" => roundtrip::<super::DiffLineDto>(json),
+            "DirectAttachmentLimitsDto" => roundtrip::<super::DirectAttachmentLimitsDto>(json),
             "DirectConnectionEdit" => roundtrip::<super::DirectConnectionEdit>(json),
             "DirectConnectionList" => roundtrip::<super::DirectConnectionList>(json),
             "DirectConnectionSummary" => roundtrip::<super::DirectConnectionSummary>(json),
@@ -30761,6 +30950,7 @@ pub mod conformance {
             "HandoffSettled" => roundtrip::<super::HandoffSettled>(json),
             "HandshakeRequest" => roundtrip::<super::HandshakeRequest>(json),
             "HandshakeResponse" => roundtrip::<super::HandshakeResponse>(json),
+            "HeldFileIds" => roundtrip::<super::HeldFileIds>(json),
             "HermesAccessHeaderEdit" => roundtrip::<super::HermesAccessHeaderEdit>(json),
             "HermesApprovalModeDto" => roundtrip::<super::HermesApprovalModeDto>(json),
             "HermesApprovalModeSet" => roundtrip::<super::HermesApprovalModeSet>(json),
@@ -30829,6 +31019,7 @@ pub mod conformance {
             "HermesJobRef" => roundtrip::<super::HermesJobRef>(json),
             "HermesJobToggle" => roundtrip::<super::HermesJobToggle>(json),
             "HermesJobs" => roundtrip::<super::HermesJobs>(json),
+            "HermesMarkedAllRead" => roundtrip::<super::HermesMarkedAllRead>(json),
             "HermesMcpAdd" => roundtrip::<super::HermesMcpAdd>(json),
             "HermesMcpApiKey" => roundtrip::<super::HermesMcpApiKey>(json),
             "HermesMcpCatalog" => roundtrip::<super::HermesMcpCatalog>(json),

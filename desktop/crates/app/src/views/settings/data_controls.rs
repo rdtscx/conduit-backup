@@ -4,10 +4,12 @@
 //! WebUI's JSON and imported back, and Archive, Unarchive, Remove Share
 //! Links and Delete for every chat. Each asks first with a native sheet.
 
+use conduit_components::assets::IconName;
+use conduit_components::views::kit::settings_row;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use conduit_components::views::kit::{Button, setting_row};
+use conduit_components::views::kit::Button;
 use conduit_components::views::settings::settings_section;
 use conduit_protocol::{
     ChatDataSummary, DataActionResult, DataDeleteAll, DataExportRequest, DataImportRequest,
@@ -199,7 +201,10 @@ impl DataControlsPane {
             return;
         }
         let id = chat_id.to_string();
-        let task = self.stores.chat_list.update(cx, |c, cx| c.unshare(&id, cx));
+        let task = self
+            .stores
+            .chat_list
+            .update(cx, |c, cx| c.unshare(&id, true, cx));
         cx.notify();
         let toasts = self.stores.toasts.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -236,7 +241,7 @@ impl DataControlsPane {
                     let _ = view.update(cx, |v, cx| v.load_shared(cx));
                 },
             ));
-            setting_row(l10n.desktop_action_failed(), None, retry, cx).into_any_element()
+            settings_row(None, l10n.desktop_action_failed(), None, retry, cx).into_any_element()
         });
         let Some(chats) = self.shared_now(cx).map(<[SharedChatDto]>::to_vec) else {
             return failed.map(|row| {
@@ -245,7 +250,10 @@ impl DataControlsPane {
             });
         };
         let mut rows: Vec<AnyElement> = if chats.is_empty() {
-            vec![setting_row(l10n.desktop_shared_chats_none(), None, div(), cx).into_any_element()]
+            vec![
+                settings_row(None, l10n.desktop_shared_chats_none(), None, div(), cx)
+                    .into_any_element(),
+            ]
         } else {
             chats
                 .iter()
@@ -282,7 +290,7 @@ impl DataControlsPane {
                         .aria_label(SharedString::from(title.clone()))
                         .children(copy)
                         .child(delete);
-                    setting_row(title, None, controls, cx).into_any_element()
+                    settings_row(None, title, None, controls, cx).into_any_element()
                 })
                 .collect()
         };
@@ -695,7 +703,7 @@ impl DataControlsPane {
             let run = run.clone();
             let _ = view.update(cx, |v, cx| run(v, window, cx));
         }));
-        setting_row(title, None, b, cx).into_any_element()
+        settings_row(data_icon(id), title, None, b, cx).into_any_element()
     }
 }
 
@@ -739,7 +747,8 @@ impl Render for DataControlsPane {
             let mut rows = vec![];
             if summary.local_only > 0 {
                 rows.push(
-                    setting_row(
+                    settings_row(
+                        Some(IconName::Smartphone),
                         l10n.chat_data_controls_local_only(summary.local_only),
                         None,
                         div(),
@@ -755,7 +764,8 @@ impl Render for DataControlsPane {
                     let _ = view.update(cx, |v, cx| v.sync(window, cx));
                 }));
             rows.push(
-                setting_row(
+                settings_row(
+                    Some(IconName::Upload),
                     if summary.unsent > 0 {
                         l10n.chat_data_controls_unsent(summary.unsent)
                     } else {
@@ -875,6 +885,20 @@ impl Render for DataControlsPane {
     }
 }
 
+/// An account-wide action's glyph by its id; the destructive one keeps its
+/// own (drawn as the row's red button says).
+fn data_icon(id: &str) -> Option<IconName> {
+    Some(match id {
+        "data-export" => IconName::FileDown,
+        "data-import" => IconName::Upload,
+        "data-archive-all" => IconName::Archive,
+        "data-unarchive-all" => IconName::FolderOpen,
+        "data-unshare-all" => IconName::Unlink,
+        "data-delete-all" => IconName::Trash,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
@@ -919,6 +943,10 @@ mod tests {
             share_id: None,
             url: None,
             audience: None,
+            unavailable: None,
+            confirmed: true,
+            can_publish: true,
+            audience_offered: true,
         });
         let temp = crate::temp_dir_for_test();
         let scratch = temp.path().to_path_buf();
@@ -1045,6 +1073,10 @@ mod tests {
             share_id: None,
             url: None,
             audience: None,
+            unavailable: None,
+            confirmed: true,
+            can_publish: true,
+            audience_offered: true,
         });
         let temp = crate::temp_dir_for_test();
         let scratch = temp.path().to_path_buf();

@@ -193,6 +193,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("Čeká na nahrání"),
         "nativeChatPageAttachmentUploading": .text("Nahrávání"),
         "nativeChatPageTrayChanged": .text("Přílohy se změnily. Zkontrolujte je a odešlete znovu."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Vybraný soubor se nepodařilo připojit.", .few: "%1$ld vybrané soubory se nepodařilo připojit.", .many: "%1$ld vybraného souboru se nepodařilo připojit.", .other: "%1$ld vybraných souborů se nepodařilo připojit."])]),
         "nativeChatPageContextNotOffered": .text("Tento model nepřijímá webové stránky ani znalosti. Odeberte je a odešlete znovu."),
         "queuedDraftUploading": .text("Čekání na dokončení nahrávání souboru"),
         "hermesFilesOnlyInHermesChats": .text("Hermes přijímá soubory jen ve svých vlastních chatech."),
@@ -223,6 +224,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@ s"),
         "usageQueueTime": .text("Čas ve frontě"),
         "usageLoadDuration": .text("Čas načtení modelu"),
+        "personalToolSettings": .text("Nastavení nástrojů"),
+        "personalToolSettingsUnavailable": .text("Vaše nastavení není pro tuto položku k dispozici."),
+        "personalToolSettingsOwnerChanged": .text("Přihlášený účet se změnil, proto se nic neuložilo. Znovu otevřete nastavení a pokračujte."),
+        "personalToolSettingsInvalid": .text("Server tyto hodnoty nepřijal."),
+        "personalToolSettingsSaved": .text("Nastavení nástrojů uloženo"),
+        "personalToolSettingsLoadFailed": .text("Nastavení nástrojů se nepodařilo načíst."),
+        "personalToolSettingsSaveFailed": .text("Nastavení nástrojů se nepodařilo uložit."),
+        "workspaceToolValvesEmpty": .text("Žádné ventily"),
+        "workspaceValveRequired": .text("povinné"),
+        "workspaceValveDefault": .text("Výchozí"),
+        "workspaceValveCustom": .text("Vlastní"),
+        "workspaceValveNone": .text("Žádné"),
+        "workspaceValveEnabled": .text("Zapnuto"),
+        "workspaceValveDisabled": .text("Vypnuto"),
+        "workspaceEditorDiscardTitle": .text("Zahodit změny?"),
+        "workspaceEditorDiscardMessage": .text("Neuložené změny budou ztraceny."),
+        "workspaceEditorDiscardConfirm": .text("Zahodit"),
+        "workspaceEditorKeepEditing": .text("Pokračovat v úpravách"),
+        "chatSettingErrorNotANumber": .text("Zadejte číslo."),
+        "chatSettingErrorNotAWholeNumber": .text("Zadejte celé číslo."),
+        "directMcpContentTitle": .text("Obsah MCP"),
+        "directMcpContentServer": .text("Server MCP"),
+        "directMcpContentSearch": .text("Hledat prompty a zdroje"),
+        "directMcpContentPrompts": .text("Prompty"),
+        "directMcpContentResources": .text("Zdroje"),
+        "directMcpContentEmpty": .text("Tento server nemá žádné prompty ani zdroje."),
+        "directMcpContentNoMatches": .text("Žádné odpovídající prompty ani zdroje."),
+        "directMcpContentLoadFailed": .text("Obsah z tohoto serveru MCP se nepodařilo načíst."),
+        "directMcpContentRefresh": .text("Obnovit obsah MCP"),
+        "directMcpContentInsert": .text("Vložit"),
+        "directMcpContentPromptHeading": .format("Prompt MCP ze serveru %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("Zdroj MCP ze serveru %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("Uživatel"),
+        "directMcpContentRoleAssistant": .text("Asistent"),
+        "directMcpContentRoleSystem": .text("Systém"),
+        "directMcpContentRequestFailed": .text("Tento obsah MCP se nepodařilo načíst. Zkuste to znovu."),
+        "directMcpContentUnsupported": .text("Tato položka je binární nebo nepodporovaná. Vyberte textový prompt nebo textový zdroj."),
+        "directMcpContentChanged": .text("Tato položka se na serveru změnila. Obnovte obsah a vyberte ji znovu."),
+        "directMcpContentTooLarge": .text("Tento obsah je příliš velký na vložení."),
+        "directMcpContentComposerTooLarge": .text("Koncept a tento obsah dohromady překračují limit zprávy 256 KiB. Zkraťte koncept nebo obsah a zkuste to znovu."),
+        "directMcpContentLoading": .text("Načítání obsahu MCP…"),
+        "requiredFieldHelper": .text("Povinné pole"),
+        "continueAction": .text("Pokračovat"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "1 znak", .few: "%1$ld znaky", .other: "%1$ld znaků"])]),
+        "attachmentOwnerChanged": .text("Chat, účet nebo model se během výběru změnil. Nic nebylo připojeno."),
+        "saveChat": .text("Uložit chat"),
+        "chatSaved": .text("Chat uložen do historie"),
+        "chatSaveFailed": .text("Chat se nepodařilo uložit"),
+        "computerTitle": .text("Počítač"),
+        "enabled": .text("Zapnuto"),
+        "chatExportAction": .text("Exportovat chat"),
+        "chatExportJson": .text("Záloha (JSON)"),
+        "chatExportMarkdown": .text("Přepis (Markdown)"),
+        "chatExportFailed": .text("Chat se nepodařilo exportovat."),
+        "chatExportUnsentNote": .text("Zahrnuje změny, které server ještě nepřijal."),
+        "chatExportPreparing": .text("Připravuje se export…"),
+        "chatBranchWaitForResponse": .text("Počkejte, až tato odpověď skončí."),
+        "copyLink": .text("Kopírovat odkaz"),
+        "updateAndCopyLink": .text("Aktualizovat a zkopírovat odkaz"),
+        "chatShareAudience": .text("Kdo má přístup"),
+        "chatShareAudienceDescription": .text("Zvolte, kdo může tento chat otevřít"),
+        "shareChatDeleteLink": .text("Smazat tento odkaz"),
+        "shareChatDeleteAndCreate": .text("Odstraní současný odkaz, abyste mohli vytvořit nový."),
+        "shareChatExisting": .text("Tento chat jste už dříve sdíleli."),
+        "shareChatDescription": .text("Zprávy odeslané po vytvoření odkazu nebudou sdíleny. Uživatelé s URL si budou moci sdílený chat zobrazit."),
+        "sharedChatCopied": .text("URL sdíleného chatu zkopírována do schránky!"),
+        "sharedLinkDeleted": .text("Odkaz na sdílený chat smazán"),
+        "chatShareFailed": .text("Chat se nepodařilo sdílet"),
+        "deleteSharedLinkFailed": .text("Sdílený odkaz se nepodařilo smazat"),
+        "chatSettingsTitle": .text("Nastavení chatu"),
+        "chatSettingsApplied": .text("Nastavení chatu použito"),
+        "hermesContextUsage": .text("Kontext a využití"),
+        "libraryAccessOnlyPeopleAdded": .text("Jen přidaní lidé"),
+        "libraryAccessEveryoneOnServer": .text("Všichni na tomto serveru"),
+        "libraryAccessAnyoneWithLink": .text("Kdokoli s odkazem"),
+        "resourceSharingLoadFailed": .text("Nepodařilo se načíst, kdo má přístup."),
+        "chatShareUnavailableOnDevice": .text("Tento chat je uložen v tomto zařízení, takže nemá odkaz ke sdílení."),
+        "chatShareUnavailableTemporary": .text("Dočasný chat se neukládá, takže nemá odkaz ke sdílení."),
+        "chatShareUnavailableHermes": .text("Chaty Hermes nemají odkazy ke sdílení."),
+        "chatShareUnavailableReadOnly": .text("Tento chat patří někomu jinému, takže ho nemůžete sdílet."),
       ])
     case "de":
       return (.oneOther, [
@@ -406,6 +487,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("Wartet auf Upload"),
         "nativeChatPageAttachmentUploading": .text("Wird hochgeladen"),
         "nativeChatPageTrayChanged": .text("Die Anhänge haben sich geändert. Prüfen Sie sie und senden Sie erneut."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Eine ausgewählte Datei konnte nicht angehängt werden.", .other: "%1$ld ausgewählte Dateien konnten nicht angehängt werden."])]),
         "nativeChatPageContextNotOffered": .text("Dieses Modell nimmt keine Webseiten oder Wissen an. Entfernen Sie sie und senden Sie erneut."),
         "queuedDraftUploading": .text("Warten, bis eine Datei hochgeladen ist"),
         "hermesFilesOnlyInHermesChats": .text("Hermes nimmt Dateien nur in seinen eigenen Chats an."),
@@ -436,6 +518,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@s"),
         "usageQueueTime": .text("Wartezeit"),
         "usageLoadDuration": .text("Modellladezeit"),
+        "personalToolSettings": .text("Werkzeugeinstellungen"),
+        "personalToolSettingsUnavailable": .text("Für dieses Element sind keine persönlichen Einstellungen verfügbar."),
+        "personalToolSettingsOwnerChanged": .text("Das angemeldete Konto hat sich geändert, daher wurde nichts gespeichert. Öffne die Einstellungen erneut, um fortzufahren."),
+        "personalToolSettingsInvalid": .text("Der Server hat diese Werte nicht akzeptiert."),
+        "personalToolSettingsSaved": .text("Werkzeugeinstellungen gespeichert"),
+        "personalToolSettingsLoadFailed": .text("Werkzeugeinstellungen konnten nicht geladen werden."),
+        "personalToolSettingsSaveFailed": .text("Werkzeugeinstellungen konnten nicht gespeichert werden."),
+        "workspaceToolValvesEmpty": .text("Keine Valves"),
+        "workspaceValveRequired": .text("erforderlich"),
+        "workspaceValveDefault": .text("Standard"),
+        "workspaceValveCustom": .text("Benutzerdefiniert"),
+        "workspaceValveNone": .text("Keine"),
+        "workspaceValveEnabled": .text("Aktiviert"),
+        "workspaceValveDisabled": .text("Deaktiviert"),
+        "workspaceEditorDiscardTitle": .text("Änderungen verwerfen?"),
+        "workspaceEditorDiscardMessage": .text("Deine nicht gespeicherten Änderungen gehen verloren."),
+        "workspaceEditorDiscardConfirm": .text("Verwerfen"),
+        "workspaceEditorKeepEditing": .text("Weiter bearbeiten"),
+        "chatSettingErrorNotANumber": .text("Gib eine Zahl ein."),
+        "chatSettingErrorNotAWholeNumber": .text("Gib eine ganze Zahl ein."),
+        "directMcpContentTitle": .text("MCP-Inhalte"),
+        "directMcpContentServer": .text("MCP-Server"),
+        "directMcpContentSearch": .text("Prompts und Ressourcen suchen"),
+        "directMcpContentPrompts": .text("Prompts"),
+        "directMcpContentResources": .text("Ressourcen"),
+        "directMcpContentEmpty": .text("Dieser Server hat keine Prompts oder Ressourcen."),
+        "directMcpContentNoMatches": .text("Keine passenden Prompts oder Ressourcen."),
+        "directMcpContentLoadFailed": .text("Inhalte dieses MCP-Servers konnten nicht geladen werden."),
+        "directMcpContentRefresh": .text("MCP-Inhalte aktualisieren"),
+        "directMcpContentInsert": .text("Einfügen"),
+        "directMcpContentPromptHeading": .format("MCP-Prompt von %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("MCP-Ressource von %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("Benutzer"),
+        "directMcpContentRoleAssistant": .text("Assistent"),
+        "directMcpContentRoleSystem": .text("System"),
+        "directMcpContentRequestFailed": .text("Dieser MCP-Inhalt konnte nicht geladen werden. Versuche es erneut."),
+        "directMcpContentUnsupported": .text("Dieses Element ist binär oder wird nicht unterstützt. Wähle einen Text-Prompt oder eine Textressource."),
+        "directMcpContentChanged": .text("Dieses Element wurde auf dem Server geändert. Aktualisiere und wähle es erneut aus."),
+        "directMcpContentTooLarge": .text("Dieser Inhalt ist zu groß zum Einfügen."),
+        "directMcpContentComposerTooLarge": .text("Entwurf und Inhalt überschreiten zusammen das Nachrichtenlimit von 256 KiB. Kürze den Entwurf oder den Inhalt und versuche es erneut."),
+        "directMcpContentLoading": .text("MCP-Inhalt wird geladen…"),
+        "requiredFieldHelper": .text("Pflichtfeld"),
+        "continueAction": .text("Weiter"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld Zeichen", .other: "%1$ld Zeichen"])]),
+        "attachmentOwnerChanged": .text("Chat, Konto oder Modell haben sich während der Auswahl geändert. Es wurde nichts angehängt."),
+        "saveChat": .text("Chat speichern"),
+        "chatSaved": .text("Chat im Verlauf gespeichert"),
+        "chatSaveFailed": .text("Chat konnte nicht gespeichert werden"),
+        "computerTitle": .text("Computer"),
+        "enabled": .text("Ein"),
+        "chatExportAction": .text("Chat exportieren"),
+        "chatExportJson": .text("Backup (JSON)"),
+        "chatExportMarkdown": .text("Transkript (Markdown)"),
+        "chatExportFailed": .text("Der Chat konnte nicht exportiert werden."),
+        "chatExportUnsentNote": .text("Dies enthält Änderungen, die der Server noch nicht erhalten hat."),
+        "chatExportPreparing": .text("Export wird vorbereitet…"),
+        "chatBranchWaitForResponse": .text("Warte, bis diese Antwort fertig ist."),
+        "copyLink": .text("Link kopieren"),
+        "updateAndCopyLink": .text("Aktualisieren und Link kopieren"),
+        "chatShareAudience": .text("Wer hat Zugriff"),
+        "chatShareAudienceDescription": .text("Lege fest, wer diesen Chat öffnen kann"),
+        "shareChatDeleteLink": .text("Diesen Link löschen"),
+        "shareChatDeleteAndCreate": .text("Entfernt den aktuellen Link, damit du einen neuen erstellen kannst."),
+        "shareChatExisting": .text("Du hast diesen Chat bereits geteilt."),
+        "shareChatDescription": .text("Nachrichten, die du nach dem Erstellen deines Links sendest, werden nicht geteilt. Personen mit der URL können den geteilten Chat ansehen."),
+        "sharedChatCopied": .text("URL des geteilten Chats in die Zwischenablage kopiert!"),
+        "sharedLinkDeleted": .text("Link zum geteilten Chat gelöscht"),
+        "chatShareFailed": .text("Chat konnte nicht geteilt werden"),
+        "deleteSharedLinkFailed": .text("Geteilter Link konnte nicht gelöscht werden"),
+        "chatSettingsTitle": .text("Chat-Einstellungen"),
+        "chatSettingsApplied": .text("Chat-Einstellungen aktiv"),
+        "hermesContextUsage": .text("Kontext & Nutzung"),
+        "libraryAccessOnlyPeopleAdded": .text("Nur hinzugefügte Personen"),
+        "libraryAccessEveryoneOnServer": .text("Alle auf diesem Server"),
+        "libraryAccessAnyoneWithLink": .text("Alle mit dem Link"),
+        "resourceSharingLoadFailed": .text("Zugriffsberechtigte konnten nicht geladen werden."),
+        "chatShareUnavailableOnDevice": .text("Dieser Chat ist nur auf diesem Gerät gespeichert und hat daher keinen Link zum Teilen."),
+        "chatShareUnavailableTemporary": .text("Ein temporärer Chat wird nicht gespeichert und hat daher keinen Link zum Teilen."),
+        "chatShareUnavailableHermes": .text("Hermes-Chats haben keine Links zum Teilen."),
+        "chatShareUnavailableReadOnly": .text("Dieser Chat gehört jemand anderem, daher kannst du ihn nicht teilen."),
       ])
     case "es":
       return (.oneManyOther, [
@@ -619,6 +781,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("Esperando para subir"),
         "nativeChatPageAttachmentUploading": .text("Subiendo"),
         "nativeChatPageTrayChanged": .text("Los adjuntos cambiaron. Revísalos y vuelve a enviar."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "No se pudo adjuntar un archivo que elegiste.", .other: "No se pudieron adjuntar %1$ld archivos que elegiste."])]),
         "nativeChatPageContextNotOffered": .text("Este modelo no admite páginas web ni conocimiento. Quítalos y vuelve a enviar."),
         "queuedDraftUploading": .text("Esperando a que termine de subirse un archivo"),
         "hermesFilesOnlyInHermesChats": .text("Hermes solo admite archivos en sus propios chats."),
@@ -649,6 +812,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@s"),
         "usageQueueTime": .text("Tiempo en cola"),
         "usageLoadDuration": .text("Tiempo de carga del modelo"),
+        "personalToolSettings": .text("Ajustes de herramientas"),
+        "personalToolSettingsUnavailable": .text("Tus ajustes no están disponibles para este elemento."),
+        "personalToolSettingsOwnerChanged": .text("La cuenta con la sesión iniciada cambió, así que no se guardó nada. Vuelve a abrir los ajustes para continuar."),
+        "personalToolSettingsInvalid": .text("El servidor no aceptó estos valores."),
+        "personalToolSettingsSaved": .text("Ajustes de herramientas guardados"),
+        "personalToolSettingsLoadFailed": .text("No se pudieron cargar los ajustes de herramientas."),
+        "personalToolSettingsSaveFailed": .text("No se pudieron guardar los ajustes de herramientas."),
+        "workspaceToolValvesEmpty": .text("No hay válvulas"),
+        "workspaceValveRequired": .text("obligatorio"),
+        "workspaceValveDefault": .text("Predeterminado"),
+        "workspaceValveCustom": .text("Personalizado"),
+        "workspaceValveNone": .text("Ninguno"),
+        "workspaceValveEnabled": .text("Activado"),
+        "workspaceValveDisabled": .text("Desactivado"),
+        "workspaceEditorDiscardTitle": .text("¿Descartar los cambios?"),
+        "workspaceEditorDiscardMessage": .text("Se perderán los cambios que no hayas guardado."),
+        "workspaceEditorDiscardConfirm": .text("Descartar"),
+        "workspaceEditorKeepEditing": .text("Seguir editando"),
+        "chatSettingErrorNotANumber": .text("Introduce un número."),
+        "chatSettingErrorNotAWholeNumber": .text("Introduce un número entero."),
+        "directMcpContentTitle": .text("Contenido MCP"),
+        "directMcpContentServer": .text("Servidor MCP"),
+        "directMcpContentSearch": .text("Buscar prompts y recursos"),
+        "directMcpContentPrompts": .text("Prompts"),
+        "directMcpContentResources": .text("Recursos"),
+        "directMcpContentEmpty": .text("Este servidor no tiene prompts ni recursos."),
+        "directMcpContentNoMatches": .text("No hay prompts ni recursos que coincidan."),
+        "directMcpContentLoadFailed": .text("No se pudo cargar el contenido de este servidor MCP."),
+        "directMcpContentRefresh": .text("Actualizar contenido MCP"),
+        "directMcpContentInsert": .text("Insertar"),
+        "directMcpContentPromptHeading": .format("Prompt MCP de %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("Recurso MCP de %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("Usuario"),
+        "directMcpContentRoleAssistant": .text("Asistente"),
+        "directMcpContentRoleSystem": .text("Sistema"),
+        "directMcpContentRequestFailed": .text("No se pudo cargar este contenido MCP. Inténtalo de nuevo."),
+        "directMcpContentUnsupported": .text("Este elemento es binario o no es compatible. Elige un prompt o un recurso de texto."),
+        "directMcpContentChanged": .text("Este elemento cambió en el servidor. Actualiza y vuelve a elegirlo."),
+        "directMcpContentTooLarge": .text("Este contenido es demasiado grande para insertarlo."),
+        "directMcpContentComposerTooLarge": .text("El borrador y este contenido superan el límite de 256 KiB por mensaje. Acorta el borrador o el contenido e inténtalo de nuevo."),
+        "directMcpContentLoading": .text("Cargando contenido MCP…"),
+        "requiredFieldHelper": .text("Campo obligatorio"),
+        "continueAction": .text("Continuar"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld carácter", .other: "%1$ld caracteres"])]),
+        "attachmentOwnerChanged": .text("El chat, la cuenta o el modelo cambió mientras elegías. No se adjuntó nada."),
+        "saveChat": .text("Guardar chat"),
+        "chatSaved": .text("Chat guardado en el historial"),
+        "chatSaveFailed": .text("No se pudo guardar el chat"),
+        "computerTitle": .text("Ordenador"),
+        "enabled": .text("Activado"),
+        "chatExportAction": .text("Exportar chat"),
+        "chatExportJson": .text("Copia de seguridad (JSON)"),
+        "chatExportMarkdown": .text("Transcripción (Markdown)"),
+        "chatExportFailed": .text("No se pudo exportar el chat."),
+        "chatExportUnsentNote": .text("Incluye cambios que el servidor aún no ha recibido."),
+        "chatExportPreparing": .text("Preparando la exportación…"),
+        "chatBranchWaitForResponse": .text("Espera a que termine esta respuesta."),
+        "copyLink": .text("Copiar enlace"),
+        "updateAndCopyLink": .text("Actualizar y copiar enlace"),
+        "chatShareAudience": .text("Quién tiene acceso"),
+        "chatShareAudienceDescription": .text("Elige quién puede abrir este chat"),
+        "shareChatDeleteLink": .text("Eliminar este enlace"),
+        "shareChatDeleteAndCreate": .text("Elimina el enlace actual para que puedas crear uno nuevo."),
+        "shareChatExisting": .text("Ya has compartido este chat antes."),
+        "shareChatDescription": .text("Los mensajes que envíes después de crear el enlace no se compartirán. Quienes tengan la URL podrán ver el chat compartido."),
+        "sharedChatCopied": .text("URL del chat compartido copiada al portapapeles."),
+        "sharedLinkDeleted": .text("Enlace del chat compartido eliminado"),
+        "chatShareFailed": .text("No se pudo compartir el chat"),
+        "deleteSharedLinkFailed": .text("No se pudo eliminar el enlace compartido"),
+        "chatSettingsTitle": .text("Ajustes del chat"),
+        "chatSettingsApplied": .text("Ajustes del chat aplicados"),
+        "hermesContextUsage": .text("Contexto y uso"),
+        "libraryAccessOnlyPeopleAdded": .text("Solo las personas añadidas"),
+        "libraryAccessEveryoneOnServer": .text("Todos en este servidor"),
+        "libraryAccessAnyoneWithLink": .text("Cualquiera con el enlace"),
+        "resourceSharingLoadFailed": .text("No se pudo cargar quién tiene acceso."),
+        "chatShareUnavailableOnDevice": .text("Este chat se guarda en este dispositivo, así que no tiene un enlace para compartir."),
+        "chatShareUnavailableTemporary": .text("Un chat temporal no se guarda, así que no tiene un enlace para compartir."),
+        "chatShareUnavailableHermes": .text("Los chats de Hermes no tienen enlaces para compartir."),
+        "chatShareUnavailableReadOnly": .text("Este chat pertenece a otra persona, así que no puedes compartirlo."),
       ])
     case "fr":
       return (.french, [
@@ -832,6 +1075,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("En attente d'envoi"),
         "nativeChatPageAttachmentUploading": .text("Envoi en cours"),
         "nativeChatPageTrayChanged": .text("Les pièces jointes ont changé. Vérifiez-les et renvoyez."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Un fichier choisi n’a pas pu être joint.", .other: "%1$ld fichiers choisis n’ont pas pu être joints."])]),
         "nativeChatPageContextNotOffered": .text("Ce modèle n’accepte ni pages web ni connaissances. Retirez-les et renvoyez."),
         "queuedDraftUploading": .text("En attente de la fin du téléversement d’un fichier"),
         "hermesFilesOnlyInHermesChats": .text("Hermes n’accepte des fichiers que dans ses propres chats."),
@@ -862,6 +1106,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@s"),
         "usageQueueTime": .text("Temps d'attente"),
         "usageLoadDuration": .text("Temps de chargement du modèle"),
+        "personalToolSettings": .text("Réglages des outils"),
+        "personalToolSettingsUnavailable": .text("Vos réglages ne sont pas disponibles pour cet élément."),
+        "personalToolSettingsOwnerChanged": .text("Le compte connecté a changé, rien n'a donc été enregistré. Rouvrez les réglages pour continuer."),
+        "personalToolSettingsInvalid": .text("Le serveur n'a pas accepté ces valeurs."),
+        "personalToolSettingsSaved": .text("Réglages des outils enregistrés"),
+        "personalToolSettingsLoadFailed": .text("Impossible de charger les réglages des outils."),
+        "personalToolSettingsSaveFailed": .text("Impossible d'enregistrer les réglages des outils."),
+        "workspaceToolValvesEmpty": .text("Aucune vanne"),
+        "workspaceValveRequired": .text("obligatoire"),
+        "workspaceValveDefault": .text("Par défaut"),
+        "workspaceValveCustom": .text("Personnalisé"),
+        "workspaceValveNone": .text("Aucun"),
+        "workspaceValveEnabled": .text("Activé"),
+        "workspaceValveDisabled": .text("Désactivé"),
+        "workspaceEditorDiscardTitle": .text("Abandonner les modifications ?"),
+        "workspaceEditorDiscardMessage": .text("Vos modifications non enregistrées seront perdues."),
+        "workspaceEditorDiscardConfirm": .text("Abandonner"),
+        "workspaceEditorKeepEditing": .text("Continuer à modifier"),
+        "chatSettingErrorNotANumber": .text("Saisissez un nombre."),
+        "chatSettingErrorNotAWholeNumber": .text("Saisissez un nombre entier."),
+        "directMcpContentTitle": .text("Contenu MCP"),
+        "directMcpContentServer": .text("Serveur MCP"),
+        "directMcpContentSearch": .text("Rechercher des prompts et des ressources"),
+        "directMcpContentPrompts": .text("Prompts"),
+        "directMcpContentResources": .text("Ressources"),
+        "directMcpContentEmpty": .text("Ce serveur n'a ni prompts ni ressources."),
+        "directMcpContentNoMatches": .text("Aucun prompt ni aucune ressource correspondants."),
+        "directMcpContentLoadFailed": .text("Impossible de charger le contenu de ce serveur MCP."),
+        "directMcpContentRefresh": .text("Actualiser le contenu MCP"),
+        "directMcpContentInsert": .text("Insérer"),
+        "directMcpContentPromptHeading": .format("Prompt MCP de %1$@ : %2$@"),
+        "directMcpContentResourceHeading": .format("Ressource MCP de %1$@ : %2$@"),
+        "directMcpContentRoleUser": .text("Utilisateur"),
+        "directMcpContentRoleAssistant": .text("Assistant"),
+        "directMcpContentRoleSystem": .text("Système"),
+        "directMcpContentRequestFailed": .text("Impossible de charger ce contenu MCP. Réessayez."),
+        "directMcpContentUnsupported": .text("Cet élément est binaire ou non pris en charge. Choisissez un prompt ou une ressource texte."),
+        "directMcpContentChanged": .text("Cet élément a changé sur le serveur. Actualisez, puis choisissez-le à nouveau."),
+        "directMcpContentTooLarge": .text("Ce contenu est trop volumineux pour être inséré."),
+        "directMcpContentComposerTooLarge": .text("Le brouillon et ce contenu dépassent la limite de 256 Kio par message. Raccourcissez le brouillon ou le contenu, puis réessayez."),
+        "directMcpContentLoading": .text("Chargement du contenu MCP…"),
+        "requiredFieldHelper": .text("Champ obligatoire"),
+        "continueAction": .text("Continuer"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld caractère", .other: "%1$ld caractères"])]),
+        "attachmentOwnerChanged": .text("La discussion, le compte ou le modèle a changé pendant votre choix. Rien n’a été joint."),
+        "saveChat": .text("Enregistrer le chat"),
+        "chatSaved": .text("Chat enregistré dans l'historique"),
+        "chatSaveFailed": .text("Échec de l'enregistrement du chat"),
+        "computerTitle": .text("Ordinateur"),
+        "enabled": .text("Activé"),
+        "chatExportAction": .text("Exporter le chat"),
+        "chatExportJson": .text("Sauvegarde (JSON)"),
+        "chatExportMarkdown": .text("Transcription (Markdown)"),
+        "chatExportFailed": .text("Le chat n'a pas pu être exporté."),
+        "chatExportUnsentNote": .text("Cela inclut des modifications que le serveur n'a pas encore reçues."),
+        "chatExportPreparing": .text("Préparation de l'export…"),
+        "chatBranchWaitForResponse": .text("Attendez la fin de cette réponse."),
+        "copyLink": .text("Copier le lien"),
+        "updateAndCopyLink": .text("Mettre à jour et copier le lien"),
+        "chatShareAudience": .text("Qui a accès"),
+        "chatShareAudienceDescription": .text("Choisissez qui peut ouvrir ce chat"),
+        "shareChatDeleteLink": .text("Supprimer ce lien"),
+        "shareChatDeleteAndCreate": .text("Le lien actuel est supprimé pour que vous puissiez en créer un nouveau."),
+        "shareChatExisting": .text("Vous avez déjà partagé ce chat."),
+        "shareChatDescription": .text("Les messages envoyés après la création du lien ne seront pas partagés. Les personnes disposant de l’URL pourront consulter le chat partagé."),
+        "sharedChatCopied": .text("URL du chat partagé copiée dans le presse-papiers."),
+        "sharedLinkDeleted": .text("Lien du chat partagé supprimé"),
+        "chatShareFailed": .text("Impossible de partager le chat"),
+        "deleteSharedLinkFailed": .text("Impossible de supprimer le lien partagé"),
+        "chatSettingsTitle": .text("Réglages du chat"),
+        "chatSettingsApplied": .text("Réglages du chat appliqués"),
+        "hermesContextUsage": .text("Contexte et utilisation"),
+        "libraryAccessOnlyPeopleAdded": .text("Seulement les personnes ajoutées"),
+        "libraryAccessEveryoneOnServer": .text("Tout le monde sur ce serveur"),
+        "libraryAccessAnyoneWithLink": .text("Toute personne disposant du lien"),
+        "resourceSharingLoadFailed": .text("Impossible de charger la liste des personnes ayant accès."),
+        "chatShareUnavailableOnDevice": .text("Cette conversation est conservée sur cet appareil, elle n'a donc pas de lien à partager."),
+        "chatShareUnavailableTemporary": .text("Une conversation temporaire n'est pas enregistrée, elle n'a donc pas de lien à partager."),
+        "chatShareUnavailableHermes": .text("Les conversations Hermes n'ont pas de liens à partager."),
+        "chatShareUnavailableReadOnly": .text("Cette conversation appartient à quelqu'un d'autre, vous ne pouvez donc pas la partager."),
       ])
     case "it":
       return (.oneManyOther, [
@@ -1045,6 +1369,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("In attesa di caricamento"),
         "nativeChatPageAttachmentUploading": .text("Caricamento in corso"),
         "nativeChatPageTrayChanged": .text("Gli allegati sono cambiati. Controllali e invia di nuovo."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Non è stato possibile allegare un file scelto.", .other: "Non è stato possibile allegare %1$ld file scelti."])]),
         "nativeChatPageContextNotOffered": .text("Questo modello non accetta pagine web né conoscenza. Rimuovili e invia di nuovo."),
         "queuedDraftUploading": .text("In attesa che un file finisca di caricarsi"),
         "hermesFilesOnlyInHermesChats": .text("Hermes accetta file solo nelle proprie chat."),
@@ -1075,6 +1400,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@s"),
         "usageQueueTime": .text("Tempo in coda"),
         "usageLoadDuration": .text("Tempo di caricamento modello"),
+        "personalToolSettings": .text("Impostazioni strumenti"),
+        "personalToolSettingsUnavailable": .text("Le tue impostazioni non sono disponibili per questo elemento."),
+        "personalToolSettingsOwnerChanged": .text("L'account connesso è cambiato, quindi non è stato salvato nulla. Riapri le impostazioni per continuare."),
+        "personalToolSettingsInvalid": .text("Il server non ha accettato questi valori."),
+        "personalToolSettingsSaved": .text("Impostazioni strumenti salvate"),
+        "personalToolSettingsLoadFailed": .text("Impossibile caricare le impostazioni degli strumenti."),
+        "personalToolSettingsSaveFailed": .text("Impossibile salvare le impostazioni degli strumenti."),
+        "workspaceToolValvesEmpty": .text("Nessuna valvola"),
+        "workspaceValveRequired": .text("obbligatorio"),
+        "workspaceValveDefault": .text("Predefinito"),
+        "workspaceValveCustom": .text("Personalizzato"),
+        "workspaceValveNone": .text("Nessuno"),
+        "workspaceValveEnabled": .text("Attivato"),
+        "workspaceValveDisabled": .text("Disattivato"),
+        "workspaceEditorDiscardTitle": .text("Annullare le modifiche?"),
+        "workspaceEditorDiscardMessage": .text("Le modifiche non salvate andranno perse."),
+        "workspaceEditorDiscardConfirm": .text("Scarta modifiche"),
+        "workspaceEditorKeepEditing": .text("Continua a modificare"),
+        "chatSettingErrorNotANumber": .text("Inserisci un numero."),
+        "chatSettingErrorNotAWholeNumber": .text("Inserisci un numero intero."),
+        "directMcpContentTitle": .text("Contenuti MCP"),
+        "directMcpContentServer": .text("Server MCP"),
+        "directMcpContentSearch": .text("Cerca prompt e risorse"),
+        "directMcpContentPrompts": .text("Prompt"),
+        "directMcpContentResources": .text("Risorse"),
+        "directMcpContentEmpty": .text("Questo server non ha prompt né risorse."),
+        "directMcpContentNoMatches": .text("Nessun prompt o risorsa corrispondente."),
+        "directMcpContentLoadFailed": .text("Impossibile caricare i contenuti da questo server MCP."),
+        "directMcpContentRefresh": .text("Aggiorna i contenuti MCP"),
+        "directMcpContentInsert": .text("Inserisci"),
+        "directMcpContentPromptHeading": .format("Prompt MCP da %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("Risorsa MCP da %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("Utente"),
+        "directMcpContentRoleAssistant": .text("Assistente"),
+        "directMcpContentRoleSystem": .text("Sistema"),
+        "directMcpContentRequestFailed": .text("Impossibile caricare questo contenuto MCP. Riprova."),
+        "directMcpContentUnsupported": .text("Questo elemento è binario o non è supportato. Scegli un prompt o una risorsa di testo."),
+        "directMcpContentChanged": .text("Questo elemento è cambiato sul server. Aggiorna e sceglilo di nuovo."),
+        "directMcpContentTooLarge": .text("Questo contenuto è troppo grande per essere inserito."),
+        "directMcpContentComposerTooLarge": .text("La bozza e questo contenuto superano il limite di 256 KiB per messaggio. Accorcia la bozza o il contenuto e riprova."),
+        "directMcpContentLoading": .text("Caricamento dei contenuti MCP…"),
+        "requiredFieldHelper": .text("Campo obbligatorio"),
+        "continueAction": .text("Continua"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld carattere", .other: "%1$ld caratteri"])]),
+        "attachmentOwnerChanged": .text("La chat, l’account o il modello è cambiato mentre sceglievi. Non è stato allegato nulla."),
+        "saveChat": .text("Salva chat"),
+        "chatSaved": .text("Chat salvata nella cronologia"),
+        "chatSaveFailed": .text("Impossibile salvare la chat"),
+        "computerTitle": .text("Computer"),
+        "enabled": .text("Attivo"),
+        "chatExportAction": .text("Esporta chat"),
+        "chatExportJson": .text("Backup (JSON)"),
+        "chatExportMarkdown": .text("Trascrizione (Markdown)"),
+        "chatExportFailed": .text("Impossibile esportare la chat."),
+        "chatExportUnsentNote": .text("Include modifiche che il server non ha ancora ricevuto."),
+        "chatExportPreparing": .text("Preparazione dell'esportazione…"),
+        "chatBranchWaitForResponse": .text("Attendi che questa risposta finisca."),
+        "copyLink": .text("Copia link"),
+        "updateAndCopyLink": .text("Aggiorna e copia link"),
+        "chatShareAudience": .text("Chi ha accesso"),
+        "chatShareAudienceDescription": .text("Scegli chi può aprire questa chat"),
+        "shareChatDeleteLink": .text("Elimina questo link"),
+        "shareChatDeleteAndCreate": .text("Rimuove il link attuale così puoi crearne uno nuovo."),
+        "shareChatExisting": .text("Hai già condiviso questa chat."),
+        "shareChatDescription": .text("I messaggi inviati dopo la creazione del link non verranno condivisi. Chi ha l’URL potrà vedere la chat condivisa."),
+        "sharedChatCopied": .text("URL della chat condivisa copiata negli appunti."),
+        "sharedLinkDeleted": .text("Link della chat condivisa eliminato"),
+        "chatShareFailed": .text("Impossibile condividere la chat"),
+        "deleteSharedLinkFailed": .text("Impossibile eliminare il link condiviso"),
+        "chatSettingsTitle": .text("Impostazioni chat"),
+        "chatSettingsApplied": .text("Impostazioni chat applicate"),
+        "hermesContextUsage": .text("Contesto e utilizzo"),
+        "libraryAccessOnlyPeopleAdded": .text("Solo le persone aggiunte"),
+        "libraryAccessEveryoneOnServer": .text("Tutti su questo server"),
+        "libraryAccessAnyoneWithLink": .text("Chiunque abbia il link"),
+        "resourceSharingLoadFailed": .text("Impossibile caricare chi ha accesso."),
+        "chatShareUnavailableOnDevice": .text("Questa chat è conservata su questo dispositivo, quindi non ha un link da condividere."),
+        "chatShareUnavailableTemporary": .text("Una chat temporanea non viene salvata, quindi non ha un link da condividere."),
+        "chatShareUnavailableHermes": .text("Le chat di Hermes non hanno link da condividere."),
+        "chatShareUnavailableReadOnly": .text("Questa chat appartiene a qualcun altro, quindi non puoi condividerla."),
       ])
     case "ja":
       return (.otherOnly, [
@@ -1258,6 +1663,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("アップロード待ち"),
         "nativeChatPageAttachmentUploading": .text("アップロード中"),
         "nativeChatPageTrayChanged": .text("添付ファイルが変わりました。確認してからもう一度送信してください。"),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "選択したファイルのうち %1$ld 件を添付できませんでした。"])]),
         "nativeChatPageContextNotOffered": .text("このモデルはウェブページやナレッジを受け付けません。削除してからもう一度送信してください。"),
         "queuedDraftUploading": .text("ファイルのアップロード完了を待っています"),
         "hermesFilesOnlyInHermesChats": .text("Hermes がファイルを受け付けるのは、Hermes 自身のチャットだけです。"),
@@ -1288,6 +1694,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@秒"),
         "usageQueueTime": .text("キュー時間"),
         "usageLoadDuration": .text("モデル読み込み時間"),
+        "personalToolSettings": .text("ツール設定"),
+        "personalToolSettingsUnavailable": .text("この項目ではあなたの設定は利用できません。"),
+        "personalToolSettingsOwnerChanged": .text("ログイン中のアカウントが変更されたため、何も保存されませんでした。設定を開き直して続行してください。"),
+        "personalToolSettingsInvalid": .text("サーバーがこれらの値を受け付けませんでした。"),
+        "personalToolSettingsSaved": .text("ツール設定を保存しました"),
+        "personalToolSettingsLoadFailed": .text("ツール設定を読み込めませんでした。"),
+        "personalToolSettingsSaveFailed": .text("ツール設定を保存できませんでした。"),
+        "workspaceToolValvesEmpty": .text("バルブはありません"),
+        "workspaceValveRequired": .text("必須"),
+        "workspaceValveDefault": .text("既定"),
+        "workspaceValveCustom": .text("カスタム"),
+        "workspaceValveNone": .text("なし"),
+        "workspaceValveEnabled": .text("有効"),
+        "workspaceValveDisabled": .text("無効"),
+        "workspaceEditorDiscardTitle": .text("変更を破棄しますか？"),
+        "workspaceEditorDiscardMessage": .text("保存していない変更は失われます。"),
+        "workspaceEditorDiscardConfirm": .text("破棄"),
+        "workspaceEditorKeepEditing": .text("編集を続ける"),
+        "chatSettingErrorNotANumber": .text("数値を入力してください。"),
+        "chatSettingErrorNotAWholeNumber": .text("整数を入力してください。"),
+        "directMcpContentTitle": .text("MCP コンテンツ"),
+        "directMcpContentServer": .text("MCP サーバー"),
+        "directMcpContentSearch": .text("プロンプトとリソースを検索"),
+        "directMcpContentPrompts": .text("プロンプト"),
+        "directMcpContentResources": .text("リソース"),
+        "directMcpContentEmpty": .text("このサーバーにはプロンプトもリソースもありません。"),
+        "directMcpContentNoMatches": .text("一致するプロンプトやリソースはありません。"),
+        "directMcpContentLoadFailed": .text("この MCP サーバーからコンテンツを読み込めませんでした。"),
+        "directMcpContentRefresh": .text("MCP コンテンツを更新"),
+        "directMcpContentInsert": .text("挿入"),
+        "directMcpContentPromptHeading": .format("%1$@ の MCP プロンプト: %2$@"),
+        "directMcpContentResourceHeading": .format("%1$@ の MCP リソース: %2$@"),
+        "directMcpContentRoleUser": .text("ユーザー"),
+        "directMcpContentRoleAssistant": .text("アシスタント"),
+        "directMcpContentRoleSystem": .text("システム"),
+        "directMcpContentRequestFailed": .text("この MCP コンテンツを読み込めませんでした。もう一度お試しください。"),
+        "directMcpContentUnsupported": .text("この項目はバイナリか、サポートされていません。テキストのプロンプトまたはリソースを選択してください。"),
+        "directMcpContentChanged": .text("この項目はサーバー上で変更されました。更新してから、もう一度選択してください。"),
+        "directMcpContentTooLarge": .text("このコンテンツは大きすぎるため挿入できません。"),
+        "directMcpContentComposerTooLarge": .text("下書きとこのコンテンツの合計が、メッセージの上限 256 KiB を超えています。下書きまたはコンテンツを短くして、もう一度お試しください。"),
+        "directMcpContentLoading": .text("MCP コンテンツを読み込んでいます…"),
+        "requiredFieldHelper": .text("必須項目"),
+        "continueAction": .text("続行"),
+        "charCount": .format("%1$ld 文字"),
+        "attachmentOwnerChanged": .text("選択中にチャット、アカウント、またはモデルが変わりました。何も添付されていません。"),
+        "saveChat": .text("チャットを保存"),
+        "chatSaved": .text("チャットを履歴に保存しました"),
+        "chatSaveFailed": .text("チャットの保存に失敗しました"),
+        "computerTitle": .text("コンピューター"),
+        "enabled": .text("オン"),
+        "chatExportAction": .text("チャットをエクスポート"),
+        "chatExportJson": .text("バックアップ（JSON）"),
+        "chatExportMarkdown": .text("トランスクリプト（Markdown）"),
+        "chatExportFailed": .text("チャットをエクスポートできませんでした。"),
+        "chatExportUnsentNote": .text("サーバーがまだ受信していない変更も含まれます。"),
+        "chatExportPreparing": .text("エクスポートを準備しています…"),
+        "chatBranchWaitForResponse": .text("この回答が完了するまでお待ちください。"),
+        "copyLink": .text("リンクをコピー"),
+        "updateAndCopyLink": .text("更新してリンクをコピー"),
+        "chatShareAudience": .text("アクセスできるユーザー"),
+        "chatShareAudienceDescription": .text("このチャットを開けるユーザーを選択します"),
+        "shareChatDeleteLink": .text("このリンクを削除"),
+        "shareChatDeleteAndCreate": .text("現在のリンクを削除して、新しいリンクを作成できるようにします。"),
+        "shareChatExisting": .text("このチャットは以前に共有されています。"),
+        "shareChatDescription": .text("リンク作成後に送信したメッセージは共有されません。URL を持つユーザーは共有チャットを表示できます。"),
+        "sharedChatCopied": .text("共有チャットの URL をクリップボードにコピーしました！"),
+        "sharedLinkDeleted": .text("共有チャットリンクを削除しました"),
+        "chatShareFailed": .text("チャットの共有に失敗しました"),
+        "deleteSharedLinkFailed": .text("共有リンクの削除に失敗しました"),
+        "chatSettingsTitle": .text("チャット設定"),
+        "chatSettingsApplied": .text("チャット設定を適用中"),
+        "hermesContextUsage": .text("コンテキストと使用量"),
+        "libraryAccessOnlyPeopleAdded": .text("追加したユーザーのみ"),
+        "libraryAccessEveryoneOnServer": .text("このサーバーの全員"),
+        "libraryAccessAnyoneWithLink": .text("リンクを知っている全員"),
+        "resourceSharingLoadFailed": .text("アクセス権を持つユーザーを読み込めませんでした。"),
+        "chatShareUnavailableOnDevice": .text("このチャットはこのデバイスに保存されているため、共有するリンクがありません。"),
+        "chatShareUnavailableTemporary": .text("一時チャットは保存されないため、共有するリンクがありません。"),
+        "chatShareUnavailableHermes": .text("Hermes のチャットには共有するリンクがありません。"),
+        "chatShareUnavailableReadOnly": .text("このチャットは他のユーザーのものなので、共有できません。"),
       ])
     case "ko":
       return (.otherOnly, [
@@ -1471,6 +1957,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("업로드 대기 중"),
         "nativeChatPageAttachmentUploading": .text("업로드 중"),
         "nativeChatPageTrayChanged": .text("첨부 항목이 바뀌었습니다. 확인한 뒤 다시 보내세요."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "선택한 파일 %1$ld개를 첨부하지 못했습니다."])]),
         "nativeChatPageContextNotOffered": .text("이 모델은 웹 페이지나 지식을 받을 수 없습니다. 제거한 뒤 다시 보내세요."),
         "queuedDraftUploading": .text("파일 업로드가 끝나기를 기다리는 중"),
         "hermesFilesOnlyInHermesChats": .text("Hermes는 자체 채팅에서만 파일을 받습니다."),
@@ -1501,6 +1988,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@초"),
         "usageQueueTime": .text("대기 시간"),
         "usageLoadDuration": .text("모델 로드 시간"),
+        "personalToolSettings": .text("도구 설정"),
+        "personalToolSettingsUnavailable": .text("이 항목에는 내 설정을 사용할 수 없습니다."),
+        "personalToolSettingsOwnerChanged": .text("로그인한 계정이 변경되어 아무것도 저장되지 않았습니다. 설정을 다시 열어 계속하세요."),
+        "personalToolSettingsInvalid": .text("서버가 이 값을 받아들이지 않았습니다."),
+        "personalToolSettingsSaved": .text("도구 설정이 저장됨"),
+        "personalToolSettingsLoadFailed": .text("도구 설정을 불러올 수 없습니다."),
+        "personalToolSettingsSaveFailed": .text("도구 설정을 저장할 수 없습니다."),
+        "workspaceToolValvesEmpty": .text("밸브 없음"),
+        "workspaceValveRequired": .text("필수"),
+        "workspaceValveDefault": .text("기본값"),
+        "workspaceValveCustom": .text("사용자 지정"),
+        "workspaceValveNone": .text("없음"),
+        "workspaceValveEnabled": .text("사용"),
+        "workspaceValveDisabled": .text("사용 안 함"),
+        "workspaceEditorDiscardTitle": .text("변경 사항을 버리시겠습니까?"),
+        "workspaceEditorDiscardMessage": .text("저장하지 않은 변경 사항이 사라집니다."),
+        "workspaceEditorDiscardConfirm": .text("버리기"),
+        "workspaceEditorKeepEditing": .text("계속 편집"),
+        "chatSettingErrorNotANumber": .text("숫자를 입력하세요."),
+        "chatSettingErrorNotAWholeNumber": .text("정수를 입력하세요."),
+        "directMcpContentTitle": .text("MCP 콘텐츠"),
+        "directMcpContentServer": .text("MCP 서버"),
+        "directMcpContentSearch": .text("프롬프트 및 리소스 검색"),
+        "directMcpContentPrompts": .text("프롬프트"),
+        "directMcpContentResources": .text("리소스"),
+        "directMcpContentEmpty": .text("이 서버에는 프롬프트나 리소스가 없습니다."),
+        "directMcpContentNoMatches": .text("일치하는 프롬프트나 리소스가 없습니다."),
+        "directMcpContentLoadFailed": .text("이 MCP 서버에서 콘텐츠를 불러올 수 없습니다."),
+        "directMcpContentRefresh": .text("MCP 콘텐츠 새로 고침"),
+        "directMcpContentInsert": .text("삽입"),
+        "directMcpContentPromptHeading": .format("%1$@의 MCP 프롬프트: %2$@"),
+        "directMcpContentResourceHeading": .format("%1$@의 MCP 리소스: %2$@"),
+        "directMcpContentRoleUser": .text("사용자"),
+        "directMcpContentRoleAssistant": .text("어시스턴트"),
+        "directMcpContentRoleSystem": .text("시스템"),
+        "directMcpContentRequestFailed": .text("이 MCP 콘텐츠를 불러올 수 없습니다. 다시 시도하세요."),
+        "directMcpContentUnsupported": .text("이 항목은 바이너리이거나 지원되지 않습니다. 텍스트 프롬프트나 텍스트 리소스를 선택하세요."),
+        "directMcpContentChanged": .text("이 항목이 서버에서 변경되었습니다. 새로 고친 후 다시 선택하세요."),
+        "directMcpContentTooLarge": .text("이 콘텐츠는 너무 커서 삽입할 수 없습니다."),
+        "directMcpContentComposerTooLarge": .text("초안과 이 콘텐츠가 메시지 한도인 256KiB를 초과합니다. 초안이나 콘텐츠를 줄인 후 다시 시도하세요."),
+        "directMcpContentLoading": .text("MCP 콘텐츠를 불러오는 중…"),
+        "requiredFieldHelper": .text("필수 필드"),
+        "continueAction": .text("계속"),
+        "charCount": .format("%1$ld자"),
+        "attachmentOwnerChanged": .text("선택하는 동안 채팅, 계정 또는 모델이 바뀌었습니다. 아무것도 첨부되지 않았습니다."),
+        "saveChat": .text("채팅 저장"),
+        "chatSaved": .text("채팅이 기록에 저장되었습니다"),
+        "chatSaveFailed": .text("채팅 저장에 실패했습니다"),
+        "computerTitle": .text("컴퓨터"),
+        "enabled": .text("켜짐"),
+        "chatExportAction": .text("채팅 내보내기"),
+        "chatExportJson": .text("백업(JSON)"),
+        "chatExportMarkdown": .text("대화 기록(Markdown)"),
+        "chatExportFailed": .text("채팅을 내보내지 못했습니다."),
+        "chatExportUnsentNote": .text("서버가 아직 받지 못한 변경 사항도 포함됩니다."),
+        "chatExportPreparing": .text("내보내기 준비 중…"),
+        "chatBranchWaitForResponse": .text("이 응답이 끝날 때까지 기다려 주세요."),
+        "copyLink": .text("링크 복사"),
+        "updateAndCopyLink": .text("업데이트하고 링크 복사"),
+        "chatShareAudience": .text("액세스 권한이 있는 사람"),
+        "chatShareAudienceDescription": .text("이 채팅을 열 수 있는 사람을 선택하세요"),
+        "shareChatDeleteLink": .text("이 링크 삭제"),
+        "shareChatDeleteAndCreate": .text("현재 링크를 삭제하여 새 링크를 만들 수 있게 합니다."),
+        "shareChatExisting": .text("이미 이 채팅을 공유했습니다."),
+        "shareChatDescription": .text("링크를 만든 뒤에 보내는 메시지는 공유되지 않습니다. URL이 있는 사용자는 공유된 채팅을 볼 수 있습니다."),
+        "sharedChatCopied": .text("공유 채팅 URL을 클립보드에 복사했습니다."),
+        "sharedLinkDeleted": .text("공유 채팅 링크를 삭제했습니다"),
+        "chatShareFailed": .text("채팅을 공유하지 못했습니다"),
+        "deleteSharedLinkFailed": .text("공유 링크를 삭제하지 못했습니다"),
+        "chatSettingsTitle": .text("채팅 설정"),
+        "chatSettingsApplied": .text("채팅 설정 적용됨"),
+        "hermesContextUsage": .text("컨텍스트 및 사용량"),
+        "libraryAccessOnlyPeopleAdded": .text("추가된 사람만"),
+        "libraryAccessEveryoneOnServer": .text("이 서버의 모든 사람"),
+        "libraryAccessAnyoneWithLink": .text("링크가 있는 모든 사용자"),
+        "resourceSharingLoadFailed": .text("접근 권한이 있는 사람을 불러오지 못했습니다."),
+        "chatShareUnavailableOnDevice": .text("이 채팅은 이 기기에 보관되어 있어 공유할 링크가 없습니다."),
+        "chatShareUnavailableTemporary": .text("임시 채팅은 저장되지 않아 공유할 링크가 없습니다."),
+        "chatShareUnavailableHermes": .text("Hermes 채팅에는 공유할 링크가 없습니다."),
+        "chatShareUnavailableReadOnly": .text("이 채팅은 다른 사람의 것이므로 공유할 수 없습니다."),
       ])
     case "nl":
       return (.oneOther, [
@@ -1684,6 +2251,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("Wacht op uploaden"),
         "nativeChatPageAttachmentUploading": .text("Bezig met uploaden"),
         "nativeChatPageTrayChanged": .text("De bijlagen zijn gewijzigd. Controleer ze en verstuur opnieuw."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Een gekozen bestand kon niet worden bijgevoegd.", .other: "%1$ld gekozen bestanden konden niet worden bijgevoegd."])]),
         "nativeChatPageContextNotOffered": .text("Dit model kan geen webpagina’s of kennis ontvangen. Verwijder ze en verstuur opnieuw."),
         "queuedDraftUploading": .text("Wachten tot een bestand is geüpload"),
         "hermesFilesOnlyInHermesChats": .text("Hermes neemt alleen bestanden aan in zijn eigen chats."),
@@ -1714,6 +2282,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@s"),
         "usageQueueTime": .text("Wachttijd"),
         "usageLoadDuration": .text("Modellaadtijd"),
+        "personalToolSettings": .text("Gereedschapsinstellingen"),
+        "personalToolSettingsUnavailable": .text("Jouw instellingen zijn niet beschikbaar voor dit item."),
+        "personalToolSettingsOwnerChanged": .text("Het ingelogde account is gewijzigd, dus er is niets opgeslagen. Open de instellingen opnieuw om door te gaan."),
+        "personalToolSettingsInvalid": .text("De server heeft deze waarden niet geaccepteerd."),
+        "personalToolSettingsSaved": .text("Gereedschapsinstellingen opgeslagen"),
+        "personalToolSettingsLoadFailed": .text("Kan gereedschapsinstellingen niet laden."),
+        "personalToolSettingsSaveFailed": .text("Kan gereedschapsinstellingen niet opslaan."),
+        "workspaceToolValvesEmpty": .text("Geen kleppen"),
+        "workspaceValveRequired": .text("verplicht"),
+        "workspaceValveDefault": .text("Standaard"),
+        "workspaceValveCustom": .text("Aangepast"),
+        "workspaceValveNone": .text("Geen"),
+        "workspaceValveEnabled": .text("Ingeschakeld"),
+        "workspaceValveDisabled": .text("Uitgeschakeld"),
+        "workspaceEditorDiscardTitle": .text("Wijzigingen weggooien?"),
+        "workspaceEditorDiscardMessage": .text("Je niet-opgeslagen wijzigingen gaan verloren."),
+        "workspaceEditorDiscardConfirm": .text("Weggooien"),
+        "workspaceEditorKeepEditing": .text("Verder bewerken"),
+        "chatSettingErrorNotANumber": .text("Voer een getal in."),
+        "chatSettingErrorNotAWholeNumber": .text("Voer een geheel getal in."),
+        "directMcpContentTitle": .text("MCP-inhoud"),
+        "directMcpContentServer": .text("MCP-server"),
+        "directMcpContentSearch": .text("Prompts en bronnen zoeken"),
+        "directMcpContentPrompts": .text("Prompts"),
+        "directMcpContentResources": .text("Bronnen"),
+        "directMcpContentEmpty": .text("Deze server heeft geen prompts of bronnen."),
+        "directMcpContentNoMatches": .text("Geen overeenkomende prompts of bronnen."),
+        "directMcpContentLoadFailed": .text("Kan geen inhoud laden van deze MCP-server."),
+        "directMcpContentRefresh": .text("MCP-inhoud vernieuwen"),
+        "directMcpContentInsert": .text("Invoegen"),
+        "directMcpContentPromptHeading": .format("MCP-prompt van %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("MCP-bron van %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("Gebruiker"),
+        "directMcpContentRoleAssistant": .text("Assistent"),
+        "directMcpContentRoleSystem": .text("Systeem"),
+        "directMcpContentRequestFailed": .text("Kan deze MCP-inhoud niet laden. Probeer het opnieuw."),
+        "directMcpContentUnsupported": .text("Dit item is binair of wordt niet ondersteund. Kies een tekstprompt of tekstbron."),
+        "directMcpContentChanged": .text("Dit item is op de server gewijzigd. Vernieuw en kies het opnieuw."),
+        "directMcpContentTooLarge": .text("Deze inhoud is te groot om in te voegen."),
+        "directMcpContentComposerTooLarge": .text("Het concept en deze inhoud overschrijden samen de berichtlimiet van 256 KiB. Maak het concept of de inhoud korter en probeer het opnieuw."),
+        "directMcpContentLoading": .text("MCP-inhoud laden…"),
+        "requiredFieldHelper": .text("Verplicht veld"),
+        "continueAction": .text("Doorgaan"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld teken", .other: "%1$ld tekens"])]),
+        "attachmentOwnerChanged": .text("De chat, het account of het model is gewijzigd terwijl je koos. Er is niets bijgevoegd."),
+        "saveChat": .text("Chat opslaan"),
+        "chatSaved": .text("Chat opgeslagen in geschiedenis"),
+        "chatSaveFailed": .text("Chat opslaan mislukt"),
+        "computerTitle": .text("Computer"),
+        "enabled": .text("Aan"),
+        "chatExportAction": .text("Chat exporteren"),
+        "chatExportJson": .text("Back-up (JSON)"),
+        "chatExportMarkdown": .text("Transcript (Markdown)"),
+        "chatExportFailed": .text("De chat kon niet worden geëxporteerd."),
+        "chatExportUnsentNote": .text("Dit omvat wijzigingen die de server nog niet heeft ontvangen."),
+        "chatExportPreparing": .text("Export voorbereiden…"),
+        "chatBranchWaitForResponse": .text("Wacht tot dit antwoord klaar is."),
+        "copyLink": .text("Link kopiëren"),
+        "updateAndCopyLink": .text("Bijwerken en link kopiëren"),
+        "chatShareAudience": .text("Wie heeft toegang"),
+        "chatShareAudienceDescription": .text("Kies wie deze chat kan openen"),
+        "shareChatDeleteLink": .text("Deze link verwijderen"),
+        "shareChatDeleteAndCreate": .text("Verwijdert de huidige link zodat je een nieuwe kunt maken."),
+        "shareChatExisting": .text("Je hebt deze chat al eerder gedeeld."),
+        "shareChatDescription": .text("Berichten die je na het maken van je link verstuurt, worden niet gedeeld. Gebruikers met de URL kunnen de gedeelde chat bekijken."),
+        "sharedChatCopied": .text("URL van gedeelde chat gekopieerd naar klembord."),
+        "sharedLinkDeleted": .text("Link naar gedeelde chat verwijderd"),
+        "chatShareFailed": .text("Chat delen mislukt"),
+        "deleteSharedLinkFailed": .text("Gedeelde link verwijderen mislukt"),
+        "chatSettingsTitle": .text("Chatinstellingen"),
+        "chatSettingsApplied": .text("Chatinstellingen toegepast"),
+        "hermesContextUsage": .text("Context en gebruik"),
+        "libraryAccessOnlyPeopleAdded": .text("Alleen toegevoegde personen"),
+        "libraryAccessEveryoneOnServer": .text("Iedereen op deze server"),
+        "libraryAccessAnyoneWithLink": .text("Iedereen met de link"),
+        "resourceSharingLoadFailed": .text("Kon niet laden wie toegang heeft."),
+        "chatShareUnavailableOnDevice": .text("Deze chat staat op dit apparaat, dus er is geen link om te delen."),
+        "chatShareUnavailableTemporary": .text("Een tijdelijke chat wordt niet opgeslagen, dus er is geen link om te delen."),
+        "chatShareUnavailableHermes": .text("Hermes-chats hebben geen links om te delen."),
+        "chatShareUnavailableReadOnly": .text("Deze chat is van iemand anders, dus je kunt hem niet delen."),
       ])
     case "pl":
       return (.polish, [
@@ -1897,6 +2545,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("Oczekuje na przesłanie"),
         "nativeChatPageAttachmentUploading": .text("Przesyłanie"),
         "nativeChatPageTrayChanged": .text("Załączniki się zmieniły. Sprawdź je i wyślij ponownie."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Nie udało się dołączyć wybranego pliku.", .few: "Nie udało się dołączyć %1$ld wybranych plików.", .many: "Nie udało się dołączyć %1$ld wybranych plików.", .other: "Nie udało się dołączyć %1$ld wybranego pliku."])]),
         "nativeChatPageContextNotOffered": .text("Ten model nie przyjmuje stron internetowych ani wiedzy. Usuń je i wyślij ponownie."),
         "queuedDraftUploading": .text("Czekam na zakończenie przesyłania pliku"),
         "hermesFilesOnlyInHermesChats": .text("Hermes przyjmuje pliki tylko we własnych czatach."),
@@ -1927,6 +2576,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@s"),
         "usageQueueTime": .text("Czas w kolejce"),
         "usageLoadDuration": .text("Czas wczytywania modelu"),
+        "personalToolSettings": .text("Ustawienia narzędzi"),
+        "personalToolSettingsUnavailable": .text("Twoje ustawienia nie są dostępne dla tego elementu."),
+        "personalToolSettingsOwnerChanged": .text("Zalogowane konto zostało zmienione, więc nic nie zapisano. Otwórz ustawienia ponownie, aby kontynuować."),
+        "personalToolSettingsInvalid": .text("Serwer nie zaakceptował tych wartości."),
+        "personalToolSettingsSaved": .text("Zapisano ustawienia narzędzi"),
+        "personalToolSettingsLoadFailed": .text("Nie można wczytać ustawień narzędzi."),
+        "personalToolSettingsSaveFailed": .text("Nie można zapisać ustawień narzędzi."),
+        "workspaceToolValvesEmpty": .text("Brak valves"),
+        "workspaceValveRequired": .text("wymagane"),
+        "workspaceValveDefault": .text("Domyślne"),
+        "workspaceValveCustom": .text("Własne"),
+        "workspaceValveNone": .text("Brak"),
+        "workspaceValveEnabled": .text("Włączone"),
+        "workspaceValveDisabled": .text("Wyłączone"),
+        "workspaceEditorDiscardTitle": .text("Odrzucić zmiany?"),
+        "workspaceEditorDiscardMessage": .text("Niezapisane zmiany zostaną utracone."),
+        "workspaceEditorDiscardConfirm": .text("Odrzuć"),
+        "workspaceEditorKeepEditing": .text("Kontynuuj edycję"),
+        "chatSettingErrorNotANumber": .text("Wpisz liczbę."),
+        "chatSettingErrorNotAWholeNumber": .text("Wpisz liczbę całkowitą."),
+        "directMcpContentTitle": .text("Zawartość MCP"),
+        "directMcpContentServer": .text("Serwer MCP"),
+        "directMcpContentSearch": .text("Szukaj promptów i zasobów"),
+        "directMcpContentPrompts": .text("Prompty"),
+        "directMcpContentResources": .text("Zasoby"),
+        "directMcpContentEmpty": .text("Ten serwer nie ma promptów ani zasobów."),
+        "directMcpContentNoMatches": .text("Brak pasujących promptów lub zasobów."),
+        "directMcpContentLoadFailed": .text("Nie udało się wczytać zawartości z tego serwera MCP."),
+        "directMcpContentRefresh": .text("Odśwież zawartość MCP"),
+        "directMcpContentInsert": .text("Wstaw"),
+        "directMcpContentPromptHeading": .format("Prompt MCP z serwera %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("Zasób MCP z serwera %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("Użytkownik"),
+        "directMcpContentRoleAssistant": .text("Asystent"),
+        "directMcpContentRoleSystem": .text("System"),
+        "directMcpContentRequestFailed": .text("Nie udało się wczytać tej zawartości MCP. Spróbuj ponownie."),
+        "directMcpContentUnsupported": .text("Ten element jest binarny lub nieobsługiwany. Wybierz prompt tekstowy lub zasób tekstowy."),
+        "directMcpContentChanged": .text("Ten element zmienił się na serwerze. Odśwież i wybierz go ponownie."),
+        "directMcpContentTooLarge": .text("Ta zawartość jest za duża, aby ją wstawić."),
+        "directMcpContentComposerTooLarge": .text("Szkic i ta zawartość przekraczają limit wiadomości 256 KiB. Skróć szkic lub zawartość i spróbuj ponownie."),
+        "directMcpContentLoading": .text("Wczytywanie zawartości MCP…"),
+        "requiredFieldHelper": .text("Pole wymagane"),
+        "continueAction": .text("Kontynuuj"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "1 znak", .few: "%1$ld znaki", .many: "%1$ld znaków", .other: "%1$ld znaka"])]),
+        "attachmentOwnerChanged": .text("Czat, konto lub model zmienił się podczas wybierania. Nic nie zostało dołączone."),
+        "saveChat": .text("Zapisz czat"),
+        "chatSaved": .text("Czat zapisany w historii"),
+        "chatSaveFailed": .text("Nie udało się zapisać czatu"),
+        "computerTitle": .text("Komputer"),
+        "enabled": .text("Wł."),
+        "chatExportAction": .text("Eksportuj czat"),
+        "chatExportJson": .text("Kopia zapasowa (JSON)"),
+        "chatExportMarkdown": .text("Transkrypcja (Markdown)"),
+        "chatExportFailed": .text("Nie udało się wyeksportować czatu."),
+        "chatExportUnsentNote": .text("Obejmuje zmiany, których serwer jeszcze nie otrzymał."),
+        "chatExportPreparing": .text("Przygotowywanie eksportu…"),
+        "chatBranchWaitForResponse": .text("Poczekaj, aż ta odpowiedź się zakończy."),
+        "copyLink": .text("Kopiuj link"),
+        "updateAndCopyLink": .text("Zaktualizuj i skopiuj link"),
+        "chatShareAudience": .text("Kto ma dostęp"),
+        "chatShareAudienceDescription": .text("Wybierz, kto może otworzyć ten czat"),
+        "shareChatDeleteLink": .text("Usuń ten link"),
+        "shareChatDeleteAndCreate": .text("Usuwa obecny link, aby można było utworzyć nowy."),
+        "shareChatExisting": .text("Ten czat ma już link do udostępniania."),
+        "shareChatDescription": .text("Wiadomości wysłane po utworzeniu linku nie będą udostępniane. Użytkownicy z adresem URL będą mogli wyświetlić udostępniony czat."),
+        "sharedChatCopied": .text("Skopiowano adres URL udostępnionego czatu do schowka!"),
+        "sharedLinkDeleted": .text("Usunięto link do udostępnionego czatu"),
+        "chatShareFailed": .text("Nie udało się udostępnić czatu"),
+        "deleteSharedLinkFailed": .text("Nie udało się usunąć linku do udostępniania"),
+        "chatSettingsTitle": .text("Ustawienia czatu"),
+        "chatSettingsApplied": .text("Zastosowano ustawienia czatu"),
+        "hermesContextUsage": .text("Kontekst i użycie"),
+        "libraryAccessOnlyPeopleAdded": .text("Tylko dodane osoby"),
+        "libraryAccessEveryoneOnServer": .text("Wszyscy na tym serwerze"),
+        "libraryAccessAnyoneWithLink": .text("Każdy, kto ma link"),
+        "resourceSharingLoadFailed": .text("Nie udało się wczytać listy osób z dostępem."),
+        "chatShareUnavailableOnDevice": .text("Ten czat jest przechowywany na tym urządzeniu, więc nie ma linku do udostępnienia."),
+        "chatShareUnavailableTemporary": .text("Czat tymczasowy nie jest zapisywany, więc nie ma linku do udostępnienia."),
+        "chatShareUnavailableHermes": .text("Czaty Hermes nie mają linków do udostępnienia."),
+        "chatShareUnavailableReadOnly": .text("Ten czat należy do kogoś innego, więc nie możesz go udostępnić."),
       ])
     case "ru":
       return (.russian, [
@@ -2110,6 +2839,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("Ожидает загрузки"),
         "nativeChatPageAttachmentUploading": .text("Загрузка"),
         "nativeChatPageTrayChanged": .text("Вложения изменились. Проверьте их и отправьте снова."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Не удалось прикрепить %1$ld выбранный файл.", .few: "Не удалось прикрепить %1$ld выбранных файла.", .many: "Не удалось прикрепить %1$ld выбранных файлов.", .other: "Не удалось прикрепить %1$ld выбранного файла."])]),
         "nativeChatPageContextNotOffered": .text("Эта модель не принимает веб-страницы и знания. Удалите их и отправьте снова."),
         "queuedDraftUploading": .text("Ожидание загрузки файла"),
         "hermesFilesOnlyInHermesChats": .text("Hermes принимает файлы только в своих собственных чатах."),
@@ -2140,6 +2870,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@с"),
         "usageQueueTime": .text("Время в очереди"),
         "usageLoadDuration": .text("Время загрузки модели"),
+        "personalToolSettings": .text("Настройки инструментов"),
+        "personalToolSettingsUnavailable": .text("Ваши настройки недоступны для этого элемента."),
+        "personalToolSettingsOwnerChanged": .text("Учётная запись изменилась, поэтому ничего не сохранено. Откройте настройки снова, чтобы продолжить."),
+        "personalToolSettingsInvalid": .text("Сервер не принял эти значения."),
+        "personalToolSettingsSaved": .text("Настройки инструментов сохранены"),
+        "personalToolSettingsLoadFailed": .text("Не удалось загрузить настройки инструментов."),
+        "personalToolSettingsSaveFailed": .text("Не удалось сохранить настройки инструментов."),
+        "workspaceToolValvesEmpty": .text("Нет параметров"),
+        "workspaceValveRequired": .text("обязательно"),
+        "workspaceValveDefault": .text("По умолчанию"),
+        "workspaceValveCustom": .text("Своё значение"),
+        "workspaceValveNone": .text("Нет"),
+        "workspaceValveEnabled": .text("Включено"),
+        "workspaceValveDisabled": .text("Выключено"),
+        "workspaceEditorDiscardTitle": .text("Сбросить изменения?"),
+        "workspaceEditorDiscardMessage": .text("Все несохраненные изменения будут потеряны."),
+        "workspaceEditorDiscardConfirm": .text("Сбросить"),
+        "workspaceEditorKeepEditing": .text("Продолжить редактирование"),
+        "chatSettingErrorNotANumber": .text("Введите число."),
+        "chatSettingErrorNotAWholeNumber": .text("Введите целое число."),
+        "directMcpContentTitle": .text("Контент MCP"),
+        "directMcpContentServer": .text("MCP-сервер"),
+        "directMcpContentSearch": .text("Поиск промптов и ресурсов"),
+        "directMcpContentPrompts": .text("Промпты"),
+        "directMcpContentResources": .text("Ресурсы"),
+        "directMcpContentEmpty": .text("На этом сервере нет промптов и ресурсов."),
+        "directMcpContentNoMatches": .text("Подходящих промптов и ресурсов нет."),
+        "directMcpContentLoadFailed": .text("Не удалось загрузить контент с этого MCP-сервера."),
+        "directMcpContentRefresh": .text("Обновить контент MCP"),
+        "directMcpContentInsert": .text("Вставить"),
+        "directMcpContentPromptHeading": .format("MCP-промпт с сервера %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("MCP-ресурс с сервера %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("Пользователь"),
+        "directMcpContentRoleAssistant": .text("Ассистент"),
+        "directMcpContentRoleSystem": .text("Системный"),
+        "directMcpContentRequestFailed": .text("Не удалось загрузить этот контент MCP. Повторите попытку."),
+        "directMcpContentUnsupported": .text("Этот элемент двоичный или не поддерживается. Выберите текстовый промпт или текстовый ресурс."),
+        "directMcpContentChanged": .text("Этот элемент изменился на сервере. Обновите список и выберите его снова."),
+        "directMcpContentTooLarge": .text("Этот контент слишком велик для вставки."),
+        "directMcpContentComposerTooLarge": .text("Черновик вместе с этим контентом превышает лимит сообщения в 256 КиБ. Сократите черновик или контент и повторите попытку."),
+        "directMcpContentLoading": .text("Загрузка контента MCP…"),
+        "requiredFieldHelper": .text("Обязательное поле"),
+        "continueAction": .text("Продолжить"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld символ", .few: "%1$ld символа", .many: "%1$ld символов", .other: "%1$ld символа"])]),
+        "attachmentOwnerChanged": .text("Чат, аккаунт или модель изменились, пока вы выбирали. Ничего не прикреплено."),
+        "saveChat": .text("Сохранить чат"),
+        "chatSaved": .text("Чат сохранён в истории"),
+        "chatSaveFailed": .text("Не удалось сохранить чат"),
+        "computerTitle": .text("Компьютер"),
+        "enabled": .text("Вкл."),
+        "chatExportAction": .text("Экспортировать чат"),
+        "chatExportJson": .text("Резервная копия (JSON)"),
+        "chatExportMarkdown": .text("Расшифровка (Markdown)"),
+        "chatExportFailed": .text("Не удалось экспортировать чат."),
+        "chatExportUnsentNote": .text("Включает изменения, которые сервер ещё не получил."),
+        "chatExportPreparing": .text("Подготовка экспорта…"),
+        "chatBranchWaitForResponse": .text("Дождитесь завершения этого ответа."),
+        "copyLink": .text("Копировать ссылку"),
+        "updateAndCopyLink": .text("Обновить и копировать ссылку"),
+        "chatShareAudience": .text("У кого есть доступ"),
+        "chatShareAudienceDescription": .text("Выберите, кто может открыть этот чат"),
+        "shareChatDeleteLink": .text("Удалить эту ссылку"),
+        "shareChatDeleteAndCreate": .text("Удаляет текущую ссылку, чтобы можно было создать новую."),
+        "shareChatExisting": .text("Вы уже делились этим чатом."),
+        "shareChatDescription": .text("Сообщения, отправленные после создания ссылки, не будут доступны по ней. Пользователи с URL смогут просматривать опубликованный чат."),
+        "sharedChatCopied": .text("URL опубликованного чата скопирован в буфер обмена."),
+        "sharedLinkDeleted": .text("Ссылка на опубликованный чат удалена"),
+        "chatShareFailed": .text("Не удалось поделиться чатом"),
+        "deleteSharedLinkFailed": .text("Не удалось удалить ссылку"),
+        "chatSettingsTitle": .text("Настройки чата"),
+        "chatSettingsApplied": .text("Настройки чата применены"),
+        "hermesContextUsage": .text("Контекст и использование"),
+        "libraryAccessOnlyPeopleAdded": .text("Только добавленные люди"),
+        "libraryAccessEveryoneOnServer": .text("Все на этом сервере"),
+        "libraryAccessAnyoneWithLink": .text("Все, у кого есть ссылка"),
+        "resourceSharingLoadFailed": .text("Не удалось загрузить список тех, у кого есть доступ."),
+        "chatShareUnavailableOnDevice": .text("Этот чат хранится на этом устройстве, поэтому у него нет ссылки для общего доступа."),
+        "chatShareUnavailableTemporary": .text("Временный чат не сохраняется, поэтому у него нет ссылки для общего доступа."),
+        "chatShareUnavailableHermes": .text("У чатов Hermes нет ссылок для общего доступа."),
+        "chatShareUnavailableReadOnly": .text("Этот чат принадлежит другому пользователю, поэтому вы не можете им поделиться."),
       ])
     case "sk":
       return (.czech, [
@@ -2323,6 +3133,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("Čaká na nahratie"),
         "nativeChatPageAttachmentUploading": .text("Nahrávanie"),
         "nativeChatPageTrayChanged": .text("Prílohy sa zmenili. Skontrolujte ich a odošlite znova."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Vybraný súbor sa nepodarilo pripojiť.", .few: "%1$ld vybrané súbory sa nepodarilo pripojiť.", .many: "%1$ld vybraného súboru sa nepodarilo pripojiť.", .other: "%1$ld vybraných súborov sa nepodarilo pripojiť."])]),
         "nativeChatPageContextNotOffered": .text("Tento model neprijíma webové stránky ani znalosti. Odstráňte ich a odošlite znova."),
         "queuedDraftUploading": .text("Čaká sa na dokončenie nahrávania súboru"),
         "hermesFilesOnlyInHermesChats": .text("Hermes prijíma súbory len vo svojich vlastných chatoch."),
@@ -2353,6 +3164,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@ s"),
         "usageQueueTime": .text("Čas vo fronte"),
         "usageLoadDuration": .text("Čas načítania modelu"),
+        "personalToolSettings": .text("Nastavenia nástrojov"),
+        "personalToolSettingsUnavailable": .text("Vaše nastavenia nie sú pre túto položku k dispozícii."),
+        "personalToolSettingsOwnerChanged": .text("Prihlásený účet sa zmenil, preto sa nič neuložilo. Znova otvorte nastavenia a pokračujte."),
+        "personalToolSettingsInvalid": .text("Server tieto hodnoty neprijal."),
+        "personalToolSettingsSaved": .text("Nastavenia nástrojov uložené"),
+        "personalToolSettingsLoadFailed": .text("Nastavenia nástrojov sa nepodarilo načítať."),
+        "personalToolSettingsSaveFailed": .text("Nastavenia nástrojov sa nepodarilo uložiť."),
+        "workspaceToolValvesEmpty": .text("Žiadne ventily"),
+        "workspaceValveRequired": .text("povinné"),
+        "workspaceValveDefault": .text("Predvolené"),
+        "workspaceValveCustom": .text("Vlastné"),
+        "workspaceValveNone": .text("Žiadne"),
+        "workspaceValveEnabled": .text("Zapnuté"),
+        "workspaceValveDisabled": .text("Vypnuté"),
+        "workspaceEditorDiscardTitle": .text("Zahodiť zmeny?"),
+        "workspaceEditorDiscardMessage": .text("Neuložené zmeny sa stratia."),
+        "workspaceEditorDiscardConfirm": .text("Zahodiť"),
+        "workspaceEditorKeepEditing": .text("Pokračovať v úpravách"),
+        "chatSettingErrorNotANumber": .text("Zadajte číslo."),
+        "chatSettingErrorNotAWholeNumber": .text("Zadajte celé číslo."),
+        "directMcpContentTitle": .text("Obsah MCP"),
+        "directMcpContentServer": .text("Server MCP"),
+        "directMcpContentSearch": .text("Hľadať prompty a zdroje"),
+        "directMcpContentPrompts": .text("Prompty"),
+        "directMcpContentResources": .text("Zdroje"),
+        "directMcpContentEmpty": .text("Tento server nemá žiadne prompty ani zdroje."),
+        "directMcpContentNoMatches": .text("Žiadne zodpovedajúce prompty ani zdroje."),
+        "directMcpContentLoadFailed": .text("Obsah z tohto servera MCP sa nepodarilo načítať."),
+        "directMcpContentRefresh": .text("Obnoviť obsah MCP"),
+        "directMcpContentInsert": .text("Vložiť"),
+        "directMcpContentPromptHeading": .format("Prompt MCP zo servera %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("Zdroj MCP zo servera %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("Používateľ"),
+        "directMcpContentRoleAssistant": .text("Asistent"),
+        "directMcpContentRoleSystem": .text("Systém"),
+        "directMcpContentRequestFailed": .text("Tento obsah MCP sa nepodarilo načítať. Skúste to znova."),
+        "directMcpContentUnsupported": .text("Táto položka je binárna alebo nepodporovaná. Vyberte textový prompt alebo textový zdroj."),
+        "directMcpContentChanged": .text("Táto položka sa na serveri zmenila. Obnovte obsah a vyberte ju znova."),
+        "directMcpContentTooLarge": .text("Tento obsah je príliš veľký na vloženie."),
+        "directMcpContentComposerTooLarge": .text("Koncept a tento obsah spolu prekračujú limit správy 256 KiB. Skráťte koncept alebo obsah a skúste to znova."),
+        "directMcpContentLoading": .text("Načítava sa obsah MCP…"),
+        "requiredFieldHelper": .text("Povinné pole"),
+        "continueAction": .text("Pokračovať"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "1 znak", .few: "%1$ld znaky", .other: "%1$ld znakov"])]),
+        "attachmentOwnerChanged": .text("Chat, účet alebo model sa počas výberu zmenil. Nič nebolo pripojené."),
+        "saveChat": .text("Uložiť chat"),
+        "chatSaved": .text("Chat uložený do histórie"),
+        "chatSaveFailed": .text("Chat sa nepodarilo uložiť"),
+        "computerTitle": .text("Počítač"),
+        "enabled": .text("Zapnuté"),
+        "chatExportAction": .text("Exportovať chat"),
+        "chatExportJson": .text("Záloha (JSON)"),
+        "chatExportMarkdown": .text("Prepis (Markdown)"),
+        "chatExportFailed": .text("Chat sa nepodarilo exportovať."),
+        "chatExportUnsentNote": .text("Zahŕňa zmeny, ktoré server ešte neprijal."),
+        "chatExportPreparing": .text("Pripravuje sa export…"),
+        "chatBranchWaitForResponse": .text("Počkajte, kým sa táto odpoveď dokončí."),
+        "copyLink": .text("Kopírovať odkaz"),
+        "updateAndCopyLink": .text("Aktualizovať a skopírovať odkaz"),
+        "chatShareAudience": .text("Kto má prístup"),
+        "chatShareAudienceDescription": .text("Vyberte, kto môže otvoriť tento chat"),
+        "shareChatDeleteLink": .text("Odstrániť tento odkaz"),
+        "shareChatDeleteAndCreate": .text("Odstráni aktuálny odkaz, aby ste mohli vytvoriť nový."),
+        "shareChatExisting": .text("Tento chat ste už predtým zdieľali."),
+        "shareChatDescription": .text("Správy odoslané po vytvorení odkazu nebudú zdieľané. Používatelia s URL si budú môcť zdieľaný chat zobraziť."),
+        "sharedChatCopied": .text("URL zdieľaného chatu bola skopírovaná do schránky!"),
+        "sharedLinkDeleted": .text("Odkaz na zdieľaný chat odstránený"),
+        "chatShareFailed": .text("Chat sa nepodarilo zdieľať"),
+        "deleteSharedLinkFailed": .text("Zdieľaný odkaz sa nepodarilo odstrániť"),
+        "chatSettingsTitle": .text("Nastavenia chatu"),
+        "chatSettingsApplied": .text("Nastavenia chatu použité"),
+        "hermesContextUsage": .text("Kontext a využitie"),
+        "libraryAccessOnlyPeopleAdded": .text("Len pridaní ľudia"),
+        "libraryAccessEveryoneOnServer": .text("Všetci na tomto serveri"),
+        "libraryAccessAnyoneWithLink": .text("Ktokoľvek s odkazom"),
+        "resourceSharingLoadFailed": .text("Nepodarilo sa načítať, kto má prístup."),
+        "chatShareUnavailableOnDevice": .text("Tento chat je uložený v tomto zariadení, takže nemá odkaz na zdieľanie."),
+        "chatShareUnavailableTemporary": .text("Dočasný chat sa neukladá, takže nemá odkaz na zdieľanie."),
+        "chatShareUnavailableHermes": .text("Chaty Hermes nemajú odkazy na zdieľanie."),
+        "chatShareUnavailableReadOnly": .text("Tento chat patrí niekomu inému, takže ho nemôžete zdieľať."),
       ])
     case "zh-Hans":
       return (.otherOnly, [
@@ -2536,6 +3427,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("等待上传"),
         "nativeChatPageAttachmentUploading": .text("正在上传"),
         "nativeChatPageTrayChanged": .text("附件已更改。请检查后重新发送。"),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "有 %1$ld 个所选文件无法附加。"])]),
         "nativeChatPageContextNotOffered": .text("此模型无法接收网页或知识库。请移除后重新发送。"),
         "queuedDraftUploading": .text("正在等待文件上传完成"),
         "hermesFilesOnlyInHermesChats": .text("Hermes 只在它自己的聊天中接受文件。"),
@@ -2566,6 +3458,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@秒"),
         "usageQueueTime": .text("排队时间"),
         "usageLoadDuration": .text("模型加载时间"),
+        "personalToolSettings": .text("工具设置"),
+        "personalToolSettingsUnavailable": .text("此项目没有可用的个人设置。"),
+        "personalToolSettingsOwnerChanged": .text("已登录的账户发生了变化，因此未保存任何内容。请重新打开设置后继续。"),
+        "personalToolSettingsInvalid": .text("服务器未接受这些值。"),
+        "personalToolSettingsSaved": .text("工具设置已保存"),
+        "personalToolSettingsLoadFailed": .text("无法加载工具设置。"),
+        "personalToolSettingsSaveFailed": .text("无法保存工具设置。"),
+        "workspaceToolValvesEmpty": .text("无配置项"),
+        "workspaceValveRequired": .text("必填"),
+        "workspaceValveDefault": .text("默认"),
+        "workspaceValveCustom": .text("自定义"),
+        "workspaceValveNone": .text("无"),
+        "workspaceValveEnabled": .text("已启用"),
+        "workspaceValveDisabled": .text("已停用"),
+        "workspaceEditorDiscardTitle": .text("放弃更改？"),
+        "workspaceEditorDiscardMessage": .text("未保存的更改将会丢失。"),
+        "workspaceEditorDiscardConfirm": .text("放弃"),
+        "workspaceEditorKeepEditing": .text("继续编辑"),
+        "chatSettingErrorNotANumber": .text("请输入数字。"),
+        "chatSettingErrorNotAWholeNumber": .text("请输入整数。"),
+        "directMcpContentTitle": .text("MCP 内容"),
+        "directMcpContentServer": .text("MCP 服务器"),
+        "directMcpContentSearch": .text("搜索提示词和资源"),
+        "directMcpContentPrompts": .text("提示词"),
+        "directMcpContentResources": .text("资源"),
+        "directMcpContentEmpty": .text("此服务器没有提示词或资源。"),
+        "directMcpContentNoMatches": .text("没有匹配的提示词或资源。"),
+        "directMcpContentLoadFailed": .text("无法从此 MCP 服务器加载内容。"),
+        "directMcpContentRefresh": .text("刷新 MCP 内容"),
+        "directMcpContentInsert": .text("插入"),
+        "directMcpContentPromptHeading": .format("来自 %1$@ 的 MCP 提示词：%2$@"),
+        "directMcpContentResourceHeading": .format("来自 %1$@ 的 MCP 资源：%2$@"),
+        "directMcpContentRoleUser": .text("用户"),
+        "directMcpContentRoleAssistant": .text("助手"),
+        "directMcpContentRoleSystem": .text("系统"),
+        "directMcpContentRequestFailed": .text("无法加载此 MCP 内容。请重试。"),
+        "directMcpContentUnsupported": .text("此项为二进制内容或不受支持。请选择文本提示词或文本资源。"),
+        "directMcpContentChanged": .text("此项已在服务器上更改。请刷新后重新选择。"),
+        "directMcpContentTooLarge": .text("此内容太大，无法插入。"),
+        "directMcpContentComposerTooLarge": .text("草稿和此内容超出了 256 KiB 的消息上限。请缩短草稿或内容后重试。"),
+        "directMcpContentLoading": .text("正在加载 MCP 内容…"),
+        "requiredFieldHelper": .text("必填项"),
+        "continueAction": .text("继续"),
+        "charCount": .format("%1$ld 字符"),
+        "attachmentOwnerChanged": .text("选择期间聊天、账户或模型已更改。未附加任何内容。"),
+        "saveChat": .text("保存聊天"),
+        "chatSaved": .text("聊天已保存到历史记录"),
+        "chatSaveFailed": .text("无法保存聊天"),
+        "computerTitle": .text("电脑"),
+        "enabled": .text("开启"),
+        "chatExportAction": .text("导出聊天"),
+        "chatExportJson": .text("备份（JSON）"),
+        "chatExportMarkdown": .text("对话记录（Markdown）"),
+        "chatExportFailed": .text("无法导出此聊天。"),
+        "chatExportUnsentNote": .text("其中包含服务器尚未收到的更改。"),
+        "chatExportPreparing": .text("正在准备导出…"),
+        "chatBranchWaitForResponse": .text("请等待此回复完成。"),
+        "copyLink": .text("复制链接"),
+        "updateAndCopyLink": .text("更新并复制链接"),
+        "chatShareAudience": .text("谁有访问权限"),
+        "chatShareAudienceDescription": .text("选择谁可以打开此聊天"),
+        "shareChatDeleteLink": .text("删除此链接"),
+        "shareChatDeleteAndCreate": .text("移除当前链接，以便创建新的链接。"),
+        "shareChatExisting": .text("你之前已分享过此聊天。"),
+        "shareChatDescription": .text("创建链接后发送的消息不会被分享。拥有该 URL 的用户可以查看已分享的聊天。"),
+        "sharedChatCopied": .text("已将分享聊天 URL 复制到剪贴板。"),
+        "sharedLinkDeleted": .text("已删除分享聊天链接"),
+        "chatShareFailed": .text("分享聊天失败"),
+        "deleteSharedLinkFailed": .text("删除分享链接失败"),
+        "chatSettingsTitle": .text("聊天设置"),
+        "chatSettingsApplied": .text("已应用聊天设置"),
+        "hermesContextUsage": .text("上下文与用量"),
+        "libraryAccessOnlyPeopleAdded": .text("仅限已添加的人"),
+        "libraryAccessEveryoneOnServer": .text("此服务器上的所有人"),
+        "libraryAccessAnyoneWithLink": .text("任何拥有链接的人"),
+        "resourceSharingLoadFailed": .text("无法加载有权访问的人员。"),
+        "chatShareUnavailableOnDevice": .text("此聊天保存在此设备上，因此没有可分享的链接。"),
+        "chatShareUnavailableTemporary": .text("临时聊天不会被保存，因此没有可分享的链接。"),
+        "chatShareUnavailableHermes": .text("Hermes 聊天没有可分享的链接。"),
+        "chatShareUnavailableReadOnly": .text("此聊天属于其他人，因此你无法分享。"),
       ])
     case "zh-Hant":
       return (.otherOnly, [
@@ -2749,6 +3721,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("等待上傳"),
         "nativeChatPageAttachmentUploading": .text("正在上傳"),
         "nativeChatPageTrayChanged": .text("附件已變更。請檢查後重新傳送。"),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "有 %1$ld 個所選檔案無法附加。"])]),
         "nativeChatPageContextNotOffered": .text("此模型無法接收網頁或知識庫。請移除後重新傳送。"),
         "queuedDraftUploading": .text("正在等待檔案上傳完成"),
         "hermesFilesOnlyInHermesChats": .text("Hermes 只在它自己的聊天中接受檔案。"),
@@ -2779,6 +3752,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@秒"),
         "usageQueueTime": .text("排隊時間"),
         "usageLoadDuration": .text("模型載入時間"),
+        "personalToolSettings": .text("工具設定"),
+        "personalToolSettingsUnavailable": .text("此項目沒有可用的個人設定。"),
+        "personalToolSettingsOwnerChanged": .text("已登入的帳號已變更，因此未儲存任何內容。請重新開啟設定後繼續。"),
+        "personalToolSettingsInvalid": .text("伺服器未接受這些值。"),
+        "personalToolSettingsSaved": .text("工具設定已儲存"),
+        "personalToolSettingsLoadFailed": .text("無法載入工具設定。"),
+        "personalToolSettingsSaveFailed": .text("無法儲存工具設定。"),
+        "workspaceToolValvesEmpty": .text("沒有設定項目"),
+        "workspaceValveRequired": .text("必填"),
+        "workspaceValveDefault": .text("預設"),
+        "workspaceValveCustom": .text("自訂"),
+        "workspaceValveNone": .text("無"),
+        "workspaceValveEnabled": .text("已啟用"),
+        "workspaceValveDisabled": .text("已停用"),
+        "workspaceEditorDiscardTitle": .text("要捨棄變更嗎？"),
+        "workspaceEditorDiscardMessage": .text("未儲存的變更將會遺失。"),
+        "workspaceEditorDiscardConfirm": .text("捨棄"),
+        "workspaceEditorKeepEditing": .text("繼續編輯"),
+        "chatSettingErrorNotANumber": .text("請輸入數字。"),
+        "chatSettingErrorNotAWholeNumber": .text("請輸入整數。"),
+        "directMcpContentTitle": .text("MCP 內容"),
+        "directMcpContentServer": .text("MCP 伺服器"),
+        "directMcpContentSearch": .text("搜尋提示詞和資源"),
+        "directMcpContentPrompts": .text("提示詞"),
+        "directMcpContentResources": .text("資源"),
+        "directMcpContentEmpty": .text("此伺服器沒有提示詞或資源。"),
+        "directMcpContentNoMatches": .text("沒有相符的提示詞或資源。"),
+        "directMcpContentLoadFailed": .text("無法從此 MCP 伺服器載入內容。"),
+        "directMcpContentRefresh": .text("重新整理 MCP 內容"),
+        "directMcpContentInsert": .text("插入"),
+        "directMcpContentPromptHeading": .format("來自 %1$@ 的 MCP 提示詞：%2$@"),
+        "directMcpContentResourceHeading": .format("來自 %1$@ 的 MCP 資源：%2$@"),
+        "directMcpContentRoleUser": .text("使用者"),
+        "directMcpContentRoleAssistant": .text("助理"),
+        "directMcpContentRoleSystem": .text("系統"),
+        "directMcpContentRequestFailed": .text("無法載入此 MCP 內容。請再試一次。"),
+        "directMcpContentUnsupported": .text("此項目為二進位內容或不受支援。請選擇文字提示詞或文字資源。"),
+        "directMcpContentChanged": .text("此項目已在伺服器上變更。請重新整理後再選擇一次。"),
+        "directMcpContentTooLarge": .text("此內容太大，無法插入。"),
+        "directMcpContentComposerTooLarge": .text("草稿和此內容超過 256 KiB 的訊息上限。請縮短草稿或內容後再試一次。"),
+        "directMcpContentLoading": .text("正在載入 MCP 內容…"),
+        "requiredFieldHelper": .text("必填項"),
+        "continueAction": .text("繼續"),
+        "charCount": .format("%1$ld 字元"),
+        "attachmentOwnerChanged": .text("選擇期間聊天、帳戶或模型已變更。未附加任何內容。"),
+        "saveChat": .text("儲存聊天"),
+        "chatSaved": .text("聊天已儲存到歷史記錄"),
+        "chatSaveFailed": .text("無法儲存聊天"),
+        "computerTitle": .text("電腦"),
+        "enabled": .text("開啟"),
+        "chatExportAction": .text("匯出聊天"),
+        "chatExportJson": .text("備份（JSON）"),
+        "chatExportMarkdown": .text("對話紀錄（Markdown）"),
+        "chatExportFailed": .text("無法匯出此聊天。"),
+        "chatExportUnsentNote": .text("其中包含伺服器尚未收到的變更。"),
+        "chatExportPreparing": .text("正在準備匯出…"),
+        "chatBranchWaitForResponse": .text("請等待此回覆完成。"),
+        "copyLink": .text("複製連結"),
+        "updateAndCopyLink": .text("更新並複製連結"),
+        "chatShareAudience": .text("誰有存取權"),
+        "chatShareAudienceDescription": .text("選擇誰可以開啟此聊天"),
+        "shareChatDeleteLink": .text("刪除此連結"),
+        "shareChatDeleteAndCreate": .text("移除目前的連結，以便建立新的連結。"),
+        "shareChatExisting": .text("你之前已分享過此聊天。"),
+        "shareChatDescription": .text("建立連結後傳送的訊息不會被分享。擁有該 URL 的使用者可以查看已分享的聊天。"),
+        "sharedChatCopied": .text("已將分享聊天 URL 複製到剪貼簿。"),
+        "sharedLinkDeleted": .text("已刪除分享聊天連結"),
+        "chatShareFailed": .text("分享聊天失敗"),
+        "deleteSharedLinkFailed": .text("刪除分享連結失敗"),
+        "chatSettingsTitle": .text("聊天設定"),
+        "chatSettingsApplied": .text("已套用聊天設定"),
+        "hermesContextUsage": .text("上下文與用量"),
+        "libraryAccessOnlyPeopleAdded": .text("僅限已新增的人"),
+        "libraryAccessEveryoneOnServer": .text("此伺服器上的所有人"),
+        "libraryAccessAnyoneWithLink": .text("任何知道連結的人"),
+        "resourceSharingLoadFailed": .text("無法載入有權存取的人員。"),
+        "chatShareUnavailableOnDevice": .text("此聊天保存在此裝置上，因此沒有可分享的連結。"),
+        "chatShareUnavailableTemporary": .text("臨時聊天不會被儲存，因此沒有可分享的連結。"),
+        "chatShareUnavailableHermes": .text("Hermes 聊天沒有可分享的連結。"),
+        "chatShareUnavailableReadOnly": .text("此聊天屬於其他人，因此你無法分享。"),
       ])
     default:
       return (.oneOther, [
@@ -2962,6 +4015,7 @@ extension ConduitStrings {
         "nativeChatPageAttachmentWaiting": .text("Waiting to upload"),
         "nativeChatPageAttachmentUploading": .text("Uploading"),
         "nativeChatPageTrayChanged": .text("The attachments changed. Check them and send again."),
+        "nativeChatPagePicksNotCopied": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "A file you picked couldn't be attached.", .other: "%1$ld files you picked couldn't be attached."])]),
         "nativeChatPageContextNotOffered": .text("This model cannot take web pages or knowledge. Remove them and send again."),
         "queuedDraftUploading": .text("Waiting for a file to finish uploading"),
         "hermesFilesOnlyInHermesChats": .text("Hermes takes files only in its own chats."),
@@ -2992,6 +4046,86 @@ extension ConduitStrings {
         "usageSecondsFormat": .format("%1$@s"),
         "usageQueueTime": .text("Queue Time"),
         "usageLoadDuration": .text("Model Load Time"),
+        "personalToolSettings": .text("Tool Settings"),
+        "personalToolSettingsUnavailable": .text("Your settings aren't available for this item."),
+        "personalToolSettingsOwnerChanged": .text("The signed-in account changed, so nothing was saved. Reopen settings to continue."),
+        "personalToolSettingsInvalid": .text("The server didn't accept these values."),
+        "personalToolSettingsSaved": .text("Tool settings saved"),
+        "personalToolSettingsLoadFailed": .text("Couldn't load tool settings."),
+        "personalToolSettingsSaveFailed": .text("Couldn't save tool settings."),
+        "workspaceToolValvesEmpty": .text("No valves"),
+        "workspaceValveRequired": .text("required"),
+        "workspaceValveDefault": .text("Default"),
+        "workspaceValveCustom": .text("Custom"),
+        "workspaceValveNone": .text("None"),
+        "workspaceValveEnabled": .text("Enabled"),
+        "workspaceValveDisabled": .text("Disabled"),
+        "workspaceEditorDiscardTitle": .text("Discard changes?"),
+        "workspaceEditorDiscardMessage": .text("Your unsaved changes will be lost."),
+        "workspaceEditorDiscardConfirm": .text("Discard"),
+        "workspaceEditorKeepEditing": .text("Keep Editing"),
+        "chatSettingErrorNotANumber": .text("Enter a number."),
+        "chatSettingErrorNotAWholeNumber": .text("Enter a whole number."),
+        "directMcpContentTitle": .text("MCP Content"),
+        "directMcpContentServer": .text("MCP Server"),
+        "directMcpContentSearch": .text("Search prompts and resources"),
+        "directMcpContentPrompts": .text("Prompts"),
+        "directMcpContentResources": .text("Resources"),
+        "directMcpContentEmpty": .text("This server has no prompts or resources."),
+        "directMcpContentNoMatches": .text("No matching prompts or resources."),
+        "directMcpContentLoadFailed": .text("Could not load content from this MCP server."),
+        "directMcpContentRefresh": .text("Refresh MCP Content"),
+        "directMcpContentInsert": .text("Insert"),
+        "directMcpContentPromptHeading": .format("MCP prompt from %1$@: %2$@"),
+        "directMcpContentResourceHeading": .format("MCP resource from %1$@: %2$@"),
+        "directMcpContentRoleUser": .text("User"),
+        "directMcpContentRoleAssistant": .text("Assistant"),
+        "directMcpContentRoleSystem": .text("System"),
+        "directMcpContentRequestFailed": .text("Could not load this MCP content. Try again."),
+        "directMcpContentUnsupported": .text("This item is binary or unsupported. Choose a text prompt or text resource."),
+        "directMcpContentChanged": .text("This item changed on the server. Refresh and choose it again."),
+        "directMcpContentTooLarge": .text("This content is too large to insert."),
+        "directMcpContentComposerTooLarge": .text("The draft and this content exceed the 256 KiB message limit. Shorten the draft or content and try again."),
+        "directMcpContentLoading": .text("Loading MCP content…"),
+        "requiredFieldHelper": .text("Required field"),
+        "continueAction": .text("Continue"),
+        "charCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld character", .other: "%1$ld characters"])]),
+        "attachmentOwnerChanged": .text("The chat, account or model changed while you were choosing. Nothing was attached."),
+        "saveChat": .text("Save Chat"),
+        "chatSaved": .text("Chat saved to history"),
+        "chatSaveFailed": .text("Failed to save chat"),
+        "computerTitle": .text("Computer"),
+        "enabled": .text("On"),
+        "chatExportAction": .text("Export Chat"),
+        "chatExportJson": .text("Backup (JSON)"),
+        "chatExportMarkdown": .text("Transcript (Markdown)"),
+        "chatExportFailed": .text("The chat could not be exported."),
+        "chatExportUnsentNote": .text("This includes changes the server has not received yet."),
+        "chatExportPreparing": .text("Preparing export…"),
+        "chatBranchWaitForResponse": .text("Wait for this response to finish."),
+        "copyLink": .text("Copy Link"),
+        "updateAndCopyLink": .text("Update and Copy Link"),
+        "chatShareAudience": .text("Who Has Access"),
+        "chatShareAudienceDescription": .text("Choose who can open this chat"),
+        "shareChatDeleteLink": .text("Delete This Link"),
+        "shareChatDeleteAndCreate": .text("Removes the current link so you can create a new one."),
+        "shareChatExisting": .text("You have shared this chat before."),
+        "shareChatDescription": .text("Messages you send after creating your link won't be shared. Users with the URL will be able to view the shared chat."),
+        "sharedChatCopied": .text("Copied shared chat URL to clipboard!"),
+        "sharedLinkDeleted": .text("Shared chat link deleted"),
+        "chatShareFailed": .text("Failed to share chat"),
+        "deleteSharedLinkFailed": .text("Failed to delete shared link"),
+        "chatSettingsTitle": .text("Chat Settings"),
+        "chatSettingsApplied": .text("Chat Settings Applied"),
+        "hermesContextUsage": .text("Context & Usage"),
+        "libraryAccessOnlyPeopleAdded": .text("Only People Added"),
+        "libraryAccessEveryoneOnServer": .text("Everyone on This Server"),
+        "libraryAccessAnyoneWithLink": .text("Anyone with the Link"),
+        "resourceSharingLoadFailed": .text("Couldn't load who has access."),
+        "chatShareUnavailableOnDevice": .text("This chat is kept on this device, so it has no link to share."),
+        "chatShareUnavailableTemporary": .text("A temporary chat is not saved, so it has no link to share."),
+        "chatShareUnavailableHermes": .text("Hermes chats have no links to share."),
+        "chatShareUnavailableReadOnly": .text("This chat belongs to someone else, so you can't share it."),
       ])
     }
   }
@@ -3192,6 +4326,83 @@ extension ConduitStrings {
     ("usageTotalDuration", \.usageTotalDuration),
     ("usageQueueTime", \.usageQueueTime),
     ("usageLoadDuration", \.usageLoadDuration),
+    ("personalToolSettings", \.personalToolSettings),
+    ("personalToolSettingsUnavailable", \.personalToolSettingsUnavailable),
+    ("personalToolSettingsOwnerChanged", \.personalToolSettingsOwnerChanged),
+    ("personalToolSettingsInvalid", \.personalToolSettingsInvalid),
+    ("personalToolSettingsSaved", \.personalToolSettingsSaved),
+    ("personalToolSettingsLoadFailed", \.personalToolSettingsLoadFailed),
+    ("personalToolSettingsSaveFailed", \.personalToolSettingsSaveFailed),
+    ("workspaceToolValvesEmpty", \.workspaceToolValvesEmpty),
+    ("workspaceValveRequired", \.workspaceValveRequired),
+    ("workspaceValveDefault", \.workspaceValveDefault),
+    ("workspaceValveCustom", \.workspaceValveCustom),
+    ("workspaceValveNone", \.workspaceValveNone),
+    ("workspaceValveEnabled", \.workspaceValveEnabled),
+    ("workspaceValveDisabled", \.workspaceValveDisabled),
+    ("workspaceEditorDiscardTitle", \.workspaceEditorDiscardTitle),
+    ("workspaceEditorDiscardMessage", \.workspaceEditorDiscardMessage),
+    ("workspaceEditorDiscardConfirm", \.workspaceEditorDiscardConfirm),
+    ("workspaceEditorKeepEditing", \.workspaceEditorKeepEditing),
+    ("chatSettingErrorNotANumber", \.chatSettingErrorNotANumber),
+    ("chatSettingErrorNotAWholeNumber", \.chatSettingErrorNotAWholeNumber),
+    ("directMcpContentTitle", \.directMcpContentTitle),
+    ("directMcpContentServer", \.directMcpContentServer),
+    ("directMcpContentSearch", \.directMcpContentSearch),
+    ("directMcpContentPrompts", \.directMcpContentPrompts),
+    ("directMcpContentResources", \.directMcpContentResources),
+    ("directMcpContentEmpty", \.directMcpContentEmpty),
+    ("directMcpContentNoMatches", \.directMcpContentNoMatches),
+    ("directMcpContentLoadFailed", \.directMcpContentLoadFailed),
+    ("directMcpContentRefresh", \.directMcpContentRefresh),
+    ("directMcpContentInsert", \.directMcpContentInsert),
+    ("directMcpContentRoleUser", \.directMcpContentRoleUser),
+    ("directMcpContentRoleAssistant", \.directMcpContentRoleAssistant),
+    ("directMcpContentRoleSystem", \.directMcpContentRoleSystem),
+    ("directMcpContentRequestFailed", \.directMcpContentRequestFailed),
+    ("directMcpContentUnsupported", \.directMcpContentUnsupported),
+    ("directMcpContentChanged", \.directMcpContentChanged),
+    ("directMcpContentTooLarge", \.directMcpContentTooLarge),
+    ("directMcpContentComposerTooLarge", \.directMcpContentComposerTooLarge),
+    ("directMcpContentLoading", \.directMcpContentLoading),
+    ("requiredFieldHelper", \.requiredFieldHelper),
+    ("continueAction", \.continueAction),
+    ("attachmentOwnerChanged", \.attachmentOwnerChanged),
+    ("saveChat", \.saveChat),
+    ("chatSaved", \.chatSaved),
+    ("chatSaveFailed", \.chatSaveFailed),
+    ("computerTitle", \.computerTitle),
+    ("enabled", \.enabled),
+    ("chatExportAction", \.chatExportAction),
+    ("chatExportJson", \.chatExportJson),
+    ("chatExportMarkdown", \.chatExportMarkdown),
+    ("chatExportFailed", \.chatExportFailed),
+    ("chatExportUnsentNote", \.chatExportUnsentNote),
+    ("chatExportPreparing", \.chatExportPreparing),
+    ("chatBranchWaitForResponse", \.chatBranchWaitForResponse),
+    ("copyLink", \.copyLink),
+    ("updateAndCopyLink", \.updateAndCopyLink),
+    ("chatShareAudience", \.chatShareAudience),
+    ("chatShareAudienceDescription", \.chatShareAudienceDescription),
+    ("shareChatDeleteLink", \.shareChatDeleteLink),
+    ("shareChatDeleteAndCreate", \.shareChatDeleteAndCreate),
+    ("shareChatExisting", \.shareChatExisting),
+    ("shareChatDescription", \.shareChatDescription),
+    ("sharedChatCopied", \.sharedChatCopied),
+    ("sharedLinkDeleted", \.sharedLinkDeleted),
+    ("chatShareFailed", \.chatShareFailed),
+    ("deleteSharedLinkFailed", \.deleteSharedLinkFailed),
+    ("chatSettingsTitle", \.chatSettingsTitle),
+    ("chatSettingsApplied", \.chatSettingsApplied),
+    ("hermesContextUsage", \.hermesContextUsage),
+    ("libraryAccessOnlyPeopleAdded", \.libraryAccessOnlyPeopleAdded),
+    ("libraryAccessEveryoneOnServer", \.libraryAccessEveryoneOnServer),
+    ("libraryAccessAnyoneWithLink", \.libraryAccessAnyoneWithLink),
+    ("resourceSharingLoadFailed", \.resourceSharingLoadFailed),
+    ("chatShareUnavailableOnDevice", \.chatShareUnavailableOnDevice),
+    ("chatShareUnavailableTemporary", \.chatShareUnavailableTemporary),
+    ("chatShareUnavailableHermes", \.chatShareUnavailableHermes),
+    ("chatShareUnavailableReadOnly", \.chatShareUnavailableReadOnly),
   ]
 
   /// Archived
@@ -4116,6 +5327,13 @@ extension ConduitStrings {
   /// After 'Not sent ·' on the native iPhone chat page: the message was not sent because its attachments changed after the person looked at them (a file finished uploading, or one arrived from the share sheet). The page now shows them as they are.
   public var nativeChatPageTrayChanged: String { self.table.text("nativeChatPageTrayChanged") }
 
+  /// {count, plural, one{A file you picked couldn't be attached.} other{{count} files you picked couldn't be attached.}}
+  ///
+  /// Alert on the native iPhone chat page after a pick: some of the files or photos the person picked could not be copied for the app, so they were left out; the others were attached. {count} is how many were left out.
+  public func nativeChatPagePicksNotCopied(count a1: Int) -> String {
+    self.table.format("nativeChatPagePicksNotCopied", [a1])
+  }
+
   /// This model cannot take web pages or knowledge. Remove them and send again.
   ///
   /// After 'Not sent ·' on the native iPhone chat page: the message was not sent because the chat's model cannot take attached web pages or knowledge bases (a LibreChat model, or a connection on this device).
@@ -4275,4 +5493,410 @@ extension ConduitStrings {
   ///
   /// Label for model loading duration metric
   public var usageLoadDuration: String { self.table.text("usageLoadDuration") }
+
+  /// Tool Settings
+  ///
+  /// Label for the advanced composer action that opens the user's personal settings for selected tools, filters, and the selected pipe.
+  public var personalToolSettings: String { self.table.text("personalToolSettings") }
+
+  /// Your settings aren't available for this item.
+  ///
+  /// Message shown when the selected tool or function has no personal settings available for this account.
+  public var personalToolSettingsUnavailable: String { self.table.text("personalToolSettingsUnavailable") }
+
+  /// The signed-in account changed, so nothing was saved. Reopen settings to continue.
+  ///
+  /// Message shown when the signed-in account changed while personal tool settings were open, so nothing was saved.
+  public var personalToolSettingsOwnerChanged: String { self.table.text("personalToolSettingsOwnerChanged") }
+
+  /// The server didn't accept these values.
+  ///
+  /// Fallback error shown when the server rejects the personal tool setting values without giving a reason.
+  public var personalToolSettingsInvalid: String { self.table.text("personalToolSettingsInvalid") }
+
+  /// Tool settings saved
+  ///
+  /// Tool settings sheet: confirmation after the user's personal tool settings were saved.
+  public var personalToolSettingsSaved: String { self.table.text("personalToolSettingsSaved") }
+
+  /// Couldn't load tool settings.
+  ///
+  /// Tool settings sheet: shown with a Retry button when the user's personal tool settings could not be loaded.
+  public var personalToolSettingsLoadFailed: String { self.table.text("personalToolSettingsLoadFailed") }
+
+  /// Couldn't save tool settings.
+  ///
+  /// Tool settings sheet: error when saving the user's personal tool settings failed.
+  public var personalToolSettingsSaveFailed: String { self.table.text("personalToolSettingsSaveFailed") }
+
+  /// No valves
+  ///
+  /// Empty state when a tool defines no valves.
+  public var workspaceToolValvesEmpty: String { self.table.text("workspaceToolValvesEmpty") }
+
+  /// required
+  ///
+  /// Marker shown next to a required valve field.
+  public var workspaceValveRequired: String { self.table.text("workspaceValveRequired") }
+
+  /// Default
+  ///
+  /// Toggle label indicating a valve uses its server default value.
+  public var workspaceValveDefault: String { self.table.text("workspaceValveDefault") }
+
+  /// Custom
+  ///
+  /// Toggle label indicating a valve uses a custom value.
+  public var workspaceValveCustom: String { self.table.text("workspaceValveCustom") }
+
+  /// None
+  ///
+  /// Toggle label for a required valve left unset.
+  public var workspaceValveNone: String { self.table.text("workspaceValveNone") }
+
+  /// Enabled
+  ///
+  /// State label for a boolean valve that is on.
+  public var workspaceValveEnabled: String { self.table.text("workspaceValveEnabled") }
+
+  /// Disabled
+  ///
+  /// State label for a boolean valve that is off.
+  public var workspaceValveDisabled: String { self.table.text("workspaceValveDisabled") }
+
+  /// Discard changes?
+  ///
+  /// Title of the confirmation dialog shown when leaving an editor with unsaved changes.
+  public var workspaceEditorDiscardTitle: String { self.table.text("workspaceEditorDiscardTitle") }
+
+  /// Your unsaved changes will be lost.
+  ///
+  /// Body text of the discard-changes confirmation dialog.
+  public var workspaceEditorDiscardMessage: String { self.table.text("workspaceEditorDiscardMessage") }
+
+  /// Discard
+  ///
+  /// Confirm button label on the discard-changes dialog.
+  public var workspaceEditorDiscardConfirm: String { self.table.text("workspaceEditorDiscardConfirm") }
+
+  /// Keep Editing
+  ///
+  /// Cancel button label on the discard-changes dialog.
+  public var workspaceEditorKeepEditing: String { self.table.text("workspaceEditorKeepEditing") }
+
+  /// Enter a number.
+  ///
+  /// Validation error when a chat setting needs a number.
+  public var chatSettingErrorNotANumber: String { self.table.text("chatSettingErrorNotANumber") }
+
+  /// Enter a whole number.
+  ///
+  /// Validation error when a chat setting needs a whole number.
+  public var chatSettingErrorNotAWholeNumber: String { self.table.text("chatSettingErrorNotAWholeNumber") }
+
+  /// MCP Content
+  ///
+  /// Title of the Direct MCP prompt and resource picker.
+  public var directMcpContentTitle: String { self.table.text("directMcpContentTitle") }
+
+  /// MCP Server
+  ///
+  /// Label for the MCP content server selector.
+  public var directMcpContentServer: String { self.table.text("directMcpContentServer") }
+
+  /// Search prompts and resources
+  ///
+  /// Placeholder and accessibility label for MCP content search.
+  public var directMcpContentSearch: String { self.table.text("directMcpContentSearch") }
+
+  /// Prompts
+  ///
+  /// Section label for MCP prompts.
+  public var directMcpContentPrompts: String { self.table.text("directMcpContentPrompts") }
+
+  /// Resources
+  ///
+  /// Section label for MCP resources.
+  public var directMcpContentResources: String { self.table.text("directMcpContentResources") }
+
+  /// This server has no prompts or resources.
+  ///
+  /// Empty state for an MCP server with no prompt or resource inventory.
+  public var directMcpContentEmpty: String { self.table.text("directMcpContentEmpty") }
+
+  /// No matching prompts or resources.
+  ///
+  /// Empty search result for MCP content.
+  public var directMcpContentNoMatches: String { self.table.text("directMcpContentNoMatches") }
+
+  /// Could not load content from this MCP server.
+  ///
+  /// Sanitized MCP content inventory load failure.
+  public var directMcpContentLoadFailed: String { self.table.text("directMcpContentLoadFailed") }
+
+  /// Refresh MCP Content
+  ///
+  /// Tooltip and accessibility label for refreshing MCP content.
+  public var directMcpContentRefresh: String { self.table.text("directMcpContentRefresh") }
+
+  /// Insert
+  ///
+  /// Action that inserts previewed MCP content into the composer.
+  public var directMcpContentInsert: String { self.table.text("directMcpContentInsert") }
+
+  /// MCP prompt from {serverName}: {promptName}
+  ///
+  /// Visible source heading inserted before an MCP prompt.
+  public func directMcpContentPromptHeading(serverName a1: String, promptName a2: String) -> String {
+    self.table.format("directMcpContentPromptHeading", [a1 as NSString, a2 as NSString])
+  }
+
+  /// MCP resource from {serverName}: {resourceUri}
+  ///
+  /// Visible source heading inserted before an MCP resource.
+  public func directMcpContentResourceHeading(serverName a1: String, resourceUri a2: String) -> String {
+    self.table.format("directMcpContentResourceHeading", [a1 as NSString, a2 as NSString])
+  }
+
+  /// User
+  ///
+  /// Role label for a user message returned by an MCP prompt.
+  public var directMcpContentRoleUser: String { self.table.text("directMcpContentRoleUser") }
+
+  /// Assistant
+  ///
+  /// Role label for an assistant message returned by an MCP prompt.
+  public var directMcpContentRoleAssistant: String { self.table.text("directMcpContentRoleAssistant") }
+
+  /// System
+  ///
+  /// Label before a system message in the text an MCP prompt inserts into the composer (Direct connections), as 'System:'.
+  public var directMcpContentRoleSystem: String { self.table.text("directMcpContentRoleSystem") }
+
+  /// Could not load this MCP content. Try again.
+  ///
+  /// Sanitized failure while loading an MCP prompt or resource preview.
+  public var directMcpContentRequestFailed: String { self.table.text("directMcpContentRequestFailed") }
+
+  /// This item is binary or unsupported. Choose a text prompt or text resource.
+  ///
+  /// Error shown when MCP content cannot be inserted as text.
+  public var directMcpContentUnsupported: String { self.table.text("directMcpContentUnsupported") }
+
+  /// This item changed on the server. Refresh and choose it again.
+  ///
+  /// Error shown when the selected MCP inventory item changed before retrieval.
+  public var directMcpContentChanged: String { self.table.text("directMcpContentChanged") }
+
+  /// This content is too large to insert.
+  ///
+  /// Error shown when fetched MCP content exceeds fixed insertion limits.
+  public var directMcpContentTooLarge: String { self.table.text("directMcpContentTooLarge") }
+
+  /// The draft and this content exceed the 256 KiB message limit. Shorten the draft or content and try again.
+  ///
+  /// Actionable error when MCP insertion would exceed the Direct composer limit.
+  public var directMcpContentComposerTooLarge: String { self.table.text("directMcpContentComposerTooLarge") }
+
+  /// Loading MCP content…
+  ///
+  /// Status shown while an MCP prompt or resource is loading.
+  public var directMcpContentLoading: String { self.table.text("directMcpContentLoading") }
+
+  /// Required field
+  ///
+  /// Helper text indicating that the field is required.
+  public var requiredFieldHelper: String { self.table.text("requiredFieldHelper") }
+
+  /// Continue
+  ///
+  /// Button label to continue an action or flow.
+  public var continueAction: String { self.table.text("continueAction") }
+
+  /// {count, plural, one{{count} character} other{{count} characters}}
+  ///
+  /// Status bar text showing character count.
+  public func charCount(count a1: Int) -> String {
+    self.table.format("charCount", [a1])
+  }
+
+  /// The chat, account or model changed while you were choosing. Nothing was attached.
+  ///
+  /// Shown when a photo, file or web page picked for a message comes back after the chat, the account (or its sign-in) or the model changed: so it does not go to another chat or server, nothing was attached.
+  public var attachmentOwnerChanged: String { self.table.text("attachmentOwnerChanged") }
+
+  /// Save Chat
+  ///
+  /// Action to save a temporary chat to history.
+  public var saveChat: String { self.table.text("saveChat") }
+
+  /// Chat saved to history
+  ///
+  /// Snackbar message shown after saving a temporary chat.
+  public var chatSaved: String { self.table.text("chatSaved") }
+
+  /// Failed to save chat
+  ///
+  /// Snackbar message shown when saving a temporary chat fails.
+  public var chatSaveFailed: String { self.table.text("chatSaveFailed") }
+
+  /// Computer
+  ///
+  /// Computer viewer: Title.
+  public var computerTitle: String { self.table.text("computerTitle") }
+
+  /// On
+  ///
+  /// Short status label for an enabled setting.
+  public var enabled: String { self.table.text("enabled") }
+
+  /// Export Chat
+  ///
+  /// Entry in the chat menu, and title of the sheet, for exporting the open chat.
+  public var chatExportAction: String { self.table.text("chatExportAction") }
+
+  /// Backup (JSON)
+  ///
+  /// Option that exports the whole chat with every branch as a JSON file.
+  public var chatExportJson: String { self.table.text("chatExportJson") }
+
+  /// Transcript (Markdown)
+  ///
+  /// Option that exports the conversation as readable Markdown text.
+  public var chatExportMarkdown: String { self.table.text("chatExportMarkdown") }
+
+  /// The chat could not be exported.
+  ///
+  /// Shown when exporting a single chat failed.
+  public var chatExportFailed: String { self.table.text("chatExportFailed") }
+
+  /// This includes changes the server has not received yet.
+  ///
+  /// Shown with an exported chat when it holds edits that are not on the server yet.
+  public var chatExportUnsentNote: String { self.table.text("chatExportUnsentNote") }
+
+  /// Preparing export…
+  ///
+  /// Progress shown while a chat export is being prepared from the server.
+  public var chatExportPreparing: String { self.table.text("chatExportPreparing") }
+
+  /// Wait for this response to finish.
+  ///
+  /// Shown instead of changing branches or forking while a response is still being generated.
+  public var chatBranchWaitForResponse: String { self.table.text("chatBranchWaitForResponse") }
+
+  /// Copy Link
+  ///
+  /// Button label to copy a newly created shared chat URL.
+  public var copyLink: String { self.table.text("copyLink") }
+
+  /// Update and Copy Link
+  ///
+  /// Button label to refresh a shared chat snapshot and copy the URL.
+  public var updateAndCopyLink: String { self.table.text("updateAndCopyLink") }
+
+  /// Who Has Access
+  ///
+  /// Row in the chat share sheet, below Copy link and Share, that opens the sheet choosing who can open the shared chat.
+  public var chatShareAudience: String { self.table.text("chatShareAudience") }
+
+  /// Choose who can open this chat
+  ///
+  /// Subtitle of the Who has access row in the chat share sheet.
+  public var chatShareAudienceDescription: String { self.table.text("chatShareAudienceDescription") }
+
+  /// Delete This Link
+  ///
+  /// Action label to delete the current shared chat link.
+  public var shareChatDeleteLink: String { self.table.text("shareChatDeleteLink") }
+
+  /// Removes the current link so you can create a new one.
+  ///
+  /// Subtitle under the 'Delete this link' row of the chat share sheet, saying what deleting does. A full sentence on its own.
+  public var shareChatDeleteAndCreate: String { self.table.text("shareChatDeleteAndCreate") }
+
+  /// You have shared this chat before.
+  ///
+  /// Explains that the chat already has an existing shared link.
+  public var shareChatExisting: String { self.table.text("shareChatExisting") }
+
+  /// Messages you send after creating your link won't be shared. Users with the URL will be able to view the shared chat.
+  ///
+  /// Explains that a shared chat link is a snapshot.
+  public var shareChatDescription: String { self.table.text("shareChatDescription") }
+
+  /// Copied shared chat URL to clipboard!
+  ///
+  /// Snackbar shown after copying a shared chat URL.
+  public var sharedChatCopied: String { self.table.text("sharedChatCopied") }
+
+  /// Shared chat link deleted
+  ///
+  /// Snackbar shown after deleting a shared chat link.
+  public var sharedLinkDeleted: String { self.table.text("sharedLinkDeleted") }
+
+  /// Failed to share chat
+  ///
+  /// Snackbar shown when chat sharing fails.
+  public var chatShareFailed: String { self.table.text("chatShareFailed") }
+
+  /// Failed to delete shared link
+  ///
+  /// Snackbar shown when deleting a shared chat link fails.
+  public var deleteSharedLinkFailed: String { self.table.text("deleteSharedLinkFailed") }
+
+  /// Chat Settings
+  ///
+  /// Title of the per-chat settings sheet and its chat overflow menu item.
+  public var chatSettingsTitle: String { self.table.text("chatSettingsTitle") }
+
+  /// Chat Settings Applied
+  ///
+  /// Chat overflow menu item shown when a chat has saved settings but the editor is not available.
+  public var chatSettingsApplied: String { self.table.text("chatSettingsApplied") }
+
+  /// Context & Usage
+  ///
+  /// Hermes chat menu item and sheet title showing how full the chat's context window is, token totals and plan usage.
+  public var hermesContextUsage: String { self.table.text("hermesContextUsage") }
+
+  /// Only People Added
+  ///
+  /// General access option: only the owner and the people and groups added can open the item.
+  public var libraryAccessOnlyPeopleAdded: String { self.table.text("libraryAccessOnlyPeopleAdded") }
+
+  /// Everyone on This Server
+  ///
+  /// General access option and access summary: every account on the Open WebUI server can open the item.
+  public var libraryAccessEveryoneOnServer: String { self.table.text("libraryAccessEveryoneOnServer") }
+
+  /// Anyone with the Link
+  ///
+  /// General access option for chats: anyone who has the chat's link can view it.
+  public var libraryAccessAnyoneWithLink: String { self.table.text("libraryAccessAnyoneWithLink") }
+
+  /// Couldn't load who has access.
+  ///
+  /// Message in the access sheet when loading the current access failed.
+  public var resourceSharingLoadFailed: String { self.table.text("resourceSharingLoadFailed") }
+
+  /// This chat is kept on this device, so it has no link to share.
+  ///
+  /// Shown on the native iPhone chat page when Share Chat is asked for a Direct or Apple chat kept on this device: no server holds it, so there is no link.
+  public var chatShareUnavailableOnDevice: String { self.table.text("chatShareUnavailableOnDevice") }
+
+  /// A temporary chat is not saved, so it has no link to share.
+  ///
+  /// Shown on the native iPhone chat page when Share Chat is asked for a temporary chat, which is never stored.
+  public var chatShareUnavailableTemporary: String { self.table.text("chatShareUnavailableTemporary") }
+
+  /// Hermes chats have no links to share.
+  ///
+  /// Shown on the native iPhone chat page when Share Chat is asked for a Hermes chat: Hermes makes no share links.
+  public var chatShareUnavailableHermes: String { self.table.text("chatShareUnavailableHermes") }
+
+  /// This chat belongs to someone else, so you can't share it.
+  ///
+  /// Shown on the native iPhone chat page when Share Chat is asked for another user's chat reached through a shared folder: its server refuses any change.
+  public var chatShareUnavailableReadOnly: String { self.table.text("chatShareUnavailableReadOnly") }
 }
