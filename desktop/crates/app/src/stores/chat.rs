@@ -55,12 +55,11 @@ use conduit_protocol::{
     ChatFileDto, ChatForked, ChatMessageDto, ChatPromptAnswer, ChatPromptAnswerItem,
     ChatPromptDecision, ChatPromptDto, ChatPromptElicitation, ChatPromptKind, ChatPromptRef,
     ChatPromptState, ChatRef, ChatSourceDto, ChatTaskDto, ChatUsageDto, CompactChat,
-    ComposerMentionDto, ContextAttachmentDto, ContinueTurn, DeleteMessages, EditAnswer, EditTurn,
-    Event, ForkChat, KnowledgeSummary, McpAppEvent, MergeProgress, MergeTurn, MessageBlockDto,
-    MessageBlockKind, QueueAdd, QueueDraftRef, QueueEdit, QueueSendNowResult, QueueState,
-    QueuedCompletionDto, QueuedTurnRef, RateTurn, RatingDetailsDto, RegenerateTurn, SendTurn,
-    SendTurnAccepted, ServerWrittenRowDto, SteerResult, SteerTurn, StopTurn, TurnFeedback, events,
-    methods,
+    ComposerMentionDto, ContinueTurn, DeleteMessages, EditAnswer, EditTurn, Event, ForkChat,
+    McpAppEvent, MergeProgress, MergeTurn, MessageBlockDto, MessageBlockKind, QueueAdd,
+    QueueDraftRef, QueueEdit, QueueSendNowResult, QueueState, QueuedCompletionDto, QueuedTurnRef,
+    RateTurn, RatingDetailsDto, RegenerateTurn, SendTurn, SendTurnAccepted, ServerWrittenRowDto,
+    SteerResult, SteerTurn, StopTurn, TurnFeedback, events, methods,
 };
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Subscription, Task, WeakEntity,
@@ -71,6 +70,8 @@ use super::rpc::Rpc;
 
 mod code_runs;
 pub use code_runs::{CodeBlockAt, CodeRun, RunOutput};
+mod turn_options;
+pub use turn_options::{ReadSwitches, TurnOptions, TurnSwitches, empty_queue};
 
 /// The events an open chat follows (`turn.*` scoped to its id;
 /// `chats.changed` and `turn.finished` are unscoped).
@@ -3383,7 +3384,11 @@ impl ChatStore {
                 Err(e) => {
                     s.pending = None;
                     s.answered(false, cx);
-                    s.failed(ChatAction::Send, e, cx);
+                    // A refusal that names a file is the composer's to say,
+                    // on that file's chip; the sender says it otherwise.
+                    if !e.args.contains_key("fileId") {
+                        s.failed(ChatAction::Send, e, cx);
+                    }
                     s.rebuild(cx);
                 }
             });
@@ -4500,109 +4505,6 @@ pub fn compare_columns(m: &ChatMessageDto) -> Vec<CompareColumn> {
             })
         })
         .collect()
-}
-
-/// The composer's switches and tools, which a regenerate or an edit takes
-/// as a send does.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TurnSwitches {
-    pub web_search: bool,
-    pub image_generation: bool,
-    pub code_interpreter: bool,
-    pub tool_ids: Vec<String>,
-}
-
-/// Reads the composer's switches and tools now (none once it is gone).
-pub type ReadSwitches = Rc<dyn Fn(&App) -> Option<TurnSwitches>>;
-
-/// The parameters of a new turn, from the composer.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TurnOptions {
-    pub model: Option<String>,
-    pub tool_ids: Vec<String>,
-    pub filter_ids: Vec<String>,
-    pub knowledge: Vec<KnowledgeSummary>,
-    /// Notes, knowledge files, web pages and transcripts.
-    pub context: Vec<ContextAttachmentDto>,
-    /// `@` users and channels and `$` skills in the text.
-    pub mentions: Vec<ComposerMentionDto>,
-    pub web_search: bool,
-    pub image_generation: bool,
-    pub code_interpreter: bool,
-    pub file_ids: Vec<String>,
-    /// Compare Models: the two models to answer side by side.
-    pub compare_models: Vec<String>,
-    /// A new chat made in this folder (New Chat in Folder).
-    pub folder_id: Option<String>,
-    /// A new chat's own settings (Chat Settings on a new chat).
-    pub chat_params: Option<serde_json::Value>,
-}
-
-/// A chat's queue with nothing in it.
-pub fn empty_queue(chat_id: String) -> QueueState {
-    QueueState {
-        chat_id,
-        drafts: vec![],
-        phase: conduit_protocol::QueuePhase::Idle,
-        admission_failed: false,
-        offer: false,
-    }
-}
-
-impl TurnOptions {
-    pub fn into_turn(self, text: String, chat_id: Option<String>, temporary: bool) -> SendTurn {
-        SendTurn {
-            chat_id,
-            model: self.model,
-            text,
-            tool_ids: self.tool_ids,
-            knowledge: self.knowledge,
-            web_search: self.web_search,
-            image_generation: self.image_generation,
-            code_interpreter: self.code_interpreter,
-            file_ids: self.file_ids,
-            context: self.context,
-            mentions: self.mentions,
-            filter_ids: self.filter_ids,
-            // A temporary chat is never compared: the server stores no
-            // second answer for it.
-            compare_models: if temporary {
-                vec![]
-            } else {
-                self.compare_models
-            },
-            temporary,
-            folder_id: self.folder_id,
-            chat_params: self.chat_params,
-            // Only the phone's app has an open chat of its own.
-            open_chat: false,
-            shown_tray: None,
-        }
-    }
-
-    /// The same message queued behind the running answer of `chat_id`. Its
-    /// knowledge bases go as context, as the core attaches a whole base (a
-    /// knowledge entry with no file). The switches and tools are the chat's
-    /// own when the queue sends it.
-    pub fn into_queued(self, text: String, chat_id: String) -> QueueAdd {
-        let mut context = self.context;
-        context.extend(self.knowledge.into_iter().map(|k| ContextAttachmentDto {
-            id: k.id,
-            kind: conduit_protocol::ContextAttachmentKind::Knowledge,
-            name: k.name,
-            url: None,
-            content: k.description,
-            collection_name: None,
-            file_id: None,
-        }));
-        QueueAdd {
-            chat_id,
-            text,
-            mentions: self.mentions,
-            file_ids: self.file_ids,
-            context,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -6916,105 +6818,7 @@ mod tests {
         })
     }
 
-    /// A failed answer is told to the views with the error its row shows,
-    /// once: screen readers hear it where the row only draws it. The same
-    /// failure again (a reconnect's replay) is not news.
-    #[gpui_kit::test]
-    fn a_failed_answer_is_told_with_the_error_its_row_shows(cx: &mut TestAppContext) {
-        let daemon = FakeDaemon::new();
-        daemon.returns::<methods::ChatsGet>(chat("c1", vec![message("u1", "user", "hi")]));
-        let (store, _) = open(&daemon, "c1", cx);
-        let told = told_failures(&store, cx);
-        store.update(cx, |s, cx| {
-            s.on_event(&turn_started("a1", &[]), cx);
-            s.on_event(&turn_failed("a1", "Synthetic model failure"), cx);
-            s.on_event(&turn_failed("a1", "Synthetic model failure"), cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(*told.borrow(), ["Synthetic model failure"]);
-    }
-
-    /// In a comparison, an answer other than the first that fails is told
-    /// too; the ones that finish are not.
-    #[gpui_kit::test]
-    fn a_comparisons_failed_answer_is_told(cx: &mut TestAppContext) {
-        let daemon = FakeDaemon::new();
-        daemon.returns::<methods::ChatsGet>(chat("c1", vec![message("u1", "user", "hi")]));
-        let (store, _) = open(&daemon, "c1", cx);
-        let told = told_failures(&store, cx);
-        store.update(cx, |s, cx| {
-            s.on_event(&turn_started("a9", &["a9", "b9"]), cx);
-            s.on_event(&turn_failed("b9", "Synthetic second-model failure"), cx);
-            s.on_event(
-                &Event::TurnCompleted(TurnCompleted {
-                    chat_id: "c1".into(),
-                    message_id: "a9".into(),
-                    text: "Synthetic first answer".into(),
-                    reasoning: None,
-                    usage: None,
-                }),
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        assert_eq!(*told.borrow(), ["Synthetic second-model failure"]);
-    }
-
-    /// A chat opened again (or shown in Quick Ask and the main window) gets
-    /// the turn that failed replayed: what was told already stays quiet.
-    #[gpui_kit::test]
-    fn a_failure_told_once_stays_quiet_when_the_chat_opens_again(cx: &mut TestAppContext) {
-        let daemon = FakeDaemon::new();
-        daemon.returns::<methods::ChatsGet>(chat("c1", vec![message("u1", "user", "hi")]));
-        let (first, _) = open(&daemon, "c1", cx);
-        let told = told_failures(&first, cx);
-        first.update(cx, |s, cx| {
-            s.on_event(&turn_started("a1", &[]), cx);
-            s.on_event(&turn_failed("a1", "Synthetic model failure"), cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(told.borrow().len(), 1);
-        drop(first);
-        let (again, _) = open(&daemon, "c1", cx);
-        let told_again = told_failures(&again, cx);
-        // The daemon's catch-up: the ended turn's failure, no `turn.started`.
-        again.update(cx, |s, cx| {
-            s.on_event(&turn_failed("a1", "Synthetic model failure"), cx)
-        });
-        cx.run_until_parked();
-        assert!(told_again.borrow().is_empty(), "{:?}", told_again.borrow());
-    }
-
-    /// Run again under the same id (Direct's regenerate, Hermes' Retry), a
-    /// failure is a new attempt's, and told.
-    #[gpui_kit::test]
-    fn a_retry_under_the_same_id_tells_its_own_failure(cx: &mut TestAppContext) {
-        let daemon = FakeDaemon::new();
-        daemon.returns::<methods::ChatsGet>(chat(
-            "c1",
-            vec![message("u1", "user", "hi"), message("a1", "assistant", "")],
-        ));
-        let (store, _) = open(&daemon, "c1", cx);
-        let told = told_failures(&store, cx);
-        store.update(cx, |s, cx| {
-            s.on_event(&turn_started("a1", &[]), cx);
-            s.on_event(&turn_failed("a1", "Synthetic model failure"), cx);
-        });
-        cx.run_until_parked();
-        daemon.returns::<methods::TurnsRegenerate>(SendTurnAccepted {
-            chat_id: "c1".into(),
-            user_message_id: "u1".into(),
-            assistant_message_id: "a1".into(),
-        });
-        store.update(cx, |s, cx| s.regenerate("a1", None, cx));
-        cx.run_until_parked();
-        store.update(cx, |s, cx| {
-            s.on_event(&turn_started("a1", &[]), cx);
-            s.on_event(&turn_failed("a1", "Synthetic model failure"), cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(told.borrow().len(), 2, "{:?}", told.borrow());
-    }
+    mod told_failures;
 
     /// What Auto-Copy Response copies and Auto-Playback Response reads: an
     /// answer this chat waited for, told once as its turn completes, with

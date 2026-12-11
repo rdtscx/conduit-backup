@@ -16,6 +16,7 @@ import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/models/model.dart';
 import 'package:conduit_core/providers/app_providers.dart'
     show openWebUiAuthSessionEpochProvider, selectedModelProvider;
+import 'package:conduit_core/sync/chat_purges.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
 import 'package:conduit_services/src/account_scope.dart';
@@ -454,7 +455,7 @@ void main() {
   });
 
   test('a try arriving while 1,024 other files are on their way keeps its '
-      'own fence', () async {
+      'own fence, and the fences go back to the limit once they end', () async {
     final reached = Completer<void>();
     final open = Completer<void>();
     final service = serviceAt(
@@ -482,7 +483,31 @@ void main() {
     await refused(older, ConduitErrorCodes.conflict, reason: 'superseded');
     final kept = await newer;
     final rest = await Future.wait(others);
-    await service.release(<String>[kept.id, for (final file in rest) file.id]);
+    // 1,025 keys were on their way: once they end, one key's fence is
+    // forgotten, whichever ended first, so an older try of it is kept.
+    // Probed until the first kept: a kept try's own fence would make the
+    // next trim forget another.
+    UploadedFile? probed;
+    final keys = <String>['c', for (var i = 0; i < 1024; i++) 'other-$i'];
+    for (var i = 0; i < keys.length && probed == null; i++) {
+      try {
+        probed = await holdAt(
+          service,
+          'probe.txt',
+          'older',
+          key: keys[i],
+          sequence: -1,
+        );
+      } on RpcError catch (error) {
+        check(error.args['reason']).equals('superseded');
+      }
+    }
+    check(probed).isNotNull();
+    await service.release(<String>[
+      kept.id,
+      ?probed?.id,
+      for (final file in rest) file.id,
+    ]);
   });
 
   test('a daemon making its folder keeps it from another daemon\'s sweep, '
@@ -628,6 +653,8 @@ void main() {
     await refused(
       service.forTurn(<String>[lost.id], model: shown, chatId: null),
       ConduitErrorCodes.notFound,
+      reason: 'heldFileGone',
+      fileId: lost.id,
     );
     await service.release(<String>[kept.id]);
   });
@@ -860,7 +887,12 @@ void main() {
     );
     final reading = files.forTurn(<String>[pic.id], model: shown, chatId: null);
     await files.release(<String>[pic.id]);
-    await refused(reading, ConduitErrorCodes.notFound);
+    await refused(
+      reading,
+      ConduitErrorCodes.notFound,
+      reason: 'heldFileGone',
+      fileId: pic.id,
+    );
   });
 
   test(
@@ -989,27 +1021,43 @@ void main() {
         .equals(expected.destination.name);
   });
 
-  test('a chat deleted with a file held lets it go', () async {
-    final started = await turns.send(
-      SendTurn(model: model, text: 'Start a heron chat'),
-    );
-    await answered(started.assistantMessageId);
-    final note = await files.hold(
-      name: 'heron-notes.txt',
-      bytes: bytes('Herons at dawn.'),
-      model: await turns.modelForTurn(model),
-      chatId: started.chatId,
-      chat: (await files.chatOf(started.chatId)).chat,
-    );
-    check(onDisk()).length.equals(1);
-    final chats = ChatsService(runtime.container)..directFiles = files;
-    await chats.delete(started.chatId);
-    await refused(
-      files.forTurn(<String>[note.id], model: shown, chatId: started.chatId),
-      ConduitErrorCodes.notFound,
-    );
-    check(onDisk()).isEmpty();
-  });
+  test(
+    'a chat deleted with a file held lets it go, here or elsewhere',
+    () async {
+      for (final elsewhere in <bool>[false, true]) {
+        final started = await turns.send(
+          SendTurn(model: model, text: 'Start a heron chat'),
+        );
+        await answered(started.assistantMessageId);
+        final note = await files.hold(
+          name: 'heron-notes.txt',
+          bytes: bytes('Herons at dawn.'),
+          model: await turns.modelForTurn(model),
+          chatId: started.chatId,
+          chat: (await files.chatOf(started.chatId)).chat,
+        );
+        check(onDisk()).length.equals(1);
+        if (elsewhere) {
+          // Its server no longer has it: the sync purges it and says so.
+          runtime.container.read(chatPurgesProvider).report(started.chatId);
+          await pumpEventQueue();
+          await files.release(const <String>[]);
+        } else {
+          final chats = ChatsService(runtime.container)..directFiles = files;
+          await chats.delete(started.chatId);
+        }
+        await refused(
+          files.forTurn(
+            <String>[note.id],
+            model: shown,
+            chatId: started.chatId,
+          ),
+          ConduitErrorCodes.notFound,
+        );
+        check(onDisk()).isEmpty();
+      }
+    },
+  );
 
   test('a chat that cannot be read holds no file', () async {
     final read = await files.chatOf('no-such-chat');
