@@ -94,6 +94,8 @@ import 'package:conduit_core/features/librechat/models/librechat_model.dart'
 import '../../hermes/widgets/hermes_background_work_chip.dart';
 import '../../hermes/widgets/hermes_bot_avatar.dart';
 import '../../hermes/widgets/hermes_context_usage_sheet.dart';
+import '../../hermes/widgets/hermes_session_tile.dart'
+    show hermesSessionCommandAction;
 import '../../hermes/widgets/hermes_message_interactions.dart';
 import '../../hermes/widgets/hermes_read_only_session_notice.dart';
 import '../../hermes/widgets/hermes_todo_card.dart';
@@ -2084,6 +2086,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           type: AdaptiveSnackBarType.error,
         );
       }
+      return false;
+    } on ChatContextNotTakenException {
+      // Refused before anything was written; the draft and its context stay
+      // for the context to be removed or another model chosen.
+      if (mounted) showChatContextNotTaken(context);
       return false;
     } on LibreChatTemporaryChatException {
       // Refused before anything was sent; the draft stays for once temporary

@@ -220,6 +220,7 @@
   "enterChatName": "Saisir le nom du chat",
   "failedToRenameChat": "Échec du renommage du chat",
   "failedToUpdateArchive": "Échec de la mise à jour de l'archive",
+  "markAsRead": "Marquer comme lu",
   "markAsUnread": "Marquer comme non lu",
   "failedToMarkChatUnread": "Échec du marquage du chat comme non lu",
   "unarchive": "Désarchiver",
@@ -3508,6 +3509,9 @@
   "hermesQueueEditStarted": "Ce message a commencé avant que votre modification soit enregistrée. Vos mots sont dans le champ de message.",
   "hermesQueueEditGone": "Ce message n’était plus dans la file d’attente : votre modification n’a pas été enregistrée. Vos mots sont dans le champ de message.",
   "hermesQueueEditUnsupported": "Hermes ne peut pas modifier ce message : votre modification n’a pas été enregistrée. Vos mots sont dans le champ de message.",
+  "hermesQueueEditStartedCopy": "Ce message a commencé avant que votre modification soit enregistrée. Copiez vos mots d’ici.",
+  "hermesQueueEditGoneCopy": "Ce message n’était plus dans la file d’attente : votre modification n’a pas été enregistrée. Copiez vos mots d’ici.",
+  "hermesQueueEditUnsupportedCopy": "Hermes ne peut pas modifier ce message : votre modification n’a pas été enregistrée. Copiez vos mots d’ici.",
   "hermesQueueEditUnknown": "Hermes n’a pas répondu : votre modification n’a peut-être pas été enregistrée. Enregistrez à nouveau pour en être sûr ; elle ne sera pas appliquée deux fois.",
   "hermesQueueRemoveStarted": "Ce message avait déjà commencé : Hermes l’a arrêté.",
   "hermesQueueRemoveGone": "Ce message n’était plus dans la file d’attente.",
@@ -3967,6 +3971,7 @@
   "queuedDraftUploading": "En attente de la fin du téléversement d’un fichier",
   "queuedDraftFileFailed": "Un fichier n’a pas été téléversé. Réessayez ou supprimez-le.",
   "queuedDraftsSendFailed": "Impossible d’envoyer les messages en file d’attente. Ils y restent.",
+  "queuedDraftsHeldAfterFailure": "La réponse a échoué, vos messages en file d'attente patientent donc. Envoyez-les quand vous êtes prêt.",
   "queuedDraftsSending": "Envoi des messages en file d’attente…",
   "@queuedDraftsCount": {"placeholders": {"count": {"type": "int"}}},
   "calendarTitle": "Calendrier",
@@ -5492,5 +5497,6 @@
   "chatShareUnavailableOnDevice": "Cette conversation est conservée sur cet appareil, elle n'a donc pas de lien à partager.",
   "chatShareUnavailableTemporary": "Une conversation temporaire n'est pas enregistrée, elle n'a donc pas de lien à partager.",
   "chatShareUnavailableHermes": "Les conversations Hermes n'ont pas de liens à partager.",
-  "chatShareUnavailableReadOnly": "Cette conversation appartient à quelqu'un d'autre, vous ne pouvez donc pas la partager."
+  "chatShareUnavailableReadOnly": "Cette conversation appartient à quelqu'un d'autre, vous ne pouvez donc pas la partager.",
+  "chatContextNotTaken": "Ce modèle ne peut pas utiliser de notes, de connaissances ni de pages web. Retirez-les pour envoyer."
 }

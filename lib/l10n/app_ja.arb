@@ -944,6 +944,7 @@
   "@failedToUpdateArchive": {
     "description": "Error notice when archiving/unarchiving fails."
   },
+  "markAsRead": "既読にする",
   "markAsUnread": "未読にする",
   "@markAsUnread": {
     "description": "Context action that marks a chat unread so it shows the unread dot again."
@@ -5330,6 +5331,9 @@
   "hermesQueueEditStarted": "編集を保存する前にそのメッセージが開始されました。入力した内容はメッセージ欄にあります。",
   "hermesQueueEditGone": "そのメッセージはもうキューにないため、編集は保存されませんでした。入力した内容はメッセージ欄にあります。",
   "hermesQueueEditUnsupported": "Hermes はそのメッセージを変更できないため、編集は保存されませんでした。入力した内容はメッセージ欄にあります。",
+  "hermesQueueEditStartedCopy": "編集を保存する前にそのメッセージが開始されました。入力した内容はここからコピーできます。",
+  "hermesQueueEditGoneCopy": "そのメッセージはもうキューにないため、編集は保存されませんでした。入力した内容はここからコピーできます。",
+  "hermesQueueEditUnsupportedCopy": "Hermes はそのメッセージを変更できないため、編集は保存されませんでした。入力した内容はここからコピーできます。",
   "hermesQueueEditUnknown": "Hermes から応答がなかったため、編集が保存されていない可能性があります。念のためもう一度保存してください。二重に適用されることはありません。",
   "hermesQueueRemoveStarted": "そのメッセージはすでに開始されていたため、Hermes が停止しました。",
   "hermesQueueRemoveGone": "そのメッセージはもうキューにありませんでした。",
@@ -5789,6 +5793,7 @@
   "queuedDraftUploading": "ファイルのアップロード完了を待っています",
   "queuedDraftFileFailed": "アップロードできなかったファイルがあります。再試行するか削除してください。",
   "queuedDraftsSendFailed": "キューのメッセージを送信できませんでした。キューには残っています。",
+  "queuedDraftsHeldAfterFailure": "回答に失敗したため、キュー内のメッセージは待機しています。準備ができたら送信してください。",
   "queuedDraftsSending": "キューのメッセージを送信中…",
   "@queuedDraftsCount": {"placeholders": {"count": {"type": "int"}}},
   "calendarTitle": "カレンダー",
@@ -7314,5 +7319,6 @@
   "chatShareUnavailableOnDevice": "このチャットはこのデバイスに保存されているため、共有するリンクがありません。",
   "chatShareUnavailableTemporary": "一時チャットは保存されないため、共有するリンクがありません。",
   "chatShareUnavailableHermes": "Hermes のチャットには共有するリンクがありません。",
-  "chatShareUnavailableReadOnly": "このチャットは他のユーザーのものなので、共有できません。"
+  "chatShareUnavailableReadOnly": "このチャットは他のユーザーのものなので、共有できません。",
+  "chatContextNotTaken": "このモデルはメモ、ナレッジ、Webページを使えません。送信するには削除してください。"
 }

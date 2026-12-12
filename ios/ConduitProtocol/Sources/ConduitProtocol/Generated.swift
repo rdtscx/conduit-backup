@@ -20,7 +20,7 @@ import Foundation
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-public let protocolVersion = "wire-049d3f5e6b97"
+public let protocolVersion = "wire-ba78222515bd"
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -12447,17 +12447,28 @@ public struct ChatSettingsQuery: Codable, Equatable, Sendable {
   /// chat's: [chatId] and [draft] are ignored, there is no system prompt
   /// field, and a field is either the default (inherit) or a value.
   public var accountDefaults: Bool
+  /// The app's open chat (`chats.open`), the one the phone's own
+  /// interface shows: [chatId] is that chat's id, or null while it is a
+  /// new chat, whose settings the app keeps and its first message takes
+  /// (`turns.send` with `openChat`), not [draft], which must be empty
+  /// (`invalidParams`). Refused (`rpc.unsupported`) by a host with no
+  /// such chat, such as the desktop's daemon; refused (`conflict`,
+  /// `closed`) once the app has another chat open, the new one's own
+  /// once its first message made it.
+  public var openChat: Bool
 
   public init(
     chatId: String? = nil,
     modelId: String? = nil,
     draft: [String: JSONValue] = [:],
-    accountDefaults: Bool = false
+    accountDefaults: Bool = false,
+    openChat: Bool = false
   ) {
     self.chatId = chatId
     self.modelId = modelId
     self.draft = draft
     self.accountDefaults = accountDefaults
+    self.openChat = openChat
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -12465,6 +12476,7 @@ public struct ChatSettingsQuery: Codable, Equatable, Sendable {
     case modelId
     case draft
     case accountDefaults
+    case openChat
   }
 
   public init(from decoder: Decoder) throws {
@@ -12473,6 +12485,7 @@ public struct ChatSettingsQuery: Codable, Equatable, Sendable {
     self.modelId = try container.decodeIfPresent(String.self, forKey: .modelId)
     self.draft = try container.decodeIfPresent([String: JSONValue].self, forKey: .draft) ?? [:]
     self.accountDefaults = try container.decodeIfPresent(Bool.self, forKey: .accountDefaults) ?? false
+    self.openChat = try container.decodeIfPresent(Bool.self, forKey: .openChat) ?? false
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -12481,6 +12494,7 @@ public struct ChatSettingsQuery: Codable, Equatable, Sendable {
     try container.encodeIfPresent(self.modelId, forKey: .modelId)
     try container.encode(self.draft, forKey: .draft)
     try container.encode(self.accountDefaults, forKey: .accountDefaults)
+    try container.encode(self.openChat, forKey: .openChat)
   }
 }
 
@@ -12759,19 +12773,24 @@ public struct ChatSettingsEdit: Codable, Equatable, Sendable {
   public var fields: [ChatSettingFieldEdit]
   /// As [ChatSettingsQuery.accountDefaults].
   public var accountDefaults: Bool
+  /// As [ChatSettingsQuery.openChat]: a new chat's save is kept by the
+  /// app for its first message.
+  public var openChat: Bool
 
   public init(
     chatId: String? = nil,
     modelId: String? = nil,
     draft: [String: JSONValue] = [:],
     fields: [ChatSettingFieldEdit] = [],
-    accountDefaults: Bool = false
+    accountDefaults: Bool = false,
+    openChat: Bool = false
   ) {
     self.chatId = chatId
     self.modelId = modelId
     self.draft = draft
     self.fields = fields
     self.accountDefaults = accountDefaults
+    self.openChat = openChat
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -12780,6 +12799,7 @@ public struct ChatSettingsEdit: Codable, Equatable, Sendable {
     case draft
     case fields
     case accountDefaults
+    case openChat
   }
 
   public init(from decoder: Decoder) throws {
@@ -12789,6 +12809,7 @@ public struct ChatSettingsEdit: Codable, Equatable, Sendable {
     self.draft = try container.decodeIfPresent([String: JSONValue].self, forKey: .draft) ?? [:]
     self.fields = try container.decodeIfPresent([ChatSettingFieldEdit].self, forKey: .fields) ?? []
     self.accountDefaults = try container.decodeIfPresent(Bool.self, forKey: .accountDefaults) ?? false
+    self.openChat = try container.decodeIfPresent(Bool.self, forKey: .openChat) ?? false
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -12798,6 +12819,7 @@ public struct ChatSettingsEdit: Codable, Equatable, Sendable {
     try container.encode(self.draft, forKey: .draft)
     try container.encode(self.fields, forKey: .fields)
     try container.encode(self.accountDefaults, forKey: .accountDefaults)
+    try container.encode(self.openChat, forKey: .openChat)
   }
 }
 
@@ -17064,8 +17086,10 @@ public struct ComposerOptions: Codable, Equatable, Sendable {
   /// `$` lists Open WebUI skills: an Open WebUI account, and a model
   /// that is not Hermes, LibreChat or an on-device Direct one.
   public var skills: Bool
-  /// `#` lists context (notes, knowledge bases and their files): not for
-  /// a Hermes or LibreChat model, which cannot resolve Open WebUI ids.
+  /// `#` lists context (notes, knowledge bases and their files): where an
+  /// Open WebUI account is signed in and the send takes context (the
+  /// core's `chatSendTakesContext`): not for a Hermes or LibreChat model,
+  /// nor a Direct (or Apple) model on this computer.
   public var context: Bool
   /// `#` includes notes: the account's notes feature is on.
   public var notes: Bool
@@ -19994,6 +20018,68 @@ public struct DirectContextLimit: Codable, Equatable, Sendable {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(self.modelId, forKey: .modelId)
     try container.encode(self.tokens, forKey: .tokens)
+  }
+}
+
+/// Params for `embeds.document`: an HTML or web page embed, as a block or a
+/// tool call carried it.
+public struct EmbedDocumentQuery: Codable, Equatable, Sendable {
+  public var embed: EmbedDto
+
+  public init(
+    embed: EmbedDto
+  ) {
+    self.embed = embed
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case embed
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.embed = try container.decode(EmbedDto.self, forKey: .embed)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.embed, forKey: .embed)
+  }
+}
+
+/// Reply to `embeds.document`: the page an embed is shown as, made by the
+/// core's one rule under the host's network setting. The embed runs in a
+/// sandboxed frame inside it (scripts and forms, no same-origin access, no
+/// top-level navigation), filling the view it is loaded into.
+public struct EmbedDocument: Codable, Equatable, Sendable {
+  /// The page, to load as a string.
+  public var html: String
+  /// The address to load [html] at.
+  public var baseUrl: String
+
+  public init(
+    html: String,
+    baseUrl: String
+  ) {
+    self.html = html
+    self.baseUrl = baseUrl
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case html
+    case baseUrl
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.html = try container.decode(String.self, forKey: .html)
+    self.baseUrl = try container.decode(String.self, forKey: .baseUrl)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.html, forKey: .html)
+    try container.encode(self.baseUrl, forKey: .baseUrl)
   }
 }
 
@@ -35884,8 +35970,23 @@ public struct QueueState: Codable, Equatable, Sendable {
   /// The last batch was refused before it was sent; nothing goes out
   /// again until `queue.retry` (or an edit).
   public var admissionFailed: Bool
+  /// Why the last batch was refused, in the send's own words (what a
+  /// refused message's answer would say); null when it says nothing more.
+  public var refusal: String?
+  /// The answer the queue waited for failed: the queued messages hold
+  /// until `queue.retry` (the user's Send), or until a later answer ends
+  /// well, instead of following it into the same failure. A stopped or
+  /// finished answer sends them at once.
+  public var held: Bool
+  /// Each message's Send Now (`queue.sendNow`: stop the running answer,
+  /// then send that message) is offered: while an answer runs in the chat,
+  /// or while a Stop the queue asked for is refused and owed (the core's
+  /// `chatDraftSendNowOffered`). Not while [held], nor after a refused
+  /// batch with nothing to stop: `queue.retry` is the way then.
+  public var sendNowOffered: Bool
   /// A message typed now would be queued rather than sent: an answer is
-  /// running in an Open WebUI chat that takes queued turns.
+  /// running in a chat that takes queued turns, on every backend but a
+  /// Hermes Desktop Gateway ([hermes]).
   public var offer: Bool
   /// A reply is being written in the chat: one streaming, or a Hermes
   /// Desktop turn the gateway runs (a recovered one too). With [stop],
@@ -35907,6 +36008,9 @@ public struct QueueState: Codable, Equatable, Sendable {
     drafts: [QueuedDraftDto] = [],
     phase: QueuePhase = .idle,
     admissionFailed: Bool = false,
+    refusal: String? = nil,
+    held: Bool = false,
+    sendNowOffered: Bool = false,
     offer: Bool = false,
     answering: Bool = false,
     stop: Bool = false,
@@ -35917,6 +36021,9 @@ public struct QueueState: Codable, Equatable, Sendable {
     self.drafts = drafts
     self.phase = phase
     self.admissionFailed = admissionFailed
+    self.refusal = refusal
+    self.held = held
+    self.sendNowOffered = sendNowOffered
     self.offer = offer
     self.answering = answering
     self.stop = stop
@@ -35929,6 +36036,9 @@ public struct QueueState: Codable, Equatable, Sendable {
     case drafts
     case phase
     case admissionFailed
+    case refusal
+    case held
+    case sendNowOffered
     case offer
     case answering
     case stop
@@ -35942,6 +36052,9 @@ public struct QueueState: Codable, Equatable, Sendable {
     self.drafts = try container.decodeIfPresent([QueuedDraftDto].self, forKey: .drafts) ?? []
     self.phase = try container.decodeIfPresent(QueuePhase.self, forKey: .phase) ?? .idle
     self.admissionFailed = try container.decodeIfPresent(Bool.self, forKey: .admissionFailed) ?? false
+    self.refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
+    self.held = try container.decodeIfPresent(Bool.self, forKey: .held) ?? false
+    self.sendNowOffered = try container.decodeIfPresent(Bool.self, forKey: .sendNowOffered) ?? false
     self.offer = try container.decodeIfPresent(Bool.self, forKey: .offer) ?? false
     self.answering = try container.decodeIfPresent(Bool.self, forKey: .answering) ?? false
     self.stop = try container.decodeIfPresent(Bool.self, forKey: .stop) ?? false
@@ -35955,6 +36068,9 @@ public struct QueueState: Codable, Equatable, Sendable {
     try container.encode(self.drafts, forKey: .drafts)
     try container.encode(self.phase, forKey: .phase)
     try container.encode(self.admissionFailed, forKey: .admissionFailed)
+    try container.encodeIfPresent(self.refusal, forKey: .refusal)
+    try container.encode(self.held, forKey: .held)
+    try container.encode(self.sendNowOffered, forKey: .sendNowOffered)
     try container.encode(self.offer, forKey: .offer)
     try container.encode(self.answering, forKey: .answering)
     try container.encode(self.stop, forKey: .stop)
@@ -42676,7 +42792,9 @@ public struct SendTurn: Codable, Equatable, Sendable {
   public var model: String?
   public var text: String
   public var toolIds: [String]
-  /// Knowledge bases to draw on, chosen with `#`.
+  /// Knowledge bases to draw on, chosen with `#`. With [context], refused
+  /// (`rpc.unsupported`, `contextNotOffered`) before anything is written
+  /// when the model takes no context (`ComposerOptions.context`).
   public var knowledge: [KnowledgeSummary]
   public var webSearch: Bool
   public var imageGeneration: Bool
@@ -42687,6 +42805,8 @@ public struct SendTurn: Codable, Equatable, Sendable {
   public var fileIds: [String]
   /// Web pages, YouTube transcripts, notes and knowledge files (`#`, the
   /// + menu's Web Page): the core's context attachments.
+  ///
+  /// Refused as [knowledge] is for a model that takes none.
   public var context: [ContextAttachmentDto]
   /// `@` users and channels and `$` skills in [text], which the daemon
   /// writes in Open WebUI's wire format.
@@ -43803,13 +43923,43 @@ public struct SteerResult: Codable, Equatable, Sendable {
   }
 }
 
+/// Reply to `turns.retryQueued`.
+public struct RetryQueuedResult: Codable, Equatable, Sendable {
+  /// With [QueuedTurnRef.withoutReasoningEffort]: the picker's effort for
+  /// the answer's model and the chat's saved one are back to Automatic.
+  /// False says one may still go with later messages (the answer itself
+  /// goes without one either way): the window says so.
+  public var effortCleared: Bool
+
+  public init(
+    effortCleared: Bool = true
+  ) {
+    self.effortCleared = effortCleared
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case effortCleared
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.effortCleared = try container.decodeIfPresent(Bool.self, forKey: .effortCleared) ?? true
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.effortCleared, forKey: .effortCleared)
+  }
+}
+
 /// Params for `turns.retryQueued` and `turns.removeQueued`: the queued
 /// answer [messageId] in [chatId] ([ChatMessageDto.queued]).
 public struct QueuedTurnRef: Codable, Equatable, Sendable {
   public var chatId: String
   public var messageId: String
   /// `turns.retryQueued` only: send it again without the reasoning
-  /// effort the provider refused.
+  /// effort the provider refused, clearing the picker's and the chat's
+  /// first ([RetryQueuedResult.effortCleared]).
   public var withoutReasoningEffort: Bool
 
   public init(
@@ -50158,13 +50308,14 @@ public enum Methods {
 
   /// Sends a queued answer again now ([QueuedTurnRef]): one waiting for
   /// the connection, or one that stopped retrying. Optionally without the
-  /// reasoning effort the provider refused.
+  /// reasoning effort the provider refused, which the picker and the chat
+  /// then drop too ([RetryQueuedResult]).
   ///
-  /// `turns.retryQueued`: QueuedTurnRef -> OkResult.
+  /// `turns.retryQueued`: QueuedTurnRef -> RetryQueuedResult.
   public enum TurnsRetryQueued: ConduitMethod {
     public static let name = "turns.retryQueued"
     public typealias Params = ConduitProtocol.QueuedTurnRef
-    public typealias Result = ConduitProtocol.OkResult
+    public typealias Result = ConduitProtocol.RetryQueuedResult
   }
 
   /// Removes a queued answer before it goes out: its request, and the
@@ -50250,6 +50401,17 @@ public enum Methods {
     public static let name = "mcpApps.close"
     public typealias Params = ConduitProtocol.McpAppRef
     public typealias Result = ConduitProtocol.OkResult
+  }
+
+  /// The page an embed is shown as ([EmbedDocument]). Refused
+  /// `rpc.invalidParams` for an MCP App, or for an embed with nothing to
+  /// show.
+  ///
+  /// `embeds.document`: EmbedDocumentQuery -> EmbedDocument.
+  public enum EmbedsDocument: ConduitMethod {
+    public static let name = "embeds.document"
+    public typealias Params = ConduitProtocol.EmbedDocumentQuery
+    public typealias Result = ConduitProtocol.EmbedDocument
   }
 
   /// The reading now, with its sentences.
@@ -52879,7 +53041,7 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "turns.feedback", params: "AnswerRef", result: "TurnFeedback"),
   MethodSpec(name: "turns.merge", params: "MergeTurn", result: "MergeStarted"),
   MethodSpec(name: "handoff.answer", params: "HandoffAnswer", result: "HandoffAnswered"),
-  MethodSpec(name: "turns.retryQueued", params: "QueuedTurnRef", result: "OkResult"),
+  MethodSpec(name: "turns.retryQueued", params: "QueuedTurnRef", result: "RetryQueuedResult"),
   MethodSpec(name: "turns.removeQueued", params: "QueuedTurnRef", result: "OkResult"),
   MethodSpec(name: "chatPrompts.get", params: "ChatPromptRef", result: "ChatPromptState"),
   MethodSpec(name: "chatPrompts.answer", params: "ChatPromptAnswer", result: "AcceptedResult"),
@@ -52889,6 +53051,7 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "mcpApps.message", params: "McpAppMessage", result: "OkResult"),
   MethodSpec(name: "mcpApps.context", params: "McpAppContext", result: "OkResult"),
   MethodSpec(name: "mcpApps.close", params: "McpAppRef", result: "OkResult"),
+  MethodSpec(name: "embeds.document", params: "EmbedDocumentQuery", result: "EmbedDocument"),
   MethodSpec(name: "speech.get", params: nil, result: "SpeechState"),
   MethodSpec(name: "speech.toggle", params: "SpeechToggle", result: "SpeechState"),
   MethodSpec(name: "speech.pause", params: nil, result: "SpeechState"),
@@ -54163,6 +54326,8 @@ public enum Conformance {
     "DraftSave",
     "EditAnswer",
     "EditTurn",
+    "EmbedDocument",
+    "EmbedDocumentQuery",
     "EmbedDto",
     "EventEnvelope",
     "EventSubscription",
@@ -54511,6 +54676,7 @@ public enum Conformance {
     "RenameFolder",
     "RenderPrompt",
     "RenderedPrompt",
+    "RetryQueuedResult",
     "ReviewerMode",
     "RouteRemap",
     "RpcError",
@@ -54991,6 +55157,8 @@ public enum Conformance {
     case "DraftSave": return try json.roundTrip(DraftSave.self)
     case "EditAnswer": return try json.roundTrip(EditAnswer.self)
     case "EditTurn": return try json.roundTrip(EditTurn.self)
+    case "EmbedDocument": return try json.roundTrip(EmbedDocument.self)
+    case "EmbedDocumentQuery": return try json.roundTrip(EmbedDocumentQuery.self)
     case "EmbedDto": return try json.roundTrip(EmbedDto.self)
     case "EventEnvelope": return try json.roundTrip(EventEnvelope.self)
     case "EventSubscription": return try json.roundTrip(EventSubscription.self)
@@ -55339,6 +55507,7 @@ public enum Conformance {
     case "RenameFolder": return try json.roundTrip(RenameFolder.self)
     case "RenderPrompt": return try json.roundTrip(RenderPrompt.self)
     case "RenderedPrompt": return try json.roundTrip(RenderedPrompt.self)
+    case "RetryQueuedResult": return try json.roundTrip(RetryQueuedResult.self)
     case "ReviewerMode": return try json.roundTrip(ReviewerMode.self)
     case "RouteRemap": return try json.roundTrip(RouteRemap.self)
     case "RpcError": return try json.roundTrip(RpcError.self)

@@ -60,7 +60,7 @@ use crate::stores::layout::LayoutStore;
 use crate::stores::navigation::Selection;
 use crate::stores::router::RouterEvent;
 use crate::views::approvals::ApprovalsView;
-use crate::views::chat::composer::{ChatComposer, ChatComposerEvent};
+use crate::views::chat::composer::{ChatComposer, ChatComposerEvent, send_blocked_why};
 use crate::views::chat::last_code_block;
 use crate::views::chat::queue::{
     HermesQueueEditing, QueueEditing, hermes_queue_panel, queue_panel,
@@ -226,12 +226,24 @@ pub struct ChatPane {
     _subscriptions: Vec<Subscription>,
 }
 
+pub mod more_items;
+
 /// What [`ChatPane::settings_offer`] holds.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SettingsOffer {
-    pub chat_settings: bool,
+    /// Chat Settings: the editor, the applied summary, or nothing.
+    pub chat_settings: conduit_protocol::ChatSettingsEntry,
     /// Offered with Settings › Chat › Advanced on, as on the phone.
     pub tool_targets: Vec<conduit_protocol::ValveTarget>,
+}
+
+impl Default for SettingsOffer {
+    fn default() -> Self {
+        Self {
+            chat_settings: conduit_protocol::ChatSettingsEntry::None,
+            tool_targets: vec![],
+        }
+    }
 }
 
 /// What the offer depends on: asked again when it changes.
@@ -637,7 +649,7 @@ impl ChatPane {
                 // One notice per file, and per kind: the newest replaces the
                 // last, and a file's goes with its chip.
                 let about = super::chat::composer::composer_notice_about(store.entity_id(), event);
-                if let ComposerEvent::FileGone { .. } = event {
+                if let ComposerEvent::FileGone { .. } | ComposerEvent::ContextBack = event {
                     this.stores
                         .toasts
                         .update(cx, |t, cx| t.dismiss_about(&about, cx));
@@ -902,30 +914,10 @@ impl ChatPane {
     /// The header's folded controls as More's entries, in fold order, each
     /// doing what its button did (labels as the buttons read them now).
     pub fn folded_menu_items(&self, cx: &App) -> Vec<(String, Box<dyn gpui_kit::Action>)> {
-        let l10n = cx.l10n();
-        self.folded
-            .iter()
-            .filter_map(|item| match item {
-                HeaderItem::Computer => Some((
-                    l10n.computer_title(),
-                    Box::new(crate::actions::OpenComputer) as Box<dyn gpui_kit::Action>,
-                )),
-                HeaderItem::SidePane => {
-                    let open = cx
-                        .try_global::<crate::AppState>()
-                        .is_some_and(|s| s.layout.read(cx).state.side_pane_open);
-                    Some((
-                        if open {
-                            l10n.desktop_menu_hide_side_pane()
-                        } else {
-                            l10n.desktop_menu_show_side_pane()
-                        },
-                        Box::new(crate::actions::ToggleSidePane) as Box<dyn gpui_kit::Action>,
-                    ))
-                }
-                _ => None,
-            })
-            .collect()
+        let open = cx
+            .try_global::<crate::AppState>()
+            .is_some_and(|s| s.layout.read(cx).state.side_pane_open);
+        folded_entries(&self.folded, open, cx.l10n())
     }
 
     /// The chat's Computer, as its header button opens it.
@@ -1794,7 +1786,7 @@ impl ChatPane {
     ) {
         // A comparison refused beside a held file says so itself.
         if !self.composer_store.read(cx).refused_for_comparison() {
-            let why = cx.l10n().desktop_send_blocked_by_failed_attachment();
+            let why = send_blocked_why(cx.l10n(), self.composer_store.read(cx));
             self.toast(NoticeLevel::Warning, why, cx);
         }
         self.composer.update(cx, |c, cx| {
@@ -3547,6 +3539,7 @@ impl ChatPane {
                 draft
             },
             account_defaults: false,
+            open_chat: false,
         });
         let targets = rpc.call::<methods::ValvesTargets>(&conduit_protocol::ValveTargetsQuery {
             model_id: key.model_id.clone(),
@@ -3567,8 +3560,8 @@ impl ChatPane {
                 }
                 let offer = SettingsOffer {
                     chat_settings: settings
-                        .map(|s| s.entry != conduit_protocol::ChatSettingsEntry::None)
-                        .unwrap_or(false),
+                        .map(|s| s.entry)
+                        .unwrap_or(conduit_protocol::ChatSettingsEntry::None),
                     tool_targets: targets
                         .ok()
                         .filter(|t| t.advanced)
@@ -3590,8 +3583,12 @@ impl ChatPane {
     /// for: not a new chat whose first message is on its way (its settings
     /// went with it, and the chat it makes is not open yet).
     pub fn can_open_chat_settings(&self, cx: &App) -> bool {
-        self.settings_offer.chat_settings
-            && !(self.first_send_pending(cx) && self.open_chat_id(cx).is_none())
+        self.more_items(cx).iter().any(|i| {
+            matches!(
+                i,
+                more_items::MoreItem::ChatSettings | more_items::MoreItem::ChatSettingsApplied
+            )
+        }) && !(self.first_send_pending(cx) && self.open_chat_id(cx).is_none())
     }
 
     /// Chat › Chat Settings… (⌘I): the open chat's settings, or the new
@@ -3844,13 +3841,8 @@ impl ChatPane {
     }
 
     pub fn hermes_context(&self, cx: &App) -> bool {
-        self.chat.as_ref().is_some_and(|chat| {
-            chat.store
-                .read(cx)
-                .detail
-                .as_ref()
-                .is_some_and(|d| d.abilities.hermes_context)
-        })
+        self.more_items(cx)
+            .contains(&more_items::MoreItem::HermesContext)
     }
 
     /// Chat › Context & Usage…: the open Hermes chat's context window,
@@ -5179,7 +5171,7 @@ const FIND_BAR_HEIGHT: f32 = 40.;
 
 /// The chat pane's header (and its find bar) in Tab order: after the
 /// sidebar's group, before the transcript and composer.
-const HEADER_TAB_GROUP: isize = conduit_components::views::shell::SIDEBAR_TAB_GROUP + 1;
+use conduit_components::views::shell::HEADER_TAB_GROUP;
 
 /// What the chat header's trailing edge shows, given its chat.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -5277,6 +5269,33 @@ fn fold_header(items: Vec<HeaderItem>, pane: f32, inset: f32, end: f32, m: &Metr
 }
 
 /// `menu` with `entries` added (after a separator when it has items).
+/// `folded` header controls as More's entries, in fold order, each doing
+/// what its button did (`side_pane_open`: the side pane's label now).
+fn folded_entries(
+    folded: &[HeaderItem],
+    side_pane_open: bool,
+    l10n: &crate::l10n::L10n,
+) -> Vec<(String, Box<dyn gpui_kit::Action>)> {
+    folded
+        .iter()
+        .filter_map(|item| match item {
+            HeaderItem::Computer => Some((
+                l10n.computer_title(),
+                Box::new(crate::actions::OpenComputer) as Box<dyn gpui_kit::Action>,
+            )),
+            HeaderItem::SidePane => Some((
+                if side_pane_open {
+                    l10n.desktop_menu_hide_side_pane()
+                } else {
+                    l10n.desktop_menu_show_side_pane()
+                },
+                Box::new(crate::actions::ToggleSidePane) as Box<dyn gpui_kit::Action>,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 fn with_entries(
     menu: gpui_kit::component::native_menu::NativeMenu,
     entries: &[(String, Box<dyn gpui_kit::Action>)],
@@ -5543,6 +5562,14 @@ mod header_tests {
                 // Fold order, and never the warning or the pair.
                 let order = [HeaderItem::Computer, HeaderItem::SidePane];
                 assert_eq!(plan.folded, order[..plan.folded.len()].to_vec(), "{what}");
+                // More offers what folded, as the buttons read, in that order.
+                let l10n = crate::l10n::L10n::new("en");
+                let entries: Vec<String> = super::folded_entries(&plan.folded, false, &l10n)
+                    .into_iter()
+                    .map(|(label, _)| label)
+                    .collect();
+                let labels = [l10n.computer_title(), l10n.desktop_menu_show_side_pane()];
+                assert_eq!(entries, labels[..plan.folded.len()].to_vec(), "{what}");
                 assert!(plan.shown.contains(&HeaderItem::LiveConnection), "{what}");
                 assert!(
                     plan.shown.contains(&HeaderItem::Pair(PairSecond::More)),
@@ -8225,6 +8252,65 @@ mod tests {
             assert_eq!(composer_text(&pane, vcx), "");
         }
 
+        /// The rule's inputs come from what the chat's detail and its
+        /// session say: a temporary chat has none of its own items; a
+        /// Hermes chat lists its session's commands as the session list has
+        /// it (pinned and unread here), its Context & Usage and its export.
+        #[gpui_kit::test]
+        fn the_open_chats_more_items_follow_its_detail(cx: &mut TestAppContext) {
+            use super::super::more_items::MoreItem;
+            let (daemon, stores, pane, vcx) = bench(cx);
+            let mut temporary = chat_a(serde_json::json!([]));
+            let mut hermes = chat_a(serde_json::json!([]));
+            if let Some(d) = temporary.chat.as_mut() {
+                d.temporary = true;
+            }
+            if let Some(d) = hermes.chat.as_mut() {
+                d.hermes = Some(
+                    serde_json::from_value(serde_json::json!({
+                        "sessionId": "s1", "readOnly": false, "owner": ""
+                    }))
+                    .unwrap(),
+                );
+                d.abilities.hermes_context = true;
+                d.abilities.export = true;
+            }
+            stores.areas.update(vcx, |a, cx| {
+                a.adopt_hermes(
+                    serde_json::from_value(serde_json::json!({
+                        "sessions": [{"id": "s1", "chatId": "local:hermes_s1",
+                            "title": "Pond plants", "pinned": true, "archived": false,
+                            "hidden": false, "running": false, "unread": true}],
+                        "archived": []
+                    }))
+                    .unwrap(),
+                    cx,
+                )
+            });
+            for (chat, want) in [
+                (temporary, vec![]),
+                (
+                    hermes,
+                    vec![
+                        MoreItem::Unpin,
+                        MoreItem::Archive,
+                        MoreItem::MarkRead,
+                        MoreItem::Rename,
+                        MoreItem::HermesContext,
+                        MoreItem::Export,
+                        MoreItem::Delete,
+                    ],
+                ),
+            ] {
+                daemon.returns::<methods::ChatsGet>(chat);
+                stores.navigation.update(vcx, |n, cx| n.open("chat-a", cx));
+                vcx.run_until_parked();
+                assert_eq!(pane.read_with(vcx, |p, cx| p.more_items(cx)), want);
+                stores.navigation.update(vcx, |n, cx| n.new_chat(false, cx));
+                vcx.run_until_parked();
+            }
+        }
+
         /// More offers Show Branches… only where the chat's versions can be
         /// shown (the Chat menu's rule): not in another user's chat, whose
         /// More is opened for its Export.
@@ -8290,7 +8376,9 @@ mod tests {
             daemon.returns::<methods::ChatsGet>(chat);
             stores.navigation.update(vcx, |n, cx| n.open("chat-a", cx));
             vcx.run_until_parked();
-            pane.update(vcx, |p, _| p.settings_offer.chat_settings = true);
+            pane.update(vcx, |p, _| {
+                p.settings_offer.chat_settings = conduit_protocol::ChatSettingsEntry::Editor
+            });
             let labels = pane.read_with(vcx, |p, cx| {
                 p.more_menu_items(cx)
                     .into_iter()

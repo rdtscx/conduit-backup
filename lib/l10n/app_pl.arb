@@ -1160,6 +1160,7 @@
   "@failedToUpdateArchive": {
     "description": "Error notice when archiving/unarchiving fails."
   },
+  "markAsRead": "Oznacz jako przeczytany",
   "markAsUnread": "Oznacz jako nieprzeczytany",
   "@markAsUnread": {
     "description": "Context action that marks a chat unread so it shows the unread dot again."
@@ -7313,6 +7314,9 @@
   "hermesQueueEditStarted": "Ta wiadomość zaczęła się, zanim Twoja edycja została zapisana. Twoje słowa są w polu wiadomości.",
   "hermesQueueEditGone": "Tej wiadomości nie było już w kolejce, więc Twoja edycja nie została zapisana. Twoje słowa są w polu wiadomości.",
   "hermesQueueEditUnsupported": "Hermes nie może zmienić tej wiadomości, więc Twoja edycja nie została zapisana. Twoje słowa są w polu wiadomości.",
+  "hermesQueueEditStartedCopy": "Ta wiadomość zaczęła się, zanim Twoja edycja została zapisana. Skopiuj swoje słowa stąd.",
+  "hermesQueueEditGoneCopy": "Tej wiadomości nie było już w kolejce, więc Twoja edycja nie została zapisana. Skopiuj swoje słowa stąd.",
+  "hermesQueueEditUnsupportedCopy": "Hermes nie może zmienić tej wiadomości, więc Twoja edycja nie została zapisana. Skopiuj swoje słowa stąd.",
   "hermesQueueEditUnknown": "Hermes nie odpowiedział, więc Twoja edycja mogła nie zostać zapisana. Zapisz ponownie, aby mieć pewność; nie zostanie wykonana dwa razy.",
   "hermesQueueRemoveStarted": "Ta wiadomość już się zaczęła, więc Hermes ją zatrzymał.",
   "hermesQueueRemoveGone": "Tej wiadomości nie było już w kolejce.",
@@ -7680,6 +7684,7 @@
   "queuedDraftUploading": "Czekam na zakończenie przesyłania pliku",
   "queuedDraftFileFailed": "Nie udało się przesłać pliku. Spróbuj ponownie lub usuń go.",
   "queuedDraftsSendFailed": "Nie udało się wysłać wiadomości z kolejki. Nadal czekają w kolejce.",
+  "queuedDraftsHeldAfterFailure": "Odpowiedź się nie powiodła, więc wiadomości w kolejce czekają. Wyślij je, gdy będziesz gotowy.",
   "queuedDraftsSending": "Wysyłanie wiadomości z kolejki…",
   "@queuedDraftsCount": {"placeholders": {"count": {"type": "int"}}},
   "calendarTitle": "Kalendarz",
@@ -10119,5 +10124,6 @@
   "chatShareUnavailableOnDevice": "Ten czat jest przechowywany na tym urządzeniu, więc nie ma linku do udostępnienia.",
   "chatShareUnavailableTemporary": "Czat tymczasowy nie jest zapisywany, więc nie ma linku do udostępnienia.",
   "chatShareUnavailableHermes": "Czaty Hermes nie mają linków do udostępnienia.",
-  "chatShareUnavailableReadOnly": "Ten czat należy do kogoś innego, więc nie możesz go udostępnić."
+  "chatShareUnavailableReadOnly": "Ten czat należy do kogoś innego, więc nie możesz go udostępnić.",
+  "chatContextNotTaken": "Ten model nie może używać notatek, wiedzy ani stron internetowych. Usuń je, aby wysłać."
 }

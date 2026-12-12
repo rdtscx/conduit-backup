@@ -1349,15 +1349,15 @@ final class TurnsService implements ChatTurns, AddressReplies {
         appChat: session.root,
         named: request.model != null || request.compareModels.isNotEmpty,
       );
-      // The context shown beside the files, as [_takeShownTray] found it,
-      // refused now if the model that answers takes none.
+      // The context shown beside the files, as [_takeShownTray] found it, or
+      // named with the message: refused now if the model takes none.
       final namedContext = tray == null
           ? null
           : request.shownTray!.toSet().difference(<String>{
               for (final file in tray.files) composerTrayFileKey(file),
             });
-      if (namedContext != null &&
-          namedContext.isNotEmpty &&
+      if ((namedContext?.isNotEmpty ??
+              request.context.isNotEmpty || request.knowledge.isNotEmpty) &&
           !chatSendTakesContext(
             chatSendRouteFactsFor(
               scope,
@@ -4332,7 +4332,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
   }
 
   /// `turns.retryQueued`: sends a queued answer's request again now.
-  Future<OkResult> retryQueued(QueuedTurnRef ref) async {
+  Future<RetryQueuedResult> retryQueued(QueuedTurnRef ref) async {
     final account = AccountScope.capture(_container);
     if (_moved(ref.chatId) case final moved?) {
       ref = ref.copyWith(chatId: await moved);
@@ -4341,16 +4341,16 @@ final class TurnsService implements ChatTurns, AddressReplies {
     try {
       final info = await _queuedInfo(session, ref.messageId);
       account.require('the queued answer was sent again');
-      final actions = _actOn(session).read(
-        queuedCompletionActionsProvider,
-      );
+      final actions = _actOn(session).read(queuedCompletionActionsProvider);
+      var cleared = true;
       if (ref.withoutReasoningEffort) {
+        cleared = await clearEffortForQueuedRetry(_actOn(session), info);
         await actions.retryWithoutReasoningEffort(info);
       } else {
         await actions.retry(info);
       }
       _announce(session.chatId ?? ref.chatId);
-      return const OkResult(ok: true);
+      return RetryQueuedResult(effortCleared: cleared);
     } finally {
       _release(session);
     }
@@ -5622,7 +5622,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
             toolIds,
             contextAttachments,
             onAssistantPlaceholderCreated,
-            onAdmissionCommitted,
+            onCommitted,
           }) => _queuedSend(
             session,
             text,
@@ -5631,7 +5631,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
             toolIds: toolIds,
             contextAttachments: contextAttachments,
             onAssistantPlaceholderCreated: onAssistantPlaceholderCreated,
-            onAdmissionCommitted: onAdmissionCommitted,
+            onCommitted: onCommitted,
           ),
         ),
         // ...once the chat has settled after the answer before it, with the

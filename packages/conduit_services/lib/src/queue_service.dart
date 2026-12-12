@@ -36,15 +36,15 @@ extension TurnsQueue on TurnsService {
       );
     }
     if (request.openChat) return _queueInOpenChat(request);
-    // Open WebUI's queue: files held for Hermes never go to it.
+    // Files held on this computer, for Hermes or a Direct model, are not
+    // queued yet: a queued message would have to hold them, judged for its
+    // model, until its batch goes (docs/parity/desktop.md).
     if (request.fileIds.any(HermesFilesService.holds)) {
       throw const RpcError(
         code: ConduitErrorCodes.invalidParams,
         debugMessage: 'files held for Hermes go only to a Hermes agent',
       );
     }
-    // Nor files held on this computer: the queue is offered for Open WebUI's
-    // own models only.
     if (request.fileIds.any(DirectFilesService.holds)) {
       throw TurnsService._directFilesElsewhere;
     }
@@ -128,9 +128,13 @@ extension TurnsQueue on TurnsService {
   /// core takes for the draft.
   QueueState _enqueue(_ChatSession session, QueueAdd request) {
     final queue = session.scope.container.read(chatDraftQueueProvider.notifier);
-    final draft = queue.enqueue(
-      composerWireText(request.text, request.mentions),
-    );
+    final QueuedChatDraft? draft;
+    try {
+      draft = queue.enqueue(composerWireText(request.text, request.mentions));
+    } on ChatContextNotTakenException {
+      // As a send carrying it is refused.
+      throw TurnsService._contextNotOffered;
+    }
     if (draft == null) {
       throw const RpcError(
         code: ConduitErrorCodes.conflict,
@@ -370,6 +374,12 @@ extension TurnsQueue on TurnsService {
         ChatDraftQueuePhase.admitting => QueuePhase.admitting,
       },
       admissionFailed: queue.admissionFailed,
+      refusal: queue.admissionFailed ? queue.refusal : null,
+      held: queue.held,
+      sendNowOffered: chatDraftSendNowOffered(
+        queue,
+        answering: scope.read(chatMainAnswerActiveProvider),
+      ),
     );
   }
 
@@ -423,7 +433,7 @@ extension TurnsQueue on TurnsService {
     List<ChatContextAttachment>? contextAttachments,
     void Function(ChatSendPlaceholderHandle handle)?
     onAssistantPlaceholderCreated,
-    void Function(ChatSendAdmissionReceipt receipt)? onAdmissionCommitted,
+    void Function()? onCommitted,
   }) {
     final account = AccountScope.capture(_container);
     final scope = session.scope.container;
@@ -462,6 +472,12 @@ extension TurnsQueue on TurnsService {
                     )) {
                   throw const _NotQuietYet();
                 }
+                // An answer that failed while the batch waited holds it for
+                // the user's Send: nothing goes, and the drafts stay.
+                if (!session.scope.isDisposed &&
+                    scope.read(chatDraftQueueProvider.notifier).holdsNow()) {
+                  throw const _QueueHeld();
+                }
               },
               start: (onPlaceholder) => _sendBatch(
                 session,
@@ -473,13 +489,16 @@ extension TurnsQueue on TurnsService {
                 contextAttachments: contextAttachments,
                 onPlaceholder: onPlaceholder,
                 onAssistantPlaceholderCreated: onAssistantPlaceholderCreated,
-                onAdmissionCommitted: onAdmissionCommitted,
+                onCommitted: onCommitted,
                 sent: sent,
               ),
             );
             return;
           } on _NotQuietYet {
             // Admission let go: wait again.
+          } on _QueueHeld {
+            if (!sent.isCompleted) sent.complete();
+            return;
           }
         }
       } on Object catch (error, stackTrace) {
@@ -501,7 +520,7 @@ extension TurnsQueue on TurnsService {
     required void Function(ChatSendPlaceholderHandle handle) onPlaceholder,
     void Function(ChatSendPlaceholderHandle handle)?
     onAssistantPlaceholderCreated,
-    void Function(ChatSendAdmissionReceipt receipt)? onAdmissionCommitted,
+    void Function()? onCommitted,
     required Completer<void> sent,
   }) async {
     final pending = session.pending;
@@ -516,11 +535,12 @@ extension TurnsQueue on TurnsService {
         onPlaceholder(handle);
         onAssistantPlaceholderCreated?.call(handle);
       },
-      // Only with the core's own receipt (an Open WebUI chat's
-      // durable send): a send without one takes none.
-      onAdmissionCommitted: onAdmissionCommitted == null
+      // Once the core commits it: an Open WebUI chat's batch once stored
+      // with its outbox operation, any other once it and its answer are in
+      // the chat.
+      onCommitted: onCommitted == null
           ? null
-          : (receipt) {
+          : () {
               // Started before the batch leaves the queue, so the
               // windows never see an empty queue with nothing
               // answering.
@@ -528,7 +548,7 @@ extension TurnsQueue on TurnsService {
                 pending.committed = true;
                 _project(session);
               }
-              onAdmissionCommitted(receipt);
+              onCommitted();
             },
     );
     sending.then(
@@ -561,4 +581,10 @@ typedef _RemovedDraft = ({
 
 extension on _RemovedDraft {
   bool restorable(DateTime now) => now.difference(at) <= _restoreWindow;
+}
+
+/// A queued batch that found its queue held once it could go: nothing was
+/// sent ([TurnsService._queuedSend]).
+final class _QueueHeld implements Exception {
+  const _QueueHeld();
 }

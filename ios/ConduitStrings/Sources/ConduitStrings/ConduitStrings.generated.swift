@@ -29,6 +29,7 @@ extension ConduitStrings {
         "shareChat": .text("Sdílet chat"),
         "rename": .text("Přejmenovat"),
         "generateTitle": .text("Vygenerovat název"),
+        "markAsRead": .text("Označit jako přečtené"),
         "markAsUnread": .text("Označit jako nepřečtené"),
         "libreChatDuplicateChat": .text("Duplikovat chat"),
         "move": .text("Přesunout"),
@@ -159,6 +160,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("Zařazeno offline"),
         "chatQueuedPendingTitle": .text("Zařazeno k odeslání"),
         "chatQueuedFailedTitle": .text("Odeslání se nezdařilo"),
+        "chatQueuedPendingMessage": .text("Conduit spustí tuto odpověď, jakmile poběží synchronizace."),
+        "chatQueuedOfflineMessage": .text("Tato odpověď začne, až bude server dostupný."),
+        "chatQueuedFailedMessage": .text("Zkuste odpověď ve frontě odeslat znovu nebo ji zrušte."),
+        "retryWithoutReasoningEffort": .text("Zkusit znovu bez úrovně uvažování"),
+        "reasoningEffortClearIncomplete": .text("Nastavení úrovně uvažování se nepodařilo úplně vymazat – tento pokus pokračuje bez něj."),
         "chatHeldMessageWaiting": .text("Čeká na dokončení aktuální odpovědi"),
         "directModelToolsUnsupported": .text("Tento model neumí používat nástroje, a proto nemůže vyhledávat na webu. Vypněte vyhledávání na webu a všechny nástroje a zkuste to znovu."),
         "heldReplyStillRunning": .text("Server na této odpovědi stále pracuje. Otevřete tento chat později znovu, abyste ji viděli."),
@@ -304,6 +310,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Dočasný chat se neukládá, takže nemá odkaz ke sdílení."),
         "chatShareUnavailableHermes": .text("Chaty Hermes nemají odkazy ke sdílení."),
         "chatShareUnavailableReadOnly": .text("Tento chat patří někomu jinému, takže ho nemůžete sdílet."),
+        "queueDraftAction": .text("Do fronty"),
+        "hermesTurnSteer": .text("Nasměrovat"),
+        "hermesTurnSendNext": .text("Odeslat další"),
+        "hermesSteerUncertain": .text("Hermes nepotvrdil vaše nasměrování. Než nasměrování odešlete znovu, zkontrolujte odpověď."),
+        "queuedDraftsTitle": .text("Zprávy ve frontě"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld zpráva ve frontě", .few: "%1$ld zprávy ve frontě", .many: "%1$ld zprávy ve frontě", .other: "%1$ld zpráv ve frontě"])]),
+        "queuedDraftsSessionNote": .text("Zprávy ve frontě se uchovávají jen po dobu, kdy je Conduit otevřený. Po dokončení odpovědi se odešlou společně jako jedna zpráva."),
+        "queuedDraftSendNow": .text("Zastavit a odeslat"),
+        "queuedDraftFileFailed": .text("Soubor se nenahrál. Zkuste to znovu, nebo jej odeberte."),
+        "queuedDraftsSendFailed": .text("Zprávy ve frontě se nepodařilo odeslat. Zůstávají ve frontě."),
+        "queuedDraftsHeldAfterFailure": .text("Odpověď selhala, takže zprávy ve frontě čekají. Odešlete je, až budete připraveni."),
+        "queuedDraftsSending": .text("Odesílání zpráv z fronty…"),
+        "queuedDraftStopFailed": .text("Aktuální odpověď se nepodařilo zastavit. Vaše zpráva je stále ve frontě."),
+        "queuedDraftRemoved": .text("Odebráno z fronty"),
+        "queuedDraftUndo": .text("Zpět"),
+        "removeFile": .text("Odebrat soubor"),
+        "fileRemoved": .text("Soubor odebrán"),
+        "hermesTurnRedirect": .text("Přesměrovat"),
+        "hermesTurnRedirectDetail": .text("Změnit směr běžícího tahu hned, i s dosavadní prací"),
+        "hermesTurnSteerDetail": .text("Po jeho dalším kroku"),
+        "hermesTurnSteerMenuHint": .text("Otevře nabídku: Nasměrovat nebo Přesměrovat"),
+        "hermesQueueEditMovesLast": .text("Upravená zpráva se přesune na konec fronty."),
+        "hermesQueueEditStarted": .text("Ta zpráva začala dřív, než se vaše úprava uložila. Vaše slova jsou v poli zprávy."),
+        "hermesQueueEditGone": .text("Ta zpráva už nebyla ve frontě, takže se vaše úprava neuložila. Vaše slova jsou v poli zprávy."),
+        "hermesQueueEditUnsupported": .text("Hermes tu zprávu nemůže změnit, takže se vaše úprava neuložila. Vaše slova jsou v poli zprávy."),
+        "hermesQueueEditStartedCopy": .text("Ta zpráva začala dřív, než se vaše úprava uložila. Svá slova si odsud zkopírujte."),
+        "hermesQueueEditGoneCopy": .text("Ta zpráva už nebyla ve frontě, takže se vaše úprava neuložila. Svá slova si odsud zkopírujte."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes tu zprávu nemůže změnit, takže se vaše úprava neuložila. Svá slova si odsud zkopírujte."),
+        "hermesQueueEditUnknown": .text("Hermes neodpověděl, takže se vaše úprava možná neuložila. Pro jistotu ji uložte znovu; neprovede se dvakrát."),
+        "hermesQueueRemoveStarted": .text("Ta zpráva už začala, takže ji Hermes zastavil."),
+        "hermesQueueRemoveGone": .text("Ta zpráva už nebyla ve frontě."),
+        "hermesQueueRemoveUnknown": .text("Hermes neodpověděl, takže zpráva možná nebyla odebrána. Fronta ukazuje, co má brána."),
       ])
     case "de":
       return (.oneOther, [
@@ -323,6 +361,7 @@ extension ConduitStrings {
         "shareChat": .text("Chat teilen"),
         "rename": .text("Umbenennen"),
         "generateTitle": .text("Titel generieren"),
+        "markAsRead": .text("Als gelesen markieren"),
         "markAsUnread": .text("Als ungelesen markieren"),
         "libreChatDuplicateChat": .text("Chat duplizieren"),
         "move": .text("Verschieben"),
@@ -453,6 +492,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("Offline eingereiht"),
         "chatQueuedPendingTitle": .text("Zum Senden eingereiht"),
         "chatQueuedFailedTitle": .text("Senden fehlgeschlagen"),
+        "chatQueuedPendingMessage": .text("Conduit startet diese Antwort, sobald die Synchronisierung läuft."),
+        "chatQueuedOfflineMessage": .text("Diese Antwort startet, sobald der Server erreichbar ist."),
+        "chatQueuedFailedMessage": .text("Versuche die eingereihte Antwort erneut oder brich sie ab."),
+        "retryWithoutReasoningEffort": .text("Ohne Denkaufwand erneut versuchen"),
+        "reasoningEffortClearIncomplete": .text("Der Denkaufwand konnte nicht vollständig entfernt werden – dieser Versuch läuft ohne ihn weiter."),
         "chatHeldMessageWaiting": .text("Wartet, bis die aktuelle Antwort fertig ist"),
         "directModelToolsUnsupported": .text("Dieses Modell kann keine Werkzeuge verwenden und deshalb nicht im Web suchen. Schalte die Websuche und alle Werkzeuge aus und versuche es erneut."),
         "heldReplyStillRunning": .text("Der Server arbeitet noch an dieser Antwort. Öffne diesen Chat später erneut, um sie zu sehen."),
@@ -598,6 +642,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Ein temporärer Chat wird nicht gespeichert und hat daher keinen Link zum Teilen."),
         "chatShareUnavailableHermes": .text("Hermes-Chats haben keine Links zum Teilen."),
         "chatShareUnavailableReadOnly": .text("Dieser Chat gehört jemand anderem, daher kannst du ihn nicht teilen."),
+        "queueDraftAction": .text("In Warteschlange"),
+        "hermesTurnSteer": .text("Steuern"),
+        "hermesTurnSendNext": .text("Nächste senden"),
+        "hermesSteerUncertain": .text("Hermes hat deine Steuerung nicht bestätigt. Prüfe die Antwort, bevor du die Steuerung erneut sendest."),
+        "queuedDraftsTitle": .text("Nachrichten in der Warteschlange"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld Nachricht in der Warteschlange", .other: "%1$ld Nachrichten in der Warteschlange"])]),
+        "queuedDraftsSessionNote": .text("Nachrichten in der Warteschlange bleiben nur erhalten, solange Conduit geöffnet ist. Sobald die Antwort fertig ist, werden sie gemeinsam als eine Nachricht gesendet."),
+        "queuedDraftSendNow": .text("Stoppen & senden"),
+        "queuedDraftFileFailed": .text("Eine Datei wurde nicht hochgeladen. Versuche es erneut oder entferne sie."),
+        "queuedDraftsSendFailed": .text("Die Nachrichten in der Warteschlange konnten nicht gesendet werden. Sie bleiben in der Warteschlange."),
+        "queuedDraftsHeldAfterFailure": .text("Die Antwort ist fehlgeschlagen, deshalb warten deine Nachrichten in der Warteschlange. Sende sie, wenn du so weit bist."),
+        "queuedDraftsSending": .text("Nachrichten aus der Warteschlange werden gesendet …"),
+        "queuedDraftStopFailed": .text("Die aktuelle Antwort konnte nicht gestoppt werden. Deine Nachricht ist weiter in der Warteschlange."),
+        "queuedDraftRemoved": .text("Aus der Warteschlange entfernt"),
+        "queuedDraftUndo": .text("Rückgängig"),
+        "removeFile": .text("Datei entfernen"),
+        "fileRemoved": .text("Datei entfernt"),
+        "hermesTurnRedirect": .text("Umlenken"),
+        "hermesTurnRedirectDetail": .text("Den laufenden Durchgang jetzt umlenken und die bisherige Arbeit behalten"),
+        "hermesTurnSteerDetail": .text("Nach seinem nächsten Schritt"),
+        "hermesTurnSteerMenuHint": .text("Öffnet ein Menü: Steuern oder Umlenken"),
+        "hermesQueueEditMovesLast": .text("Eine bearbeitete Nachricht rückt ans Ende der Warteschlange."),
+        "hermesQueueEditStarted": .text("Diese Nachricht hat begonnen, bevor deine Änderung gespeichert wurde. Deine Worte stehen im Nachrichtenfeld."),
+        "hermesQueueEditGone": .text("Diese Nachricht war nicht mehr in der Warteschlange, deine Änderung wurde also nicht gespeichert. Deine Worte stehen im Nachrichtenfeld."),
+        "hermesQueueEditUnsupported": .text("Hermes kann diese Nachricht nicht ändern, deine Änderung wurde also nicht gespeichert. Deine Worte stehen im Nachrichtenfeld."),
+        "hermesQueueEditStartedCopy": .text("Diese Nachricht hat begonnen, bevor deine Änderung gespeichert wurde. Kopiere deine Worte von hier."),
+        "hermesQueueEditGoneCopy": .text("Diese Nachricht war nicht mehr in der Warteschlange, deine Änderung wurde also nicht gespeichert. Kopiere deine Worte von hier."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes kann diese Nachricht nicht ändern, deine Änderung wurde also nicht gespeichert. Kopiere deine Worte von hier."),
+        "hermesQueueEditUnknown": .text("Hermes hat nicht geantwortet, deine Änderung wurde also vielleicht nicht gespeichert. Speichere erneut, um sicherzugehen; sie wird nicht doppelt ausgeführt."),
+        "hermesQueueRemoveStarted": .text("Diese Nachricht hatte schon begonnen, also hat Hermes sie gestoppt."),
+        "hermesQueueRemoveGone": .text("Diese Nachricht war nicht mehr in der Warteschlange."),
+        "hermesQueueRemoveUnknown": .text("Hermes hat nicht geantwortet, die Nachricht wurde also vielleicht nicht entfernt. Die Warteschlange zeigt, was das Gateway hat."),
       ])
     case "es":
       return (.oneManyOther, [
@@ -617,6 +693,7 @@ extension ConduitStrings {
         "shareChat": .text("Compartir chat"),
         "rename": .text("Renombrar"),
         "generateTitle": .text("Generar título"),
+        "markAsRead": .text("Marcar como leída"),
         "markAsUnread": .text("Marcar como no leída"),
         "libreChatDuplicateChat": .text("Duplicar chat"),
         "move": .text("Mover"),
@@ -747,6 +824,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("En cola sin conexión"),
         "chatQueuedPendingTitle": .text("En cola para enviar"),
         "chatQueuedFailedTitle": .text("Error al enviar"),
+        "chatQueuedPendingMessage": .text("Conduit iniciará esta respuesta en cuanto se ejecute la sincronización."),
+        "chatQueuedOfflineMessage": .text("Esta respuesta empezará cuando el servidor esté disponible."),
+        "chatQueuedFailedMessage": .text("Reintenta la respuesta en cola o cancélala."),
+        "retryWithoutReasoningEffort": .text("Reintentar sin esfuerzo de razonamiento"),
+        "reasoningEffortClearIncomplete": .text("No se pudo borrar por completo el esfuerzo de razonamiento; este reintento continúa sin él."),
         "chatHeldMessageWaiting": .text("Esperando a que termine la respuesta actual"),
         "directModelToolsUnsupported": .text("Este modelo no puede usar herramientas, así que no puede buscar en la web. Desactiva la búsqueda web y cualquier herramienta y vuelve a intentarlo."),
         "heldReplyStillRunning": .text("El servidor aún está trabajando en esta respuesta. Vuelve a abrir esta conversación más tarde para verla."),
@@ -892,6 +974,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Un chat temporal no se guarda, así que no tiene un enlace para compartir."),
         "chatShareUnavailableHermes": .text("Los chats de Hermes no tienen enlaces para compartir."),
         "chatShareUnavailableReadOnly": .text("Este chat pertenece a otra persona, así que no puedes compartirlo."),
+        "queueDraftAction": .text("En cola"),
+        "hermesTurnSteer": .text("Guiar"),
+        "hermesTurnSendNext": .text("Enviar siguiente"),
+        "hermesSteerUncertain": .text("Hermes no confirmó tu indicación. Revisa la respuesta antes de enviar la indicación de nuevo."),
+        "queuedDraftsTitle": .text("Mensajes en cola"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld mensaje en cola", .other: "%1$ld mensajes en cola"])]),
+        "queuedDraftsSessionNote": .text("Los mensajes en cola solo se conservan mientras Conduit esté abierto. Cuando termine la respuesta, se envían juntos como un solo mensaje."),
+        "queuedDraftSendNow": .text("Detener y enviar"),
+        "queuedDraftFileFailed": .text("No se subió un archivo. Reinténtalo o quítalo."),
+        "queuedDraftsSendFailed": .text("No se pudieron enviar los mensajes en cola. Siguen en cola."),
+        "queuedDraftsHeldAfterFailure": .text("La respuesta falló, así que tus mensajes en cola están esperando. Envíalos cuando quieras."),
+        "queuedDraftsSending": .text("Enviando los mensajes en cola…"),
+        "queuedDraftStopFailed": .text("No se pudo detener la respuesta actual. Tu mensaje sigue en cola."),
+        "queuedDraftRemoved": .text("Quitado de la cola"),
+        "queuedDraftUndo": .text("Deshacer"),
+        "removeFile": .text("Eliminar archivo"),
+        "fileRemoved": .text("Archivo eliminado"),
+        "hermesTurnRedirect": .text("Redirigir"),
+        "hermesTurnRedirectDetail": .text("Cambiar ahora el rumbo del turno en curso, conservando su trabajo"),
+        "hermesTurnSteerDetail": .text("Tras su siguiente paso"),
+        "hermesTurnSteerMenuHint": .text("Abre un menú: Guiar o Redirigir"),
+        "hermesQueueEditMovesLast": .text("Un mensaje editado pasa al final de la cola."),
+        "hermesQueueEditStarted": .text("Ese mensaje empezó antes de que se guardara tu edición. Tus palabras están en el cuadro de mensaje."),
+        "hermesQueueEditGone": .text("Ese mensaje ya no estaba en la cola, así que tu edición no se guardó. Tus palabras están en el cuadro de mensaje."),
+        "hermesQueueEditUnsupported": .text("Hermes no puede cambiar ese mensaje, así que tu edición no se guardó. Tus palabras están en el cuadro de mensaje."),
+        "hermesQueueEditStartedCopy": .text("Ese mensaje empezó antes de que se guardara tu edición. Copia tus palabras desde aquí."),
+        "hermesQueueEditGoneCopy": .text("Ese mensaje ya no estaba en la cola, así que tu edición no se guardó. Copia tus palabras desde aquí."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes no puede cambiar ese mensaje, así que tu edición no se guardó. Copia tus palabras desde aquí."),
+        "hermesQueueEditUnknown": .text("Hermes no respondió, así que puede que tu edición no se haya guardado. Vuelve a guardar para asegurarte; no se hará dos veces."),
+        "hermesQueueRemoveStarted": .text("Ese mensaje ya había empezado, así que Hermes lo detuvo."),
+        "hermesQueueRemoveGone": .text("Ese mensaje ya no estaba en la cola."),
+        "hermesQueueRemoveUnknown": .text("Hermes no respondió, así que puede que el mensaje no se haya quitado. La cola muestra lo que tiene la pasarela."),
       ])
     case "fr":
       return (.french, [
@@ -911,6 +1025,7 @@ extension ConduitStrings {
         "shareChat": .text("Partager le chat"),
         "rename": .text("Renommer"),
         "generateTitle": .text("Générer un titre"),
+        "markAsRead": .text("Marquer comme lu"),
         "markAsUnread": .text("Marquer comme non lu"),
         "libreChatDuplicateChat": .text("Dupliquer la discussion"),
         "move": .text("Déplacer"),
@@ -1041,6 +1156,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("En file d'attente hors ligne"),
         "chatQueuedPendingTitle": .text("En file d'attente pour l'envoi"),
         "chatQueuedFailedTitle": .text("Échec de l'envoi"),
+        "chatQueuedPendingMessage": .text("Conduit démarrera cette réponse dès que la synchronisation s'exécutera."),
+        "chatQueuedOfflineMessage": .text("Cette réponse démarrera lorsque le serveur sera joignable."),
+        "chatQueuedFailedMessage": .text("Réessayez la réponse en file d'attente ou annulez-la."),
+        "retryWithoutReasoningEffort": .text("Réessayer sans effort de raisonnement"),
+        "reasoningEffortClearIncomplete": .text("L'effort de raisonnement n'a pas pu être entièrement effacé — cette nouvelle tentative continue sans lui."),
         "chatHeldMessageWaiting": .text("En attente de la fin de la réponse en cours"),
         "directModelToolsUnsupported": .text("Ce modèle ne peut pas utiliser d'outils et ne peut donc pas effectuer de recherche sur le Web. Désactivez la recherche Web et tous les outils, puis réessayez."),
         "heldReplyStillRunning": .text("Le serveur travaille encore sur cette réponse. Rouvrez ce chat plus tard pour la voir."),
@@ -1186,6 +1306,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Une conversation temporaire n'est pas enregistrée, elle n'a donc pas de lien à partager."),
         "chatShareUnavailableHermes": .text("Les conversations Hermes n'ont pas de liens à partager."),
         "chatShareUnavailableReadOnly": .text("Cette conversation appartient à quelqu'un d'autre, vous ne pouvez donc pas la partager."),
+        "queueDraftAction": .text("Mettre en file"),
+        "hermesTurnSteer": .text("Orienter"),
+        "hermesTurnSendNext": .text("Envoyer le suivant"),
+        "hermesSteerUncertain": .text("Hermes n'a pas confirmé votre orientation. Vérifiez la réponse avant de renvoyer votre instruction."),
+        "queuedDraftsTitle": .text("Messages en file d’attente"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld message en file d’attente", .other: "%1$ld messages en file d’attente"])]),
+        "queuedDraftsSessionNote": .text("Les messages en file d’attente ne sont conservés que tant que Conduit reste ouvert. Une fois la réponse terminée, ils sont envoyés ensemble en un seul message."),
+        "queuedDraftSendNow": .text("Arrêter et envoyer"),
+        "queuedDraftFileFailed": .text("Un fichier n’a pas été téléversé. Réessayez ou supprimez-le."),
+        "queuedDraftsSendFailed": .text("Impossible d’envoyer les messages en file d’attente. Ils y restent."),
+        "queuedDraftsHeldAfterFailure": .text("La réponse a échoué, vos messages en file d'attente patientent donc. Envoyez-les quand vous êtes prêt."),
+        "queuedDraftsSending": .text("Envoi des messages en file d’attente…"),
+        "queuedDraftStopFailed": .text("Impossible d'arrêter la réponse en cours. Votre message est toujours en file d'attente."),
+        "queuedDraftRemoved": .text("Retiré de la file d'attente"),
+        "queuedDraftUndo": .text("Annuler"),
+        "removeFile": .text("Retirer le fichier"),
+        "fileRemoved": .text("Fichier retiré"),
+        "hermesTurnRedirect": .text("Réorienter"),
+        "hermesTurnRedirectDetail": .text("Changer de cap maintenant pour le tour en cours, en gardant son travail"),
+        "hermesTurnSteerDetail": .text("Après sa prochaine étape"),
+        "hermesTurnSteerMenuHint": .text("Ouvre un menu : Orienter ou Réorienter"),
+        "hermesQueueEditMovesLast": .text("Un message modifié passe en fin de file d’attente."),
+        "hermesQueueEditStarted": .text("Ce message a commencé avant que votre modification soit enregistrée. Vos mots sont dans le champ de message."),
+        "hermesQueueEditGone": .text("Ce message n’était plus dans la file d’attente : votre modification n’a pas été enregistrée. Vos mots sont dans le champ de message."),
+        "hermesQueueEditUnsupported": .text("Hermes ne peut pas modifier ce message : votre modification n’a pas été enregistrée. Vos mots sont dans le champ de message."),
+        "hermesQueueEditStartedCopy": .text("Ce message a commencé avant que votre modification soit enregistrée. Copiez vos mots d’ici."),
+        "hermesQueueEditGoneCopy": .text("Ce message n’était plus dans la file d’attente : votre modification n’a pas été enregistrée. Copiez vos mots d’ici."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes ne peut pas modifier ce message : votre modification n’a pas été enregistrée. Copiez vos mots d’ici."),
+        "hermesQueueEditUnknown": .text("Hermes n’a pas répondu : votre modification n’a peut-être pas été enregistrée. Enregistrez à nouveau pour en être sûr ; elle ne sera pas appliquée deux fois."),
+        "hermesQueueRemoveStarted": .text("Ce message avait déjà commencé : Hermes l’a arrêté."),
+        "hermesQueueRemoveGone": .text("Ce message n’était plus dans la file d’attente."),
+        "hermesQueueRemoveUnknown": .text("Hermes n’a pas répondu : le message n’a peut-être pas été retiré. La file d’attente affiche ce que contient la passerelle."),
       ])
     case "it":
       return (.oneManyOther, [
@@ -1205,6 +1357,7 @@ extension ConduitStrings {
         "shareChat": .text("Condividi chat"),
         "rename": .text("Rinomina"),
         "generateTitle": .text("Genera titolo"),
+        "markAsRead": .text("Segna come letta"),
         "markAsUnread": .text("Segna come non letta"),
         "libreChatDuplicateChat": .text("Duplica chat"),
         "move": .text("Sposta"),
@@ -1335,6 +1488,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("In coda offline"),
         "chatQueuedPendingTitle": .text("In coda per l'invio"),
         "chatQueuedFailedTitle": .text("Invio non riuscito"),
+        "chatQueuedPendingMessage": .text("Conduit avvierà questa risposta appena parte la sincronizzazione."),
+        "chatQueuedOfflineMessage": .text("Questa risposta inizierà quando il server sarà raggiungibile."),
+        "chatQueuedFailedMessage": .text("Riprova la risposta in coda o annullala."),
+        "retryWithoutReasoningEffort": .text("Riprova senza livello di ragionamento"),
+        "reasoningEffortClearIncomplete": .text("Impossibile cancellare completamente il livello di ragionamento; questo tentativo continua senza."),
         "chatHeldMessageWaiting": .text("In attesa che finisca la risposta in corso"),
         "directModelToolsUnsupported": .text("Questo modello non può usare strumenti, quindi non può cercare sul web. Disattiva la ricerca web e gli strumenti, poi riprova."),
         "heldReplyStillRunning": .text("Il server sta ancora lavorando a questa risposta. Riapri questa chat più tardi per vederla."),
@@ -1480,6 +1638,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Una chat temporanea non viene salvata, quindi non ha un link da condividere."),
         "chatShareUnavailableHermes": .text("Le chat di Hermes non hanno link da condividere."),
         "chatShareUnavailableReadOnly": .text("Questa chat appartiene a qualcun altro, quindi non puoi condividerla."),
+        "queueDraftAction": .text("Metti in coda"),
+        "hermesTurnSteer": .text("Orienta"),
+        "hermesTurnSendNext": .text("Invia successivo"),
+        "hermesSteerUncertain": .text("Hermes non ha confermato il tuo orientamento. Controlla la risposta prima di inviare di nuovo l'orientamento."),
+        "queuedDraftsTitle": .text("Messaggi in coda"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld messaggio in coda", .other: "%1$ld messaggi in coda"])]),
+        "queuedDraftsSessionNote": .text("I messaggi in coda restano solo finché Conduit è aperto. Quando la risposta termina, vengono inviati insieme come un unico messaggio."),
+        "queuedDraftSendNow": .text("Interrompi e invia"),
+        "queuedDraftFileFailed": .text("Un file non è stato caricato. Riprova o rimuovilo."),
+        "queuedDraftsSendFailed": .text("Impossibile inviare i messaggi in coda. Restano in coda."),
+        "queuedDraftsHeldAfterFailure": .text("La risposta non è riuscita, quindi i messaggi in coda sono in attesa. Inviali quando vuoi."),
+        "queuedDraftsSending": .text("Invio dei messaggi in coda…"),
+        "queuedDraftStopFailed": .text("Impossibile interrompere la risposta in corso. Il tuo messaggio è ancora in coda."),
+        "queuedDraftRemoved": .text("Rimosso dalla coda"),
+        "queuedDraftUndo": .text("Annulla"),
+        "removeFile": .text("Rimuovi file"),
+        "fileRemoved": .text("File rimosso"),
+        "hermesTurnRedirect": .text("Reindirizza"),
+        "hermesTurnRedirectDetail": .text("Cambia ora la direzione del turno in corso, mantenendo il lavoro fatto"),
+        "hermesTurnSteerDetail": .text("Dopo il suo prossimo passaggio"),
+        "hermesTurnSteerMenuHint": .text("Apre un menu: Orienta o Reindirizza"),
+        "hermesQueueEditMovesLast": .text("Un messaggio modificato passa in fondo alla coda."),
+        "hermesQueueEditStarted": .text("Quel messaggio è partito prima che la tua modifica fosse salvata. Le tue parole sono nella casella del messaggio."),
+        "hermesQueueEditGone": .text("Quel messaggio non era più in coda, quindi la tua modifica non è stata salvata. Le tue parole sono nella casella del messaggio."),
+        "hermesQueueEditUnsupported": .text("Hermes non può modificare quel messaggio, quindi la tua modifica non è stata salvata. Le tue parole sono nella casella del messaggio."),
+        "hermesQueueEditStartedCopy": .text("Quel messaggio è partito prima che la tua modifica fosse salvata. Copia le tue parole da qui."),
+        "hermesQueueEditGoneCopy": .text("Quel messaggio non era più in coda, quindi la tua modifica non è stata salvata. Copia le tue parole da qui."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes non può modificare quel messaggio, quindi la tua modifica non è stata salvata. Copia le tue parole da qui."),
+        "hermesQueueEditUnknown": .text("Hermes non ha risposto, quindi la tua modifica potrebbe non essere stata salvata. Salva di nuovo per sicurezza; non verrà applicata due volte."),
+        "hermesQueueRemoveStarted": .text("Quel messaggio era già partito, quindi Hermes lo ha fermato."),
+        "hermesQueueRemoveGone": .text("Quel messaggio non era più in coda."),
+        "hermesQueueRemoveUnknown": .text("Hermes non ha risposto, quindi il messaggio potrebbe non essere stato rimosso. La coda mostra ciò che ha il gateway."),
       ])
     case "ja":
       return (.otherOnly, [
@@ -1499,6 +1689,7 @@ extension ConduitStrings {
         "shareChat": .text("チャットを共有"),
         "rename": .text("名前を変更"),
         "generateTitle": .text("タイトルを生成"),
+        "markAsRead": .text("既読にする"),
         "markAsUnread": .text("未読にする"),
         "libreChatDuplicateChat": .text("チャットを複製"),
         "move": .text("移動"),
@@ -1629,6 +1820,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("オフラインでキュー済み"),
         "chatQueuedPendingTitle": .text("送信用にキュー済み"),
         "chatQueuedFailedTitle": .text("送信に失敗しました"),
+        "chatQueuedPendingMessage": .text("同期が実行され次第、Conduit がこの応答を開始します。"),
+        "chatQueuedOfflineMessage": .text("サーバーに接続できるようになると、この応答が開始されます。"),
+        "chatQueuedFailedMessage": .text("キュー内の応答を再試行するか、キャンセルしてください。"),
+        "retryWithoutReasoningEffort": .text("推論レベルを指定せずに再試行"),
+        "reasoningEffortClearIncomplete": .text("推論レベルの設定を完全に解除できませんでした。この再試行では指定せずに続行します。"),
         "chatHeldMessageWaiting": .text("現在の回答が終わるのを待っています"),
         "directModelToolsUnsupported": .text("このモデルはツールを使用できないため、Web 検索を実行できません。Web 検索とツールをすべてオフにしてから、もう一度お試しください。"),
         "heldReplyStillRunning": .text("サーバーはまだこの回答を作成しています。後でこのチャットをもう一度開いて確認してください。"),
@@ -1774,6 +1970,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("一時チャットは保存されないため、共有するリンクがありません。"),
         "chatShareUnavailableHermes": .text("Hermes のチャットには共有するリンクがありません。"),
         "chatShareUnavailableReadOnly": .text("このチャットは他のユーザーのものなので、共有できません。"),
+        "queueDraftAction": .text("キューに追加"),
+        "hermesTurnSteer": .text("誘導"),
+        "hermesTurnSendNext": .text("次を送信"),
+        "hermesSteerUncertain": .text("Hermes は誘導を確認できませんでした。誘導を再送信する前に返信を確認してください。"),
+        "queuedDraftsTitle": .text("キューのメッセージ"),
+        "queuedDraftsCount": .format("キューに入っているメッセージ: %1$ld 件"),
+        "queuedDraftsSessionNote": .text("キューに入れたメッセージは、Conduit を開いている間だけ保持されます。応答が完了すると、1 件のメッセージとしてまとめて送信されます。"),
+        "queuedDraftSendNow": .text("停止して送信"),
+        "queuedDraftFileFailed": .text("アップロードできなかったファイルがあります。再試行するか削除してください。"),
+        "queuedDraftsSendFailed": .text("キューのメッセージを送信できませんでした。キューには残っています。"),
+        "queuedDraftsHeldAfterFailure": .text("回答に失敗したため、キュー内のメッセージは待機しています。準備ができたら送信してください。"),
+        "queuedDraftsSending": .text("キューのメッセージを送信中…"),
+        "queuedDraftStopFailed": .text("現在の回答を停止できませんでした。メッセージはキューに残っています。"),
+        "queuedDraftRemoved": .text("キューから削除しました"),
+        "queuedDraftUndo": .text("取り消す"),
+        "removeFile": .text("ファイルを削除"),
+        "fileRemoved": .text("ファイルを削除しました"),
+        "hermesTurnRedirect": .text("方向転換"),
+        "hermesTurnRedirectDetail": .text("実行中のターンの方向を今すぐ変更（これまでの作業は保持）"),
+        "hermesTurnSteerDetail": .text("次のステップの後に反映"),
+        "hermesTurnSteerMenuHint": .text("メニューを開きます：誘導または方向転換"),
+        "hermesQueueEditMovesLast": .text("編集したメッセージはキューの最後に移動します。"),
+        "hermesQueueEditStarted": .text("編集を保存する前にそのメッセージが開始されました。入力した内容はメッセージ欄にあります。"),
+        "hermesQueueEditGone": .text("そのメッセージはもうキューにないため、編集は保存されませんでした。入力した内容はメッセージ欄にあります。"),
+        "hermesQueueEditUnsupported": .text("Hermes はそのメッセージを変更できないため、編集は保存されませんでした。入力した内容はメッセージ欄にあります。"),
+        "hermesQueueEditStartedCopy": .text("編集を保存する前にそのメッセージが開始されました。入力した内容はここからコピーできます。"),
+        "hermesQueueEditGoneCopy": .text("そのメッセージはもうキューにないため、編集は保存されませんでした。入力した内容はここからコピーできます。"),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes はそのメッセージを変更できないため、編集は保存されませんでした。入力した内容はここからコピーできます。"),
+        "hermesQueueEditUnknown": .text("Hermes から応答がなかったため、編集が保存されていない可能性があります。念のためもう一度保存してください。二重に適用されることはありません。"),
+        "hermesQueueRemoveStarted": .text("そのメッセージはすでに開始されていたため、Hermes が停止しました。"),
+        "hermesQueueRemoveGone": .text("そのメッセージはもうキューにありませんでした。"),
+        "hermesQueueRemoveUnknown": .text("Hermes から応答がなかったため、メッセージが削除されていない可能性があります。キューにはゲートウェイ上の内容が表示されています。"),
       ])
     case "ko":
       return (.otherOnly, [
@@ -1793,6 +2021,7 @@ extension ConduitStrings {
         "shareChat": .text("채팅 공유"),
         "rename": .text("이름 변경"),
         "generateTitle": .text("제목 생성"),
+        "markAsRead": .text("읽음으로 표시"),
         "markAsUnread": .text("읽지 않음으로 표시"),
         "libreChatDuplicateChat": .text("채팅 복제"),
         "move": .text("이동"),
@@ -1923,6 +2152,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("오프라인으로 대기열에 추가됨"),
         "chatQueuedPendingTitle": .text("전송 대기 중"),
         "chatQueuedFailedTitle": .text("전송 실패"),
+        "chatQueuedPendingMessage": .text("동기화가 실행되는 즉시 Conduit가 이 응답을 시작합니다."),
+        "chatQueuedOfflineMessage": .text("서버에 연결할 수 있으면 이 응답이 시작됩니다."),
+        "chatQueuedFailedMessage": .text("대기 중인 응답을 다시 시도하거나 취소하세요."),
+        "retryWithoutReasoningEffort": .text("추론 수준 없이 재시도"),
+        "reasoningEffortClearIncomplete": .text("추론 수준 설정을 완전히 지울 수 없었습니다. 이번 재시도는 이를 제외하고 진행합니다."),
         "chatHeldMessageWaiting": .text("현재 답변이 끝나기를 기다리는 중"),
         "directModelToolsUnsupported": .text("이 모델은 도구를 사용할 수 없어 웹을 검색할 수 없습니다. 웹 검색과 모든 도구를 끈 후 다시 시도하세요."),
         "heldReplyStillRunning": .text("서버가 아직 이 답변을 작성하고 있습니다. 나중에 이 채팅을 다시 열어 확인하세요."),
@@ -2068,6 +2302,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("임시 채팅은 저장되지 않아 공유할 링크가 없습니다."),
         "chatShareUnavailableHermes": .text("Hermes 채팅에는 공유할 링크가 없습니다."),
         "chatShareUnavailableReadOnly": .text("이 채팅은 다른 사람의 것이므로 공유할 수 없습니다."),
+        "queueDraftAction": .text("대기열에 추가"),
+        "hermesTurnSteer": .text("조정"),
+        "hermesTurnSendNext": .text("다음 보내기"),
+        "hermesSteerUncertain": .text("Hermes가 조정을 확인하지 않았습니다. 조정을 다시 보내기 전에 응답을 확인하세요."),
+        "queuedDraftsTitle": .text("대기 중인 메시지"),
+        "queuedDraftsCount": .format("대기 중인 메시지 %1$ld개"),
+        "queuedDraftsSessionNote": .text("대기 중인 메시지는 Conduit이 열려 있는 동안에만 유지됩니다. 응답이 끝나면 하나의 메시지로 함께 전송됩니다."),
+        "queuedDraftSendNow": .text("중지 후 보내기"),
+        "queuedDraftFileFailed": .text("업로드하지 못한 파일이 있습니다. 다시 시도하거나 제거하세요."),
+        "queuedDraftsSendFailed": .text("대기 중인 메시지를 보내지 못했습니다. 대기열에 그대로 남아 있습니다."),
+        "queuedDraftsHeldAfterFailure": .text("답변이 실패하여 대기열의 메시지가 기다리고 있습니다. 준비되면 보내세요."),
+        "queuedDraftsSending": .text("대기 중인 메시지를 보내는 중…"),
+        "queuedDraftStopFailed": .text("현재 응답을 중지하지 못했습니다. 메시지는 대기열에 그대로 있습니다."),
+        "queuedDraftRemoved": .text("대기열에서 제거됨"),
+        "queuedDraftUndo": .text("실행 취소"),
+        "removeFile": .text("파일 제거"),
+        "fileRemoved": .text("파일 제거됨"),
+        "hermesTurnRedirect": .text("방향 전환"),
+        "hermesTurnRedirectDetail": .text("진행 중인 턴의 방향을 지금 바꾸고 지금까지의 작업은 유지"),
+        "hermesTurnSteerDetail": .text("다음 단계 이후에 반영"),
+        "hermesTurnSteerMenuHint": .text("메뉴 열기: 조정 또는 방향 전환"),
+        "hermesQueueEditMovesLast": .text("편집한 메시지는 대기열 맨 뒤로 이동합니다."),
+        "hermesQueueEditStarted": .text("편집 내용이 저장되기 전에 그 메시지가 시작되었습니다. 입력한 내용은 메시지 입력란에 있습니다."),
+        "hermesQueueEditGone": .text("그 메시지가 더 이상 대기열에 없어 편집 내용이 저장되지 않았습니다. 입력한 내용은 메시지 입력란에 있습니다."),
+        "hermesQueueEditUnsupported": .text("Hermes가 그 메시지를 바꿀 수 없어 편집 내용이 저장되지 않았습니다. 입력한 내용은 메시지 입력란에 있습니다."),
+        "hermesQueueEditStartedCopy": .text("편집 내용이 저장되기 전에 그 메시지가 시작되었습니다. 입력한 내용은 여기에서 복사할 수 있습니다."),
+        "hermesQueueEditGoneCopy": .text("그 메시지가 더 이상 대기열에 없어 편집 내용이 저장되지 않았습니다. 입력한 내용은 여기에서 복사할 수 있습니다."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes가 그 메시지를 바꿀 수 없어 편집 내용이 저장되지 않았습니다. 입력한 내용은 여기에서 복사할 수 있습니다."),
+        "hermesQueueEditUnknown": .text("Hermes가 응답하지 않아 편집 내용이 저장되지 않았을 수 있습니다. 확실히 하려면 다시 저장하세요. 두 번 적용되지는 않습니다."),
+        "hermesQueueRemoveStarted": .text("그 메시지가 이미 시작되어 Hermes가 중지했습니다."),
+        "hermesQueueRemoveGone": .text("그 메시지는 더 이상 대기열에 없었습니다."),
+        "hermesQueueRemoveUnknown": .text("Hermes가 응답하지 않아 메시지가 제거되지 않았을 수 있습니다. 대기열에는 게이트웨이에 있는 내용이 표시됩니다."),
       ])
     case "nl":
       return (.oneOther, [
@@ -2087,6 +2353,7 @@ extension ConduitStrings {
         "shareChat": .text("Chat delen"),
         "rename": .text("Hernoemen"),
         "generateTitle": .text("Titel genereren"),
+        "markAsRead": .text("Markeren als gelezen"),
         "markAsUnread": .text("Markeren als ongelezen"),
         "libreChatDuplicateChat": .text("Chat dupliceren"),
         "move": .text("Verplaatsen"),
@@ -2217,6 +2484,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("Offline in wachtrij"),
         "chatQueuedPendingTitle": .text("In wachtrij voor verzending"),
         "chatQueuedFailedTitle": .text("Verzenden mislukt"),
+        "chatQueuedPendingMessage": .text("Conduit start deze reactie zodra synchronisatie wordt uitgevoerd."),
+        "chatQueuedOfflineMessage": .text("Deze reactie start wanneer de server bereikbaar is."),
+        "chatQueuedFailedMessage": .text("Probeer de reactie in de wachtrij opnieuw of annuleer deze."),
+        "retryWithoutReasoningEffort": .text("Opnieuw proberen zonder redeneerniveau"),
+        "reasoningEffortClearIncomplete": .text("Het redeneerniveau kon niet volledig worden gewist — deze poging gaat zonder dit niveau verder."),
         "chatHeldMessageWaiting": .text("Wacht tot het huidige antwoord klaar is"),
         "directModelToolsUnsupported": .text("Dit model kan geen hulpmiddelen gebruiken en kan dus niet op het web zoeken. Zet webzoeken en alle hulpmiddelen uit en probeer het opnieuw."),
         "heldReplyStillRunning": .text("De server werkt nog aan dit antwoord. Open deze chat later opnieuw om het te zien."),
@@ -2362,6 +2634,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Een tijdelijke chat wordt niet opgeslagen, dus er is geen link om te delen."),
         "chatShareUnavailableHermes": .text("Hermes-chats hebben geen links om te delen."),
         "chatShareUnavailableReadOnly": .text("Deze chat is van iemand anders, dus je kunt hem niet delen."),
+        "queueDraftAction": .text("In wachtrij"),
+        "hermesTurnSteer": .text("Bijsturen"),
+        "hermesTurnSendNext": .text("Volgende verzenden"),
+        "hermesSteerUncertain": .text("Hermes heeft je bijsturing niet bevestigd. Controleer het antwoord voordat je je bijsturing opnieuw verzendt."),
+        "queuedDraftsTitle": .text("Berichten in de wachtrij"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bericht in de wachtrij", .other: "%1$ld berichten in de wachtrij"])]),
+        "queuedDraftsSessionNote": .text("Berichten in de wachtrij blijven alleen bewaard zolang Conduit open is. Zodra het antwoord klaar is, worden ze samen als één bericht verzonden."),
+        "queuedDraftSendNow": .text("Stoppen en verzenden"),
+        "queuedDraftFileFailed": .text("Een bestand is niet geüpload. Probeer het opnieuw of verwijder het."),
+        "queuedDraftsSendFailed": .text("De berichten in de wachtrij konden niet worden verzonden. Ze blijven in de wachtrij staan."),
+        "queuedDraftsHeldAfterFailure": .text("Het antwoord is mislukt, dus je berichten in de wachtrij wachten. Stuur ze wanneer je klaar bent."),
+        "queuedDraftsSending": .text("Berichten uit de wachtrij verzenden…"),
+        "queuedDraftStopFailed": .text("Kon het huidige antwoord niet stoppen. Je bericht staat nog in de wachtrij."),
+        "queuedDraftRemoved": .text("Uit de wachtrij verwijderd"),
+        "queuedDraftUndo": .text("Ongedaan maken"),
+        "removeFile": .text("Bestand verwijderen"),
+        "fileRemoved": .text("Bestand verwijderd"),
+        "hermesTurnRedirect": .text("Omleiden"),
+        "hermesTurnRedirectDetail": .text("De lopende beurt nu een andere kant op sturen, met behoud van het werk"),
+        "hermesTurnSteerDetail": .text("Na de volgende stap"),
+        "hermesTurnSteerMenuHint": .text("Opent een menu: Bijsturen of Omleiden"),
+        "hermesQueueEditMovesLast": .text("Een bewerkt bericht gaat naar het einde van de wachtrij."),
+        "hermesQueueEditStarted": .text("Dat bericht begon voordat je bewerking was opgeslagen. Je woorden staan in het berichtveld."),
+        "hermesQueueEditGone": .text("Dat bericht stond niet meer in de wachtrij, dus je bewerking is niet opgeslagen. Je woorden staan in het berichtveld."),
+        "hermesQueueEditUnsupported": .text("Hermes kan dat bericht niet wijzigen, dus je bewerking is niet opgeslagen. Je woorden staan in het berichtveld."),
+        "hermesQueueEditStartedCopy": .text("Dat bericht begon voordat je bewerking was opgeslagen. Kopieer je woorden hier."),
+        "hermesQueueEditGoneCopy": .text("Dat bericht stond niet meer in de wachtrij, dus je bewerking is niet opgeslagen. Kopieer je woorden hier."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes kan dat bericht niet wijzigen, dus je bewerking is niet opgeslagen. Kopieer je woorden hier."),
+        "hermesQueueEditUnknown": .text("Hermes antwoordde niet, dus je bewerking is misschien niet opgeslagen. Sla opnieuw op om zeker te zijn; ze wordt niet twee keer uitgevoerd."),
+        "hermesQueueRemoveStarted": .text("Dat bericht was al begonnen, dus Hermes heeft het gestopt."),
+        "hermesQueueRemoveGone": .text("Dat bericht stond niet meer in de wachtrij."),
+        "hermesQueueRemoveUnknown": .text("Hermes antwoordde niet, dus het bericht is misschien niet verwijderd. De wachtrij toont wat de gateway heeft."),
       ])
     case "pl":
       return (.polish, [
@@ -2381,6 +2685,7 @@ extension ConduitStrings {
         "shareChat": .text("Udostępnij czat"),
         "rename": .text("Zmień nazwę"),
         "generateTitle": .text("Wygeneruj tytuł"),
+        "markAsRead": .text("Oznacz jako przeczytany"),
         "markAsUnread": .text("Oznacz jako nieprzeczytany"),
         "libreChatDuplicateChat": .text("Duplikuj czat"),
         "move": .text("Przenieś"),
@@ -2511,6 +2816,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("W kolejce offline"),
         "chatQueuedPendingTitle": .text("Czeka na wysłanie"),
         "chatQueuedFailedTitle": .text("Wysyłanie nie powiodło się"),
+        "chatQueuedPendingMessage": .text("Conduit rozpocznie tę odpowiedź, gdy tylko wykona synchronizację."),
+        "chatQueuedOfflineMessage": .text("Ta odpowiedź rozpocznie się, gdy serwer będzie dostępny."),
+        "chatQueuedFailedMessage": .text("Ponów próbę wysłania oczekującej odpowiedzi lub anuluj ją."),
+        "retryWithoutReasoningEffort": .text("Ponów bez nakładu rozumowania"),
+        "reasoningEffortClearIncomplete": .text("Nie udało się całkowicie wyczyścić nakładu rozumowania — ponowienie próby przebiegnie bez niego."),
         "chatHeldMessageWaiting": .text("Czeka na zakończenie bieżącej odpowiedzi"),
         "directModelToolsUnsupported": .text("Ten model nie może używać narzędzi, więc nie może przeszukiwać sieci. Wyłącz wyszukiwanie w sieci i wszystkie narzędzia, a następnie spróbuj ponownie."),
         "heldReplyStillRunning": .text("Serwer wciąż pracuje nad tą odpowiedzią. Otwórz ten czat ponownie później, aby ją zobaczyć."),
@@ -2656,6 +2966,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Czat tymczasowy nie jest zapisywany, więc nie ma linku do udostępnienia."),
         "chatShareUnavailableHermes": .text("Czaty Hermes nie mają linków do udostępnienia."),
         "chatShareUnavailableReadOnly": .text("Ten czat należy do kogoś innego, więc nie możesz go udostępnić."),
+        "queueDraftAction": .text("Dodaj do kolejki"),
+        "hermesTurnSteer": .text("Skieruj"),
+        "hermesTurnSendNext": .text("Wyślij następne"),
+        "hermesSteerUncertain": .text("Hermes nie potwierdził instrukcji. Sprawdź odpowiedź, zanim ponownie wyślesz instrukcję."),
+        "queuedDraftsTitle": .text("Wiadomości w kolejce"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld wiadomość w kolejce", .few: "%1$ld wiadomości w kolejce", .many: "%1$ld wiadomości w kolejce", .other: "%1$ld wiadomości w kolejce"])]),
+        "queuedDraftsSessionNote": .text("Wiadomości w kolejce są przechowywane tylko, dopóki Conduit jest otwarty. Gdy odpowiedź się zakończy, zostaną wysłane razem jako jedna wiadomość."),
+        "queuedDraftSendNow": .text("Zatrzymaj i wyślij"),
+        "queuedDraftFileFailed": .text("Nie udało się przesłać pliku. Spróbuj ponownie lub usuń go."),
+        "queuedDraftsSendFailed": .text("Nie udało się wysłać wiadomości z kolejki. Nadal czekają w kolejce."),
+        "queuedDraftsHeldAfterFailure": .text("Odpowiedź się nie powiodła, więc wiadomości w kolejce czekają. Wyślij je, gdy będziesz gotowy."),
+        "queuedDraftsSending": .text("Wysyłanie wiadomości z kolejki…"),
+        "queuedDraftStopFailed": .text("Nie udało się zatrzymać bieżącej odpowiedzi. Twoja wiadomość nadal czeka w kolejce."),
+        "queuedDraftRemoved": .text("Usunięto z kolejki"),
+        "queuedDraftUndo": .text("Cofnij"),
+        "removeFile": .text("Usuń plik"),
+        "fileRemoved": .text("Usunięto plik"),
+        "hermesTurnRedirect": .text("Przekieruj"),
+        "hermesTurnRedirectDetail": .text("Zmień teraz kierunek bieżącej tury, zachowując dotychczasową pracę"),
+        "hermesTurnSteerDetail": .text("Po następnym kroku"),
+        "hermesTurnSteerMenuHint": .text("Otwiera menu: Skieruj lub Przekieruj"),
+        "hermesQueueEditMovesLast": .text("Edytowana wiadomość przechodzi na koniec kolejki."),
+        "hermesQueueEditStarted": .text("Ta wiadomość zaczęła się, zanim Twoja edycja została zapisana. Twoje słowa są w polu wiadomości."),
+        "hermesQueueEditGone": .text("Tej wiadomości nie było już w kolejce, więc Twoja edycja nie została zapisana. Twoje słowa są w polu wiadomości."),
+        "hermesQueueEditUnsupported": .text("Hermes nie może zmienić tej wiadomości, więc Twoja edycja nie została zapisana. Twoje słowa są w polu wiadomości."),
+        "hermesQueueEditStartedCopy": .text("Ta wiadomość zaczęła się, zanim Twoja edycja została zapisana. Skopiuj swoje słowa stąd."),
+        "hermesQueueEditGoneCopy": .text("Tej wiadomości nie było już w kolejce, więc Twoja edycja nie została zapisana. Skopiuj swoje słowa stąd."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes nie może zmienić tej wiadomości, więc Twoja edycja nie została zapisana. Skopiuj swoje słowa stąd."),
+        "hermesQueueEditUnknown": .text("Hermes nie odpowiedział, więc Twoja edycja mogła nie zostać zapisana. Zapisz ponownie, aby mieć pewność; nie zostanie wykonana dwa razy."),
+        "hermesQueueRemoveStarted": .text("Ta wiadomość już się zaczęła, więc Hermes ją zatrzymał."),
+        "hermesQueueRemoveGone": .text("Tej wiadomości nie było już w kolejce."),
+        "hermesQueueRemoveUnknown": .text("Hermes nie odpowiedział, więc wiadomość mogła nie zostać usunięta. Kolejka pokazuje to, co ma brama."),
       ])
     case "ru":
       return (.russian, [
@@ -2675,6 +3017,7 @@ extension ConduitStrings {
         "shareChat": .text("Поделиться чатом"),
         "rename": .text("Переименовать"),
         "generateTitle": .text("Сгенерировать название"),
+        "markAsRead": .text("Отметить как прочитанный"),
         "markAsUnread": .text("Отметить как непрочитанный"),
         "libreChatDuplicateChat": .text("Дублировать чат"),
         "move": .text("Переместить"),
@@ -2805,6 +3148,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("В очереди офлайн"),
         "chatQueuedPendingTitle": .text("В очереди на отправку"),
         "chatQueuedFailedTitle": .text("Отправка не удалась"),
+        "chatQueuedPendingMessage": .text("Conduit начнет этот ответ, как только запустится синхронизация."),
+        "chatQueuedOfflineMessage": .text("Этот ответ начнется, когда сервер станет доступен."),
+        "chatQueuedFailedMessage": .text("Повторите ответ из очереди или отмените его."),
+        "retryWithoutReasoningEffort": .text("Повторить без уровня рассуждения"),
+        "reasoningEffortClearIncomplete": .text("Не удалось полностью сбросить уровень рассуждения — повтор выполняется без него."),
         "chatHeldMessageWaiting": .text("Ожидает завершения текущего ответа"),
         "directModelToolsUnsupported": .text("Эта модель не умеет использовать инструменты, поэтому не может искать в интернете. Отключите веб-поиск и все инструменты, затем повторите попытку."),
         "heldReplyStillRunning": .text("Сервер ещё работает над этим ответом. Откройте этот чат позже, чтобы увидеть его."),
@@ -2950,6 +3298,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Временный чат не сохраняется, поэтому у него нет ссылки для общего доступа."),
         "chatShareUnavailableHermes": .text("У чатов Hermes нет ссылок для общего доступа."),
         "chatShareUnavailableReadOnly": .text("Этот чат принадлежит другому пользователю, поэтому вы не можете им поделиться."),
+        "queueDraftAction": .text("В очередь"),
+        "hermesTurnSteer": .text("Направить"),
+        "hermesTurnSendNext": .text("Отправить следующее"),
+        "hermesSteerUncertain": .text("Hermes не подтвердил ваше указание. Проверьте ответ, прежде чем отправлять указание снова."),
+        "queuedDraftsTitle": .text("Сообщения в очереди"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld сообщение в очереди", .few: "%1$ld сообщения в очереди", .many: "%1$ld сообщений в очереди", .other: "%1$ld сообщения в очереди"])]),
+        "queuedDraftsSessionNote": .text("Сообщения в очереди хранятся, только пока Conduit открыт. Когда ответ завершится, они будут отправлены вместе как одно сообщение."),
+        "queuedDraftSendNow": .text("Остановить и отправить"),
+        "queuedDraftFileFailed": .text("Файл не загрузился. Повторите попытку или удалите его."),
+        "queuedDraftsSendFailed": .text("Не удалось отправить сообщения из очереди. Они остаются в очереди."),
+        "queuedDraftsHeldAfterFailure": .text("Ответ не удался, поэтому сообщения в очереди ждут. Отправьте их, когда будете готовы."),
+        "queuedDraftsSending": .text("Отправка сообщений из очереди…"),
+        "queuedDraftStopFailed": .text("Не удалось остановить текущий ответ. Ваше сообщение по-прежнему в очереди."),
+        "queuedDraftRemoved": .text("Удалено из очереди"),
+        "queuedDraftUndo": .text("Отменить"),
+        "removeFile": .text("Удалить файл"),
+        "fileRemoved": .text("Файл удалён"),
+        "hermesTurnRedirect": .text("Перенаправить"),
+        "hermesTurnRedirectDetail": .text("Сменить курс текущего хода сейчас, сохранив сделанное"),
+        "hermesTurnSteerDetail": .text("После следующего шага"),
+        "hermesTurnSteerMenuHint": .text("Открывает меню: Направить или Перенаправить"),
+        "hermesQueueEditMovesLast": .text("Изменённое сообщение перемещается в конец очереди."),
+        "hermesQueueEditStarted": .text("Это сообщение началось раньше, чем сохранилась ваша правка. Ваш текст в поле сообщения."),
+        "hermesQueueEditGone": .text("Этого сообщения уже не было в очереди, поэтому правка не сохранилась. Ваш текст в поле сообщения."),
+        "hermesQueueEditUnsupported": .text("Hermes не может изменить это сообщение, поэтому правка не сохранилась. Ваш текст в поле сообщения."),
+        "hermesQueueEditStartedCopy": .text("Это сообщение началось раньше, чем сохранилась ваша правка. Скопируйте свой текст отсюда."),
+        "hermesQueueEditGoneCopy": .text("Этого сообщения уже не было в очереди, поэтому правка не сохранилась. Скопируйте свой текст отсюда."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes не может изменить это сообщение, поэтому правка не сохранилась. Скопируйте свой текст отсюда."),
+        "hermesQueueEditUnknown": .text("Hermes не ответил, поэтому правка, возможно, не сохранилась. Сохраните ещё раз, чтобы убедиться; дважды она не применится."),
+        "hermesQueueRemoveStarted": .text("Это сообщение уже началось, поэтому Hermes его остановил."),
+        "hermesQueueRemoveGone": .text("Этого сообщения уже не было в очереди."),
+        "hermesQueueRemoveUnknown": .text("Hermes не ответил, поэтому сообщение, возможно, не удалено. Очередь показывает то, что есть на шлюзе."),
       ])
     case "sk":
       return (.czech, [
@@ -2969,6 +3349,7 @@ extension ConduitStrings {
         "shareChat": .text("Zdieľať chat"),
         "rename": .text("Premenovať"),
         "generateTitle": .text("Vygenerovať názov"),
+        "markAsRead": .text("Označiť ako prečítaný"),
         "markAsUnread": .text("Označiť ako neprečítaný"),
         "libreChatDuplicateChat": .text("Duplikovať chat"),
         "move": .text("Presunúť"),
@@ -3099,6 +3480,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("Zaradené offline"),
         "chatQueuedPendingTitle": .text("Zaradené na odoslanie"),
         "chatQueuedFailedTitle": .text("Odoslanie zlyhalo"),
+        "chatQueuedPendingMessage": .text("Conduit spustí túto odpoveď hneď, ako sa spustí synchronizácia."),
+        "chatQueuedOfflineMessage": .text("Táto odpoveď sa spustí, keď bude server dostupný."),
+        "chatQueuedFailedMessage": .text("Skúste odpoveď vo fronte znova alebo ju zrušte."),
+        "retryWithoutReasoningEffort": .text("Opakovať bez úrovne uvažovania"),
+        "reasoningEffortClearIncomplete": .text("Nastavenia úrovne uvažovania sa nepodarilo úplne vymazať – tento pokus pokračuje bez nej."),
         "chatHeldMessageWaiting": .text("Čaká na dokončenie aktuálnej odpovede"),
         "directModelToolsUnsupported": .text("Tento model nevie používať nástroje, a preto nemôže vyhľadávať na webe. Vypnite vyhľadávanie na webe a všetky nástroje a skúste to znova."),
         "heldReplyStillRunning": .text("Server na tejto odpovedi stále pracuje. Otvorte tento chat neskôr znova, aby ste ju videli."),
@@ -3244,6 +3630,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Dočasný chat sa neukladá, takže nemá odkaz na zdieľanie."),
         "chatShareUnavailableHermes": .text("Chaty Hermes nemajú odkazy na zdieľanie."),
         "chatShareUnavailableReadOnly": .text("Tento chat patrí niekomu inému, takže ho nemôžete zdieľať."),
+        "queueDraftAction": .text("Do fronty"),
+        "hermesTurnSteer": .text("Nasmerovať"),
+        "hermesTurnSendNext": .text("Odoslať ďalšie"),
+        "hermesSteerUncertain": .text("Hermes nepotvrdil vaše nasmerovanie. Pred opätovným odoslaním nasmerovania skontrolujte odpoveď."),
+        "queuedDraftsTitle": .text("Správy vo fronte"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld správa vo fronte", .few: "%1$ld správy vo fronte", .many: "%1$ld správy vo fronte", .other: "%1$ld správ vo fronte"])]),
+        "queuedDraftsSessionNote": .text("Správy vo fronte sa uchovávajú iba dovtedy, kým je Conduit otvorený. Po dokončení odpovede sa odošlú spoločne ako jedna správa."),
+        "queuedDraftSendNow": .text("Zastaviť a odoslať"),
+        "queuedDraftFileFailed": .text("Súbor sa nenahral. Skúste to znova alebo ho odstráňte."),
+        "queuedDraftsSendFailed": .text("Správy vo fronte sa nepodarilo odoslať. Zostávajú vo fronte."),
+        "queuedDraftsHeldAfterFailure": .text("Odpoveď zlyhala, takže správy v poradí čakajú. Odošlite ich, keď budete pripravení."),
+        "queuedDraftsSending": .text("Odosielanie správ z fronty…"),
+        "queuedDraftStopFailed": .text("Aktuálnu odpoveď sa nepodarilo zastaviť. Vaša správa je stále vo fronte."),
+        "queuedDraftRemoved": .text("Odstránené z fronty"),
+        "queuedDraftUndo": .text("Späť"),
+        "removeFile": .text("Odstrániť súbor"),
+        "fileRemoved": .text("Súbor odstránený"),
+        "hermesTurnRedirect": .text("Presmerovať"),
+        "hermesTurnRedirectDetail": .text("Zmeniť smer bežiaceho ťahu hneď, aj s doterajšou prácou"),
+        "hermesTurnSteerDetail": .text("Po jeho ďalšom kroku"),
+        "hermesTurnSteerMenuHint": .text("Otvorí ponuku: Nasmerovať alebo Presmerovať"),
+        "hermesQueueEditMovesLast": .text("Upravená správa sa presunie na koniec frontu."),
+        "hermesQueueEditStarted": .text("Tá správa začala skôr, než sa vaša úprava uložila. Vaše slová sú v poli správy."),
+        "hermesQueueEditGone": .text("Tá správa už nebola vo fronte, takže sa vaša úprava neuložila. Vaše slová sú v poli správy."),
+        "hermesQueueEditUnsupported": .text("Hermes tú správu nemôže zmeniť, takže sa vaša úprava neuložila. Vaše slová sú v poli správy."),
+        "hermesQueueEditStartedCopy": .text("Tá správa začala skôr, než sa vaša úprava uložila. Svoje slová si skopírujte odtiaľto."),
+        "hermesQueueEditGoneCopy": .text("Tá správa už nebola vo fronte, takže sa vaša úprava neuložila. Svoje slová si skopírujte odtiaľto."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes tú správu nemôže zmeniť, takže sa vaša úprava neuložila. Svoje slová si skopírujte odtiaľto."),
+        "hermesQueueEditUnknown": .text("Hermes neodpovedal, takže sa vaša úprava možno neuložila. Pre istotu ju uložte znova; nevykoná sa dvakrát."),
+        "hermesQueueRemoveStarted": .text("Tá správa už začala, takže ju Hermes zastavil."),
+        "hermesQueueRemoveGone": .text("Tá správa už nebola vo fronte."),
+        "hermesQueueRemoveUnknown": .text("Hermes neodpovedal, takže správa možno nebola odstránená. Front zobrazuje, čo má brána."),
       ])
     case "zh-Hans":
       return (.otherOnly, [
@@ -3263,6 +3681,7 @@ extension ConduitStrings {
         "shareChat": .text("分享聊天"),
         "rename": .text("重命名"),
         "generateTitle": .text("生成标题"),
+        "markAsRead": .text("标记为已读"),
         "markAsUnread": .text("标记为未读"),
         "libreChatDuplicateChat": .text("复制对话"),
         "move": .text("移动"),
@@ -3393,6 +3812,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("离线排队中"),
         "chatQueuedPendingTitle": .text("已排队等待发送"),
         "chatQueuedFailedTitle": .text("发送失败"),
+        "chatQueuedPendingMessage": .text("同步运行后，Conduit 将立即开始此响应。"),
+        "chatQueuedOfflineMessage": .text("服务器可访问时，此响应将开始。"),
+        "chatQueuedFailedMessage": .text("重试排队的响应或取消它。"),
+        "retryWithoutReasoningEffort": .text("不使用推理强度重试"),
+        "reasoningEffortClearIncomplete": .text("无法完全清除推理强度设置——此次重试将在不使用它的情况下继续。"),
         "chatHeldMessageWaiting": .text("正在等待当前回复完成"),
         "directModelToolsUnsupported": .text("此模型无法使用工具，因此无法搜索网页。请关闭网页搜索和所有工具后重试。"),
         "heldReplyStillRunning": .text("服务器仍在处理此回复。请稍后重新打开此对话查看。"),
@@ -3538,6 +3962,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("临时聊天不会被保存，因此没有可分享的链接。"),
         "chatShareUnavailableHermes": .text("Hermes 聊天没有可分享的链接。"),
         "chatShareUnavailableReadOnly": .text("此聊天属于其他人，因此你无法分享。"),
+        "queueDraftAction": .text("加入队列"),
+        "hermesTurnSteer": .text("引导"),
+        "hermesTurnSendNext": .text("发送下一条"),
+        "hermesSteerUncertain": .text("Hermes 未确认你的引导。再次发送引导前请先查看回复。"),
+        "queuedDraftsTitle": .text("排队的消息"),
+        "queuedDraftsCount": .format("排队的消息：%1$ld 条"),
+        "queuedDraftsSessionNote": .text("排队的消息仅在 Conduit 保持打开时保留。回复结束后，它们会合并为一条消息一起发送。"),
+        "queuedDraftSendNow": .text("停止并发送"),
+        "queuedDraftFileFailed": .text("有文件未能上传。请重试或移除它。"),
+        "queuedDraftsSendFailed": .text("无法发送排队的消息，它们仍在队列中。"),
+        "queuedDraftsHeldAfterFailure": .text("回答失败，因此排队的消息正在等待。准备好后再发送。"),
+        "queuedDraftsSending": .text("正在发送排队的消息…"),
+        "queuedDraftStopFailed": .text("无法停止当前回复。你的消息仍在队列中。"),
+        "queuedDraftRemoved": .text("已从队列中移除"),
+        "queuedDraftUndo": .text("撤销"),
+        "removeFile": .text("移除文件"),
+        "fileRemoved": .text("文件已移除"),
+        "hermesTurnRedirect": .text("改变方向"),
+        "hermesTurnRedirectDetail": .text("立即改变正在进行的回合的方向，保留已完成的工作"),
+        "hermesTurnSteerDetail": .text("在下一步之后生效"),
+        "hermesTurnSteerMenuHint": .text("打开菜单：引导或改变方向"),
+        "hermesQueueEditMovesLast": .text("编辑后的消息会移到队列末尾。"),
+        "hermesQueueEditStarted": .text("在您的编辑保存之前，那条消息已经开始。您的文字在消息框中。"),
+        "hermesQueueEditGone": .text("那条消息已不在队列中，因此您的编辑未保存。您的文字在消息框中。"),
+        "hermesQueueEditUnsupported": .text("Hermes 无法更改那条消息，因此您的编辑未保存。您的文字在消息框中。"),
+        "hermesQueueEditStartedCopy": .text("在您的编辑保存之前，那条消息已经开始。您可以从这里复制您的文字。"),
+        "hermesQueueEditGoneCopy": .text("那条消息已不在队列中，因此您的编辑未保存。您可以从这里复制您的文字。"),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes 无法更改那条消息，因此您的编辑未保存。您可以从这里复制您的文字。"),
+        "hermesQueueEditUnknown": .text("Hermes 没有响应，您的编辑可能未保存。请再次保存以确认；不会重复执行。"),
+        "hermesQueueRemoveStarted": .text("那条消息已经开始，因此 Hermes 已将其停止。"),
+        "hermesQueueRemoveGone": .text("那条消息已不在队列中。"),
+        "hermesQueueRemoveUnknown": .text("Hermes 没有响应，消息可能未被移除。队列显示的是网关上的内容。"),
       ])
     case "zh-Hant":
       return (.otherOnly, [
@@ -3557,6 +4013,7 @@ extension ConduitStrings {
         "shareChat": .text("分享聊天"),
         "rename": .text("重命名"),
         "generateTitle": .text("產生標題"),
+        "markAsRead": .text("標記為已讀"),
         "markAsUnread": .text("標記為未讀"),
         "libreChatDuplicateChat": .text("複製對話"),
         "move": .text("移動"),
@@ -3687,6 +4144,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("離線排隊中"),
         "chatQueuedPendingTitle": .text("已排入傳送佇列"),
         "chatQueuedFailedTitle": .text("傳送失敗"),
+        "chatQueuedPendingMessage": .text("同步執行後，Conduit 會立即開始這則回應。"),
+        "chatQueuedOfflineMessage": .text("伺服器可連線時，這則回應就會開始。"),
+        "chatQueuedFailedMessage": .text("重試佇列中的回應或取消。"),
+        "retryWithoutReasoningEffort": .text("不使用推理強度重試"),
+        "reasoningEffortClearIncomplete": .text("無法完全清除推理強度設定——這次重試將在不使用它的情況下繼續。"),
         "chatHeldMessageWaiting": .text("正在等待目前的回覆完成"),
         "directModelToolsUnsupported": .text("此模型無法使用工具，因此無法搜索網頁。請關閉網頁搜索和所有工具後重試。"),
         "heldReplyStillRunning": .text("伺服器仍在處理此回覆。請稍後重新開啟此對話查看。"),
@@ -3832,6 +4294,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("臨時聊天不會被儲存，因此沒有可分享的連結。"),
         "chatShareUnavailableHermes": .text("Hermes 聊天沒有可分享的連結。"),
         "chatShareUnavailableReadOnly": .text("此聊天屬於其他人，因此你無法分享。"),
+        "queueDraftAction": .text("加入佇列"),
+        "hermesTurnSteer": .text("引導"),
+        "hermesTurnSendNext": .text("傳送下一則"),
+        "hermesSteerUncertain": .text("Hermes 未確認你的引導。再次傳送引導前請先查看回覆。"),
+        "queuedDraftsTitle": .text("排隊中的訊息"),
+        "queuedDraftsCount": .format("排隊中的訊息：%1$ld 則"),
+        "queuedDraftsSessionNote": .text("排隊中的訊息只會在 Conduit 保持開啟時保留。回覆結束後，它們會合併成一則訊息一併傳送。"),
+        "queuedDraftSendNow": .text("停止並傳送"),
+        "queuedDraftFileFailed": .text("有檔案未能上傳。請重試或移除它。"),
+        "queuedDraftsSendFailed": .text("無法傳送排隊中的訊息，它們仍在佇列中。"),
+        "queuedDraftsHeldAfterFailure": .text("回答失敗，因此佇列中的訊息正在等待。準備好後再傳送。"),
+        "queuedDraftsSending": .text("正在傳送排隊中的訊息…"),
+        "queuedDraftStopFailed": .text("無法停止目前的回覆。你的訊息仍在佇列中。"),
+        "queuedDraftRemoved": .text("已從佇列中移除"),
+        "queuedDraftUndo": .text("復原"),
+        "removeFile": .text("移除檔案"),
+        "fileRemoved": .text("檔案已移除"),
+        "hermesTurnRedirect": .text("改變方向"),
+        "hermesTurnRedirectDetail": .text("立即改變進行中回合的方向，保留已完成的工作"),
+        "hermesTurnSteerDetail": .text("在下一步之後生效"),
+        "hermesTurnSteerMenuHint": .text("開啟選單：引導或改變方向"),
+        "hermesQueueEditMovesLast": .text("編輯後的訊息會移到佇列末尾。"),
+        "hermesQueueEditStarted": .text("在您的編輯儲存之前，那則訊息已經開始。您的文字在訊息框中。"),
+        "hermesQueueEditGone": .text("那則訊息已不在佇列中，因此您的編輯未儲存。您的文字在訊息框中。"),
+        "hermesQueueEditUnsupported": .text("Hermes 無法變更那則訊息，因此您的編輯未儲存。您的文字在訊息框中。"),
+        "hermesQueueEditStartedCopy": .text("在您的編輯儲存之前，那則訊息已經開始。您可以從這裡複製您的文字。"),
+        "hermesQueueEditGoneCopy": .text("那則訊息已不在佇列中，因此您的編輯未儲存。您可以從這裡複製您的文字。"),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes 無法變更那則訊息，因此您的編輯未儲存。您可以從這裡複製您的文字。"),
+        "hermesQueueEditUnknown": .text("Hermes 沒有回應，您的編輯可能未儲存。請再次儲存以確認；不會重複執行。"),
+        "hermesQueueRemoveStarted": .text("那則訊息已經開始，因此 Hermes 已將其停止。"),
+        "hermesQueueRemoveGone": .text("那則訊息已不在佇列中。"),
+        "hermesQueueRemoveUnknown": .text("Hermes 沒有回應，訊息可能未被移除。佇列顯示的是閘道上的內容。"),
       ])
     default:
       return (.oneOther, [
@@ -3851,6 +4345,7 @@ extension ConduitStrings {
         "shareChat": .text("Share Chat"),
         "rename": .text("Rename"),
         "generateTitle": .text("Generate Title"),
+        "markAsRead": .text("Mark as Read"),
         "markAsUnread": .text("Mark as Unread"),
         "libreChatDuplicateChat": .text("Duplicate Chat"),
         "move": .text("Move"),
@@ -3981,6 +4476,11 @@ extension ConduitStrings {
         "chatQueuedOfflineTitle": .text("Queued Offline"),
         "chatQueuedPendingTitle": .text("Queued for Sending"),
         "chatQueuedFailedTitle": .text("Send Failed"),
+        "chatQueuedPendingMessage": .text("Conduit will start this response as soon as sync runs."),
+        "chatQueuedOfflineMessage": .text("This response will start when the server is reachable."),
+        "chatQueuedFailedMessage": .text("Retry the queued response or cancel it."),
+        "retryWithoutReasoningEffort": .text("Retry Without Reasoning Effort"),
+        "reasoningEffortClearIncomplete": .text("Could not fully clear the reasoning effort settings — this retry continues without it."),
         "chatHeldMessageWaiting": .text("Waiting for the current reply to finish"),
         "directModelToolsUnsupported": .text("This model can't use tools, so it can't search the web. Turn off web search and any tools, then try again."),
         "heldReplyStillRunning": .text("The server is still working on this reply. Open this chat again later to see it."),
@@ -4126,6 +4626,38 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("A temporary chat is not saved, so it has no link to share."),
         "chatShareUnavailableHermes": .text("Hermes chats have no links to share."),
         "chatShareUnavailableReadOnly": .text("This chat belongs to someone else, so you can't share it."),
+        "queueDraftAction": .text("Queue"),
+        "hermesTurnSteer": .text("Steer"),
+        "hermesTurnSendNext": .text("Send Next"),
+        "hermesSteerUncertain": .text("Hermes didn't confirm your steer. Check the reply before you send the steer again."),
+        "queuedDraftsTitle": .text("Queued Messages"),
+        "queuedDraftsCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld queued message", .other: "%1$ld queued messages"])]),
+        "queuedDraftsSessionNote": .text("Queued messages stay only while Conduit is open. When the response finishes they're sent together as one message."),
+        "queuedDraftSendNow": .text("Stop & Send"),
+        "queuedDraftFileFailed": .text("A file didn't upload. Retry or remove it."),
+        "queuedDraftsSendFailed": .text("The queued messages couldn't be sent. They're still queued."),
+        "queuedDraftsHeldAfterFailure": .text("The answer failed, so your queued messages are waiting. Send them when you're ready."),
+        "queuedDraftsSending": .text("Sending queued messages…"),
+        "queuedDraftStopFailed": .text("Couldn't stop the current reply. Your message is still queued."),
+        "queuedDraftRemoved": .text("Removed from queue"),
+        "queuedDraftUndo": .text("Undo"),
+        "removeFile": .text("Remove File"),
+        "fileRemoved": .text("File removed"),
+        "hermesTurnRedirect": .text("Redirect"),
+        "hermesTurnRedirectDetail": .text("Change the running turn's course now, keeping its work so far"),
+        "hermesTurnSteerDetail": .text("After its next step"),
+        "hermesTurnSteerMenuHint": .text("Opens a menu: Steer or Redirect"),
+        "hermesQueueEditMovesLast": .text("An edited message moves to the end of the queue."),
+        "hermesQueueEditStarted": .text("That message started before your edit was saved. Your words are in the message box."),
+        "hermesQueueEditGone": .text("That message was no longer queued, so your edit wasn't saved. Your words are in the message box."),
+        "hermesQueueEditUnsupported": .text("Hermes can't change that message, so your edit wasn't saved. Your words are in the message box."),
+        "hermesQueueEditStartedCopy": .text("That message started before your edit was saved. Copy your words from here."),
+        "hermesQueueEditGoneCopy": .text("Your edit wasn't saved because that message is no longer queued. Copy your words from here."),
+        "hermesQueueEditUnsupportedCopy": .text("Hermes can't change that message, so your edit wasn't saved. Copy your words from here."),
+        "hermesQueueEditUnknown": .text("Hermes didn't answer, so your edit may not have been saved. Save again to make sure; it won't be made twice."),
+        "hermesQueueRemoveStarted": .text("That message had already started, so Hermes stopped it."),
+        "hermesQueueRemoveGone": .text("That message was no longer queued."),
+        "hermesQueueRemoveUnknown": .text("Hermes didn't answer, so the message may not have been removed. The queue shows what the gateway has."),
       ])
     }
   }
@@ -4148,6 +4680,7 @@ extension ConduitStrings {
     ("shareChat", \.shareChat),
     ("rename", \.rename),
     ("generateTitle", \.generateTitle),
+    ("markAsRead", \.markAsRead),
     ("markAsUnread", \.markAsUnread),
     ("libreChatDuplicateChat", \.libreChatDuplicateChat),
     ("move", \.move),
@@ -4269,6 +4802,11 @@ extension ConduitStrings {
     ("chatQueuedOfflineTitle", \.chatQueuedOfflineTitle),
     ("chatQueuedPendingTitle", \.chatQueuedPendingTitle),
     ("chatQueuedFailedTitle", \.chatQueuedFailedTitle),
+    ("chatQueuedPendingMessage", \.chatQueuedPendingMessage),
+    ("chatQueuedOfflineMessage", \.chatQueuedOfflineMessage),
+    ("chatQueuedFailedMessage", \.chatQueuedFailedMessage),
+    ("retryWithoutReasoningEffort", \.retryWithoutReasoningEffort),
+    ("reasoningEffortClearIncomplete", \.reasoningEffortClearIncomplete),
     ("chatHeldMessageWaiting", \.chatHeldMessageWaiting),
     ("directModelToolsUnsupported", \.directModelToolsUnsupported),
     ("heldReplyStillRunning", \.heldReplyStillRunning),
@@ -4403,6 +4941,37 @@ extension ConduitStrings {
     ("chatShareUnavailableTemporary", \.chatShareUnavailableTemporary),
     ("chatShareUnavailableHermes", \.chatShareUnavailableHermes),
     ("chatShareUnavailableReadOnly", \.chatShareUnavailableReadOnly),
+    ("queueDraftAction", \.queueDraftAction),
+    ("hermesTurnSteer", \.hermesTurnSteer),
+    ("hermesTurnSendNext", \.hermesTurnSendNext),
+    ("hermesSteerUncertain", \.hermesSteerUncertain),
+    ("queuedDraftsTitle", \.queuedDraftsTitle),
+    ("queuedDraftsSessionNote", \.queuedDraftsSessionNote),
+    ("queuedDraftSendNow", \.queuedDraftSendNow),
+    ("queuedDraftFileFailed", \.queuedDraftFileFailed),
+    ("queuedDraftsSendFailed", \.queuedDraftsSendFailed),
+    ("queuedDraftsHeldAfterFailure", \.queuedDraftsHeldAfterFailure),
+    ("queuedDraftsSending", \.queuedDraftsSending),
+    ("queuedDraftStopFailed", \.queuedDraftStopFailed),
+    ("queuedDraftRemoved", \.queuedDraftRemoved),
+    ("queuedDraftUndo", \.queuedDraftUndo),
+    ("removeFile", \.removeFile),
+    ("fileRemoved", \.fileRemoved),
+    ("hermesTurnRedirect", \.hermesTurnRedirect),
+    ("hermesTurnRedirectDetail", \.hermesTurnRedirectDetail),
+    ("hermesTurnSteerDetail", \.hermesTurnSteerDetail),
+    ("hermesTurnSteerMenuHint", \.hermesTurnSteerMenuHint),
+    ("hermesQueueEditMovesLast", \.hermesQueueEditMovesLast),
+    ("hermesQueueEditStarted", \.hermesQueueEditStarted),
+    ("hermesQueueEditGone", \.hermesQueueEditGone),
+    ("hermesQueueEditUnsupported", \.hermesQueueEditUnsupported),
+    ("hermesQueueEditStartedCopy", \.hermesQueueEditStartedCopy),
+    ("hermesQueueEditGoneCopy", \.hermesQueueEditGoneCopy),
+    ("hermesQueueEditUnsupportedCopy", \.hermesQueueEditUnsupportedCopy),
+    ("hermesQueueEditUnknown", \.hermesQueueEditUnknown),
+    ("hermesQueueRemoveStarted", \.hermesQueueRemoveStarted),
+    ("hermesQueueRemoveGone", \.hermesQueueRemoveGone),
+    ("hermesQueueRemoveUnknown", \.hermesQueueRemoveUnknown),
   ]
 
   /// Archived
@@ -4484,6 +5053,11 @@ extension ConduitStrings {
   ///
   /// Tooltip for generating a title with AI.
   public var generateTitle: String { self.table.text("generateTitle") }
+
+  /// Mark as Read
+  ///
+  /// Menu action that marks a Hermes chat read on its gateway, so it no longer shows as unread.
+  public var markAsRead: String { self.table.text("markAsRead") }
 
   /// Mark as Unread
   ///
@@ -5152,6 +5726,31 @@ extension ConduitStrings {
   ///
   /// Title shown when a queued assistant response has failed and needs user action.
   public var chatQueuedFailedTitle: String { self.table.text("chatQueuedFailedTitle") }
+
+  /// Conduit will start this response as soon as sync runs.
+  ///
+  /// Body text shown for a queued assistant response that is waiting to be sent.
+  public var chatQueuedPendingMessage: String { self.table.text("chatQueuedPendingMessage") }
+
+  /// This response will start when the server is reachable.
+  ///
+  /// Body text shown for an offline queued assistant response.
+  public var chatQueuedOfflineMessage: String { self.table.text("chatQueuedOfflineMessage") }
+
+  /// Retry the queued response or cancel it.
+  ///
+  /// Body text shown when a queued assistant response has failed and offers retry or cancel.
+  public var chatQueuedFailedMessage: String { self.table.text("chatQueuedFailedMessage") }
+
+  /// Retry Without Reasoning Effort
+  ///
+  /// Action on a failed response that clears the model's reasoning effort and retries.
+  public var retryWithoutReasoningEffort: String { self.table.text("retryWithoutReasoningEffort") }
+
+  /// Could not fully clear the reasoning effort settings — this retry continues without it.
+  ///
+  /// Warning shown when a without-effort retry continues although clearing the saved reasoning effort was not confirmed.
+  public var reasoningEffortClearIncomplete: String { self.table.text("reasoningEffortClearIncomplete") }
 
   /// Waiting for the current reply to finish
   ///
@@ -5899,4 +6498,166 @@ extension ConduitStrings {
   ///
   /// Shown on the native iPhone chat page when Share Chat is asked for another user's chat reached through a shared folder: its server refuses any change.
   public var chatShareUnavailableReadOnly: String { self.table.text("chatShareUnavailableReadOnly") }
+
+  /// Queue
+  ///
+  /// Composer action that queues the typed message behind the running response, to be sent after it finishes. Also the send label of the expanded editor while a response is running.
+  public var queueDraftAction: String { self.table.text("queueDraftAction") }
+
+  /// Steer
+  ///
+  /// Chat-input action that steers the current Hermes turn.
+  public var hermesTurnSteer: String { self.table.text("hermesTurnSteer") }
+
+  /// Send Next
+  ///
+  /// Chat-input action that sends the next Hermes turn.
+  public var hermesTurnSendNext: String { self.table.text("hermesTurnSendNext") }
+
+  /// Hermes didn't confirm your steer. Check the reply before you send the steer again.
+  ///
+  /// Warning when Hermes rejected a steer without saying whether the running turn already received it; the draft is kept.
+  public var hermesSteerUncertain: String { self.table.text("hermesSteerUncertain") }
+
+  /// Queued Messages
+  ///
+  /// Title of the sheet that lists messages queued behind the running response.
+  public var queuedDraftsTitle: String { self.table.text("queuedDraftsTitle") }
+
+  /// {count, plural, one{{count} queued message} other{{count} queued messages}}
+  ///
+  /// Summary row above the composer for the messages queued behind the running response.
+  public func queuedDraftsCount(count a1: Int) -> String {
+    self.table.format("queuedDraftsCount", [a1])
+  }
+
+  /// Queued messages stay only while Conduit is open. When the response finishes they're sent together as one message.
+  ///
+  /// Explains how long queued messages are kept and how they are sent. Shown in the queue sheet and once after the first message is queued.
+  public var queuedDraftsSessionNote: String { self.table.text("queuedDraftsSessionNote") }
+
+  /// Stop & Send
+  ///
+  /// Queue sheet action that stops the running response and sends this queued message next.
+  public var queuedDraftSendNow: String { self.table.text("queuedDraftSendNow") }
+
+  /// A file didn't upload. Retry or remove it.
+  ///
+  /// Shown on a queued message with a file that failed to upload. The queue does not send until the file is uploaded again or removed.
+  public var queuedDraftFileFailed: String { self.table.text("queuedDraftFileFailed") }
+
+  /// The queued messages couldn't be sent. They're still queued.
+  ///
+  /// Shown when queued messages were refused or the running response could not be stopped. The messages are kept and the user can retry.
+  public var queuedDraftsSendFailed: String { self.table.text("queuedDraftsSendFailed") }
+
+  /// The answer failed, so your queued messages are waiting. Send them when you're ready.
+  ///
+  /// Shown on the queue summary and sheet when the answer the queued messages waited for failed: they are kept and wait for the user to send them.
+  public var queuedDraftsHeldAfterFailure: String { self.table.text("queuedDraftsHeldAfterFailure") }
+
+  /// Sending queued messages…
+  ///
+  /// Shown on the queue summary while the queued messages are being committed as one message.
+  public var queuedDraftsSending: String { self.table.text("queuedDraftsSending") }
+
+  /// Couldn't stop the current reply. Your message is still queued.
+  ///
+  /// Shown when Stop & send could not stop the running response. Nothing was sent and the queued message is kept.
+  public var queuedDraftStopFailed: String { self.table.text("queuedDraftStopFailed") }
+
+  /// Removed from queue
+  ///
+  /// Short notice after a queued message was removed from the queue. Shown with an Undo action when it can be put back.
+  public var queuedDraftRemoved: String { self.table.text("queuedDraftRemoved") }
+
+  /// Undo
+  ///
+  /// Action on the notice after a queued message was removed. Puts the message back in the queue where it was.
+  public var queuedDraftUndo: String { self.table.text("queuedDraftUndo") }
+
+  /// Remove File
+  ///
+  /// Tooltip for remove file button.
+  public var removeFile: String { self.table.text("removeFile") }
+
+  /// File removed
+  ///
+  /// Success message after removing a file attachment.
+  public var fileRemoved: String { self.table.text("fileRemoved") }
+
+  /// Redirect
+  ///
+  /// Item in the menu that the Steer action opens while a Hermes turn runs on a Desktop Gateway that supports it: the running turn changes course to the typed text, keeping the work it has done so far.
+  public var hermesTurnRedirect: String { self.table.text("hermesTurnRedirect") }
+
+  /// Change the running turn's course now, keeping its work so far
+  ///
+  /// Second line of the Redirect item in Steer's menu while Hermes works: the turn drops its current plan for the typed text but keeps what it has already done.
+  public var hermesTurnRedirectDetail: String { self.table.text("hermesTurnRedirectDetail") }
+
+  /// After its next step
+  ///
+  /// Accessibility hint of the Steer action while Hermes works, and the second line of the Steer item in its menu: the running turn takes the typed text after its next step.
+  public var hermesTurnSteerDetail: String { self.table.text("hermesTurnSteerDetail") }
+
+  /// Opens a menu: Steer or Redirect
+  ///
+  /// Accessibility hint of the Steer action while Hermes works, when a tap opens a menu of Steer and Redirect instead of steering at once (a Desktop Gateway that serves Redirect).
+  public var hermesTurnSteerMenuHint: String { self.table.text("hermesTurnSteerMenuHint") }
+
+  /// An edited message moves to the end of the queue.
+  ///
+  /// Note at the bottom of the sheet listing the messages queued on a Hermes Desktop Gateway: Hermes queues an edited message again at the end.
+  public var hermesQueueEditMovesLast: String { self.table.text("hermesQueueEditMovesLast") }
+
+  /// That message started before your edit was saved. Your words are in the message box.
+  ///
+  /// Notice when an edit of a message queued in a Hermes chat could not be saved because the message started running first. The edited words are put in the message box, so nothing is lost.
+  public var hermesQueueEditStarted: String { self.table.text("hermesQueueEditStarted") }
+
+  /// That message was no longer queued, so your edit wasn't saved. Your words are in the message box.
+  ///
+  /// Notice when an edit of a message queued in a Hermes chat could not be saved because the message was no longer queued (removed or edited from another device or Hermes client). The edited words are put in the message box.
+  public var hermesQueueEditGone: String { self.table.text("hermesQueueEditGone") }
+
+  /// Hermes can't change that message, so your edit wasn't saved. Your words are in the message box.
+  ///
+  /// Notice when Hermes does not take new words for a queued message. The edited words are put in the message box.
+  public var hermesQueueEditUnsupported: String { self.table.text("hermesQueueEditUnsupported") }
+
+  /// That message started before your edit was saved. Copy your words from here.
+  ///
+  /// Note in the editor of a message queued in a Hermes chat when the message started running before the edit was saved, and the message box already holds other words or another chat is open: the edited words stay in the editor with Copy, or, once the editor has closed, in a notice with Copy.
+  public var hermesQueueEditStartedCopy: String { self.table.text("hermesQueueEditStartedCopy") }
+
+  /// Your edit wasn't saved because that message is no longer queued. Copy your words from here.
+  ///
+  /// Note in the editor of a message queued in a Hermes chat when the message was no longer queued (it ran, or was removed or edited elsewhere), and the message box already holds other words or another chat is open: the edited words stay in the editor with Copy, or, once the editor has closed, in a notice with Copy.
+  public var hermesQueueEditGoneCopy: String { self.table.text("hermesQueueEditGoneCopy") }
+
+  /// Hermes can't change that message, so your edit wasn't saved. Copy your words from here.
+  ///
+  /// Note in the editor of a message queued in a Hermes chat when Hermes does not take new words for it, and the message box already holds other words or another chat is open: the edited words stay in the editor with Copy, or, once the editor has closed, in a notice with Copy.
+  public var hermesQueueEditUnsupportedCopy: String { self.table.text("hermesQueueEditUnsupportedCopy") }
+
+  /// Hermes didn't answer, so your edit may not have been saved. Save again to make sure; it won't be made twice.
+  ///
+  /// Notice when Hermes did not answer an edit of a queued message, so it may or may not have been saved. The editor stays open; saving again is applied once by Hermes, never twice.
+  public var hermesQueueEditUnknown: String { self.table.text("hermesQueueEditUnknown") }
+
+  /// That message had already started, so Hermes stopped it.
+  ///
+  /// Notice after deleting a message queued in a Hermes chat when it had started running before Hermes took the removal; Hermes stopped it instead.
+  public var hermesQueueRemoveStarted: String { self.table.text("hermesQueueRemoveStarted") }
+
+  /// That message was no longer queued.
+  ///
+  /// Notice after deleting a message queued in a Hermes chat when it was no longer queued (it had already run, or was removed elsewhere).
+  public var hermesQueueRemoveGone: String { self.table.text("hermesQueueRemoveGone") }
+
+  /// Hermes didn't answer, so the message may not have been removed. The queue shows what the gateway has.
+  ///
+  /// Notice after deleting a message queued in a Hermes chat when Hermes did not answer, so the message may or may not have been removed; the queue shows what the gateway lists.
+  public var hermesQueueRemoveUnknown: String { self.table.text("hermesQueueRemoveUnknown") }
 }

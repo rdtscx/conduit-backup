@@ -20,7 +20,7 @@ use crate::{EventSpec, MethodSpec};
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-pub const PROTOCOL_VERSION: &str = "wire-049d3f5e6b97";
+pub const PROTOCOL_VERSION: &str = "wire-ba78222515bd";
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -5344,6 +5344,16 @@ pub struct ChatSettingsQuery {
     /// field, and a field is either the default (inherit) or a value.
     #[serde(default)]
     pub account_defaults: bool,
+    /// The app's open chat (`chats.open`), the one the phone's own
+    /// interface shows: `chatId` is that chat's id, or null while it is a
+    /// new chat, whose settings the app keeps and its first message takes
+    /// (`turns.send` with `openChat`), not `draft`, which must be empty
+    /// (`invalidParams`). Refused (`rpc.unsupported`) by a host with no
+    /// such chat, such as the desktop's daemon; refused (`conflict`,
+    /// `closed`) once the app has another chat open, the new one's own
+    /// once its first message made it.
+    #[serde(default)]
+    pub open_chat: bool,
 }
 
 impl Default for ChatSettingsQuery {
@@ -5353,6 +5363,7 @@ impl Default for ChatSettingsQuery {
             model_id: None,
             draft: default_chat_settings_query_draft(),
             account_defaults: Default::default(),
+            open_chat: Default::default(),
         }
     }
 }
@@ -5485,6 +5496,10 @@ pub struct ChatSettingsEdit {
     /// As `ChatSettingsQuery.accountDefaults`.
     #[serde(default)]
     pub account_defaults: bool,
+    /// As `ChatSettingsQuery.openChat`: a new chat's save is kept by the
+    /// app for its first message.
+    #[serde(default)]
+    pub open_chat: bool,
 }
 
 impl Default for ChatSettingsEdit {
@@ -5495,6 +5510,7 @@ impl Default for ChatSettingsEdit {
             draft: default_chat_settings_edit_draft(),
             fields: Default::default(),
             account_defaults: Default::default(),
+            open_chat: Default::default(),
         }
     }
 }
@@ -7269,8 +7285,10 @@ pub struct ComposerOptions {
     /// that is not Hermes, LibreChat or an on-device Direct one.
     #[serde(default)]
     pub skills: bool,
-    /// `#` lists context (notes, knowledge bases and their files): not for
-    /// a Hermes or LibreChat model, which cannot resolve Open WebUI ids.
+    /// `#` lists context (notes, knowledge bases and their files): where an
+    /// Open WebUI account is signed in and the send takes context (the
+    /// core's `chatSendTakesContext`): not for a Hermes or LibreChat model,
+    /// nor a Direct (or Apple) model on this computer.
     #[serde(default)]
     pub context: bool,
     /// `#` includes notes: the account's notes feature is on.
@@ -8450,6 +8468,27 @@ pub struct DirectImagesPerRequest {
 pub struct DirectContextLimit {
     pub model_id: String,
     pub tokens: i64,
+}
+
+/// Params for `embeds.document`: an HTML or web page embed, as a block or a
+/// tool call carried it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbedDocumentQuery {
+    pub embed: EmbedDto,
+}
+
+/// Reply to `embeds.document`: the page an embed is shown as, made by the
+/// core's one rule under the host's network setting. The embed runs in a
+/// sandboxed frame inside it (scripts and forms, no same-origin access, no
+/// top-level navigation), filling the view it is loaded into.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbedDocument {
+    /// The page, to load as a string.
+    pub html: String,
+    /// The address to load `html` at.
+    pub base_url: String,
 }
 
 /// Wrapper around every notification payload.
@@ -14873,8 +14912,26 @@ pub struct QueueState {
     /// again until `queue.retry` (or an edit).
     #[serde(default)]
     pub admission_failed: bool,
+    /// Why the last batch was refused, in the send's own words (what a
+    /// refused message's answer would say); null when it says nothing more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
+    /// The answer the queue waited for failed: the queued messages hold
+    /// until `queue.retry` (the user's Send), or until a later answer ends
+    /// well, instead of following it into the same failure. A stopped or
+    /// finished answer sends them at once.
+    #[serde(default)]
+    pub held: bool,
+    /// Each message's Send Now (`queue.sendNow`: stop the running answer,
+    /// then send that message) is offered: while an answer runs in the chat,
+    /// or while a Stop the queue asked for is refused and owed (the core's
+    /// `chatDraftSendNowOffered`). Not while `held`, nor after a refused
+    /// batch with nothing to stop: `queue.retry` is the way then.
+    #[serde(default)]
+    pub send_now_offered: bool,
     /// A message typed now would be queued rather than sent: an answer is
-    /// running in an Open WebUI chat that takes queued turns.
+    /// running in a chat that takes queued turns, on every backend but a
+    /// Hermes Desktop Gateway (`hermes`).
     #[serde(default)]
     pub offer: bool,
     /// A reply is being written in the chat: one streaming, or a Hermes
@@ -17909,7 +17966,9 @@ pub struct SendTurn {
     pub text: String,
     #[serde(default)]
     pub tool_ids: Vec<String>,
-    /// Knowledge bases to draw on, chosen with `#`.
+    /// Knowledge bases to draw on, chosen with `#`. With `context`, refused
+    /// (`rpc.unsupported`, `contextNotOffered`) before anything is written
+    /// when the model takes no context (`ComposerOptions.context`).
     #[serde(default)]
     pub knowledge: Vec<KnowledgeSummary>,
     #[serde(default)]
@@ -17925,6 +17984,8 @@ pub struct SendTurn {
     pub file_ids: Vec<String>,
     /// Web pages, YouTube transcripts, notes and knowledge files (`#`, the
     /// + menu's Web Page): the core's context attachments.
+    ///
+    /// Refused as `knowledge` is for a model that takes none.
     #[serde(default)]
     pub context: Vec<ContextAttachmentDto>,
     /// `@` users and channels and `$` skills in `text`, which the daemon
@@ -18338,6 +18399,30 @@ pub struct SteerResult {
     pub uncertain: bool,
 }
 
+/// Reply to `turns.retryQueued`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetryQueuedResult {
+    /// With `QueuedTurnRef.withoutReasoningEffort`: the picker's effort for
+    /// the answer's model and the chat's saved one are back to Automatic.
+    /// False says one may still go with later messages (the answer itself
+    /// goes without one either way): the window says so.
+    #[serde(default = "default_retry_queued_result_effort_cleared")]
+    pub effort_cleared: bool,
+}
+
+impl Default for RetryQueuedResult {
+    fn default() -> Self {
+        Self {
+            effort_cleared: default_retry_queued_result_effort_cleared(),
+        }
+    }
+}
+
+fn default_retry_queued_result_effort_cleared() -> bool {
+    true
+}
+
 /// Params for `turns.retryQueued` and `turns.removeQueued`: the queued
 /// answer `messageId` in `chatId` (`ChatMessageDto.queued`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -18346,7 +18431,8 @@ pub struct QueuedTurnRef {
     pub chat_id: String,
     pub message_id: String,
     /// `turns.retryQueued` only: send it again without the reasoning
-    /// effort the provider refused.
+    /// effort the provider refused, clearing the picker's and the chat's
+    /// first (`RetryQueuedResult.effortCleared`).
     #[serde(default)]
     pub without_reasoning_effort: bool,
 }
@@ -23092,16 +23178,17 @@ pub mod methods {
 
     /// Sends a queued answer again now (`QueuedTurnRef`): one waiting for
     /// the connection, or one that stopped retrying. Optionally without the
-    /// reasoning effort the provider refused.
+    /// reasoning effort the provider refused, which the picker and the chat
+    /// then drop too (`RetryQueuedResult`).
     ///
-    /// `turns.retryQueued`: QueuedTurnRef -> OkResult.
+    /// `turns.retryQueued`: QueuedTurnRef -> RetryQueuedResult.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct TurnsRetryQueued;
 
     impl RpcMethod for TurnsRetryQueued {
         const NAME: &'static str = "turns.retryQueued";
         type Params = super::QueuedTurnRef;
-        type Result = super::OkResult;
+        type Result = super::RetryQueuedResult;
     }
 
     /// Removes a queued answer before it goes out: its request, and the
@@ -23214,6 +23301,20 @@ pub mod methods {
         const NAME: &'static str = "mcpApps.close";
         type Params = super::McpAppRef;
         type Result = super::OkResult;
+    }
+
+    /// The page an embed is shown as (`EmbedDocument`). Refused
+    /// `rpc.invalidParams` for an MCP App, or for an embed with nothing to
+    /// show.
+    ///
+    /// `embeds.document`: EmbedDocumentQuery -> EmbedDocument.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct EmbedsDocument;
+
+    impl RpcMethod for EmbedsDocument {
+        const NAME: &'static str = "embeds.document";
+        type Params = super::EmbedDocumentQuery;
+        type Result = super::EmbedDocument;
     }
 
     /// The reading now, with its sentences.
@@ -27614,7 +27715,7 @@ pub const METHODS: &[MethodSpec] = &[
     MethodSpec {
         name: "turns.retryQueued",
         params: Some("QueuedTurnRef"),
-        result: Some("OkResult"),
+        result: Some("RetryQueuedResult"),
     },
     MethodSpec {
         name: "turns.removeQueued",
@@ -27660,6 +27761,11 @@ pub const METHODS: &[MethodSpec] = &[
         name: "mcpApps.close",
         params: Some("McpAppRef"),
         result: Some("OkResult"),
+    },
+    MethodSpec {
+        name: "embeds.document",
+        params: Some("EmbedDocumentQuery"),
+        result: Some("EmbedDocument"),
     },
     MethodSpec {
         name: "speech.get",
@@ -30251,6 +30357,8 @@ pub mod conformance {
         "DraftSave",
         "EditAnswer",
         "EditTurn",
+        "EmbedDocument",
+        "EmbedDocumentQuery",
         "EmbedDto",
         "EventEnvelope",
         "EventSubscription",
@@ -30599,6 +30707,7 @@ pub mod conformance {
         "RenameFolder",
         "RenderPrompt",
         "RenderedPrompt",
+        "RetryQueuedResult",
         "ReviewerMode",
         "RouteRemap",
         "RpcError",
@@ -31093,6 +31202,8 @@ pub mod conformance {
             "DraftSave" => roundtrip::<super::DraftSave>(json),
             "EditAnswer" => roundtrip::<super::EditAnswer>(json),
             "EditTurn" => roundtrip::<super::EditTurn>(json),
+            "EmbedDocument" => roundtrip::<super::EmbedDocument>(json),
+            "EmbedDocumentQuery" => roundtrip::<super::EmbedDocumentQuery>(json),
             "EmbedDto" => roundtrip::<super::EmbedDto>(json),
             "EventEnvelope" => roundtrip::<super::EventEnvelope>(json),
             "EventSubscription" => roundtrip::<super::EventSubscription>(json),
@@ -31447,6 +31558,7 @@ pub mod conformance {
             "RenameFolder" => roundtrip::<super::RenameFolder>(json),
             "RenderPrompt" => roundtrip::<super::RenderPrompt>(json),
             "RenderedPrompt" => roundtrip::<super::RenderedPrompt>(json),
+            "RetryQueuedResult" => roundtrip::<super::RetryQueuedResult>(json),
             "ReviewerMode" => roundtrip::<super::ReviewerMode>(json),
             "RouteRemap" => roundtrip::<super::RouteRemap>(json),
             "RpcError" => roundtrip::<crate::RpcError>(json),

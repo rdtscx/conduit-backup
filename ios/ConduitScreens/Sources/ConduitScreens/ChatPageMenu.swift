@@ -10,6 +10,12 @@ public struct ChatMenuFacts: Equatable, Sendable {
   public var temporary: Bool
   public var hermes: Bool
   public var readOnly: Bool
+  /// A Hermes chat's session.
+  public var hermesSessionId: String?
+  /// That session as Hermes lists it (`hermes.sessions`), read as the menu
+  /// opens: its pin, archive and read mark. Nil until read, and where no
+  /// list holds it (a hidden session) or the list could not be read.
+  public var session: HermesSessionDto?
 
   public init(_ detail: ChatDetail) {
     summary = detail.summary
@@ -17,12 +23,15 @@ public struct ChatMenuFacts: Equatable, Sendable {
     temporary = detail.temporary
     hermes = detail.hermes != nil
     readOnly = detail.readOnly || detail.summary.readOnly || detail.hermes?.readOnly == true
+    hermesSessionId = detail.hermes?.sessionId
   }
 }
 
 /// An item of the chat page's More menu (the core's `ChatPageMoreItem`).
 public enum ChatPageMoreItem: String, CaseIterable, Sendable {
   case pin, unpin, archive, unarchive, share, rename, generateTitle, duplicate, move
+  /// A Hermes session's read mark.
+  case markRead, markUnread
   /// Chat Settings: the editor.
   case chatSettings
   /// Chat Settings Applied: what applies, read only.
@@ -44,7 +53,21 @@ public enum ChatPageMoreItem: String, CaseIterable, Sendable {
     case .duplicate: .duplicate
     case .move: .move
     case .delete: .delete
-    case .chatSettings, .chatSettingsApplied, .hermesContext, .export: nil
+    case .chatSettings, .chatSettingsApplied, .hermesContext, .export, .markRead, .markUnread: nil
+    }
+  }
+
+  /// A Hermes session's row action for one of its own items; the read
+  /// marks are the page's own.
+  var hermesAction: HermesRowAction? {
+    switch self {
+    case .pin: .pin
+    case .unpin: .unpin
+    case .archive: .archive
+    case .unarchive: .unarchive
+    case .rename: .rename
+    case .delete: .delete
+    default: nil
     }
   }
 }
@@ -52,18 +75,25 @@ public enum ChatPageMoreItem: String, CaseIterable, Sendable {
 /// The chat page's More menu, in order (the core's `chatPageMoreItems`,
 /// held to `packages/conduit_core/test/fixtures/chat_page/more_items.json`):
 /// the chat's own actions, its settings, its context, Export, and Delete
-/// last. A temporary, Hermes or another user's chat has none of its own.
+/// last. A temporary chat, or another user's Open WebUI chat, has none of
+/// its own; a Hermes chat's own are its session's (Pin, not while archived,
+/// Archive, its read mark from `unread`, Rename).
 public func chatPageMoreItems(
   chat: Bool, temporary: Bool = false, hermes: Bool = false, readOnly: Bool = false,
   pinned: Bool = false, archived: Bool = false, share: Bool = false,
   generateTitle: Bool = false, duplicate: Bool = false, move: Bool = false,
-  export: Bool = false, chatSettings: ChatSettingsEntry = .none, hermesContext: Bool = false
+  export: Bool = false, chatSettings: ChatSettingsEntry = .none, hermesContext: Bool = false,
+  unread: Bool? = nil
 ) -> [ChatPageMoreItem] {
-  let own = chat && !temporary && !hermes && !readOnly
+  // `readOnly` means something else for each: another user's Open WebUI chat
+  // takes no changes, while a Hermes session another Hermes app owns keeps
+  // every session command.
+  let own = chat && !temporary && (hermes || !readOnly)
   var items: [ChatPageMoreItem] = []
   if own {
-    items.append(pinned ? .unpin : .pin)
+    if !(hermes && archived) { items.append(pinned ? .unpin : .pin) }
     items.append(archived ? .unarchive : .archive)
+    if hermes, let unread { items.append(unread ? .markRead : .markUnread) }
     if share { items.append(.share) }
     items.append(.rename)
     if generateTitle { items.append(.generateTitle) }
@@ -88,12 +118,19 @@ public func chatPageMoreItems(_ facts: ChatMenuFacts?, chatSettings: ChatSetting
 {
   guard let facts else { return chatPageMoreItems(chat: false, chatSettings: chatSettings) }
   let menu = facts.summary.menu
-  return chatPageMoreItems(
+  // A Hermes chat's own state is its session's, as Hermes lists it.
+  let session = facts.hermes ? facts.session : nil
+  let items = chatPageMoreItems(
     chat: true, temporary: facts.temporary, hermes: facts.hermes, readOnly: facts.readOnly,
-    pinned: facts.summary.pinned, archived: facts.summary.archived, share: menu.share,
+    pinned: session?.pinned ?? facts.summary.pinned,
+    archived: session?.archived ?? facts.summary.archived, share: menu.share,
     generateTitle: menu.generateTitle, duplicate: menu.duplicate, move: menu.move,
     export: facts.abilities.export, chatSettings: chatSettings,
-    hermesContext: facts.abilities.hermesContext)
+    hermesContext: facts.abilities.hermesContext, unread: session?.unread)
+  // A session no list holds has none of its own here: its state is unknown
+  // (and with no `unread`, no read mark came).
+  guard facts.hermes, session == nil else { return items }
+  return items.filter { $0.hermesAction == nil }
 }
 
 /// A row of a chat's share sheet (the core's `ChatShareSheetRow`).

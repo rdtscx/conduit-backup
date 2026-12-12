@@ -15,6 +15,7 @@ import 'computer.dart';
 import 'data.dart';
 import 'dictation.dart';
 import 'direct.dart';
+import 'embeds.dart';
 import 'events.dart';
 import 'handoff.dart';
 import 'handshake.dart';
@@ -1379,11 +1380,12 @@ abstract final class ConduitMethodSpecs {
         params: HandoffAnswer.fromJson,
         result: HandoffAnswered.fromJson,
       );
-  static const turnsRetryQueued = ConduitMethodSpec<QueuedTurnRef, OkResult>(
-    ConduitMethods.turnsRetryQueued,
-    params: QueuedTurnRef.fromJson,
-    result: OkResult.fromJson,
-  );
+  static const turnsRetryQueued =
+      ConduitMethodSpec<QueuedTurnRef, RetryQueuedResult>(
+        ConduitMethods.turnsRetryQueued,
+        params: QueuedTurnRef.fromJson,
+        result: RetryQueuedResult.fromJson,
+      );
   static const turnsRemoveQueued = ConduitMethodSpec<QueuedTurnRef, OkResult>(
     ConduitMethods.turnsRemoveQueued,
     params: QueuedTurnRef.fromJson,
@@ -1439,6 +1441,15 @@ abstract final class ConduitMethodSpecs {
     params: McpAppRef.fromJson,
     result: OkResult.fromJson,
   );
+
+  // embeds.*
+
+  static const embedsDocument =
+      ConduitMethodSpec<EmbedDocumentQuery, EmbedDocument>(
+        ConduitMethods.embedsDocument,
+        params: EmbedDocumentQuery.fromJson,
+        result: EmbedDocument.fromJson,
+      );
 
   // speech.*
 
@@ -3235,6 +3246,7 @@ abstract final class ConduitMethodSpecs {
         mcpAppsMessage,
         mcpAppsContext,
         mcpAppsClose,
+        embedsDocument,
         speechGet,
         speechToggle,
         speechPause,

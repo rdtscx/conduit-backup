@@ -26,6 +26,9 @@
       var stopReadAloud: () -> Void
       /// The usage popover, pointing at the control that asked.
       var usage: (UIView?) -> Void
+      /// A queued answer's button.
+      var queued: (QueuedAnswerAction) -> Void
+      var queuedBusy: () -> Bool
     }
 
     /// The gap above a question's bubble within its item.
@@ -36,6 +39,8 @@
     var rightToLeft = false
     private var body: UIView?
     private var views: [String: UIView] = [:]
+    /// The height a chunk's layout last asked its cell for, asked once.
+    private var askedHeight: CGFloat?
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -58,6 +63,7 @@
     ) {
       released = false
       self.item = item
+      askedHeight = nil
       let words = TranscriptWords(context.strings)
       // T3 Code's gaps: 7 after a question, more before a new turn, little
       // inside one.
@@ -68,7 +74,8 @@
         let chunk = view("chunk", ChunkView.init)
         chunk.context = context
         install(chunk)
-        chunk.show(renderer.segments(text, settled: settled))
+        chunk.onLaidOut = { [weak self] needed in self?.chunkLaidOut(needing: needed) }
+        chunk.show(renderer.segments(text, settled: settled), chunk: text, settled: settled, renderer: renderer)
       case .question(let text):
         top = Self.questionGap
         bottom = 5
@@ -127,6 +134,13 @@
         let line = view("aside", AsideLine.init)
         line.show(words.aside(aside), strings: context.strings, tap: actions.stepAside)
         install(line)
+      case .queued(let queued):
+        top = 6
+        bottom = 8
+        let block = view("queued", QueuedAnswerView.init)
+        block.show(
+          queued, busy: actions.queuedBusy(), strings: context.strings, act: actions.queued)
+        install(block)
       case .thinking:
         let line = view("line", DisclosureLine.init)
         line.show(
@@ -163,6 +177,40 @@
       install(button)
       contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)
       speakControlsOnly()
+    }
+
+    /// A chunk is as tall as its pieces at the width it gets: worked out
+    /// from its layouts, never by Auto Layout.
+    override func preferredLayoutAttributesFitting(
+      _ attributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes {
+      guard case .chunk? = item?.content, let chunk = body as? ChunkView,
+        let fitted = attributes.copy() as? UICollectionViewLayoutAttributes
+      else { return super.preferredLayoutAttributesFitting(attributes) }
+      let width = attributes.size.width
+      let margins = contentView.directionalLayoutMargins
+      let sides = Self.sides[width] ?? margins.leading + margins.trailing
+      fitted.size.height = margins.top + margins.bottom + chunk.height(for: width - sides)
+      return fitted
+    }
+
+    /// How much narrower a chunk was than its cell, by the cell's width, as
+    /// layout found it: the safe area can widen the margins.
+    private static var sides: [CGFloat: CGFloat] = [:]
+
+    /// A layout found the chunk needs another height (its text grew, or it
+    /// got another width than it was sized for): the cell asks to be sized
+    /// again, once for each height.
+    private func chunkLaidOut(needing height: CGFloat) {
+      guard let chunk = body as? ChunkView, bounds.width > 0 else { return }
+      let sides = bounds.width - chunk.bounds.width
+      if Self.sides[bounds.width] != sides {
+        if Self.sides.count > 16 { Self.sides = [:] }
+        Self.sides[bounds.width] = sides
+      }
+      guard abs(height - chunk.bounds.height) > 0.5, askedHeight != height else { return }
+      askedHeight = height
+      invalidateIntrinsicContentSize()
     }
 
     /// What the cell says when it speaks for its message, worked out when

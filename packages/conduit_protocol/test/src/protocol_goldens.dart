@@ -1153,6 +1153,11 @@ const Map<String, String> protocolGoldens = <String, String>{
   "uncertain": true
 }''',
 
+  'retryQueuedResult': r'''
+{
+  "effortCleared": false
+}''',
+
   'sendTurnAccepted': r'''
 {
   "chatId": "chat-7c1f0b2a",
@@ -6509,7 +6514,35 @@ const Map<String, String> protocolGoldens = <String, String>{
   ],
   "phase": "admitting",
   "admissionFailed": true,
+  "held": false,
+  "sendNowOffered": true,
   "offer": true,
+  "answering": false,
+  "stop": false,
+  "hermes": "none",
+  "firstInSession": false
+}''',
+
+  'queueStateHeld': r'''
+{
+  "chatId": "direct-local:5d2e",
+  "drafts": [
+    {
+      "id": "draft-3",
+      "text": "And the east side?",
+      "files": [],
+      "context": [],
+      "frozen": false,
+      "attachments": [],
+      "readiness": "ready"
+    }
+  ],
+  "phase": "idle",
+  "admissionFailed": true,
+  "refusal": "This model takes at most 4 pictures in one message.",
+  "held": true,
+  "sendNowOffered": false,
+  "offer": false,
   "answering": false,
   "stop": false,
   "hermes": "none",
@@ -6549,6 +6582,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "drafts": [],
     "phase": "idle",
     "admissionFailed": false,
+    "held": false,
+    "sendNowOffered": false,
     "offer": false,
     "answering": false,
     "stop": false,
@@ -6594,6 +6629,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "drafts": [],
   "phase": "idle",
   "admissionFailed": false,
+  "held": false,
+  "sendNowOffered": false,
   "offer": false,
   "answering": true,
   "stop": true,
@@ -8890,6 +8927,21 @@ const Map<String, String> protocolGoldens = <String, String>{
   "argsText": ""
 }''',
 
+  'embedDocumentQuery': r'''
+{
+  "embed": {
+    "kind": "html",
+    "source": "<p>Tides</p>",
+    "argsText": ""
+  }
+}''',
+
+  'embedDocument': r'''
+{
+  "html": "<!DOCTYPE html><iframe srcdoc='&lt;p&gt;Tides&lt;/p&gt;'></iframe>",
+  "baseUrl": "https://embed.conduit.local/"
+}''',
+
   'queuedCompletion': r'''
 {
   "failed": true,
@@ -9267,7 +9319,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "chatId": "chat-1",
   "modelId": "fake-model",
   "draft": {},
-  "accountDefaults": false
+  "accountDefaults": false,
+  "openChat": false
 }''',
 
   'chatSettingsQueryDraft': r'''
@@ -9275,7 +9328,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "draft": {
     "temperature": 0.4
   },
-  "accountDefaults": false
+  "accountDefaults": false,
+  "openChat": false
 }''',
 
   'chatSettingField': r'''
@@ -9382,14 +9436,16 @@ const Map<String, String> protocolGoldens = <String, String>{
       "text": ""
     }
   ],
-  "accountDefaults": false
+  "accountDefaults": false,
+  "openChat": false
 }''',
 
   'chatSettingsQueryDefaults': r'''
 {
   "modelId": "fake-model",
   "draft": {},
-  "accountDefaults": true
+  "accountDefaults": true,
+  "openChat": false
 }''',
 
   'chatSettingsEditDefaults': r'''
@@ -9402,7 +9458,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "text": "0.7"
     }
   ],
-  "accountDefaults": true
+  "accountDefaults": true,
+  "openChat": false
 }''',
 
   'folderAutomationDto': r'''

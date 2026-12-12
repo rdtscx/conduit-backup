@@ -1,5 +1,5 @@
 {
-  "protocolVersion": "wire-049d3f5e6b97",
+  "protocolVersion": "wire-ba78222515bd",
   "appOrigin": "app://conduit",
   "subprotocol": "conduit.v1",
   "subprotocolsExample": {
@@ -1234,7 +1234,7 @@
     {
       "name": "turns.retryQueued",
       "params": "QueuedTurnRef",
-      "result": "OkResult"
+      "result": "RetryQueuedResult"
     },
     {
       "name": "turns.removeQueued",
@@ -1280,6 +1280,11 @@
       "name": "mcpApps.close",
       "params": "McpAppRef",
       "result": "OkResult"
+    },
+    {
+      "name": "embeds.document",
+      "params": "EmbedDocumentQuery",
+      "result": "EmbedDocument"
     },
     {
       "name": "speech.get",

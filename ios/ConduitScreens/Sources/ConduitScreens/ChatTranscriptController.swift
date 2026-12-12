@@ -15,7 +15,9 @@
   /// under a finished answer. What it does not draw is named in a row that
   /// steps aside to the standard chat page.
   @MainActor
-  final class ChatTranscriptController: UIViewController, UICollectionViewDelegate {
+  final class ChatTranscriptController: UIViewController, UICollectionViewDelegate,
+    UICollectionViewDataSourcePrefetching
+  {
     var handOff: ((NativeChatPageController.HandOff) -> Void)?
     /// A follow-up tapped: sent as the page's composer sends.
     var onFollowUp: ((String) -> Void)?
@@ -23,6 +25,19 @@
     var onTapList: (() -> Void)?
     /// Edit on a question: its id and words, for the composer.
     var onEdit: ((String, String) -> Void)?
+    /// Retry and Cancel on an answer waiting in the offline queue, and the
+    /// page's notices for what they leave to say.
+    var queuedActions: QueuedAnswerActions? {
+      didSet {
+        // Its buttons wait while a call is out, and come back when it ends.
+        queuedActions?.onBusy = { [weak self] messageId in
+          guard let self else { return }
+          self.reconfigure(
+            (self.rowItems[messageId] ?? []).filter { if case .queued = self.items[$0]?.content { true } else { false } })
+        }
+      }
+    }
+    var say: ((String) -> Void)?
     /// Whether the page thinks a reply runs, for the refusal log.
     var answering: () -> Bool = { false }
     /// A temporary chat: its answers are regenerated in the standard page
@@ -116,6 +131,8 @@
       self.strings = strings
       guard isViewLoaded else { return }
       jump.accessibilityLabel = strings.scrollToBottom
+      // A box's header holds words of the language: its height may change.
+      renderer.sizes = ChunkSizes()
       reconfigureAll()
       showStatus()
     }
@@ -147,6 +164,7 @@
       collectionView.backgroundColor = .clear
       collectionView.selfSizingInvalidation = .enabledIncludingConstraints
       collectionView.delegate = self
+      collectionView.prefetchDataSource = self
       collectionView.alpha = 0
       // The list scrolls under the bar and the toolbar; T3 Code's 12 points
       // under the bar.
@@ -158,14 +176,34 @@
       tap.cancelsTouchesInView = false
       collectionView.addGestureRecognizer(tap)
       view.addSubview(collectionView)
-      let registration = UICollectionView.CellRegistration<PageItemCell, String> {
-        [weak self] cell, _, id in
-        self?.configure(cell, id)
+      // A cell per kind of view an item is drawn with, so a recycled cell
+      // keeps its views rather than swapping one for another.
+      var registrations: [String: UICollectionView.CellRegistration<PageItemCell, String>] = [:]
+      for kind in TranscriptItem.Content.reuseKinds + [Self.olderItem] {
+        registrations[kind] = .init { [weak self] cell, _, id in self?.configure(cell, id) }
       }
       dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) {
-        collectionView, indexPath, id in
-        collectionView.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
+        [weak self] collectionView, indexPath, id in
+        let kind = self?.reuseKind(id) ?? Self.olderItem
+        return collectionView.dequeueConfiguredReusableCell(
+          using: registrations[kind] ?? registrations[Self.olderItem]!, for: indexPath, item: id)
       }
+    }
+
+    /// Rows about to show: their settled chunks are parsed and laid out off
+    /// the main thread, so the frame that shows one only draws it.
+    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt paths: [IndexPath]) {
+      let width = renderer.width ?? collectionView.bounds.width - 32
+      let textSize = ChunkView.textSize(collectionView.traitCollection)
+      for path in paths {
+        guard let id = dataSource.itemIdentifier(for: path), case .chunk(let text, true)? = items[id]?.content
+        else { continue }
+        renderer.prepare(text, width: width, textSize: textSize)
+      }
+    }
+
+    private func reuseKind(_ id: String) -> String {
+      id == Self.olderItem ? Self.olderItem : items[id]?.content.reuseKind ?? Self.olderItem
     }
 
     private func chunked(_ text: String) -> [String] {
@@ -235,13 +273,18 @@
       var next: [String: TranscriptItem] = [:]
       var byRow: [String: [String]] = [:]
       var changed: [String] = []
+      // Drawn with another view now: another cell, not the same one again.
+      var redrawn: [String] = []
       for item in built {
         next[item.id] = item
         if item.id != Self.olderItem { byRow[item.row, default: []].append(item.id) }
       }
       let first = TranscriptWords.leads(built.filter { $0.id != Self.olderItem })
       for item in built {
-        if let old = items[item.id], old != item || firstItems.contains(item.id) != first.contains(item.id) {
+        guard let old = items[item.id] else { continue }
+        if old.content.reuseKind != item.content.reuseKind {
+          redrawn.append(item.id)
+        } else if old != item || firstItems.contains(item.id) != first.contains(item.id) {
           changed.append(item.id)
         }
       }
@@ -252,6 +295,7 @@
       snapshot.appendSections([0])
       snapshot.appendItems(built.map(\.id))
       snapshot.reconfigureItems(changed.filter { snapshot.indexOfItem($0) != nil })
+      snapshot.reloadItems(redrawn.filter { snapshot.indexOfItem($0) != nil })
       dataSource.apply(snapshot, animatingDifferences: false, completion: completion)
     }
 
@@ -760,7 +804,24 @@
         delete: { [weak self] in self?.delete(rowId) },
         readAloud: { [weak self] in self?.readAloud(rowId) },
         stopReadAloud: { [weak self] in self?.handOff?(.stopReadAloud) },
-        usage: { [weak self] view in self?.showUsage(rowId, from: view) })
+        usage: { [weak self] view in self?.showUsage(rowId, from: view) },
+        queued: { [weak self] action in self?.runQueued(action, rowId) },
+        queuedBusy: { [weak self] in self?.queuedActions?.isBusy(rowId) ?? false })
+    }
+
+    /// A queued answer's Retry or Cancel. The answer is read again on
+    /// `chats.changed`; only what that cannot show is said.
+    private func runQueued(_ action: QueuedAnswerAction, _ rowId: String) {
+      guard let queuedActions else { return }
+      Task { [weak self] in
+        let outcome = await queuedActions.run(action, rowId)
+        guard let self else { return }
+        switch outcome {
+        case .effortNotCleared: self.say?(self.strings.reasoningEffortClearIncomplete)
+        case .failed: self.say?(self.strings.errorMessage)
+        case .done, .ignored: break
+        }
+      }
     }
 
     /// Edit on a question: its words go into the composer.

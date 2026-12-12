@@ -537,6 +537,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     redirect: true,
   ),
   'steerResult': const SteerResult(accepted: false, uncertain: true),
+  'retryQueuedResult': const RetryQueuedResult(effortCleared: false),
   'sendTurnAccepted': const SendTurnAccepted(
     chatId: 'chat-7c1f0b2a',
     userMessageId: 'msg-user-1',
@@ -4184,6 +4185,13 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'embed': const EmbedDto(
     kind: EmbedKind.url,
     source: 'https://example.com/harbour-cam',
+  ),
+  'embedDocumentQuery': const EmbedDocumentQuery(
+    embed: EmbedDto(kind: EmbedKind.html, source: '<p>Tides</p>'),
+  ),
+  'embedDocument': const EmbedDocument(
+    html: "<!DOCTYPE html><iframe srcdoc='&lt;p&gt;Tides&lt;/p&gt;'></iframe>",
+    baseUrl: 'https://embed.conduit.local/',
   ),
   'queuedCompletion': const QueuedCompletionDto(
     failed: true,

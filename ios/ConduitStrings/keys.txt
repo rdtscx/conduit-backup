@@ -27,6 +27,7 @@ unpin
 shareChat
 rename
 generateTitle
+markAsRead
 markAsUnread
 libreChatDuplicateChat
 move
@@ -198,6 +199,11 @@ hermesContextCompactSection
 chatQueuedOfflineTitle
 chatQueuedPendingTitle
 chatQueuedFailedTitle
+chatQueuedPendingMessage
+chatQueuedOfflineMessage
+chatQueuedFailedMessage
+retryWithoutReasoningEffort
+reasoningEffortClearIncomplete
 chatHeldMessageWaiting
 directModelToolsUnsupported
 heldReplyStillRunning
@@ -365,3 +371,43 @@ chatShareUnavailableOnDevice
 chatShareUnavailableTemporary
 chatShareUnavailableHermes
 chatShareUnavailableReadOnly
+
+# The native chat page's message box while an answer runs, and its queue
+# (lib/features/chat/widgets/composer_busy_controls.dart and
+# chat_draft_queue_sheet.dart).
+queueDraftAction
+hermesTurnSteer
+hermesTurnSendNext
+hermesSteerUncertain
+queuedDraftsTitle
+queuedDraftsCount
+queuedDraftsSessionNote
+queuedDraftSendNow
+queuedDraftFileFailed
+queuedDraftsSendFailed
+queuedDraftsHeldAfterFailure
+queuedDraftsSending
+queuedDraftStopFailed
+queuedDraftRemoved
+queuedDraftUndo
+removeFile
+fileRemoved
+
+# A Hermes Desktop Gateway's queue in the same sheet, and Steer's menu
+# (lib/features/chat/widgets/hermes_queue_section.dart and
+# composer_busy_controls.dart).
+hermesTurnRedirect
+hermesTurnRedirectDetail
+hermesTurnSteerDetail
+hermesTurnSteerMenuHint
+hermesQueueEditMovesLast
+hermesQueueEditStarted
+hermesQueueEditGone
+hermesQueueEditUnsupported
+hermesQueueEditStartedCopy
+hermesQueueEditGoneCopy
+hermesQueueEditUnsupportedCopy
+hermesQueueEditUnknown
+hermesQueueRemoveStarted
+hermesQueueRemoveGone
+hermesQueueRemoveUnknown

@@ -220,6 +220,7 @@
   "enterChatName": "Ingresa nombre de conversación",
   "failedToRenameChat": "No se pudo renombrar la conversación",
   "failedToUpdateArchive": "No se pudo actualizar el archivo",
+  "markAsRead": "Marcar como leída",
   "markAsUnread": "Marcar como no leída",
   "failedToMarkChatUnread": "No se pudo marcar la conversación como no leída",
   "unarchive": "Desarchivar",
@@ -3508,6 +3509,9 @@
   "hermesQueueEditStarted": "Ese mensaje empezó antes de que se guardara tu edición. Tus palabras están en el cuadro de mensaje.",
   "hermesQueueEditGone": "Ese mensaje ya no estaba en la cola, así que tu edición no se guardó. Tus palabras están en el cuadro de mensaje.",
   "hermesQueueEditUnsupported": "Hermes no puede cambiar ese mensaje, así que tu edición no se guardó. Tus palabras están en el cuadro de mensaje.",
+  "hermesQueueEditStartedCopy": "Ese mensaje empezó antes de que se guardara tu edición. Copia tus palabras desde aquí.",
+  "hermesQueueEditGoneCopy": "Ese mensaje ya no estaba en la cola, así que tu edición no se guardó. Copia tus palabras desde aquí.",
+  "hermesQueueEditUnsupportedCopy": "Hermes no puede cambiar ese mensaje, así que tu edición no se guardó. Copia tus palabras desde aquí.",
   "hermesQueueEditUnknown": "Hermes no respondió, así que puede que tu edición no se haya guardado. Vuelve a guardar para asegurarte; no se hará dos veces.",
   "hermesQueueRemoveStarted": "Ese mensaje ya había empezado, así que Hermes lo detuvo.",
   "hermesQueueRemoveGone": "Ese mensaje ya no estaba en la cola.",
@@ -3967,6 +3971,7 @@
   "queuedDraftUploading": "Esperando a que termine de subirse un archivo",
   "queuedDraftFileFailed": "No se subió un archivo. Reinténtalo o quítalo.",
   "queuedDraftsSendFailed": "No se pudieron enviar los mensajes en cola. Siguen en cola.",
+  "queuedDraftsHeldAfterFailure": "La respuesta falló, así que tus mensajes en cola están esperando. Envíalos cuando quieras.",
   "queuedDraftsSending": "Enviando los mensajes en cola…",
   "@queuedDraftsCount": {"placeholders": {"count": {"type": "int"}}},
   "calendarTitle": "Calendario",
@@ -5492,5 +5497,6 @@
   "chatShareUnavailableOnDevice": "Este chat se guarda en este dispositivo, así que no tiene un enlace para compartir.",
   "chatShareUnavailableTemporary": "Un chat temporal no se guarda, así que no tiene un enlace para compartir.",
   "chatShareUnavailableHermes": "Los chats de Hermes no tienen enlaces para compartir.",
-  "chatShareUnavailableReadOnly": "Este chat pertenece a otra persona, así que no puedes compartirlo."
+  "chatShareUnavailableReadOnly": "Este chat pertenece a otra persona, así que no puedes compartirlo.",
+  "chatContextNotTaken": "Este modelo no puede usar notas, conocimiento ni páginas web. Quítalos para enviar."
 }

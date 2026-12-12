@@ -220,6 +220,7 @@
   "enterChatName": "Inserisci nome chat",
   "failedToRenameChat": "Impossibile rinominare la chat",
   "failedToUpdateArchive": "Impossibile aggiornare l'archivio",
+  "markAsRead": "Segna come letta",
   "markAsUnread": "Segna come non letta",
   "failedToMarkChatUnread": "Impossibile segnare la chat come non letta",
   "unarchive": "Ripristina",
@@ -3508,6 +3509,9 @@
   "hermesQueueEditStarted": "Quel messaggio è partito prima che la tua modifica fosse salvata. Le tue parole sono nella casella del messaggio.",
   "hermesQueueEditGone": "Quel messaggio non era più in coda, quindi la tua modifica non è stata salvata. Le tue parole sono nella casella del messaggio.",
   "hermesQueueEditUnsupported": "Hermes non può modificare quel messaggio, quindi la tua modifica non è stata salvata. Le tue parole sono nella casella del messaggio.",
+  "hermesQueueEditStartedCopy": "Quel messaggio è partito prima che la tua modifica fosse salvata. Copia le tue parole da qui.",
+  "hermesQueueEditGoneCopy": "Quel messaggio non era più in coda, quindi la tua modifica non è stata salvata. Copia le tue parole da qui.",
+  "hermesQueueEditUnsupportedCopy": "Hermes non può modificare quel messaggio, quindi la tua modifica non è stata salvata. Copia le tue parole da qui.",
   "hermesQueueEditUnknown": "Hermes non ha risposto, quindi la tua modifica potrebbe non essere stata salvata. Salva di nuovo per sicurezza; non verrà applicata due volte.",
   "hermesQueueRemoveStarted": "Quel messaggio era già partito, quindi Hermes lo ha fermato.",
   "hermesQueueRemoveGone": "Quel messaggio non era più in coda.",
@@ -3967,6 +3971,7 @@
   "queuedDraftUploading": "In attesa che un file finisca di caricarsi",
   "queuedDraftFileFailed": "Un file non è stato caricato. Riprova o rimuovilo.",
   "queuedDraftsSendFailed": "Impossibile inviare i messaggi in coda. Restano in coda.",
+  "queuedDraftsHeldAfterFailure": "La risposta non è riuscita, quindi i messaggi in coda sono in attesa. Inviali quando vuoi.",
   "queuedDraftsSending": "Invio dei messaggi in coda…",
   "@queuedDraftsCount": {"placeholders": {"count": {"type": "int"}}},
   "calendarTitle": "Calendario",
@@ -5492,5 +5497,6 @@
   "chatShareUnavailableOnDevice": "Questa chat è conservata su questo dispositivo, quindi non ha un link da condividere.",
   "chatShareUnavailableTemporary": "Una chat temporanea non viene salvata, quindi non ha un link da condividere.",
   "chatShareUnavailableHermes": "Le chat di Hermes non hanno link da condividere.",
-  "chatShareUnavailableReadOnly": "Questa chat appartiene a qualcun altro, quindi non puoi condividerla."
+  "chatShareUnavailableReadOnly": "Questa chat appartiene a qualcun altro, quindi non puoi condividerla.",
+  "chatContextNotTaken": "Questo modello non può usare note, conoscenze o pagine web. Rimuovile per inviare."
 }

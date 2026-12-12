@@ -944,6 +944,7 @@
   "@failedToUpdateArchive": {
     "description": "Error notice when archiving/unarchiving fails."
   },
+  "markAsRead": "Označiť ako prečítaný",
   "markAsUnread": "Označiť ako neprečítaný",
   "@markAsUnread": {
     "description": "Context action that marks a chat unread so it shows the unread dot again."
@@ -5636,6 +5637,9 @@
   "hermesQueueEditStarted": "Tá správa začala skôr, než sa vaša úprava uložila. Vaše slová sú v poli správy.",
   "hermesQueueEditGone": "Tá správa už nebola vo fronte, takže sa vaša úprava neuložila. Vaše slová sú v poli správy.",
   "hermesQueueEditUnsupported": "Hermes tú správu nemôže zmeniť, takže sa vaša úprava neuložila. Vaše slová sú v poli správy.",
+  "hermesQueueEditStartedCopy": "Tá správa začala skôr, než sa vaša úprava uložila. Svoje slová si skopírujte odtiaľto.",
+  "hermesQueueEditGoneCopy": "Tá správa už nebola vo fronte, takže sa vaša úprava neuložila. Svoje slová si skopírujte odtiaľto.",
+  "hermesQueueEditUnsupportedCopy": "Hermes tú správu nemôže zmeniť, takže sa vaša úprava neuložila. Svoje slová si skopírujte odtiaľto.",
   "hermesQueueEditUnknown": "Hermes neodpovedal, takže sa vaša úprava možno neuložila. Pre istotu ju uložte znova; nevykoná sa dvakrát.",
   "hermesQueueRemoveStarted": "Tá správa už začala, takže ju Hermes zastavil.",
   "hermesQueueRemoveGone": "Tá správa už nebola vo fronte.",
@@ -6095,6 +6099,7 @@
   "queuedDraftUploading": "Čaká sa na dokončenie nahrávania súboru",
   "queuedDraftFileFailed": "Súbor sa nenahral. Skúste to znova alebo ho odstráňte.",
   "queuedDraftsSendFailed": "Správy vo fronte sa nepodarilo odoslať. Zostávajú vo fronte.",
+  "queuedDraftsHeldAfterFailure": "Odpoveď zlyhala, takže správy v poradí čakajú. Odošlite ich, keď budete pripravení.",
   "queuedDraftsSending": "Odosielanie správ z fronty…",
   "@queuedDraftsCount": {"placeholders": {"count": {"type": "int"}}},
   "calendarTitle": "Kalendár",
@@ -7620,5 +7625,6 @@
   "chatShareUnavailableOnDevice": "Tento chat je uložený v tomto zariadení, takže nemá odkaz na zdieľanie.",
   "chatShareUnavailableTemporary": "Dočasný chat sa neukladá, takže nemá odkaz na zdieľanie.",
   "chatShareUnavailableHermes": "Chaty Hermes nemajú odkazy na zdieľanie.",
-  "chatShareUnavailableReadOnly": "Tento chat patrí niekomu inému, takže ho nemôžete zdieľať."
+  "chatShareUnavailableReadOnly": "Tento chat patrí niekomu inému, takže ho nemôžete zdieľať.",
+  "chatContextNotTaken": "Tento model nemôže používať poznámky, znalosti ani webové stránky. Pred odoslaním ich odstráňte."
 }
