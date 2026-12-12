@@ -24,6 +24,8 @@ public struct TranscriptItem: Equatable, Sendable, Identifiable {
     /// the status timeline), in one item.
     case blockBody(MessageBlockDto)
     case aside(TranscriptRow.Aside)
+    /// An HTML or web page embed's card, an answer's or a tool call's.
+    case embed(EmbedDto, tool: Bool)
     case thinking
     /// An answer waiting in the offline queue, in the answer's place.
     case queued(QueuedCompletionDto)
@@ -52,25 +54,42 @@ public enum TranscriptItems {
       func add(_ piece: String, _ content: TranscriptItem.Content) {
         items.append(TranscriptItem(id: "\(row.id)/\(piece)", row: row.id, content: content))
       }
+      func add(block: MessageBlockDto, _ piece: String) {
+        let isOpen = open.contains("\(row.id)/\(piece)") && Self.opens(block)
+        add(piece, .block(block, open: isOpen))
+        guard isOpen else { return }
+        if let body = Self.markdownBody(block) {
+          for (k, chunk) in chunker(body).enumerated() {
+            add("\(piece)/b\(k)", .chunk(chunk, settled: true))
+          }
+        } else {
+          add("\(piece)/x", .blockBody(block))
+        }
+      }
+      func add(embeds: [EmbedDto], tool: Bool, _ piece: String) {
+        for (k, embed) in embeds.enumerated() {
+          if let content = Self.embed(embed, tool: tool) { add("\(piece)/e\(k)", content) }
+        }
+      }
       if !row.files.isEmpty { add("files", .questionFiles(row.files)) }
       if let header = row.header { add("h", .header(header)) }
+      // Where the chat was compacted: above the message, as Open WebUI's
+      // own page has it.
+      if let summary = row.contextSummary { add(block: MessageBlockDto(kind: .compaction, summary: summary), "cs") }
       for (index, part) in row.parts.enumerated() {
         switch part {
         case .plain(let text): add("p\(index)", .question(text))
         case .aside(let aside): add("p\(index)", .aside(aside))
         case .thinking: add("p\(index)", .thinking)
         case .queued(let queued): add("p\(index)", .queued(queued))
+        case .block(let block) where block.kind == .embeds:
+          add(embeds: block.embeds ?? [], tool: false, "p\(index)")
         case .block(let block):
-          let id = "\(row.id)/p\(index)"
-          let isOpen = open.contains(id) && Self.opens(block)
-          add("p\(index)", .block(block, open: isOpen))
-          guard isOpen else { continue }
-          if let body = Self.markdownBody(block) {
-            for (k, chunk) in chunker(body).enumerated() {
-              add("p\(index)/b\(k)", .chunk(chunk, settled: true))
-            }
-          } else {
-            add("p\(index)/x", .blockBody(block))
+          add(block: block, "p\(index)")
+          // A done call's embeds, under its line, open or not, as
+          // Flutter's page has them.
+          for (c, call) in (block.calls ?? []).enumerated() where !call.pending {
+            add(embeds: call.shownEmbeds, tool: true, "p\(index)/t\(c)")
           }
         case .markdown(let text):
           let chunks: [String]
@@ -95,6 +114,18 @@ public enum TranscriptItems {
     return items
   }
 
+  /// What an embed shows as: an HTML or web page embed a card, an MCP App
+  /// a step-aside row; nothing for an empty page or a kind this build does
+  /// not know.
+  static func embed(_ embed: EmbedDto, tool: Bool) -> TranscriptItem.Content? {
+    switch embed.kind {
+    case .html, .url:
+      (embed.source ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .embed(embed, tool: tool)
+    case .mcpApp: .aside(.mcpApp(embed.app?.toolName ?? ""))
+    case .unknown: nil
+    }
+  }
+
   /// Whether a block's row opens to show more.
   public static func opens(_ block: MessageBlockDto) -> Bool {
     switch block.kind {
@@ -102,6 +133,10 @@ public enum TranscriptItems {
     case .toolCalls: !(block.calls ?? []).isEmpty
     case .status: (block.statuses?.count ?? 0) > 1
     case .codeInterpreter, .codeExecution: true
+    // Done, with a summary to show.
+    case .compaction:
+      block.pending != true && block.isError != true
+        && !(block.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     default: false
     }
   }

@@ -35,10 +35,6 @@
       /// Open the chat with this id (a copy the page made), as the sidebar
       /// does.
       case openChat(String)
-      /// Flutter's Chat Settings sheet, and a Hermes chat's Context & Usage,
-      /// which the page leaves the screen to while they are up.
-      case chatSettings
-      case hermesContext
       case stepAside
       /// The composer now holds `text` for the chat `chatId` (nil: a new
       /// chat); `revision` counts the page's edits.
@@ -145,7 +141,7 @@
       case .dictate:
         // The field takes no typing while dictation writes the draft.
         view.endEditing(true)
-      case .stepAside, .attach, .openComputer, .chatSettings, .hermesContext:
+      case .stepAside, .attach, .openComputer:
         page.cancelEdit()
         view.endEditing(true)
       case .sidebar, .pickModel, .newChat, .openSettings, .openChat:
@@ -457,7 +453,7 @@
     /// The sheets the page opened over itself, which close with it.
     private weak var toolSettings: ToolSettingsSheet?
     private weak var mcpContent: McpContentSheet?
-    private let transcript: ChatTranscriptController?
+    let transcript: ChatTranscriptController?
     private let notice = UILabel()
     private let noticeBar = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     /// Stops a reading of an answer the page does not show (another chat's,
@@ -552,7 +548,12 @@
         transcript.queuedActions = client.map { client in
           QueuedAnswerActions(client: client) { [weak self] in (self?.model?.chatId, self?.model?.conversation ?? -1) }
         }
+        transcript.embedDocuments = EmbedDocuments(client: client) { [weak self] in
+          (self?.model?.chatId, self?.model?.conversation ?? -1)
+        }
         transcript.say = { [weak self] in self?.say($0) }
+        transcript.workingDirectory = { [weak self] in self?.hermesQueue?.workingDirectory }
+        transcript.dressSheet = { [weak self] in self?.dress($0) }
       }
       model?.onTextBack = { [weak self] text, chatId in self?.putBack(text, chatId: chatId) }
       notice.numberOfLines = 0
@@ -927,6 +928,9 @@
       if let toolSettings { dress(toolSettings) }
       if let mcpContent { dress(mcpContent) }
       if let queueSheet { dress(queueSheet) }
+      sheets.shown.forEach(dress)
+      if let diffSheet = transcript?.diffSheet { dress(diffSheet) }
+      if let embedSheet = transcript?.embedSheet { dress(embedSheet) }
     }
 
     /// Presents `alert` over what is presented over the window now, or over
@@ -939,8 +943,8 @@
     }
 
     /// Says `message` in an alert with OK, once it can be seen.
-    func say(_ message: String) {
-      notices.page(message)
+    func say(_ message: String, conversation: Int? = nil) {
+      notices.page(message, conversation: conversation)
       sayWaiting()
     }
 
@@ -962,7 +966,7 @@
     /// page moves: one that came while a picker or an alert went waits.
     private func sayWaiting() {
       guard !notices.isEmpty, isViewLoaded else { return }
-      guard settled, let notice = notices.next(canPresent: true) else {
+      guard settled, let notice = notices.next(canPresent: true, conversation: model?.conversation) else {
         guard !waitingToSay else { return }
         waitingToSay = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -1171,14 +1175,11 @@
     }
 
     /// Says why an edit did not go; it stays open with its words, which the
-    /// standard page would not get (`TranscriptWords.editRefusal`).
+    /// standard page would not get (`TranscriptWords.editRefusal`). Said once
+    /// nothing over the page moves, over a sheet opened meanwhile.
     private func editRefused(_ reason: NotSent) {
-      guard let message = TranscriptWords(strings).editRefusal(reason), presentedViewController == nil else {
-        return
-      }
-      let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-      alert.addAction(UIAlertAction(title: strings.ok, style: .cancel))
-      present(alert, animated: true)
+      guard let message = TranscriptWords(strings).editRefusal(reason) else { return }
+      say(message, conversation: model?.conversation)
     }
 
     /// Puts a refused send's `text` back into the field of the chat
@@ -1398,6 +1399,8 @@
     /// What More opened for the chat (Share Chat's sheets, the chat
     /// actions' prompts), which closes when the page's chat changes.
     let chatOpened = OpenedPresentations()
+    /// Chat Settings and Context & Usage, while one is up.
+    let sheets = ChatPageSheets()
 
     override func viewWillLayoutSubviews() {
       super.viewWillLayoutSubviews()

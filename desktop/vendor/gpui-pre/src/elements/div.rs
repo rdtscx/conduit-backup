@@ -847,6 +847,15 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Read this element's accessibility nodes before those of its earlier
+    /// siblings, as if it were drawn first, without changing paint,
+    /// hit-testing or Tab order (Conduit patch 12): for a toolbar drawn
+    /// over the content it heads.
+    fn a11y_read_first(mut self) -> Self {
+        self.interactivity().a11y_read_first = true;
+        self
+    }
+
     /// Designate this div as a "tab group". Tab groups have their own location in the tab-index order,
     /// but for children of the tab group, the tab index is reset to 0. This can be useful for swapping
     /// the order of tab stops within the group, without having to renumber all the tab stops in the whole
@@ -1396,6 +1405,15 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// `live`; UIA's LiveRegionChanged, AT-SPI's announcement).
     fn aria_live(mut self, live: accesskit::Live) -> Self {
         self.interactivity().aria.live = Some(live);
+        self
+    }
+
+    /// Mark this element as a modal dialog (Conduit patch 13): while it is
+    /// in the tree, assistive technology keeps its cursor inside it
+    /// (AccessKit's `modal`; macOS's `AXModal`). Leave it off once the
+    /// dialog is closing, so nothing stays trapped behind a fading layer.
+    fn aria_modal(mut self) -> Self {
+        self.interactivity().aria.modal = true;
         self
     }
 
@@ -1978,6 +1996,10 @@ impl Element for Div {
             .filter(|role| *role != accesskit::Role::GenericContainer)
     }
 
+    fn a11y_read_first(&self) -> bool {
+        self.interactivity.a11y_read_first
+    }
+
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
         self.interactivity.write_a11y_info(node);
     }
@@ -2194,6 +2216,7 @@ pub(crate) struct AriaProperties {
     pub(crate) row_count: Option<usize>,
     pub(crate) column_count: Option<usize>,
     pub(crate) live: Option<accesskit::Live>,
+    pub(crate) modal: bool,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -2258,6 +2281,7 @@ pub struct Interactivity {
     pub(crate) hitbox_behavior: HitboxBehavior,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
+    pub(crate) a11y_read_first: bool,
     pub(crate) tab_stop: bool,
 
     pub(crate) a11y_action_listeners:
@@ -3678,6 +3702,9 @@ impl Interactivity {
         if let Some(live) = self.aria.live {
             node.set_live(live);
         }
+        if self.aria.modal {
+            node.set_modal();
+        }
         if !self.click_listeners.is_empty() {
             node.add_action(accesskit::Action::Click);
         }
@@ -4252,6 +4279,10 @@ where
 
     fn a11y_role(&self) -> Option<accesskit::Role> {
         self.element.a11y_role()
+    }
+
+    fn a11y_read_first(&self) -> bool {
+        self.element.a11y_read_first()
     }
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {

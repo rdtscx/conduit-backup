@@ -137,6 +137,38 @@ copied. It is excluded from the workspace, so fmt, clippy and tests skip it.
     spec, wait only for the first. Covered by `conduit-components`'
     `a_neighbouring_tooltip_shows_at_once`.
 
+12. `src/elements/div.rs`, `InteractiveElement::a11y_read_first`, with
+    `Element::a11y_read_first` (`src/element.rs`, forwarded by `Div` and
+    `Stateful`): an element can ask for its accessibility nodes to be read
+    before those of its earlier siblings. In `Drawable::prepaint`
+    (`src/element.rs`), `A11yNodeBuilder::begin_lead` / `end_lead`
+    (`src/window/a11y.rs`) move the children it added to the nearest node
+    above it to the front of that node's children, after any earlier
+    leading element's. Only the accessibility tree changes: paint,
+    hit-testing and Tab order are as drawn. Patch 8's checkpoint now keeps
+    the parent's children whole, not a count, so a retry inside a leading
+    element rewinds them correctly.
+
+    The tree is built in prepaint order, which is paint order. The desktop
+    chat's header is drawn after the transcript so that it floats over it,
+    so VoiceOver read the header's toolbar last, after every message and
+    the composer. Covered by the app's
+    `the_headers_toolbar_is_read_before_the_messages`.
+
+13. `src/elements/div.rs`, `StatefulInteractiveElement::aria_modal` and
+    `Interactivity::write_a11y_info`: an element can be a modal dialog
+    (AccessKit's `Node::set_modal`, which the macOS adapter reports as
+    `AXModal`). `src/window/a11y/debug.rs`, `node_to_json`, adds
+    `modal: true` to the node's `aria` in `Window::debug_a11y_tree_json`.
+
+    GPUI had no way to mark a node modal, so with the command palette or
+    the model picker open (drawn in the window, over the chat), VoiceOver's
+    cursor could leave the dialog for the transcript behind it while the
+    keyboard stayed inside. The app marks its dialogs modal only while
+    they are open; each is out of the tree once it closes. Covered by the
+    app's `the_palette_is_modal_only_while_open` and
+    `the_model_picker_is_modal_only_while_open`.
+
 To update: copy the new release's `src/`, `build.rs`, `resources/`,
 README and licence over this one, re-apply the changes above, and keep the
 manifest edits. Drop a patch once upstream carries it.

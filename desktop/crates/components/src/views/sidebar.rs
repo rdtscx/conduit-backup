@@ -248,29 +248,6 @@ pub fn row_spinner(id: &str, size: f32, color: Hsla, still: bool) -> AnyElement 
     }
 }
 
-/// What VoiceOver hears for chat row `chat` drawn in `state`: its title,
-/// then its note, its Unread mark or what its answer is doing.
-pub fn chat_row_label(chat: &ChatRow, state: RowState) -> String {
-    let mut label = chat.title.to_string();
-    if let Some(note) = &chat.note {
-        label.push_str(", ");
-        label.push_str(note);
-    }
-    if chat.unread && !chat.streaming && !state.selected {
-        label.push_str(", ");
-        label.push_str(chat.unread_spoken.as_ref().map_or("unread", |s| s.as_ref()));
-    }
-    if chat.streaming {
-        label.push_str(", ");
-        label.push_str(
-            chat.status
-                .as_ref()
-                .map_or("writing an answer", |s| s.as_ref()),
-        );
-    }
-    label
-}
-
 /// What a chat row's lead column holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowMark {
@@ -376,7 +353,6 @@ pub fn chat_row(
         // A row of the sidebar's outline (Finder's and Mail's source lists).
         .role(Role::TreeItem)
         .aria_label(SharedString::from(label))
-        .aria_description(chat.time_spoken.clone())
         .aria_selected(spoken_selection(state.selected, state.keyboard))
         .relative()
         .h(px(m.row_height))
@@ -1101,7 +1077,7 @@ impl RenderOnce for SidebarFrame {
             .account_role
             .clone()
             .unwrap_or_else(|| st.account.clone());
-        let monogram_size = 26.;
+        let monogram_size = chrome::layout::SIDEBAR_MONOGRAM;
         // Opens the account menu: a pop-up button, as the app's other
         // buttons that open a menu (it doesn't shrink when pressed).
         // R1's rule for a button that opens a menu: the pressed fill, no
@@ -1180,31 +1156,44 @@ impl RenderOnce for SidebarFrame {
                     .into_any_element()
             }
             // libadwaita's sidebar header bar: ☰, the monogram, the app's
-            // name centred, search at the end.
-            Some(c) => chrome::header_drag("sidebar-titlebar", Some(c.style), window, cx)
-                .relative()
-                .h(px(top_row))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .pl(px(c.rooms(true).start.max(chrome::layout::CHROME_EDGE)))
-                .pr(px(12.))
-                .child(MainMenuButton::new(c.menu.clone()))
-                .child(account_button)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(6.))
-                        .truncate()
-                        .text_center()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(r.sidebar_text)
-                        .child(c.title.clone()),
-                )
-                .child(search_button)
-                .into_any_element(),
+            // name centred (whole, or not at all), search at the end.
+            Some(c) => {
+                let mut font = window.text_style().font();
+                font.weight = FontWeight::BOLD;
+                let size = window.text_style().font_size.to_pixels(window.rem_size());
+                let run = window.text_style().to_run(c.title.len());
+                let run = gpui_kit::TextRun { font, ..run };
+                let shaped = window
+                    .text_system()
+                    .shape_line(c.title.clone(), size, &[run], None);
+                let start = c.rooms(true).start;
+                let width = self.width.unwrap_or(m.sidebar_width);
+                let title_w = f32::from(shaped.width);
+                let whole = chrome::layout::gnome_title_fits(width, start, m.glass_button, title_w);
+                chrome::header_drag("sidebar-titlebar", Some(c.style), window, cx)
+                    .relative()
+                    .h(px(top_row))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(c.rooms(true).start.max(chrome::layout::CHROME_EDGE)))
+                    .pr(px(12.))
+                    .child(MainMenuButton::new(c.menu.clone()))
+                    .child(account_button)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(6.))
+                            .text_center()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(r.sidebar_text)
+                            .when(whole, |d| d.child(c.title.clone())),
+                    )
+                    .child(search_button)
+                    .into_any_element()
+            }
         };
         let header = div()
             .debug_selector(|| "sidebar-top-row".into())
@@ -1687,22 +1676,8 @@ pub fn sync_caption(sync: &SyncState, cx: &App) -> Div {
         .child(div().min_w_0().truncate().child(text.clone()))
 }
 
+mod names;
 #[cfg(test)]
-mod tests {
-    use super::title_suffix;
+mod tests;
 
-    #[test]
-    fn a_trailing_count_is_kept_apart_from_the_title() {
-        assert_eq!(
-            title_suffix("Why tides lag the moon (2)"),
-            Some(("Why tides lag the moon", " (2)"))
-        );
-        assert_eq!(title_suffix("Draft (12)"), Some(("Draft", " (12)")));
-        // Not a count: words, no space, nothing before it, or no digits.
-        assert_eq!(title_suffix("Notes (draft)"), None);
-        assert_eq!(title_suffix("Version(2)"), None);
-        assert_eq!(title_suffix(" (2)"), None);
-        assert_eq!(title_suffix("Empty ()"), None);
-        assert_eq!(title_suffix("Plain title"), None);
-    }
-}
+pub use names::chat_row_label;

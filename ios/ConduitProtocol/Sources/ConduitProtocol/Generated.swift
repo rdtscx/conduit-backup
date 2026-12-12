@@ -20,7 +20,7 @@ import Foundation
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-public let protocolVersion = "wire-ba78222515bd"
+public let protocolVersion = "wire-97e4495538a6"
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -12763,9 +12763,11 @@ public struct ChatSettingFieldEdit: Codable, Equatable, Sendable {
   }
 }
 
-/// Params for `chatSettings.check` and `chatSettings.save`: every field
-/// the editor shows, as it holds them. Only what differs from what is saved
-/// is written; the rest stays exactly as stored.
+/// Params for `chatSettings.check` and `chatSettings.save`: only the
+/// fields the person changed, as the editor holds them. A field left out
+/// stays as the chat has it, so a value changed elsewhere meanwhile is kept.
+/// A field cleared to the user's default is still sent, with
+/// [ChatSettingMode.inherit].
 public struct ChatSettingsEdit: Codable, Equatable, Sendable {
   public var chatId: String?
   public var modelId: String?
@@ -17052,6 +17054,32 @@ public struct ToolSummary: Codable, Equatable, Sendable {
   }
 }
 
+/// Params for `composer.setTemporary`: the app composer's temporary chat
+/// switch turned [on] or off.
+public struct ComposerTemporary: Codable, Equatable, Sendable {
+  public var on: Bool
+
+  public init(
+    on: Bool
+  ) {
+    self.on = on
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case on
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.on = try container.decode(Bool.self, forKey: .on)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(self.on, forKey: .on)
+  }
+}
+
 /// What the composer may offer for the next turn.
 ///
 /// Decided by the daemon from the server's permissions and the selected
@@ -19027,6 +19055,60 @@ public struct DictationTarget: Codable, Equatable, Sendable {
   }
 }
 
+/// Why transcribing on the device cannot run here now
+/// (`DictationStatus.localUnavailable`), so a UI can show the choice
+/// dimmed and say why:
+/// * `notInThisBuild`: this build has no on-device engine (a computer
+///   without whisper's library, Android without ML Kit's speech).
+/// * `needsNewerSystem`: the system is too old (iOS before 26, Android
+///   before 12).
+/// * `languageNotSupported`: the system's recognizer cannot transcribe the
+///   chosen language on this device.
+/// * `permissionDenied`: speech recognition is refused for the app in the
+///   system's settings.
+/// * `needsModel`: whisper has no model downloaded yet.
+public enum LocalTranscriptionUnavailable: Codable, Hashable, Sendable {
+  case notInThisBuild
+  case needsNewerSystem
+  case languageNotSupported
+  case permissionDenied
+  case needsModel
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "notInThisBuild": self = .notInThisBuild
+    case "needsNewerSystem": self = .needsNewerSystem
+    case "languageNotSupported": self = .languageNotSupported
+    case "permissionDenied": self = .permissionDenied
+    case "needsModel": self = .needsModel
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .notInThisBuild: return "notInThisBuild"
+    case .needsNewerSystem: return "needsNewerSystem"
+    case .languageNotSupported: return "languageNotSupported"
+    case .permissionDenied: return "permissionDenied"
+    case .needsModel: return "needsModel"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
 /// Reply to `dictation.status`: which engine dictation uses now, and what
 /// each one can do. The window records; the daemon only transcribes.
 public struct DictationStatus: Codable, Equatable, Sendable {
@@ -19038,11 +19120,14 @@ public struct DictationStatus: Codable, Equatable, Sendable {
   /// Which backend that is: `openWebUi`, `hermes`, `direct` or
   /// `libreChat`; null when there is none.
   public var serverSource: String?
-  /// Whether this build can run whisper (it has the library).
+  /// Whether this build transcribes on the device at all: whisper's
+  /// library on a computer, the system's recognizer on a phone.
   public var localAvailable: Bool
-  /// Whether whisper can transcribe now: the library, and the chosen
-  /// model downloaded.
+  /// Whether `local` can transcribe now (whisper: the chosen model
+  /// downloaded; a phone: the system, the language and the permission).
   public var localReady: Bool
+  /// Why `local` cannot transcribe now; null when [localReady].
+  public var localUnavailable: LocalTranscriptionUnavailable?
   /// The whisper model chosen, by id (`base.en`).
   public var localModel: String?
   /// The transcription language (`de`, `pt-BR`), or null for automatic.
@@ -19056,6 +19141,7 @@ public struct DictationStatus: Codable, Equatable, Sendable {
     serverSource: String? = nil,
     localAvailable: Bool = false,
     localReady: Bool = false,
+    localUnavailable: LocalTranscriptionUnavailable? = nil,
     localModel: String? = nil,
     language: String? = nil,
     silenceMs: Int = 2000
@@ -19065,6 +19151,7 @@ public struct DictationStatus: Codable, Equatable, Sendable {
     self.serverSource = serverSource
     self.localAvailable = localAvailable
     self.localReady = localReady
+    self.localUnavailable = localUnavailable
     self.localModel = localModel
     self.language = language
     self.silenceMs = silenceMs
@@ -19076,6 +19163,7 @@ public struct DictationStatus: Codable, Equatable, Sendable {
     case serverSource
     case localAvailable
     case localReady
+    case localUnavailable
     case localModel
     case language
     case silenceMs
@@ -19088,6 +19176,7 @@ public struct DictationStatus: Codable, Equatable, Sendable {
     self.serverSource = try container.decodeIfPresent(String.self, forKey: .serverSource)
     self.localAvailable = try container.decodeIfPresent(Bool.self, forKey: .localAvailable) ?? false
     self.localReady = try container.decodeIfPresent(Bool.self, forKey: .localReady) ?? false
+    self.localUnavailable = try container.decodeIfPresent(LocalTranscriptionUnavailable.self, forKey: .localUnavailable)
     self.localModel = try container.decodeIfPresent(String.self, forKey: .localModel)
     self.language = try container.decodeIfPresent(String.self, forKey: .language)
     self.silenceMs = try container.decodeIfPresent(Int.self, forKey: .silenceMs) ?? 2000
@@ -19100,6 +19189,7 @@ public struct DictationStatus: Codable, Equatable, Sendable {
     try container.encodeIfPresent(self.serverSource, forKey: .serverSource)
     try container.encode(self.localAvailable, forKey: .localAvailable)
     try container.encode(self.localReady, forKey: .localReady)
+    try container.encodeIfPresent(self.localUnavailable, forKey: .localUnavailable)
     try container.encodeIfPresent(self.localModel, forKey: .localModel)
     try container.encodeIfPresent(self.language, forKey: .language)
     try container.encode(self.silenceMs, forKey: .silenceMs)
@@ -36335,6 +36425,43 @@ public struct RecordingTarget: Codable, Equatable, Sendable {
   }
 }
 
+/// What went wrong with a saved recording: its capture was cut short
+/// (`capture`, so the audio may be incomplete), or it was not turned into
+/// text (`transcription`). Kept in memory beside the recording until it is
+/// transcribed, discarded or sent; a relaunch forgets it.
+public enum RecordingFailure: Codable, Hashable, Sendable {
+  case capture
+  case transcription
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "capture": self = .capture
+    case "transcription": self = .transcription
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .capture: return "capture"
+    case .transcription: return "transcription"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
 /// One saved recording: 16 kHz mono 16-bit PCM.
 public struct RecordingDto: Codable, Equatable, Sendable {
   public var id: String
@@ -36343,17 +36470,22 @@ public struct RecordingDto: Codable, Equatable, Sendable {
   public var byteCount: Int
   /// How long it is, from [byteCount].
   public var durationMs: Int
+  /// Its newest failure, from a dictation or a `recordings.transcribe`;
+  /// null when nothing went wrong or it has been transcribed since.
+  public var failure: RecordingFailure?
 
   public init(
     id: String,
     createdAt: Int = 0,
     byteCount: Int = 0,
-    durationMs: Int = 0
+    durationMs: Int = 0,
+    failure: RecordingFailure? = nil
   ) {
     self.id = id
     self.createdAt = createdAt
     self.byteCount = byteCount
     self.durationMs = durationMs
+    self.failure = failure
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -36361,6 +36493,7 @@ public struct RecordingDto: Codable, Equatable, Sendable {
     case createdAt
     case byteCount
     case durationMs
+    case failure
   }
 
   public init(from decoder: Decoder) throws {
@@ -36369,6 +36502,7 @@ public struct RecordingDto: Codable, Equatable, Sendable {
     self.createdAt = try container.decodeIfPresent(Int.self, forKey: .createdAt) ?? 0
     self.byteCount = try container.decodeIfPresent(Int.self, forKey: .byteCount) ?? 0
     self.durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs) ?? 0
+    self.failure = try container.decodeIfPresent(RecordingFailure.self, forKey: .failure)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -36377,6 +36511,7 @@ public struct RecordingDto: Codable, Equatable, Sendable {
     try container.encode(self.createdAt, forKey: .createdAt)
     try container.encode(self.byteCount, forKey: .byteCount)
     try container.encode(self.durationMs, forKey: .durationMs)
+    try container.encodeIfPresent(self.failure, forKey: .failure)
   }
 }
 
@@ -36559,8 +36694,9 @@ public struct RecordingTranscribe: Codable, Equatable, Sendable {
   public var id: String
   public var chatId: String?
   public var folderId: String?
-  /// `server` (the model's backend) or `local` (whisper on this
-  /// computer).
+  /// `server` (the model's backend) or `local` (on this device: whisper
+  /// on a computer, the system's recognizer on a phone). `local` never
+  /// sends the audio anywhere.
   public var engine: String
   /// The chat's model, whose backend transcribes on the server.
   public var modelId: String?
@@ -42814,7 +42950,8 @@ public struct SendTurn: Codable, Equatable, Sendable {
   /// Open WebUI toggle filters chosen in the + menu.
   public var filterIds: [String]
   /// "Compare Models": the two models to answer side by side. Empty for an
-  /// ordinary turn; [model] is then ignored.
+  /// ordinary turn; [model] is then ignored. With [shownTray], every model
+  /// gets the tray's files and context.
   public var compareModels: [String]
   /// Start a conversation the server never stores.
   ///
@@ -42849,9 +42986,16 @@ public struct SendTurn: Codable, Equatable, Sendable {
   /// a Direct connection on the device. Null keeps the rule without it: a
   /// send in the open chat is refused (`composerHolds`) while the tray
   /// holds anything.
-  /// Not with [fileIds], [context], [knowledge] or [compareModels], nor
+  /// Not with [fileIds], [context], [knowledge] or [followUp], nor
   /// without [openChat] (`invalidParams`).
   public var shownTray: [String]?
+  /// With [openChat]: a suggested follow-up tapped, sent as the app's own
+  /// follow-up is. It takes the context attachments the app composer's
+  /// tray holds as it is sent, and leaves its files there for the next
+  /// message, so it is not refused (`composerHolds`) for them. Not with
+  /// [shownTray], [fileIds], [context], [knowledge] or [compareModels], nor
+  /// without [openChat] (`invalidParams`).
+  public var followUp: Bool
 
   public init(
     chatId: String? = nil,
@@ -42871,7 +43015,8 @@ public struct SendTurn: Codable, Equatable, Sendable {
     folderId: String? = nil,
     chatParams: [String: JSONValue]? = nil,
     openChat: Bool = false,
-    shownTray: [String]? = nil
+    shownTray: [String]? = nil,
+    followUp: Bool = false
   ) {
     self.chatId = chatId
     self.model = model
@@ -42891,6 +43036,7 @@ public struct SendTurn: Codable, Equatable, Sendable {
     self.chatParams = chatParams
     self.openChat = openChat
     self.shownTray = shownTray
+    self.followUp = followUp
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -42912,6 +43058,7 @@ public struct SendTurn: Codable, Equatable, Sendable {
     case chatParams
     case openChat
     case shownTray
+    case followUp
   }
 
   public init(from decoder: Decoder) throws {
@@ -42934,6 +43081,7 @@ public struct SendTurn: Codable, Equatable, Sendable {
     self.chatParams = try container.decodeIfPresent([String: JSONValue].self, forKey: .chatParams)
     self.openChat = try container.decodeIfPresent(Bool.self, forKey: .openChat) ?? false
     self.shownTray = try container.decodeIfPresent([String].self, forKey: .shownTray)
+    self.followUp = try container.decodeIfPresent(Bool.self, forKey: .followUp) ?? false
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -42956,6 +43104,7 @@ public struct SendTurn: Codable, Equatable, Sendable {
     try container.encodeIfPresent(self.chatParams, forKey: .chatParams)
     try container.encode(self.openChat, forKey: .openChat)
     try container.encodeIfPresent(self.shownTray, forKey: .shownTray)
+    try container.encode(self.followUp, forKey: .followUp)
   }
 }
 
@@ -49679,6 +49828,22 @@ public enum Methods {
     public typealias Result = ConduitProtocol.KnowledgeList
   }
 
+  /// The temporary chat switch of the app's own composer, for the chat it
+  /// has open (`chats.open`). Refused (`rpc.unsupported`) by a host with no
+  /// such chat, such as the desktop's daemon, whose windows send
+  /// `SendTurn.temporary`; refused (`conflict`, `temporaryLocked`) while the
+  /// open chat's first message is on its way and its chat is not made yet,
+  /// and (`conflict`, `temporaryNotOffered`) where the chat page's bar shows
+  /// no switch: Save Chat, a stored or Hermes chat, or a server that keeps
+  /// every chat temporary.
+  ///
+  /// `composer.setTemporary`: ComposerTemporary -> OkResult.
+  public enum ComposerSetTemporary: ConduitMethod {
+    public static let name = "composer.setTemporary"
+    public typealias Params = ConduitProtocol.ComposerTemporary
+    public typealias Result = ConduitProtocol.OkResult
+  }
+
   /// The composer's draft for a chat (or a new chat), as the account's
   /// database keeps it.
   ///
@@ -52975,6 +53140,7 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "access.principals", params: "AccessPrincipalQuery", result: "AccessPrincipals"),
   MethodSpec(name: "composer.options", params: "ComposerOptionsQuery", result: "ComposerOptions"),
   MethodSpec(name: "composer.knowledge", params: "KnowledgeQuery", result: "KnowledgeList"),
+  MethodSpec(name: "composer.setTemporary", params: "ComposerTemporary", result: "OkResult"),
   MethodSpec(name: "drafts.get", params: "DraftRef", result: "Draft"),
   MethodSpec(name: "drafts.save", params: "DraftSave", result: "Draft"),
   MethodSpec(name: "queue.get", params: "ChatRef", result: "QueueState"),
@@ -54281,6 +54447,7 @@ public enum Conformance {
     "ComposerOptions",
     "ComposerOptionsQuery",
     "ComposerSearch",
+    "ComposerTemporary",
     "ComputerHandleRef",
     "ComputerOpen",
     "ComputerScope",
@@ -55112,6 +55279,7 @@ public enum Conformance {
     case "ComposerOptions": return try json.roundTrip(ComposerOptions.self)
     case "ComposerOptionsQuery": return try json.roundTrip(ComposerOptionsQuery.self)
     case "ComposerSearch": return try json.roundTrip(ComposerSearch.self)
+    case "ComposerTemporary": return try json.roundTrip(ComposerTemporary.self)
     case "ComputerHandleRef": return try json.roundTrip(ComputerHandleRef.self)
     case "ComputerOpen": return try json.roundTrip(ComputerOpen.self)
     case "ComputerScope": return try json.roundTrip(ComputerScope.self)

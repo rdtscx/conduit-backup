@@ -751,7 +751,7 @@ async fn native_sheet(handle: AnyWindowHandle, dir: &Path, cx: &mut AsyncApp) ->
     let l10n = cx.update(|cx| crate::l10n::ActiveL10n::l10n(cx).clone());
     let spec = SheetSpec::new(
         l10n.accounts_sign_out_confirm_title("Avery Example"),
-        l10n.accounts_sign_out_confirm_message(),
+        l10n.accounts_sign_out_confirm_message_here(),
         l10n.sign_out(),
         l10n.cancel(),
     )
@@ -1414,9 +1414,9 @@ async fn multiple_selection(main: AnyWindowHandle, dir: &Path, cx: &mut AsyncApp
     settle(cx, 500).await;
     shoot_main(dir, "sidebar-multi-select", cx).await;
     let controls = ax(main, "sidebar-multi-select", dir, cx).await;
-    let row_of = |c: &String, t: &str| {
-        *c == format!("TreeItem:{t}") || c.starts_with(&format!("TreeItem:{t} ["))
-    };
+    // A row is named as it shows ("Title, Yesterday, Pinned"): its own
+    // title, then a comma (another chat's title can start with this one's).
+    let row_of = |c: &String, t: &str| c.starts_with(&format!("TreeItem:{t}, "));
     let rows_shown: Vec<&String> = controls
         .iter()
         .filter(|c| titles[..2].iter().any(|t| row_of(c, t)))

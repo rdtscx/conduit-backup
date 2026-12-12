@@ -16,7 +16,7 @@ files:
   desktop/crates/app/src/shell/sso.rs: 1551
   desktop/crates/app/src/stores/call.rs: 1591
   desktop/crates/app/src/stores/chat.rs: 9421
-  desktop/crates/app/src/stores/chat_list.rs: 3525
+  desktop/crates/app/src/stores/chat_list.rs: 3434
   desktop/crates/app/src/stores/composer.rs: 11159
   desktop/crates/app/src/stores/connection.rs: 1902
   desktop/crates/app/src/stores/hermes_admin.rs: 3021
@@ -31,9 +31,9 @@ files:
   desktop/crates/app/src/views/channels/mod.rs: 1569
   desktop/crates/app/src/views/channels/timeline.rs: 1531
   desktop/crates/app/src/views/chat/blocks.rs: 2261
-  desktop/crates/app/src/views/chat/composer.rs: 7577
+  desktop/crates/app/src/views/chat/composer.rs: 7569
   desktop/crates/app/src/views/chat/diagrams.rs: 1623
-  desktop/crates/app/src/views/chat/rows.rs: 4941
+  desktop/crates/app/src/views/chat/rows.rs: 4904
   desktop/crates/app/src/views/chat/transcript.rs: 5359
   desktop/crates/app/src/views/chat_pane.rs: 10551
   desktop/crates/app/src/views/direct/form.rs: 1842
@@ -50,9 +50,9 @@ files:
   desktop/crates/app/src/views/settings/hermes_agent.rs: 1774
   desktop/crates/app/src/views/settings/server_sheet.rs: 2075
   desktop/crates/app/src/views/sheet.rs: 1530
-  desktop/crates/app/src/views/sidebar.rs: 10805
+  desktop/crates/app/src/views/sidebar.rs: 10753
   desktop/crates/app/src/views/sidebar_keys.rs: 1595
-  desktop/crates/app/src/views/sidebar_model.rs: 3689
+  desktop/crates/app/src/views/sidebar_model.rs: 3530
   desktop/crates/app/src/views/tasks/editor.rs: 2169
   desktop/crates/app/src/views/tasks/mod.rs: 1932
   desktop/crates/app/src/views/terminal/console.rs: 1608
@@ -60,14 +60,14 @@ files:
   desktop/crates/app/src/views/workspace/mod.rs: 2192
   desktop/crates/app/src/views/workspace/model.rs: 1997
   desktop/crates/components/src/views/primitives.rs: 1665
-  desktop/crates/components/src/views/sidebar.rs: 1708
+  desktop/crates/components/src/views/sidebar.rs: 1683
   desktop/crates/daemon/src/secrets.rs: 3413
   ios/ConduitScreens/Sources/ConduitScreens/ChatListScreen.swift: 1771
   ios/ConduitScreens/Tests/ConduitScreensTests/ChatListModelTests.swift: 1638
   ios/ConduitScreens/Tests/ConduitScreensTests/TranscriptModelTests.swift: 2073
   ios/Runner/NativePasteBridge.swift: 1587
   ios/Runner/NativeSheetBridge.swift: 10909
-  ios/Runner/NativeSttBridge.swift: 3142
+  ios/Runner/NativeSttBridge.swift: 3121
   ios/RunnerTests/RunnerTests.swift: 4932
   lib/core/providers/app_startup_providers.dart: 1582
   lib/core/services/media_upload_controller.dart: 2938
