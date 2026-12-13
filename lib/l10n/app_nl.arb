@@ -146,6 +146,10 @@
   "recordingDiscardConfirmation": "Weet je zeker dat je deze opname wilt verwijderen?",
   "recordingDiscardFailed": "Deze opname kon niet worden verwijderd. Probeer het opnieuw.",
   "recordingCaptureInterrupted": "Opname onderbroken. De opgeslagen audio is mogelijk onvolledig.",
+  "transcribeOnDeviceNeedsNewerIos": "Vereist iOS 26 of nieuwer",
+  "transcribeOnDeviceLanguageNotSupported": "Niet beschikbaar voor deze taal",
+  "transcribeOnDeviceNotAvailable": "Niet beschikbaar op dit apparaat",
+  "transcribeOnDeviceSpeechRecognitionOff": "Spraakherkenning staat uit voor Conduit in Instellingen",
   "recordingLoadFailed": "Opnamen konden niet worden geladen. Opnieuw proberen",
   "recordingSaveFailed": "Je opname kon niet op dit apparaat worden opgeslagen. Houd de app open en probeer het opnieuw.",
   "transcribeOnServer": "Transcriberen op de server",
@@ -1148,6 +1152,7 @@
   "processingRecording": "Verwerken...",
   "audioRecordingSaved": "Audio-opname opgeslagen",
   "microphonePermissionDenied": "Microfoontoegang geweigerd",
+  "speechRecognitionPermissionDenied": "Toegang tot spraakherkenning geweigerd",
   "recordingFailed": "Opname mislukt",
   "removeFileConfirm": "Dit bestand uit de notitie verwijderen?",
   "fileRemoved": "Bestand verwijderd",
@@ -4249,7 +4254,7 @@
   "chatCompareChooseModel": "Kies een model",
   "chatCompareStart": "Vergelijken",
   "chatCompareErrorUnavailable": "Modellen vergelijken is niet beschikbaar in deze chat.",
-  "chatCompareErrorModelUnavailable": "{count, plural, =1{{models} is niet beschikbaar op deze server.} other{{models} zijn niet beschikbaar op deze server.}}",
+  "chatCompareErrorModelUnavailable": "{count, plural, one{{models} is niet beschikbaar op deze server.} other{{models} zijn niet beschikbaar op deze server.}}",
   "@chatCompareErrorModelUnavailable": {
     "placeholders": {
       "models": {
@@ -4257,7 +4262,7 @@
       }
     }
   },
-  "chatCompareErrorVision": "{count, plural, =1{{models} kan geen afbeeldingen lezen. Verwijder de afbeelding of kies een ander model.} other{{models} kunnen geen afbeeldingen lezen. Verwijder de afbeelding of kies andere modellen.}}",
+  "chatCompareErrorVision": "{count, plural, one{{models} kan geen afbeeldingen lezen. Verwijder de afbeelding of kies een ander model.} other{{models} kunnen geen afbeeldingen lezen. Verwijder de afbeelding of kies andere modellen.}}",
   "@chatCompareErrorVision": {
     "placeholders": {
       "models": {
@@ -4265,7 +4270,7 @@
       }
     }
   },
-  "chatCompareErrorTerminal": "{count, plural, =1{{models} kan de geselecteerde terminal niet gebruiken. Schakel de terminal uit of kies een ander model.} other{{models} kunnen de geselecteerde terminal niet gebruiken. Schakel de terminal uit of kies andere modellen.}}",
+  "chatCompareErrorTerminal": "{count, plural, one{{models} kan de geselecteerde terminal niet gebruiken. Schakel de terminal uit of kies een ander model.} other{{models} kunnen de geselecteerde terminal niet gebruiken. Schakel de terminal uit of kies andere modellen.}}",
   "@chatCompareErrorTerminal": {
     "placeholders": {
       "models": {
@@ -4273,7 +4278,7 @@
       }
     }
   },
-  "chatCompareErrorInterpreter": "{count, plural, =1{{models} kan de code-interpreter niet uitvoeren. Schakel de interpreter uit of kies een ander model.} other{{models} kunnen de code-interpreter niet uitvoeren. Schakel de interpreter uit of kies andere modellen.}}",
+  "chatCompareErrorInterpreter": "{count, plural, one{{models} kan de code-interpreter niet uitvoeren. Schakel de interpreter uit of kies een ander model.} other{{models} kunnen de code-interpreter niet uitvoeren. Schakel de interpreter uit of kies andere modellen.}}",
   "@chatCompareErrorInterpreter": {
     "placeholders": {
       "models": {
@@ -4281,7 +4286,7 @@
       }
     }
   },
-  "chatCompareErrorEffortOverride": "{count, plural, =1{Deze chat slaat een redeneerniveau op dat {models} niet kan gebruiken. Verwijder het in de chatinstellingen of kies een ander model.} other{Deze chat slaat een redeneerniveau op dat {models} niet kunnen gebruiken. Verwijder het in de chatinstellingen of kies andere modellen.}}",
+  "chatCompareErrorEffortOverride": "{count, plural, one{Deze chat slaat een redeneerniveau op dat {models} niet kan gebruiken. Verwijder het in de chatinstellingen of kies een ander model.} other{Deze chat slaat een redeneerniveau op dat {models} niet kunnen gebruiken. Verwijder het in de chatinstellingen of kies andere modellen.}}",
   "@chatCompareErrorEffortOverride": {
     "placeholders": {
       "models": {

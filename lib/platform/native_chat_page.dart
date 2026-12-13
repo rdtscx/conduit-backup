@@ -70,7 +70,6 @@ class NativeChatPageHandOffs {
     required this.pickModel,
     required this.newChat,
     required this.openSettings,
-    required this.setTemporary,
     required this.openComputer,
     required this.resolveChat,
     required this.openChat,
@@ -82,12 +81,13 @@ class NativeChatPageHandOffs {
     required this.sendStarted,
     required this.sendSettled,
     required this.runAttachAction,
-    required this.attachActionNeedsStandardPage,
     required this.attachFiles,
+    required this.pasteImages,
     required this.removeAttachment,
     required this.attachWebPage,
     required this.readAloud,
     required this.stopReadAloud,
+    required this.startVoiceCall,
     required this.keepReadingPosition,
     this.whereShown,
   });
@@ -102,10 +102,6 @@ class NativeChatPageHandOffs {
   final void Function() pickModel;
   final void Function() newChat;
   final void Function() openSettings;
-
-  /// Turns the temporary chat switch on or off, as the top bar's does;
-  /// nothing while the switch cannot change the chat.
-  final void Function(bool on) setTemporary;
 
   /// Opens Computer, as the top bar's button does. What it opens is drawn
   /// over the chat route, which takes the page away while it is up.
@@ -151,10 +147,6 @@ class NativeChatPageHandOffs {
   /// does.
   final void Function(String id) runAttachAction;
 
-  /// Whether the action [id] is drawn by Flutter's page: it runs once the
-  /// page has stepped aside.
-  final bool Function(String id) attachActionNeedsStandardPage;
-
   /// Attaches the files the page's pickers picked and copied ([paths],
   /// shown as [names]; photos when [images]) for the picker [token].
   final void Function(
@@ -164,6 +156,12 @@ class NativeChatPageHandOffs {
     int token,
   )
   attachFiles;
+
+  /// Attaches the images pasted into the page's field and copied ([paths],
+  /// shown as [names]) in the attach generation [owner], as photos picked
+  /// while it still shows.
+  final void Function(List<String> paths, List<String> names, int owner)
+  pasteImages;
 
   /// Takes the tray item [key] out of the composer's tray.
   final void Function(String key) removeAttachment;
@@ -183,6 +181,10 @@ class NativeChatPageHandOffs {
 
   /// Stops reading aloud.
   final void Function() stopReadAloud;
+
+  /// Starts a voice call, as the composer's round button does: once it is
+  /// up, Flutter's page, which shows it, is needed.
+  final void Function() startVoiceCall;
 
   /// Opens Flutter's transcript at [anchor] once it shows again; at the
   /// latest message when it is null.
@@ -239,13 +241,15 @@ class NativeChatPage implements NativeChatPageFlutterApi {
   int _noticeRevision = 0;
 
   /// What each notice offers to do about it, by its revision: its button's
-  /// label, and what the button does. An alert stays up, or waits its turn,
-  /// after a later notice comes, so each keeps its own until pressed, the
-  /// page goes, or [keptNoticeActions] later ones push it out.
+  /// label, and what the button does (Retry, Open Settings). An alert stays
+  /// up, or waits its turn, after a later notice comes, so each keeps its
+  /// own until pressed, the page goes, or [keptNoticeActions] later ones
+  /// push it out.
   final Map<int, ({String label, void Function() run})> _noticeActions = {};
 
-  /// How many notices' actions are kept: only a draft read or save that
-  /// failed offers one (Retry), and the page says one notice at a time.
+  /// How many notices' actions are kept: few notices offer one (a draft
+  /// read or save that failed, dictation refused), and the page says one
+  /// notice at a time.
   static const keptNoticeActions = 4;
 
   /// The composer's attach panel (null until the composer has listed it;
@@ -483,6 +487,7 @@ class NativeChatPage implements NativeChatPageFlutterApi {
       composerNoticeAction: _noticeActions[_noticeRevision]?.label,
       attachActions: _attachActions,
       tray: _tray,
+      pasteOwner: state.pasteOwner,
     );
   }
 
@@ -724,10 +729,6 @@ class NativeChatPage implements NativeChatPageFlutterApi {
           handOffs.newChat();
         case PlatformNativeChatPageHandOffKind.openSettings:
           handOffs.openSettings();
-        case PlatformNativeChatPageHandOffKind.setTemporary:
-          final on = request.accepted;
-          if (on == null) return false;
-          handOffs.setTemporary(on);
         // It draws over the chat route, which the page leaves to while it is
         // up and comes back to after (`watchNavigator`): no step aside.
         case PlatformNativeChatPageHandOffKind.openComputer:
@@ -771,12 +772,7 @@ class NativeChatPage implements NativeChatPageFlutterApi {
         case PlatformNativeChatPageHandOffKind.attachAction:
           final id = request.text;
           if (id == null || id.isEmpty) return false;
-          // What Flutter's page draws runs once the page has gone.
-          if (handOffs.attachActionNeedsStandardPage(id)) {
-            _pressAfterLeaving(handOffs, (owner) => owner.runAttachAction(id));
-          } else {
-            handOffs.runAttachAction(id);
-          }
+          handOffs.runAttachAction(id);
         case PlatformNativeChatPageHandOffKind.attachFiles:
           final paths = [...?request.paths];
           final names = [...?request.names];
@@ -785,6 +781,14 @@ class NativeChatPage implements NativeChatPageFlutterApi {
             return false;
           }
           handOffs.attachFiles(paths, names, request.images ?? false, token);
+        case PlatformNativeChatPageHandOffKind.pasteImages:
+          final paths = [...?request.paths];
+          final names = [...?request.names];
+          final owner = request.revision;
+          if (paths.isEmpty || paths.length != names.length || owner == null) {
+            return false;
+          }
+          handOffs.pasteImages(paths, names, owner);
         case PlatformNativeChatPageHandOffKind.removeAttachment:
           final key = request.text;
           if (key == null) return false;
@@ -801,6 +805,10 @@ class NativeChatPage implements NativeChatPageFlutterApi {
           final action = _noticeActions.remove(request.revision);
           if (action == null) return false;
           action.run();
+        // The page stays until the call is up (`flutterPageNeeded`); one that
+        // cannot start is said on it.
+        case PlatformNativeChatPageHandOffKind.voiceCall:
+          handOffs.startVoiceCall();
       }
       return true;
     } on Object catch (error, stackTrace) {

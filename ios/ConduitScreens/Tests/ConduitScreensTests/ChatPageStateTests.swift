@@ -145,12 +145,14 @@ final class ChatComposerRulesTests: XCTestCase {
         hermes: QueueHermes(rawValue: given["hermes"] as? String ?? "none"))
       let actions = ComposerRules.busyActions(
         facts, typed: flag(inputs, "typed"), files: flag(inputs, "files"),
-        uploading: flag(inputs, "uploading"), sendingDraft: flag(inputs, "sendingDraft"))
+        uploading: flag(inputs, "uploading"), sendingDraft: flag(inputs, "sendingDraft"),
+        voiceCall: flag(inputs, "voiceCall"))
       XCTAssertEqual(
         actions,
         BusyActions(
           stop: flag(expected, "stop"), queue: flag(expected, "queue"), steer: flag(expected, "steer"),
-          returnKey: try XCTUnwrap(BusyReturn(rawValue: expected["returnKey"] as? String ?? ""), name)),
+          returnKey: try XCTUnwrap(BusyReturn(rawValue: expected["returnKey"] as? String ?? ""), name),
+          voiceCall: flag(expected, "voiceCall")),
         name)
     }
   }
@@ -214,6 +216,29 @@ final class ChatComposerRulesTests: XCTestCase {
     XCTAssertEqual(
       ComposerRules.steerTap(ComposerRules.busyActions(openWebUi, text: "Use metric", tray: []), text: "Use metric"),
       .none, "Steer only where the gateway takes it")
+  }
+
+  /// Idle and empty where a call is offered, the round button is a
+  /// waveform that starts one; Return never does.
+  func testTheRoundButtonStartsAVoiceCallOnlyWithNothingToSend() {
+    func both(_ facts: BusyFacts, _ text: String) -> (ComposerFace.Disc, [ComposerRules.Tap]) {
+      let actions = ComposerRules.busyActions(facts, text: text, tray: [], voiceCall: true)
+      return (
+        ComposerRules.face(actions).disc,
+        [ComposerRules.tap(actions, text: text), ComposerRules.returnTap(actions, text: text)]
+      )
+    }
+    XCTAssertEqual(both(idle, " ").0, .voiceCall)
+    XCTAssertEqual(both(idle, " ").1, [.voiceCall, .none])
+    XCTAssertEqual(both(idle, "Tides?").1, [.send("Tides?"), .send("Tides?")])
+    XCTAssertEqual(both(openWebUi, "").0, .stop)
+    XCTAssertEqual(
+      both(BusyFacts(answering: true, queue: true), "").0, .send(enabled: false),
+      "no call while another person's reply runs")
+    let file = ChatPageFacts.TrayItem(key: "f", name: "shore.png", status: .completed)
+    XCTAssertEqual(
+      ComposerRules.face(ComposerRules.busyActions(idle, text: "", tray: [file], voiceCall: true)).disc,
+      .send(enabled: true), "files alone send")
   }
 
   /// The facts the busy rule reads: the core's queue state for the chat
@@ -308,7 +333,6 @@ final class ChatComposerRulesTests: XCTestCase {
     XCTAssertEqual(reason(.unsupported, ["reason": "contextNotOffered"]), .contextNotOffered, "not a missing model")
     for refused in [NotSent.trayChanged, .trayNotReady, .hermesFiles(notAHermesModel: false), .contextNotOffered] {
       XCTAssertTrue(SendRecovery.putsTextBack(refused, sameConversation: true), "the text and the tray stay")
-      XCTAssertFalse(SendRecovery.stepsAside(refused, sameConversation: true), "the page shows the tray")
     }
   }
 
@@ -331,13 +355,11 @@ final class ChatComposerRulesTests: XCTestCase {
       SendRecovery.putsTextBack(.failed, sameConversation: false),
       "another chat shows now: its field is not this text's")
     XCTAssertFalse(SendRecovery.putsTextBack(.chatClosed, sameConversation: true))
-    XCTAssertTrue(SendRecovery.stepsAside(.composerHolds, sameConversation: true))
-    XCTAssertFalse(SendRecovery.stepsAside(.composerHolds, sameConversation: false))
     XCTAssertEqual(
       SendRecovery.textBack(.failed, typed: " Low? ", words: "Low?", sameConversation: true), " Low? ")
     XCTAssertEqual(
       SendRecovery.textBack(.composerHolds, typed: nil, words: "Explain the math", sameConversation: true),
-      "Explain the math", "a follow-up the standard page takes goes with it")
+      "Explain the math", "a follow-up refused with no row goes back to the field")
     XCTAssertNil(
       SendRecovery.textBack(.failed, typed: nil, words: "Explain the math", sameConversation: true),
       "a follow-up refused otherwise is the not-sent row's")
@@ -577,7 +599,7 @@ final class ChatComposerRulesTests: XCTestCase {
     XCTAssertEqual(draft.shown, ["file:/tmp/a", "context:w1"])
     let followUp = ComposerRules.sendTakes(tray, draft: false)
     XCTAssertEqual(followUp.files.map(\.key), [], "a suggestion is not the draft: its files stay")
-    XCTAssertNil(followUp.shown, "and it names no tray, so a held one is refused, not taken")
+    XCTAssertNil(followUp.shown, "and it names no tray: as a follow-up, the services take its context")
     XCTAssertNil(ComposerRules.sendTakes([], draft: false).shown)
     XCTAssertEqual(ComposerRules.sendTakes([], draft: true).shown, [])
   }

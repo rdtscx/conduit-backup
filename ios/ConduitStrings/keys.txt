@@ -194,6 +194,39 @@ chatShowEarlier
 chatShowEarlierFailed
 embedPreviewTitle
 chatComparisonTabsLabel
+# A Compare Models answer: its columns, a column's Stop, and Merge
+# (lib/features/chat/widgets/chat_comparison_widgets.dart).
+chatComparisonSlotLabel
+chatComparisonUnnamedModel
+chatComparisonSlotFailed
+chatComparisonStopAnswerAction
+chatStopResponseFailed
+chatMergedResponseTitle
+chatMergeResponsesAction
+chatMergeStopAction
+chatMergeChooseDescription
+chatMergeErrorUnavailable
+chatMergeErrorFailed
+chatMergeErrorNotMergeable
+chatMergeErrorOwnerChanged
+# Starting Compare Models: the setup sheet and why the core refused one
+# (lib/features/chat/widgets/chat_comparison_widgets.dart).
+chatCompareModelsAction
+chatCompareModelsDescription
+chatCompareNeedsMessage
+chatCompareFirstModel
+chatCompareSecondModel
+chatCompareChooseModel
+chatCompareStart
+chatCompareErrorUnavailable
+chatCompareErrorModelUnavailable
+chatCompareErrorVision
+chatCompareErrorTerminal
+chatCompareErrorInterpreter
+chatCompareErrorEffortOverride
+chatCompareErrorEffortPicker
+chatCompareModelPair
+failedToLoadModels
 # A tool's web content: its card and the sheet it opens in
 # (lib/shared/widgets/web_content_embed.dart).
 embedPreviewDescription
@@ -245,6 +278,7 @@ you
 messageHintText
 send
 stopGenerating
+voiceCallTitle
 attachments
 dictation
 stopRecording
@@ -355,6 +389,7 @@ attachmentOwnerChanged
 # lib/features/chat/widgets/chat_share_sheet.dart and chat_export_sheet.dart).
 saveChat
 chatSaved
+temporaryChatTooltip
 chatSaveFailed
 computerTitle
 enabled
@@ -538,3 +573,17 @@ hermesContextCompactBusy
 hermesContextCompactWait
 hermesContextCompactFailed
 hermesContextLoadFailed
+savedRecording
+transcribeOnServer
+transcribeOnDevice
+exportRecording
+recordingDiscard
+recordingDiscardConfirmation
+recordingExportFailed
+recordingTranscriptionFailed
+recordingDiscardFailed
+recordingCaptureInterrupted
+transcribeOnDeviceNeedsNewerIos
+transcribeOnDeviceLanguageNotSupported
+transcribeOnDeviceNotAvailable
+transcribeOnDeviceSpeechRecognitionOff

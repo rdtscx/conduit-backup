@@ -556,6 +556,10 @@
   "recordingDiscardConfirmation": "Opravdu chcete tuto nahrávku zahodit?",
   "recordingDiscardFailed": "Nahrávku se nepodařilo zahodit. Zkuste to znovu.",
   "recordingCaptureInterrupted": "Nahrávání bylo přerušeno. Uložený zvuk nemusí být úplný.",
+  "transcribeOnDeviceNeedsNewerIos": "Vyžaduje iOS 26 nebo novější",
+  "transcribeOnDeviceLanguageNotSupported": "Pro tento jazyk není k dispozici",
+  "transcribeOnDeviceNotAvailable": "Na tomto zařízení není k dispozici",
+  "transcribeOnDeviceSpeechRecognitionOff": "Rozpoznávání řeči je pro Conduit v Nastavení vypnuté",
   "recordingLoadFailed": "Nahrávky se nepodařilo načíst. Zkusit znovu",
   "recordingSaveFailed": "Nahrávku se nepodařilo uložit do tohoto zařízení. Nechte aplikaci otevřenou a zkuste to znovu.",
   "transcribeOnServer": "Přepsat na serveru",
@@ -2148,6 +2152,10 @@
   "microphonePermissionDenied": "Přístup k mikrofonu byl odepřen",
   "@microphonePermissionDenied": {
     "description": "Error when microphone access is denied."
+  },
+  "speechRecognitionPermissionDenied": "Přístup k rozpoznávání řeči byl odepřen",
+  "@speechRecognitionPermissionDenied": {
+    "description": "Error when dictation cannot start because speech recognition is turned off for the app in the system's settings; shown with an Open Settings action."
   },
   "recordingFailed": "Nahrávání selhalo",
   "@recordingFailed": {
@@ -6378,7 +6386,7 @@
   "chatCompareChooseModel": "Vyberte model",
   "chatCompareStart": "Porovnat",
   "chatCompareErrorUnavailable": "Porovnávání modelů není v tomto chatu k dispozici.",
-  "chatCompareErrorModelUnavailable": "{count, plural, =1{Model {models} není na tomto serveru k dispozici.} other{Modely {models} nejsou na tomto serveru k dispozici.}}",
+  "chatCompareErrorModelUnavailable": "{count, plural, one{Model {models} není na tomto serveru k dispozici.} other{Modely {models} nejsou na tomto serveru k dispozici.}}",
   "@chatCompareErrorModelUnavailable": {
     "placeholders": {
       "models": {
@@ -6386,7 +6394,7 @@
       }
     }
   },
-  "chatCompareErrorVision": "{count, plural, =1{Model {models} neumí číst obrázky. Odstraňte obrázek nebo zvolte jiný model.} other{Modely {models} neumějí číst obrázky. Odstraňte obrázek nebo zvolte jiné modely.}}",
+  "chatCompareErrorVision": "{count, plural, one{Model {models} neumí číst obrázky. Odstraňte obrázek nebo zvolte jiný model.} other{Modely {models} neumějí číst obrázky. Odstraňte obrázek nebo zvolte jiné modely.}}",
   "@chatCompareErrorVision": {
     "placeholders": {
       "models": {
@@ -6394,7 +6402,7 @@
       }
     }
   },
-  "chatCompareErrorTerminal": "{count, plural, =1{Model {models} neumí použít vybraný terminál. Vypněte terminál nebo zvolte jiný model.} other{Modely {models} neumějí použít vybraný terminál. Vypněte terminál nebo zvolte jiné modely.}}",
+  "chatCompareErrorTerminal": "{count, plural, one{Model {models} neumí použít vybraný terminál. Vypněte terminál nebo zvolte jiný model.} other{Modely {models} neumějí použít vybraný terminál. Vypněte terminál nebo zvolte jiné modely.}}",
   "@chatCompareErrorTerminal": {
     "placeholders": {
       "models": {
@@ -6402,7 +6410,7 @@
       }
     }
   },
-  "chatCompareErrorInterpreter": "{count, plural, =1{Model {models} neumí spouštět interpret kódu. Vypněte ho nebo zvolte jiný model.} other{Modely {models} neumějí spouštět interpret kódu. Vypněte ho nebo zvolte jiné modely.}}",
+  "chatCompareErrorInterpreter": "{count, plural, one{Model {models} neumí spouštět interpret kódu. Vypněte ho nebo zvolte jiný model.} other{Modely {models} neumějí spouštět interpret kódu. Vypněte ho nebo zvolte jiné modely.}}",
   "@chatCompareErrorInterpreter": {
     "placeholders": {
       "models": {
@@ -6410,7 +6418,7 @@
       }
     }
   },
-  "chatCompareErrorEffortOverride": "{count, plural, =1{Tento chat ukládá úroveň uvažování, kterou model {models} neumí použít. Odstraňte ji v nastavení chatu nebo zvolte jiný model.} other{Tento chat ukládá úroveň uvažování, kterou modely {models} neumějí použít. Odstraňte ji v nastavení chatu nebo zvolte jiné modely.}}",
+  "chatCompareErrorEffortOverride": "{count, plural, one{Tento chat ukládá úroveň uvažování, kterou model {models} neumí použít. Odstraňte ji v nastavení chatu nebo zvolte jiný model.} other{Tento chat ukládá úroveň uvažování, kterou modely {models} neumějí použít. Odstraňte ji v nastavení chatu nebo zvolte jiné modely.}}",
   "@chatCompareErrorEffortOverride": {
     "placeholders": {
       "models": {

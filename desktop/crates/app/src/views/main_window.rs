@@ -46,7 +46,8 @@ use crate::actions::{
     DuplicateChat, ExportChatAs, FindChats, FindInChat, FindNext, FindPrevious, GenerateChatTitle,
     GoBack, GoForward, GoToSection, MarkChatUnread, MoveChatTo, NewChat, NewFolder,
     NewTemporaryChat, NextChat, OpenPalette, PreviousChat, ReadAloud, RegenerateLastAnswer,
-    RenameChat, SaveTemporaryChat, ShareChat, ShowBranches, TogglePinChat, ToolSettings, VoiceCall,
+    RenameChat, SaveTemporaryChat, ShareChat, ShowBranches, StopGenerating, TogglePinChat,
+    ToolSettings, VoiceCall,
 };
 use crate::l10n::ActiveL10n as _;
 use crate::stores::Stores;
@@ -170,6 +171,8 @@ pub struct MainWindow {
     /// Frames drawn without the sidebar while its material is still up.
     #[cfg(target_os = "macos")]
     material_hold: MaterialHold,
+    /// Whether the key being dispatched is the Esc key.
+    esc_key: std::rc::Rc<std::cell::Cell<bool>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -297,6 +300,21 @@ impl MainWindow {
             cx.new(|cx| MainMenu::new(style, name, items, window, cx).home(home))
         });
         let mut subscriptions = subscriptions;
+        // Whether the key being dispatched is Esc itself, for Stop
+        // Generating's handler here (`close_live_on_esc`).
+        let esc_key = std::rc::Rc::new(std::cell::Cell::new(false));
+        subscriptions.push(cx.intercept_keystrokes({
+            let esc_key = esc_key.clone();
+            move |ev, _, cx| {
+                let k = &ev.keystroke;
+                if k.key == "escape" && !k.modifiers.modified() {
+                    esc_key.set(true);
+                    // Until this key's dispatch is over.
+                    let esc_key = esc_key.clone();
+                    cx.defer(move |_| esc_key.set(false));
+                }
+            }
+        }));
         #[cfg(target_os = "macos")]
         let side_pane = {
             let pane = {
@@ -349,6 +367,7 @@ impl MainWindow {
             material: Default::default(),
             #[cfg(target_os = "macos")]
             material_hold: MaterialHold::default(),
+            esc_key,
             _subscriptions: subscriptions,
         }
     }
@@ -356,6 +375,22 @@ impl MainWindow {
     /// The route, as the window shows it.
     pub fn route(&self, cx: &App) -> Route {
         self.stores.session.read(cx).route(cx)
+    }
+
+    /// Esc closes the open chat's Live Updates popover, wherever the
+    /// keyboard is in this window, once nothing nearer the focus took the
+    /// key (the sidebar's search, Find in Chat, the palette, a menu): those
+    /// close first. Then Live Updates, before Esc stops a running answer.
+    /// Another key bound to Stop Generating, or the menu's item, goes on
+    /// to stop the answer.
+    fn close_live_on_esc(&mut self, cx: &mut Context<Self>) {
+        let closed = self.esc_key.get()
+            && self.shows_main(cx)
+            && self.shows_chat(cx)
+            && self.chat_pane.update(cx, |p, cx| p.close_live(cx));
+        if !closed {
+            cx.propagate();
+        }
     }
 
     /// Whether the main frame shows (routed there, nothing blocking).
@@ -477,11 +512,11 @@ impl MainWindow {
 
     /// The open chat when it is another user's that may still be exported
     /// (the core's rule): Export Chat is the one Chat menu command for it.
-    fn read_only_export(&self, cx: &App) -> Option<String> {
+    /// From the chat's detail, so its sidebar row need not be listed.
+    pub(crate) fn read_only_export(&self, cx: &App) -> Option<String> {
         let id = self.stores.navigation.read(cx).selected_chat()?;
-        let list = self.stores.chat_list.read(cx);
-        let chat = list.find(id).filter(|c| c.read_only && c.menu.export)?;
-        Some(chat.id.clone())
+        let open = self.chat_pane.read(cx).read_only_export(cx)?;
+        (open == id).then_some(open)
     }
 
     /// The open Hermes session, as the sidebar lists it.
@@ -1087,6 +1122,7 @@ impl Render for MainWindow {
             .aria_label(SharedString::from(cx.l10n().app_title()))
             .key_context("ConduitMainWindow")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &StopGenerating, _, cx| this.close_live_on_esc(cx)))
             .on_action(cx.listener(|this, _: &AllowRequest, _, cx| {
                 this.answer_request(true, cx);
             }))
@@ -1657,7 +1693,7 @@ mod approvals_tests {
 /// answers its action (AppKit's validation asks GPUI, which ignores the
 /// item's `disabled`), so these check the window itself.
 #[cfg(test)]
-mod chat_menu_tests {
+pub(crate) mod chat_menu_tests {
     mod main_name;
 
     use chrono::Local;
@@ -1671,7 +1707,7 @@ mod chat_menu_tests {
     /// Two chats whose menus offer everything, one whose menu offers
     /// nothing, an archived one, another user's (read-only), and a folder.
     /// Only A has branches.
-    fn chats() -> FakeDaemon {
+    pub(crate) fn chats() -> FakeDaemon {
         use conduit_protocol::methods;
         let now = Local::now().timestamp_millis();
         let all = serde_json::json!({
@@ -2527,7 +2563,7 @@ mod chat_menu_tests {
         })
     }
 
-    pub(super) fn bench<'a>(
+    pub(crate) fn bench<'a>(
         daemon: &FakeDaemon,
         cx: &'a mut TestAppContext,
     ) -> (Stores, Entity<MainWindow>, &'a mut VisualTestContext) {
@@ -2757,6 +2793,73 @@ mod chat_menu_tests {
         }
         assert!(available(vcx, &json_export()), "Export Chat is off");
         vcx.update(|_, cx| crate::install_state_for_test(stores.clone(), cx));
+        vcx.dispatch_action(json_export());
+        vcx.run_until_parked();
+        let asked = daemon.calls::<methods::ChatsExport>();
+        assert_eq!(asked.len(), 1, "no export asked for");
+        assert_eq!(asked[0]["chatId"], "chat-e");
+    }
+
+    /// Another user's chat whose details arrive after the menu bar was
+    /// installed for it: the installed Chat menu offers Export Chat once
+    /// they are in.
+    #[gpui_kit::test]
+    fn export_is_in_the_installed_menu_once_the_details_arrive(cx: &mut TestAppContext) {
+        use conduit_protocol::methods;
+        let daemon = chats();
+        let (stores, main, vcx) = bench(&daemon, cx);
+        vcx.update(|_, cx| {
+            crate::install_state_for_test(stores.clone(), cx);
+            cx.global_mut::<crate::AppState>().main_view = Some(main.clone());
+        });
+        let held = daemon.hold::<methods::ChatsGet>();
+        stores.navigation.update(vcx, |n, cx| n.open("chat-e", cx));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| crate::menus::refresh_menus(cx));
+        let installed = |vcx: &mut VisualTestContext| {
+            vcx.update(|_, cx| crate::menus::tests::installed_read_only_export(cx))
+        };
+        assert_eq!(installed(vcx), Some(false), "offered before the details");
+        held.release();
+        vcx.run_until_parked();
+        assert_eq!(
+            installed(vcx),
+            Some(true),
+            "the menu bar was not installed again"
+        );
+    }
+
+    /// Another user's chat whose row is not listed (its shared folder
+    /// closed): Chat › Export Chat is still on, and asks for its file.
+    #[gpui_kit::test]
+    fn another_users_unlisted_chat_still_offers_export(cx: &mut TestAppContext) {
+        use conduit_protocol::methods;
+        let daemon = chats();
+        let (stores, main, vcx) = bench(&daemon, cx);
+        stores.navigation.update(vcx, |n, cx| n.open("chat-e", cx));
+        vcx.run_until_parked();
+        stores.chat_list.update(vcx, |c, cx| {
+            if let Some(list) = c.list.as_mut() {
+                list.chats.retain(|c| c.id != "chat-e");
+            }
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(
+            stores
+                .chat_list
+                .read_with(vcx, |c, _| c.find("chat-e").is_none()),
+            "the chat still has a row"
+        );
+        assert!(available(vcx, &json_export()), "Export Chat is off");
+        vcx.update(|_, cx| {
+            crate::install_state_for_test(stores.clone(), cx);
+            cx.global_mut::<crate::AppState>().main_view = Some(main.clone());
+        });
+        assert!(
+            vcx.update(|_, cx| crate::menus::menu_state(cx).read_only_export),
+            "the Chat menu greys Export Chat"
+        );
         vcx.dispatch_action(json_export());
         vcx.run_until_parked();
         let asked = daemon.calls::<methods::ChatsExport>();

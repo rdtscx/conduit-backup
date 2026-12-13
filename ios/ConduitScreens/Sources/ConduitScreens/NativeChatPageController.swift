@@ -27,8 +27,6 @@
       case pickModel
       case newChat
       case openSettings
-      /// Turn the temporary chat switch on or off, as the top bar's does.
-      case setTemporary(Bool)
       /// Open Computer: Flutter's page over the chat, which the page leaves
       /// the screen to while it is up.
       case openComputer
@@ -59,6 +57,9 @@
       /// `names`; photos when `images`.
       /// `token` is the one the app opened the picker with.
       case attachFiles(paths: [String], names: [String], images: Bool, token: Int)
+      /// Attach the images pasted into the field, copied and shown as `names`,
+      /// for the app's attach generation `owner` they were pasted in.
+      case pasteImages(paths: [String], names: [String], owner: Int)
       /// Take the tray item `key` out of the composer's tray.
       case removeAttachment(String)
       /// Read the answer `messageIds` names aloud (a response's in order),
@@ -67,8 +68,11 @@
       /// Stop reading aloud; the page stays.
       case stopReadAloud
       /// The person pressed the action the composer's notice `revision`
-      /// offered (Retry).
+      /// offered (Retry, Open Settings).
       case composerNoticeAction(Int)
+      /// Start a voice call, as the round button does; its screen is the
+      /// standard page's.
+      case voiceCall
     }
 
     /// The page's own drag toward the drawer, in points toward open.
@@ -135,8 +139,7 @@
     private func handOff(_ request: HandOff) {
       switch request {
       case .draft, .readAloud, .stopReadAloud, .stopDictation, .cancelDictation, .sendStarted,
-        .sendSettled, .attachAction, .attachFiles, .removeAttachment, .composerNoticeAction,
-        .setTemporary:
+        .sendSettled, .attachAction, .attachFiles, .pasteImages, .removeAttachment, .composerNoticeAction:
         break
       case .dictate:
         // The field takes no typing while dictation writes the draft.
@@ -144,7 +147,7 @@
       case .stepAside, .attach, .openComputer:
         page.cancelEdit()
         view.endEditing(true)
-      case .sidebar, .pickModel, .newChat, .openSettings, .openChat:
+      case .sidebar, .pickModel, .newChat, .openSettings, .openChat, .voiceCall:
         view.endEditing(true)
       }
       onHandOff?(request)
@@ -467,7 +470,7 @@
     /// The question edited in the composer, and its words when the edit
     /// began. The field is the edit's own meanwhile: nothing typed goes to
     /// Flutter's composer, whose draft comes back when the edit ends.
-    private var edits = ComposerEditing()
+    private(set) var edits = ComposerEditing()
     var editingQuestion: ComposerEditing.Edit? { edits.current }
     let composer = ChatComposerView()
     let stack = UIStackView()
@@ -509,6 +512,14 @@
     }
     let queueRow = ChatQueueRow()
     weak var queueSheet: ChatQueueSheet?
+    /// The draft's saved recordings and their line (`ChatPageRecordings.swift`).
+    lazy var recordings: ChatRecordingsModel? = client.map { client in
+      // The app's open chat as the app says it, known before the transcript
+      // has opened it: what `openChat` is checked against.
+      ChatRecordingsModel(client: client) { [weak self] in (self?.facts.chatId, self?.model?.conversation ?? -1) }
+        temporary: { [weak self] in self?.facts.temporary ?? false }
+    }
+    let recordingsRow = ChatRecordingsRow()
 
     init(model: TranscriptModel?, client: ScreenHostClient?, strings: ConduitStrings) {
       self.model = model
@@ -554,7 +565,9 @@
         transcript.say = { [weak self] in self?.say($0) }
         transcript.workingDirectory = { [weak self] in self?.hermesQueue?.workingDirectory }
         transcript.dressSheet = { [weak self] in self?.dress($0) }
+        transcript.onCompare = { [weak self] in self?.compare($0) }
       }
+      model?.onMergeFailed = { [weak self] in self?.mergeFailed($0) }
       model?.onTextBack = { [weak self] text, chatId in self?.putBack(text, chatId: chatId) }
       notice.numberOfLines = 0
       notice.textAlignment = .center
@@ -578,6 +591,7 @@
       composer.onStop = { [weak self] in self?.act(.stop) }
       composer.onSteer = { [weak self] in self?.steerTapped() }
       wireQueue()
+      wireRecordings()
       composer.onDictate = { [weak self] in self?.handOff?(.dictate) }
       composer.onStopDictation = { [weak self] in self?.handOff?(.stopDictation) }
       composer.onCancelDictation = { [weak self] in self?.handOff?(.cancelDictation) }
@@ -585,6 +599,7 @@
       composer.onRemoveAttachment = { [weak self] key in self?.handOff?(.removeAttachment(key)) }
       composer.onSwitchOff = { [weak self] id in self?.handOff?(.attachAction(id)) }
       composer.onShowAttachmentError = { [weak self] words in self?.say(words) }
+      composer.onPasteImages = { [weak self] in self?.pasteImages($0) ?? false }
       picks.onPicked = { [weak self] paths, names, images, token in
         self?.handOff?(.attachFiles(paths: paths, names: names, images: images, token: token))
       }
@@ -634,6 +649,7 @@
       stack.addArrangedSubview(noticeBar)
       stack.addArrangedSubview(stopReading)
       stack.addArrangedSubview(editingBar)
+      stack.addArrangedSubview(recordingsRow)
       stack.addArrangedSubview(queueRow)
       stack.addArrangedSubview(composer)
       stack.translatesAutoresizingMaskIntoConstraints = false
@@ -663,6 +679,7 @@
         composer.widthAnchor.constraint(equalTo: stack.widthAnchor),
         editingBar.widthAnchor.constraint(equalTo: stack.widthAnchor),
         queueRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        recordingsRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
         noticeBar.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
         stopReading.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
       ])
@@ -741,6 +758,7 @@
       }
       // Another chat: what More opened was the last one's.
       if facts.chatId != self.facts.chatId { chatOpened.close(from: self) }
+      recordingsFollow(from: self.facts, to: facts)
       self.facts = facts
       // Another chat: an edit of the last one's question ends.
       if let editingQuestion, editingQuestion.conversation != model?.conversation || draft.chatId != facts.chatId {
@@ -757,6 +775,7 @@
       putHeldTextBack()
       showButton()
       showQueue()
+      showRecordings()
       showDictation()
       showTray()
       sayNotice()
@@ -764,12 +783,13 @@
 
     // MARK: Attach
 
-    /// The composer's plus, its panel's switches that are on, and its tray,
-    /// as the app says; none of it while a question is edited (the app's
-    /// edit takes no attachments).
+    /// The composer's plus, its panel's switches that are on, its tray and
+    /// an image's paste, as the app says; none of it while a question is
+    /// edited (the app's edit takes no attachments).
     private func showTray() {
       let editing = editingQuestion != nil
       composer.attachOffered = ComposerRules.plusShown(attachOffered: facts.attachOffered) && !editing
+      composer.pastesImages = facts.pasteOwner != nil && !editing
       composer.show(
         tray: editing ? [] : facts.tray, switches: editing ? [] : facts.activeSwitches, strings: strings)
       if editing, composer.panelShown { composer.showPanel(nil) }
@@ -809,6 +829,7 @@
         composer.showPanel(nil)
         composer.endEditing()
       }
+      if id == ComparisonSetup.panelAction { return startCompare() }
       handOff?(.attachAction(id))
     }
 
@@ -995,7 +1016,7 @@
     private func showDictation() {
       let face = DictationFace(facts.dictation)
       composer.show(dictation: face)
-      composer.dictationOffered = editingQuestion == nil
+      composer.dictationOffered = offersDictation
       switch face.status {
       case .recording:
         if recordingSince == nil {
@@ -1105,6 +1126,7 @@
       composer.text = text
       showTyping()
       editingBar.isHidden = false
+      showRecordings()
       composer.dictationOffered = false
       showTray()
       tellModel()
@@ -1124,7 +1146,8 @@
     /// The edit has ended (cancelled, or accepted): the draft comes back.
     private func closeEdit() {
       editingBar.isHidden = true
-      composer.dictationOffered = true
+      showRecordings()
+      composer.dictationOffered = offersDictation
       showTray()
       composer.text = draft.text
       showTyping()
@@ -1255,7 +1278,7 @@
     /// Sends `words` in the app's open chat. `typed` is the composer's text
     /// when it sent them (a follow-up sends none): cleared at once, as
     /// Flutter's composer clears, and put back if the send is refused.
-    func send(_ words: String, typed: String?) {
+    func send(_ words: String, typed: String?, compare: [String] = []) {
       guard let model, let transcript, ComposerRules.sends(dictation: facts.dictation) else { return }
       if typed != nil {
         composer.text = ""
@@ -1275,7 +1298,8 @@
         handOff?(.sendStarted(Self.sends))
       }
       // What the send takes of the tray, as the person saw it at the tap:
-      // the files drawn with its question, and what it names.
+      // the files drawn with its question, and what it names; a follow-up
+      // takes its context and leaves its files (`followUp`).
       let taken = ComposerRules.sendTakes(facts.tray, draft: typed != nil)
       let files = taken.files.map { ChatFileDto(name: $0.name, image: $0.image) }
       let shown = taken.shown
@@ -1288,7 +1312,7 @@
       Task { [weak self] in
         do {
           try await model.send(
-            words, typed: typed, files: files, shownTray: shown)
+            words, typed: typed, files: files, shownTray: shown, followUp: typed == nil, compare: compare)
           settle(true)
         } catch let held as RefusalHeldAside {
           settle(false)
@@ -1311,7 +1335,7 @@
           {
             self.putBack(back, chatId: model.chatId)
           }
-          if SendRecovery.stepsAside(reason, sameConversation: same) { self.handOff?(.stepAside) }
+          if same { self.compareRefused(reason, sent: compare, conversation) }
         }
       }
     }
@@ -1394,13 +1418,20 @@
     var lastBar: (content: ChatPageContent, strings: ConduitStrings, text: UIColor)?
     /// Save Chat is on its way.
     var saving = false
+    lazy var temporarySwitch = client.map(ChatTemporarySwitch.init)
     /// The bar's More button, where what its menu opens comes from.
     weak var moreButton: UIBarButtonItem?
     /// What More opened for the chat (Share Chat's sheets, the chat
     /// actions' prompts), which closes when the page's chat changes.
     let chatOpened = OpenedPresentations()
-    /// Chat Settings and Context & Usage, while one is up.
+    /// Chat Settings, Context & Usage and Merge Responses, while one is up.
     let sheets = ChatPageSheets()
+    lazy var compareActions: ChatCompareActions? = client.map { client in
+      ChatCompareActions(client: client) { [weak self] in (self?.model?.chatId, self?.model?.conversation ?? -1) }
+    }
+    lazy var compareStart: ChatCompareStart? = client.map { client in
+      ChatCompareStart(client: client) { [weak self] in self?.model?.conversation ?? -1 }
+    }
 
     override func viewWillLayoutSubviews() {
       super.viewWillLayoutSubviews()

@@ -73,7 +73,6 @@ void main() {
     pickModel: () => did.add('model'),
     newChat: () => did.add('new chat'),
     openSettings: () => did.add('settings'),
-    setTemporary: (on) => did.add('temporary ${on ? 'on' : 'off'}'),
     openComputer: () => did.add('computer'),
     resolveChat: resolveChat ?? _chat,
     openChat: (chat) async => did.add('open ${chat.id}'),
@@ -91,10 +90,12 @@ void main() {
     sendSettled: (send, accepted) =>
         did.add('send $send ${accepted ? 'taken' : 'refused'}'),
     runAttachAction: (id) => did.add('panel $id'),
-    attachActionNeedsStandardPage: (id) => id == 'compareModels',
     attachFiles: (paths, names, images, token) => did.add(
       'attach ${names.join(',')}${images ? ' as photos' : ''} for $token',
     ),
+    pasteImages: (paths, names, owner) =>
+        did.add('paste ${names.join(',')} for $owner'),
+    startVoiceCall: () => did.add('call'),
     removeAttachment: (key) => did.add('remove $key'),
     attachWebPage: (url, token) async => url.startsWith('https:') && token == 7
         ? null
@@ -681,6 +682,21 @@ void main() {
       });
     });
 
+    test('a call starts with the page up: the page steps aside only once '
+        'the call shows on Flutter\'s page', () {
+      fakeAsync((async) {
+        shownOn(page, _state(chatId: 'chat-ebb'));
+        async.flushMicrotasks();
+
+        page
+            .handOff(PlatformNativeChatPageHandOff(kind: _Kind.voiceCall))
+            .ignore();
+        async.flushMicrotasks();
+        check(did).deepEquals(['call']);
+        verifyNever(() => api.dismiss(any()));
+      });
+    });
+
     test('the composer\'s dictation and its notices reach the page with the '
         'chat, and a notice already said is not said again', () {
       fakeAsync((async) {
@@ -833,8 +849,7 @@ void main() {
       });
     });
 
-    test('a panel action runs in place, and one Flutter\'s page draws '
-        'runs once the page has stepped aside', () {
+    test('a panel action runs in place', () {
       fakeAsync((async) {
         shownOn(page, _state(chatId: 'chat-ebb'));
         async.flushMicrotasks();
@@ -850,20 +865,6 @@ void main() {
         async.flushMicrotasks();
         check(did).deepEquals(['panel webSearch']);
         verifyNever(() => api.dismiss(any()));
-
-        page
-            .handOff(
-              PlatformNativeChatPageHandOff(
-                kind: _Kind.attachAction,
-                text: 'compareModels',
-              ),
-            )
-            .ignore();
-        async.flushMicrotasks();
-        verify(() => api.dismiss(true)).called(1);
-        check(did).deepEquals(['panel webSearch']);
-        page.gone();
-        check(did).deepEquals(['panel webSearch', 'panel compareModels']);
       });
     });
 
@@ -908,6 +909,43 @@ void main() {
         'attach shore.png,dune.png as photos for 7',
         'remove file:/tmp/a',
       ]);
+    });
+
+    test('pasted images reach the composer with the attach generation they '
+        'were pasted in; a paste with a name or its generation missing is '
+        'refused', () async {
+      page.handOffs = handOffs();
+      check(
+        await page.handOff(
+          PlatformNativeChatPageHandOff(
+            kind: _Kind.pasteImages,
+            paths: ['/tmp/a', '/tmp/b'],
+            names: ['pasted_1.png', 'pasted_2.png'],
+            images: true,
+            revision: 4,
+          ),
+        ),
+      ).isTrue();
+      check(
+        await page.handOff(
+          PlatformNativeChatPageHandOff(
+            kind: _Kind.pasteImages,
+            paths: ['/tmp/a'],
+            names: [],
+            revision: 4,
+          ),
+        ),
+      ).isFalse();
+      check(
+        await page.handOff(
+          PlatformNativeChatPageHandOff(
+            kind: _Kind.pasteImages,
+            paths: ['/tmp/a'],
+            names: ['pasted_1.png'],
+          ),
+        ),
+      ).isFalse();
+      check(did).deepEquals(['paste pasted_1.png,pasted_2.png for 4']);
     });
 
     test('the composer\'s panel and tray reach the page, the same again '
@@ -1118,29 +1156,24 @@ void main() {
       });
     });
 
-    test('the bar\'s switch, Computer and a copy run at once, the page '
-        'staying up until what Flutter draws covers it', () {
+    test('Computer and a copy run at once, the page staying up until what '
+        'Flutter draws covers it', () {
       fakeAsync((async) {
         shownOn(page);
         async.flushMicrotasks();
 
         final answers = <bool>[];
         for (final request in [
-          PlatformNativeChatPageHandOff(
-            kind: _Kind.setTemporary,
-            accepted: true,
-          ),
           PlatformNativeChatPageHandOff(kind: _Kind.openComputer),
           PlatformNativeChatPageHandOff(kind: _Kind.openChat, chatId: 'c2'),
           // Nothing to act on: refused, nothing run.
-          PlatformNativeChatPageHandOff(kind: _Kind.setTemporary),
           PlatformNativeChatPageHandOff(kind: _Kind.openChat),
         ]) {
           page.handOff(request).then(answers.add);
           async.flushMicrotasks();
         }
-        check(answers).deepEquals([true, true, true, false, false]);
-        check(did).deepEquals(['temporary on', 'computer', 'open c2']);
+        check(answers).deepEquals([true, true, false]);
+        check(did).deepEquals(['computer', 'open c2']);
         verifyNever(() => api.dismiss(any()));
       });
     });
@@ -1270,6 +1303,7 @@ PlatformNativeChatPageState _state({
   String? composerNoticeAction,
   List<PlatformKeyboardAttachmentActionConfig>? attachActions,
   List<PlatformNativeChatTrayItem> tray = const [],
+  int? pasteOwner,
 }) => PlatformNativeChatPageState(
   chatId: chatId,
   title: title,
@@ -1308,6 +1342,7 @@ PlatformNativeChatPageState _state({
   composerNoticeAction: composerNoticeAction,
   attachActions: attachActions,
   tray: tray,
+  pasteOwner: pasteOwner,
 );
 
 PlatformKeyboardAttachmentActionConfig _action(String id) =>

@@ -155,6 +155,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Starší zprávy se nepodařilo načíst. Zkuste to znovu."),
         "embedPreviewTitle": .text("Vložený náhled"),
         "chatComparisonTabsLabel": .text("Odpovědi modelů"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Model"),
+        "chatComparisonSlotFailed": .text("Selhalo"),
+        "chatComparisonStopAnswerAction": .text("Zastavit tuto odpověď"),
+        "chatStopResponseFailed": .text("Tuto odpověď se nepodařilo zastavit."),
+        "chatMergedResponseTitle": .text("Sloučená odpověď"),
+        "chatMergeResponsesAction": .text("Sloučit odpovědi"),
+        "chatMergeStopAction": .text("Zastavit sloučení"),
+        "chatMergeChooseDescription": .text("Zvolte odpovědi ke sloučení. Vyberte alespoň dvě; původní odpovědi zůstanou beze změny."),
+        "chatMergeErrorUnavailable": .text("Tento server neumí slučovat odpovědi."),
+        "chatMergeErrorFailed": .text("Sloučení odpovědí se nezdařilo. Původní odpovědi zůstávají beze změny."),
+        "chatMergeErrorNotMergeable": .text("Než půjde odpovědi sloučit, každá z nich musí skončit nějakým textem."),
+        "chatMergeErrorOwnerChanged": .text("Účet nebo chat se změnil, proto bylo sloučení zastaveno."),
+        "chatCompareModelsAction": .text("Porovnat modely"),
+        "chatCompareModelsDescription": .text("Odeslat dvěma modelům a porovnat odpovědi."),
+        "chatCompareNeedsMessage": .text("Nejprve napište zprávu"),
+        "chatCompareFirstModel": .text("První model"),
+        "chatCompareSecondModel": .text("Druhý model"),
+        "chatCompareChooseModel": .text("Vyberte model"),
+        "chatCompareStart": .text("Porovnat"),
+        "chatCompareErrorUnavailable": .text("Porovnávání modelů není v tomto chatu k dispozici."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ není na tomto serveru k dispozici.", .other: "Modely %1$@ nejsou na tomto serveru k dispozici."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ neumí číst obrázky. Odstraňte obrázek nebo zvolte jiný model.", .other: "Modely %1$@ neumějí číst obrázky. Odstraňte obrázek nebo zvolte jiné modely."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ neumí použít vybraný terminál. Vypněte terminál nebo zvolte jiný model.", .other: "Modely %1$@ neumějí použít vybraný terminál. Vypněte terminál nebo zvolte jiné modely."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ neumí spouštět interpret kódu. Vypněte ho nebo zvolte jiný model.", .other: "Modely %1$@ neumějí spouštět interpret kódu. Vypněte ho nebo zvolte jiné modely."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Tento chat ukládá úroveň uvažování, kterou model %1$@ neumí použít. Odstraňte ji v nastavení chatu nebo zvolte jiný model.", .other: "Tento chat ukládá úroveň uvažování, kterou modely %1$@ neumějí použít. Odstraňte ji v nastavení chatu nebo zvolte jiné modely."])]),
+        "chatCompareErrorEffortPicker": .text("Zvolené modely potřebují různé úrovně uvažování. Nastavte pro oba stejnou úroveň nebo zvolte jiné modely."),
+        "chatCompareModelPair": .format("%1$@ a %2$@"),
+        "failedToLoadModels": .text("Modely se nepodařilo načíst"),
         "embedPreviewDescription": .text("Vložený náhled se načte, až ho budete potřebovat."),
         "toolCallEmbeddedOutput": .text("Vložený výstup"),
         "toolCallEmbeddedOutputDescription": .text("Náhled vloženého výstupu se načte na vyžádání."),
@@ -197,6 +226,7 @@ extension ConduitStrings {
         "messageHintText": .text("Zeptat se Conduitu"),
         "send": .text("Odeslat"),
         "stopGenerating": .text("Zastavit generování"),
+        "voiceCallTitle": .text("Hlasový hovor"),
         "attachments": .text("Přílohy"),
         "dictation": .text("Diktování"),
         "stopRecording": .text("Zastavit nahrávání"),
@@ -290,6 +320,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("Chat, účet nebo model se během výběru změnil. Nic nebylo připojeno."),
         "saveChat": .text("Uložit chat"),
         "chatSaved": .text("Chat uložen do historie"),
+        "temporaryChatTooltip": .text("Tento chat se nezobrazí v historii"),
         "chatSaveFailed": .text("Chat se nepodařilo uložit"),
         "computerTitle": .text("Počítač"),
         "enabled": .text("Zapnuto"),
@@ -457,6 +488,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Počkejte, až odpověď skončí, a pak chat zhustěte."),
         "hermesContextCompactFailed": .text("Tento chat nelze zhustit. Zkuste to znovu."),
         "hermesContextLoadFailed": .text("Kontext a využití se nepodařilo načíst."),
+        "savedRecording": .text("Uložená nahrávka"),
+        "transcribeOnServer": .text("Přepsat na serveru"),
+        "transcribeOnDevice": .text("Přepsat v zařízení"),
+        "exportRecording": .text("Exportovat nahrávku"),
+        "recordingDiscard": .text("Zahodit nahrávku"),
+        "recordingDiscardConfirmation": .text("Opravdu chcete tuto nahrávku zahodit?"),
+        "recordingExportFailed": .text("Nahrávku se nepodařilo exportovat. Zkuste to znovu."),
+        "recordingTranscriptionFailed": .text("Přepis se nezdařil. Nahrávka je uložená."),
+        "recordingDiscardFailed": .text("Nahrávku se nepodařilo zahodit. Zkuste to znovu."),
+        "recordingCaptureInterrupted": .text("Nahrávání bylo přerušeno. Uložený zvuk nemusí být úplný."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Vyžaduje iOS 26 nebo novější"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Pro tento jazyk není k dispozici"),
+        "transcribeOnDeviceNotAvailable": .text("Na tomto zařízení není k dispozici"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("Rozpoznávání řeči je pro Conduit v Nastavení vypnuté"),
       ])
     case "de":
       return (.oneOther, [
@@ -602,6 +647,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Ältere Nachrichten konnten nicht geladen werden. Versuche es erneut."),
         "embedPreviewTitle": .text("Eingebettete Vorschau"),
         "chatComparisonTabsLabel": .text("Modellantworten"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Modell"),
+        "chatComparisonSlotFailed": .text("Fehlgeschlagen"),
+        "chatComparisonStopAnswerAction": .text("Diese Antwort stoppen"),
+        "chatStopResponseFailed": .text("Diese Antwort konnte nicht gestoppt werden."),
+        "chatMergedResponseTitle": .text("Zusammengeführte Antwort"),
+        "chatMergeResponsesAction": .text("Antworten zusammenführen"),
+        "chatMergeStopAction": .text("Zusammenführen beenden"),
+        "chatMergeChooseDescription": .text("Wähle die Antworten zum Zusammenführen aus. Wähle mindestens zwei; die ursprünglichen Antworten bleiben unverändert."),
+        "chatMergeErrorUnavailable": .text("Dieser Server kann Antworten nicht zusammenführen."),
+        "chatMergeErrorFailed": .text("Das Zusammenführen der Antworten ist fehlgeschlagen. Die ursprünglichen Antworten bleiben unverändert."),
+        "chatMergeErrorNotMergeable": .text("Jede Antwort muss mit etwas Text enden, bevor sie zusammengeführt werden können."),
+        "chatMergeErrorOwnerChanged": .text("Das Konto oder der Chat hat sich geändert, daher wurde das Zusammenführen abgebrochen."),
+        "chatCompareModelsAction": .text("Modelle vergleichen"),
+        "chatCompareModelsDescription": .text("An zwei Modelle senden und Antworten vergleichen."),
+        "chatCompareNeedsMessage": .text("Schreibe zuerst eine Nachricht"),
+        "chatCompareFirstModel": .text("Erstes Modell"),
+        "chatCompareSecondModel": .text("Zweites Modell"),
+        "chatCompareChooseModel": .text("Modell auswählen"),
+        "chatCompareStart": .text("Vergleichen"),
+        "chatCompareErrorUnavailable": .text("Der Modellvergleich ist in diesem Chat nicht verfügbar."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ ist auf diesem Server nicht verfügbar.", .other: "%1$@ sind auf diesem Server nicht verfügbar."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ kann keine Bilder lesen. Entferne das Bild oder wähle ein anderes Modell.", .other: "%1$@ können keine Bilder lesen. Entferne das Bild oder wähle andere Modelle."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ kann das ausgewählte Terminal nicht verwenden. Schalte das Terminal aus oder wähle ein anderes Modell.", .other: "%1$@ können das ausgewählte Terminal nicht verwenden. Schalte das Terminal aus oder wähle andere Modelle."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ kann den Code-Interpreter nicht ausführen. Schalte ihn aus oder wähle ein anderes Modell.", .other: "%1$@ können den Code-Interpreter nicht ausführen. Schalte ihn aus oder wähle andere Modelle."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Dieser Chat speichert einen Reasoning-Aufwand, den %1$@ nicht verwenden kann. Entferne ihn in den Chat-Einstellungen oder wähle ein anderes Modell.", .other: "Dieser Chat speichert einen Reasoning-Aufwand, den %1$@ nicht verwenden können. Entferne ihn in den Chat-Einstellungen oder wähle andere Modelle."])]),
+        "chatCompareErrorEffortPicker": .text("Die gewählten Modelle benötigen unterschiedliche Reasoning-Aufwände. Lege für beide denselben Aufwand fest oder wähle andere Modelle."),
+        "chatCompareModelPair": .format("%1$@ und %2$@"),
+        "failedToLoadModels": .text("Modelle konnten nicht geladen werden"),
         "embedPreviewDescription": .text("Lade die eingebettete Vorschau, wenn du sie brauchst."),
         "toolCallEmbeddedOutput": .text("Eingebettete Ausgabe"),
         "toolCallEmbeddedOutputDescription": .text("Die Vorschau der eingebetteten Ausgabe wird bei Bedarf geladen."),
@@ -644,6 +718,7 @@ extension ConduitStrings {
         "messageHintText": .text("Frag Conduit"),
         "send": .text("Senden"),
         "stopGenerating": .text("Generierung stoppen"),
+        "voiceCallTitle": .text("Sprachanruf"),
         "attachments": .text("Anhänge"),
         "dictation": .text("Diktat"),
         "stopRecording": .text("Aufnahme stoppen"),
@@ -737,6 +812,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("Chat, Konto oder Modell haben sich während der Auswahl geändert. Es wurde nichts angehängt."),
         "saveChat": .text("Chat speichern"),
         "chatSaved": .text("Chat im Verlauf gespeichert"),
+        "temporaryChatTooltip": .text("Dieser Chat wird nicht im Verlauf angezeigt"),
         "chatSaveFailed": .text("Chat konnte nicht gespeichert werden"),
         "computerTitle": .text("Computer"),
         "enabled": .text("Ein"),
@@ -904,6 +980,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Warte, bis die Antwort fertig ist, und komprimiere dann."),
         "hermesContextCompactFailed": .text("Dieser Chat konnte nicht komprimiert werden. Versuche es erneut."),
         "hermesContextLoadFailed": .text("Kontext und Nutzung konnten nicht geladen werden."),
+        "savedRecording": .text("Gespeicherte Aufnahme"),
+        "transcribeOnServer": .text("Auf Server transkribieren"),
+        "transcribeOnDevice": .text("Auf Gerät transkribieren"),
+        "exportRecording": .text("Aufnahme exportieren"),
+        "recordingDiscard": .text("Aufnahme verwerfen"),
+        "recordingDiscardConfirmation": .text("Möchtest du diese Aufnahme wirklich verwerfen?"),
+        "recordingExportFailed": .text("Diese Aufnahme konnte nicht exportiert werden. Versuche es erneut."),
+        "recordingTranscriptionFailed": .text("Transkription fehlgeschlagen. Aufnahme gespeichert."),
+        "recordingDiscardFailed": .text("Diese Aufnahme konnte nicht verworfen werden. Versuche es erneut."),
+        "recordingCaptureInterrupted": .text("Aufnahme unterbrochen. Das gespeicherte Audio ist möglicherweise unvollständig."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Erfordert iOS 26 oder neuer"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Für diese Sprache nicht verfügbar"),
+        "transcribeOnDeviceNotAvailable": .text("Auf diesem Gerät nicht verfügbar"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("Spracherkennung ist für Conduit in den Einstellungen deaktiviert"),
       ])
     case "es":
       return (.oneManyOther, [
@@ -1049,6 +1139,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("No se pudieron cargar los mensajes anteriores. Inténtalo de nuevo."),
         "embedPreviewTitle": .text("Vista previa incrustada"),
         "chatComparisonTabsLabel": .text("Respuestas de los modelos"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Modelo"),
+        "chatComparisonSlotFailed": .text("Error"),
+        "chatComparisonStopAnswerAction": .text("Detener esta respuesta"),
+        "chatStopResponseFailed": .text("No se pudo detener esta respuesta."),
+        "chatMergedResponseTitle": .text("Respuesta combinada"),
+        "chatMergeResponsesAction": .text("Combinar respuestas"),
+        "chatMergeStopAction": .text("Detener la combinación"),
+        "chatMergeChooseDescription": .text("Elige las respuestas que quieres combinar. Selecciona al menos dos; las originales se mantienen como están."),
+        "chatMergeErrorUnavailable": .text("Este servidor no puede combinar respuestas."),
+        "chatMergeErrorFailed": .text("Falló la combinación de las respuestas. Las respuestas originales no han cambiado."),
+        "chatMergeErrorNotMergeable": .text("Todas las respuestas deben terminar con algo de texto antes de poder combinarse."),
+        "chatMergeErrorOwnerChanged": .text("La cuenta o el chat cambió, así que se detuvo la combinación."),
+        "chatCompareModelsAction": .text("Comparar modelos"),
+        "chatCompareModelsDescription": .text("Envía a dos modelos y compara las respuestas."),
+        "chatCompareNeedsMessage": .text("Escribe primero un mensaje"),
+        "chatCompareFirstModel": .text("Primer modelo"),
+        "chatCompareSecondModel": .text("Segundo modelo"),
+        "chatCompareChooseModel": .text("Elegir un modelo"),
+        "chatCompareStart": .text("Comparar"),
+        "chatCompareErrorUnavailable": .text("Comparar modelos no está disponible en este chat."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ no está disponible en este servidor.", .other: "%1$@ no están disponibles en este servidor."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ no puede leer imágenes. Quita la imagen o elige otro modelo.", .other: "%1$@ no pueden leer imágenes. Quita la imagen o elige otros modelos."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ no puede usar el terminal seleccionado. Desactiva el terminal o elige otro modelo.", .other: "%1$@ no pueden usar el terminal seleccionado. Desactiva el terminal o elige otros modelos."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ no puede ejecutar el intérprete de código. Desactívalo o elige otro modelo.", .other: "%1$@ no pueden ejecutar el intérprete de código. Desactívalo o elige otros modelos."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Este chat guarda un esfuerzo de razonamiento que %1$@ no puede usar. Quítalo en los ajustes del chat o elige otro modelo.", .other: "Este chat guarda un esfuerzo de razonamiento que %1$@ no pueden usar. Quítalo en los ajustes del chat o elige otros modelos."])]),
+        "chatCompareErrorEffortPicker": .text("Los modelos elegidos necesitan esfuerzos de razonamiento distintos. Establece el mismo esfuerzo para ambos o elige otros modelos."),
+        "chatCompareModelPair": .format("%1$@ y %2$@"),
+        "failedToLoadModels": .text("No se pudieron cargar los modelos"),
         "embedPreviewDescription": .text("Carga la vista previa incrustada cuando la necesites."),
         "toolCallEmbeddedOutput": .text("Salida incrustada"),
         "toolCallEmbeddedOutputDescription": .text("La vista previa de la salida incrustada se carga cuando la pidas."),
@@ -1091,6 +1210,7 @@ extension ConduitStrings {
         "messageHintText": .text("Pregunta a Conduit"),
         "send": .text("Enviar"),
         "stopGenerating": .text("Detener generación"),
+        "voiceCallTitle": .text("Llamada de voz"),
         "attachments": .text("Adjuntos"),
         "dictation": .text("Dictado"),
         "stopRecording": .text("Detener grabación"),
@@ -1184,6 +1304,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("El chat, la cuenta o el modelo cambió mientras elegías. No se adjuntó nada."),
         "saveChat": .text("Guardar chat"),
         "chatSaved": .text("Chat guardado en el historial"),
+        "temporaryChatTooltip": .text("Este chat no aparecerá en el historial"),
         "chatSaveFailed": .text("No se pudo guardar el chat"),
         "computerTitle": .text("Ordenador"),
         "enabled": .text("Activado"),
@@ -1351,6 +1472,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Espera a que termine la respuesta y después compacta."),
         "hermesContextCompactFailed": .text("No se pudo compactar este chat. Inténtalo de nuevo."),
         "hermesContextLoadFailed": .text("No se pudieron cargar el contexto y el uso."),
+        "savedRecording": .text("Grabación guardada"),
+        "transcribeOnServer": .text("Transcribir en el servidor"),
+        "transcribeOnDevice": .text("Transcribir en el dispositivo"),
+        "exportRecording": .text("Exportar grabación"),
+        "recordingDiscard": .text("Descartar grabación"),
+        "recordingDiscardConfirmation": .text("¿Seguro que quieres descartar esta grabación?"),
+        "recordingExportFailed": .text("No se pudo exportar esta grabación. Vuelve a intentarlo."),
+        "recordingTranscriptionFailed": .text("La transcripción falló. La grabación está guardada."),
+        "recordingDiscardFailed": .text("No se pudo descartar esta grabación. Vuelve a intentarlo."),
+        "recordingCaptureInterrupted": .text("Grabación interrumpida. El audio guardado puede estar incompleto."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Requiere iOS 26 o posterior"),
+        "transcribeOnDeviceLanguageNotSupported": .text("No disponible para este idioma"),
+        "transcribeOnDeviceNotAvailable": .text("No disponible en este dispositivo"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("El reconocimiento de voz está desactivado para Conduit en Ajustes"),
       ])
     case "fr":
       return (.french, [
@@ -1496,6 +1631,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Impossible de charger les messages précédents. Réessayez."),
         "embedPreviewTitle": .text("Aperçu intégré"),
         "chatComparisonTabsLabel": .text("Réponses des modèles"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Modèle"),
+        "chatComparisonSlotFailed": .text("Échec"),
+        "chatComparisonStopAnswerAction": .text("Arrêter cette réponse"),
+        "chatStopResponseFailed": .text("Impossible d'arrêter cette réponse."),
+        "chatMergedResponseTitle": .text("Réponse fusionnée"),
+        "chatMergeResponsesAction": .text("Fusionner les réponses"),
+        "chatMergeStopAction": .text("Arrêter la fusion"),
+        "chatMergeChooseDescription": .text("Choisissez les réponses à fusionner. Sélectionnez-en au moins deux ; les originales restent telles quelles."),
+        "chatMergeErrorUnavailable": .text("Ce serveur ne peut pas fusionner des réponses."),
+        "chatMergeErrorFailed": .text("La fusion des réponses a échoué. Les réponses d'origine restent inchangées."),
+        "chatMergeErrorNotMergeable": .text("Chaque réponse doit se terminer par du texte avant de pouvoir être fusionnée."),
+        "chatMergeErrorOwnerChanged": .text("Le compte ou le chat a changé, la fusion a donc été arrêtée."),
+        "chatCompareModelsAction": .text("Comparer des modèles"),
+        "chatCompareModelsDescription": .text("Envoyer à deux modèles et comparer les réponses."),
+        "chatCompareNeedsMessage": .text("Écrivez d'abord un message"),
+        "chatCompareFirstModel": .text("Premier modèle"),
+        "chatCompareSecondModel": .text("Deuxième modèle"),
+        "chatCompareChooseModel": .text("Choisir un modèle"),
+        "chatCompareStart": .text("Comparer"),
+        "chatCompareErrorUnavailable": .text("La comparaison de modèles n'est pas disponible dans ce chat."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ n'est pas disponible sur ce serveur.", .other: "%1$@ ne sont pas disponibles sur ce serveur."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ ne peut pas lire les images. Retirez l'image ou choisissez un autre modèle.", .other: "%1$@ ne peuvent pas lire les images. Retirez l'image ou choisissez d'autres modèles."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ ne peut pas utiliser le terminal sélectionné. Désactivez le terminal ou choisissez un autre modèle.", .other: "%1$@ ne peuvent pas utiliser le terminal sélectionné. Désactivez le terminal ou choisissez d'autres modèles."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ ne peut pas exécuter l'interpréteur de code. Désactivez-le ou choisissez un autre modèle.", .other: "%1$@ ne peuvent pas exécuter l'interpréteur de code. Désactivez-le ou choisissez d'autres modèles."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Ce chat enregistre un niveau de raisonnement que %1$@ ne peut pas utiliser. Supprimez-le dans les réglages du chat ou choisissez un autre modèle.", .other: "Ce chat enregistre un niveau de raisonnement que %1$@ ne peuvent pas utiliser. Supprimez-le dans les réglages du chat ou choisissez d'autres modèles."])]),
+        "chatCompareErrorEffortPicker": .text("Les modèles choisis nécessitent des niveaux de raisonnement différents. Définissez le même niveau pour les deux ou choisissez d'autres modèles."),
+        "chatCompareModelPair": .format("%1$@ et %2$@"),
+        "failedToLoadModels": .text("Échec du chargement des modèles"),
         "embedPreviewDescription": .text("Chargez l’aperçu intégré quand vous en avez besoin."),
         "toolCallEmbeddedOutput": .text("Sortie intégrée"),
         "toolCallEmbeddedOutputDescription": .text("L'aperçu de la sortie intégrée se charge à la demande."),
@@ -1538,6 +1702,7 @@ extension ConduitStrings {
         "messageHintText": .text("Demander à Conduit"),
         "send": .text("Envoyer"),
         "stopGenerating": .text("Arrêter la génération"),
+        "voiceCallTitle": .text("Appel vocal"),
         "attachments": .text("Pièces jointes"),
         "dictation": .text("Dictée"),
         "stopRecording": .text("Arrêter l'enregistrement"),
@@ -1631,6 +1796,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("La discussion, le compte ou le modèle a changé pendant votre choix. Rien n’a été joint."),
         "saveChat": .text("Enregistrer le chat"),
         "chatSaved": .text("Chat enregistré dans l'historique"),
+        "temporaryChatTooltip": .text("Ce chat n'apparaîtra pas dans l'historique"),
         "chatSaveFailed": .text("Échec de l'enregistrement du chat"),
         "computerTitle": .text("Ordinateur"),
         "enabled": .text("Activé"),
@@ -1798,6 +1964,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Attendez la fin de la réponse, puis compactez."),
         "hermesContextCompactFailed": .text("Impossible de compacter cette conversation. Réessayez."),
         "hermesContextLoadFailed": .text("Impossible de charger le contexte et l'utilisation."),
+        "savedRecording": .text("Enregistrement sauvegardé"),
+        "transcribeOnServer": .text("Transcrire sur le serveur"),
+        "transcribeOnDevice": .text("Transcrire sur l’appareil"),
+        "exportRecording": .text("Exporter l’enregistrement"),
+        "recordingDiscard": .text("Supprimer l’enregistrement"),
+        "recordingDiscardConfirmation": .text("Voulez-vous vraiment supprimer cet enregistrement ?"),
+        "recordingExportFailed": .text("Impossible d’exporter cet enregistrement. Réessayez."),
+        "recordingTranscriptionFailed": .text("Échec de la transcription. Enregistrement sauvegardé."),
+        "recordingDiscardFailed": .text("Impossible de supprimer cet enregistrement. Réessayez."),
+        "recordingCaptureInterrupted": .text("Enregistrement interrompu. L’audio enregistré peut être incomplet."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Nécessite iOS 26 ou version ultérieure"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Non disponible pour cette langue"),
+        "transcribeOnDeviceNotAvailable": .text("Non disponible sur cet appareil"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("La reconnaissance vocale est désactivée pour Conduit dans Réglages"),
       ])
     case "it":
       return (.oneManyOther, [
@@ -1943,6 +2123,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Impossibile caricare i messaggi precedenti. Riprova."),
         "embedPreviewTitle": .text("Anteprima incorporata"),
         "chatComparisonTabsLabel": .text("Risposte dei modelli"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Modello"),
+        "chatComparisonSlotFailed": .text("Non riuscita"),
+        "chatComparisonStopAnswerAction": .text("Interrompi questa risposta"),
+        "chatStopResponseFailed": .text("Impossibile interrompere questa risposta."),
+        "chatMergedResponseTitle": .text("Risposta unita"),
+        "chatMergeResponsesAction": .text("Unisci le risposte"),
+        "chatMergeStopAction": .text("Interrompi l'unione"),
+        "chatMergeChooseDescription": .text("Scegli le risposte da unire. Selezionane almeno due; le originali restano invariate."),
+        "chatMergeErrorUnavailable": .text("Questo server non può unire le risposte."),
+        "chatMergeErrorFailed": .text("L'unione delle risposte non è riuscita. Le risposte originali restano invariate."),
+        "chatMergeErrorNotMergeable": .text("Ogni risposta deve terminare con del testo prima di poter essere unita."),
+        "chatMergeErrorOwnerChanged": .text("L'account o la chat sono cambiati, quindi l'unione è stata interrotta."),
+        "chatCompareModelsAction": .text("Confronta modelli"),
+        "chatCompareModelsDescription": .text("Invia a due modelli e confronta le risposte."),
+        "chatCompareNeedsMessage": .text("Scrivi prima un messaggio"),
+        "chatCompareFirstModel": .text("Primo modello"),
+        "chatCompareSecondModel": .text("Secondo modello"),
+        "chatCompareChooseModel": .text("Scegli un modello"),
+        "chatCompareStart": .text("Confronta"),
+        "chatCompareErrorUnavailable": .text("Il confronto tra modelli non è disponibile in questa chat."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ non è disponibile su questo server.", .other: "%1$@ non sono disponibili su questo server."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ non può leggere le immagini. Rimuovi l'immagine o scegli un altro modello.", .other: "%1$@ non possono leggere le immagini. Rimuovi l'immagine o scegli altri modelli."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ non può usare il terminale selezionato. Disattiva il terminale o scegli un altro modello.", .other: "%1$@ non possono usare il terminale selezionato. Disattiva il terminale o scegli altri modelli."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ non può eseguire l'interprete di codice. Disattivalo o scegli un altro modello.", .other: "%1$@ non possono eseguire l'interprete di codice. Disattivalo o scegli altri modelli."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Questa chat salva un livello di ragionamento che %1$@ non può usare. Rimuovilo nelle impostazioni della chat o scegli un altro modello.", .other: "Questa chat salva un livello di ragionamento che %1$@ non possono usare. Rimuovilo nelle impostazioni della chat o scegli altri modelli."])]),
+        "chatCompareErrorEffortPicker": .text("I modelli scelti richiedono livelli di ragionamento diversi. Imposta lo stesso livello per entrambi o scegli altri modelli."),
+        "chatCompareModelPair": .format("%1$@ e %2$@"),
+        "failedToLoadModels": .text("Impossibile caricare i modelli"),
         "embedPreviewDescription": .text("Carica l'anteprima incorporata quando ti serve."),
         "toolCallEmbeddedOutput": .text("Output incorporato"),
         "toolCallEmbeddedOutputDescription": .text("L'anteprima dell'output incorporato viene caricata su richiesta."),
@@ -1985,6 +2194,7 @@ extension ConduitStrings {
         "messageHintText": .text("Chiedi a Conduit"),
         "send": .text("Invia"),
         "stopGenerating": .text("Interrompi generazione"),
+        "voiceCallTitle": .text("Chiamata vocale"),
         "attachments": .text("Allegati"),
         "dictation": .text("Dettatura"),
         "stopRecording": .text("Interrompi registrazione"),
@@ -2078,6 +2288,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("La chat, l’account o il modello è cambiato mentre sceglievi. Non è stato allegato nulla."),
         "saveChat": .text("Salva chat"),
         "chatSaved": .text("Chat salvata nella cronologia"),
+        "temporaryChatTooltip": .text("Questa chat non apparirà nella cronologia"),
         "chatSaveFailed": .text("Impossibile salvare la chat"),
         "computerTitle": .text("Computer"),
         "enabled": .text("Attivo"),
@@ -2245,6 +2456,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Attendi la fine della risposta, poi compatta."),
         "hermesContextCompactFailed": .text("Impossibile compattare questa chat. Riprova."),
         "hermesContextLoadFailed": .text("Impossibile caricare contesto e utilizzo."),
+        "savedRecording": .text("Registrazione salvata"),
+        "transcribeOnServer": .text("Trascrivi sul server"),
+        "transcribeOnDevice": .text("Trascrivi sul dispositivo"),
+        "exportRecording": .text("Esporta registrazione"),
+        "recordingDiscard": .text("Elimina registrazione"),
+        "recordingDiscardConfirmation": .text("Vuoi davvero eliminare questa registrazione?"),
+        "recordingExportFailed": .text("Impossibile esportare questa registrazione. Riprova."),
+        "recordingTranscriptionFailed": .text("Trascrizione non riuscita. Registrazione salvata."),
+        "recordingDiscardFailed": .text("Impossibile eliminare questa registrazione. Riprova."),
+        "recordingCaptureInterrupted": .text("Registrazione interrotta. L’audio salvato potrebbe essere incompleto."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Richiede iOS 26 o versioni successive"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Non disponibile per questa lingua"),
+        "transcribeOnDeviceNotAvailable": .text("Non disponibile su questo dispositivo"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("Il riconoscimento vocale è disattivato per Conduit in Impostazioni"),
       ])
     case "ja":
       return (.otherOnly, [
@@ -2390,6 +2615,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("以前のメッセージを読み込めませんでした。もう一度お試しください。"),
         "embedPreviewTitle": .text("埋め込みプレビュー"),
         "chatComparisonTabsLabel": .text("モデルの応答"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("モデル"),
+        "chatComparisonSlotFailed": .text("失敗"),
+        "chatComparisonStopAnswerAction": .text("この応答を停止"),
+        "chatStopResponseFailed": .text("この回答を停止できませんでした。"),
+        "chatMergedResponseTitle": .text("統合された回答"),
+        "chatMergeResponsesAction": .text("回答を統合"),
+        "chatMergeStopAction": .text("統合を停止"),
+        "chatMergeChooseDescription": .text("統合する応答を選択してください。2 つ以上選択する必要があります。元の応答はそのまま残ります。"),
+        "chatMergeErrorUnavailable": .text("このサーバーでは応答を統合できません。"),
+        "chatMergeErrorFailed": .text("応答の統合に失敗しました。元の応答は変更されていません。"),
+        "chatMergeErrorNotMergeable": .text("統合するには、すべての応答がテキストで終わっている必要があります。"),
+        "chatMergeErrorOwnerChanged": .text("アカウントまたはチャットが変更されたため、統合を中止しました。"),
+        "chatCompareModelsAction": .text("モデルを比較"),
+        "chatCompareModelsDescription": .text("2つのモデルに送信して応答を比較します。"),
+        "chatCompareNeedsMessage": .text("先にメッセージを入力してください"),
+        "chatCompareFirstModel": .text("1つ目のモデル"),
+        "chatCompareSecondModel": .text("2つ目のモデル"),
+        "chatCompareChooseModel": .text("モデルを選択"),
+        "chatCompareStart": .text("比較する"),
+        "chatCompareErrorUnavailable": .text("このチャットではモデルの比較を利用できません。"),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ はこのサーバーで利用できません。"])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ は画像を読み取れません。画像を削除するか、別のモデルを選択してください。"])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ は選択したターミナルを使用できません。ターミナルをオフにするか、別のモデルを選択してください。"])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ はコードインタープリターを実行できません。オフにするか、別のモデルを選択してください。"])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "このチャットには、%1$@ が使用できない推論の強度が保存されています。チャット設定で削除するか、別のモデルを選択してください。"])]),
+        "chatCompareErrorEffortPicker": .text("選択したモデルには、それぞれ異なる推論の強度が必要です。両方に同じ強度を設定するか、別のモデルを選択してください。"),
+        "chatCompareModelPair": .format("%1$@ と %2$@"),
+        "failedToLoadModels": .text("モデルの読み込みに失敗しました"),
         "embedPreviewDescription": .text("必要なときに埋め込みプレビューを読み込みます。"),
         "toolCallEmbeddedOutput": .text("埋め込み出力"),
         "toolCallEmbeddedOutputDescription": .text("埋め込み出力のプレビューは必要なときに読み込めます。"),
@@ -2432,6 +2686,7 @@ extension ConduitStrings {
         "messageHintText": .text("Conduit に質問"),
         "send": .text("送信"),
         "stopGenerating": .text("生成を停止"),
+        "voiceCallTitle": .text("音声通話"),
         "attachments": .text("添付ファイル"),
         "dictation": .text("音声入力"),
         "stopRecording": .text("録音を停止"),
@@ -2525,6 +2780,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("選択中にチャット、アカウント、またはモデルが変わりました。何も添付されていません。"),
         "saveChat": .text("チャットを保存"),
         "chatSaved": .text("チャットを履歴に保存しました"),
+        "temporaryChatTooltip": .text("このチャットは履歴に表示されません"),
         "chatSaveFailed": .text("チャットの保存に失敗しました"),
         "computerTitle": .text("コンピューター"),
         "enabled": .text("オン"),
@@ -2692,6 +2948,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("返信が終わるのを待ってから圧縮してください。"),
         "hermesContextCompactFailed": .text("このチャットを圧縮できませんでした。もう一度お試しください。"),
         "hermesContextLoadFailed": .text("コンテキストと使用量を読み込めませんでした。"),
+        "savedRecording": .text("保存済みの録音"),
+        "transcribeOnServer": .text("サーバーで文字起こし"),
+        "transcribeOnDevice": .text("デバイスで文字起こし"),
+        "exportRecording": .text("録音を書き出す"),
+        "recordingDiscard": .text("録音を破棄"),
+        "recordingDiscardConfirmation": .text("この録音を破棄してもよろしいですか？"),
+        "recordingExportFailed": .text("この録音を書き出せませんでした。もう一度お試しください。"),
+        "recordingTranscriptionFailed": .text("文字起こしに失敗しました。録音は保存されています。"),
+        "recordingDiscardFailed": .text("この録音を破棄できませんでした。もう一度お試しください。"),
+        "recordingCaptureInterrupted": .text("録音が中断されました。保存された音声は一部が欠けている可能性があります。"),
+        "transcribeOnDeviceNeedsNewerIos": .text("iOS 26 以降が必要です"),
+        "transcribeOnDeviceLanguageNotSupported": .text("この言語では使用できません"),
+        "transcribeOnDeviceNotAvailable": .text("このデバイスでは使用できません"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("設定で Conduit の音声認識がオフになっています"),
       ])
     case "ko":
       return (.otherOnly, [
@@ -2837,6 +3107,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("이전 메시지를 불러오지 못했습니다. 다시 시도하세요."),
         "embedPreviewTitle": .text("임베드 미리보기"),
         "chatComparisonTabsLabel": .text("모델 응답"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("모델"),
+        "chatComparisonSlotFailed": .text("실패"),
+        "chatComparisonStopAnswerAction": .text("이 응답 중지"),
+        "chatStopResponseFailed": .text("이 응답을 중지하지 못했습니다."),
+        "chatMergedResponseTitle": .text("병합된 응답"),
+        "chatMergeResponsesAction": .text("응답 병합"),
+        "chatMergeStopAction": .text("병합 중지"),
+        "chatMergeChooseDescription": .text("병합할 응답을 선택하세요. 두 개 이상 선택해야 하며, 원래 응답은 그대로 유지됩니다."),
+        "chatMergeErrorUnavailable": .text("이 서버에서는 응답을 병합할 수 없습니다."),
+        "chatMergeErrorFailed": .text("응답을 병합하지 못했습니다. 원래 응답은 변경되지 않았습니다."),
+        "chatMergeErrorNotMergeable": .text("병합하려면 모든 응답이 텍스트로 끝나야 합니다."),
+        "chatMergeErrorOwnerChanged": .text("계정 또는 채팅이 변경되어 병합이 중지되었습니다."),
+        "chatCompareModelsAction": .text("모델 비교"),
+        "chatCompareModelsDescription": .text("두 모델에 보내 응답을 비교합니다."),
+        "chatCompareNeedsMessage": .text("먼저 메시지를 입력하세요"),
+        "chatCompareFirstModel": .text("첫 번째 모델"),
+        "chatCompareSecondModel": .text("두 번째 모델"),
+        "chatCompareChooseModel": .text("모델 선택"),
+        "chatCompareStart": .text("비교"),
+        "chatCompareErrorUnavailable": .text("이 채팅에서는 모델 비교를 사용할 수 없습니다."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@은(는) 이 서버에서 사용할 수 없습니다."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@은(는) 이미지를 읽을 수 없습니다. 이미지를 제거하거나 다른 모델을 선택하세요."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@은(는) 선택한 터미널을 사용할 수 없습니다. 터미널을 끄거나 다른 모델을 선택하세요."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@은(는) 코드 인터프리터를 실행할 수 없습니다. 코드 인터프리터를 끄거나 다른 모델을 선택하세요."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "이 채팅에는 %1$@이(가) 사용할 수 없는 추론 강도가 저장되어 있습니다. 채팅 설정에서 제거하거나 다른 모델을 선택하세요."])]),
+        "chatCompareErrorEffortPicker": .text("선택한 모델마다 필요한 추론 강도가 다릅니다. 두 모델에 같은 강도를 설정하거나 다른 모델을 선택하세요."),
+        "chatCompareModelPair": .format("%1$@ 및 %2$@"),
+        "failedToLoadModels": .text("모델을 불러오지 못했습니다"),
         "embedPreviewDescription": .text("필요할 때 임베드 미리보기를 불러옵니다."),
         "toolCallEmbeddedOutput": .text("임베드된 출력"),
         "toolCallEmbeddedOutputDescription": .text("임베드된 출력의 미리보기는 필요할 때 불러옵니다."),
@@ -2879,6 +3178,7 @@ extension ConduitStrings {
         "messageHintText": .text("Conduit에게 물어보기"),
         "send": .text("전송"),
         "stopGenerating": .text("생성 중지"),
+        "voiceCallTitle": .text("음성 통화"),
         "attachments": .text("첨부 파일"),
         "dictation": .text("받아쓰기"),
         "stopRecording": .text("녹음 중지"),
@@ -2972,6 +3272,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("선택하는 동안 채팅, 계정 또는 모델이 바뀌었습니다. 아무것도 첨부되지 않았습니다."),
         "saveChat": .text("채팅 저장"),
         "chatSaved": .text("채팅이 기록에 저장되었습니다"),
+        "temporaryChatTooltip": .text("이 채팅은 기록에 나타나지 않습니다"),
         "chatSaveFailed": .text("채팅 저장에 실패했습니다"),
         "computerTitle": .text("컴퓨터"),
         "enabled": .text("켜짐"),
@@ -3139,6 +3440,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("응답이 끝날 때까지 기다린 후 압축하세요."),
         "hermesContextCompactFailed": .text("이 채팅을 압축하지 못했습니다. 다시 시도하세요."),
         "hermesContextLoadFailed": .text("컨텍스트 및 사용량을 불러오지 못했습니다."),
+        "savedRecording": .text("저장된 녹음"),
+        "transcribeOnServer": .text("서버에서 텍스트로 변환"),
+        "transcribeOnDevice": .text("기기에서 텍스트로 변환"),
+        "exportRecording": .text("녹음 내보내기"),
+        "recordingDiscard": .text("녹음 삭제"),
+        "recordingDiscardConfirmation": .text("이 녹음을 삭제하시겠습니까?"),
+        "recordingExportFailed": .text("이 녹음을 내보내지 못했습니다. 다시 시도하세요."),
+        "recordingTranscriptionFailed": .text("텍스트 변환에 실패했습니다. 녹음은 저장되었습니다."),
+        "recordingDiscardFailed": .text("이 녹음을 삭제하지 못했습니다. 다시 시도하세요."),
+        "recordingCaptureInterrupted": .text("녹음이 중단되었습니다. 저장된 오디오가 완전하지 않을 수 있습니다."),
+        "transcribeOnDeviceNeedsNewerIos": .text("iOS 26 이상이 필요합니다"),
+        "transcribeOnDeviceLanguageNotSupported": .text("이 언어에서는 사용할 수 없습니다"),
+        "transcribeOnDeviceNotAvailable": .text("이 기기에서는 사용할 수 없습니다"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("설정에서 Conduit의 음성 인식이 꺼져 있습니다"),
       ])
     case "nl":
       return (.oneOther, [
@@ -3284,6 +3599,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Eerdere berichten konden niet worden geladen. Probeer het opnieuw."),
         "embedPreviewTitle": .text("Ingesloten voorvertoning"),
         "chatComparisonTabsLabel": .text("Modelreacties"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Model"),
+        "chatComparisonSlotFailed": .text("Mislukt"),
+        "chatComparisonStopAnswerAction": .text("Deze reactie stoppen"),
+        "chatStopResponseFailed": .text("Kon dit antwoord niet stoppen."),
+        "chatMergedResponseTitle": .text("Samengevoegd antwoord"),
+        "chatMergeResponsesAction": .text("Antwoorden samenvoegen"),
+        "chatMergeStopAction": .text("Samenvoegen stoppen"),
+        "chatMergeChooseDescription": .text("Kies de reacties die je wilt samenvoegen. Kies er minstens twee; de originelen blijven zoals ze zijn."),
+        "chatMergeErrorUnavailable": .text("Deze server kan antwoorden niet samenvoegen."),
+        "chatMergeErrorFailed": .text("Het samenvoegen van de reacties is mislukt. De oorspronkelijke reacties zijn ongewijzigd."),
+        "chatMergeErrorNotMergeable": .text("Elke reactie moet met tekst eindigen voordat ze kunnen worden samengevoegd."),
+        "chatMergeErrorOwnerChanged": .text("Het account of de chat is gewijzigd, dus het samenvoegen is gestopt."),
+        "chatCompareModelsAction": .text("Modellen vergelijken"),
+        "chatCompareModelsDescription": .text("Stuur naar twee modellen en vergelijk de reacties."),
+        "chatCompareNeedsMessage": .text("Typ eerst een bericht"),
+        "chatCompareFirstModel": .text("Eerste model"),
+        "chatCompareSecondModel": .text("Tweede model"),
+        "chatCompareChooseModel": .text("Kies een model"),
+        "chatCompareStart": .text("Vergelijken"),
+        "chatCompareErrorUnavailable": .text("Modellen vergelijken is niet beschikbaar in deze chat."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ is niet beschikbaar op deze server.", .other: "%1$@ zijn niet beschikbaar op deze server."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ kan geen afbeeldingen lezen. Verwijder de afbeelding of kies een ander model.", .other: "%1$@ kunnen geen afbeeldingen lezen. Verwijder de afbeelding of kies andere modellen."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ kan de geselecteerde terminal niet gebruiken. Schakel de terminal uit of kies een ander model.", .other: "%1$@ kunnen de geselecteerde terminal niet gebruiken. Schakel de terminal uit of kies andere modellen."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ kan de code-interpreter niet uitvoeren. Schakel de interpreter uit of kies een ander model.", .other: "%1$@ kunnen de code-interpreter niet uitvoeren. Schakel de interpreter uit of kies andere modellen."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Deze chat slaat een redeneerniveau op dat %1$@ niet kan gebruiken. Verwijder het in de chatinstellingen of kies een ander model.", .other: "Deze chat slaat een redeneerniveau op dat %1$@ niet kunnen gebruiken. Verwijder het in de chatinstellingen of kies andere modellen."])]),
+        "chatCompareErrorEffortPicker": .text("De gekozen modellen hebben verschillende redeneerniveaus nodig. Stel voor beide hetzelfde niveau in of kies andere modellen."),
+        "chatCompareModelPair": .format("%1$@ en %2$@"),
+        "failedToLoadModels": .text("Kan modellen niet laden"),
         "embedPreviewDescription": .text("Laad de ingesloten voorvertoning wanneer je die nodig hebt."),
         "toolCallEmbeddedOutput": .text("Ingesloten uitvoer"),
         "toolCallEmbeddedOutputDescription": .text("De voorvertoning van de ingesloten uitvoer wordt op verzoek geladen."),
@@ -3326,6 +3670,7 @@ extension ConduitStrings {
         "messageHintText": .text("Vraag Conduit"),
         "send": .text("Verzenden"),
         "stopGenerating": .text("Stop met genereren"),
+        "voiceCallTitle": .text("Spraakoproep"),
         "attachments": .text("Bijlagen"),
         "dictation": .text("Dicteren"),
         "stopRecording": .text("Opname stoppen"),
@@ -3419,6 +3764,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("De chat, het account of het model is gewijzigd terwijl je koos. Er is niets bijgevoegd."),
         "saveChat": .text("Chat opslaan"),
         "chatSaved": .text("Chat opgeslagen in geschiedenis"),
+        "temporaryChatTooltip": .text("Deze chat verschijnt niet in de geschiedenis"),
         "chatSaveFailed": .text("Chat opslaan mislukt"),
         "computerTitle": .text("Computer"),
         "enabled": .text("Aan"),
@@ -3586,6 +3932,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Wacht tot het antwoord klaar is en compacteer dan."),
         "hermesContextCompactFailed": .text("Kan deze chat niet compacteren. Probeer het opnieuw."),
         "hermesContextLoadFailed": .text("Kan context en gebruik niet laden."),
+        "savedRecording": .text("Opgeslagen opname"),
+        "transcribeOnServer": .text("Transcriberen op de server"),
+        "transcribeOnDevice": .text("Transcriberen op het apparaat"),
+        "exportRecording": .text("Opname exporteren"),
+        "recordingDiscard": .text("Opname verwijderen"),
+        "recordingDiscardConfirmation": .text("Weet je zeker dat je deze opname wilt verwijderen?"),
+        "recordingExportFailed": .text("Deze opname kon niet worden geëxporteerd. Probeer het opnieuw."),
+        "recordingTranscriptionFailed": .text("Transcriptie mislukt. Opname opgeslagen."),
+        "recordingDiscardFailed": .text("Deze opname kon niet worden verwijderd. Probeer het opnieuw."),
+        "recordingCaptureInterrupted": .text("Opname onderbroken. De opgeslagen audio is mogelijk onvolledig."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Vereist iOS 26 of nieuwer"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Niet beschikbaar voor deze taal"),
+        "transcribeOnDeviceNotAvailable": .text("Niet beschikbaar op dit apparaat"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("Spraakherkenning staat uit voor Conduit in Instellingen"),
       ])
     case "pl":
       return (.polish, [
@@ -3731,6 +4091,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Nie udało się wczytać wcześniejszych wiadomości. Spróbuj ponownie."),
         "embedPreviewTitle": .text("Osadzony podgląd"),
         "chatComparisonTabsLabel": .text("Odpowiedzi modeli"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Model"),
+        "chatComparisonSlotFailed": .text("Nie powiodło się"),
+        "chatComparisonStopAnswerAction": .text("Zatrzymaj tę odpowiedź"),
+        "chatStopResponseFailed": .text("Nie udało się zatrzymać tej odpowiedzi."),
+        "chatMergedResponseTitle": .text("Połączona odpowiedź"),
+        "chatMergeResponsesAction": .text("Połącz odpowiedzi"),
+        "chatMergeStopAction": .text("Zatrzymaj łączenie"),
+        "chatMergeChooseDescription": .text("Wybierz odpowiedzi do scalenia. Wybierz co najmniej dwie; oryginały pozostają bez zmian."),
+        "chatMergeErrorUnavailable": .text("Ten serwer nie może scalać odpowiedzi."),
+        "chatMergeErrorFailed": .text("Nie udało się scalić odpowiedzi. Oryginalne odpowiedzi pozostały bez zmian."),
+        "chatMergeErrorNotMergeable": .text("Każda odpowiedź musi kończyć się tekstem, aby można je było scalić."),
+        "chatMergeErrorOwnerChanged": .text("Konto lub czat zostały zmienione, więc scalanie zostało zatrzymane."),
+        "chatCompareModelsAction": .text("Porównaj modele"),
+        "chatCompareModelsDescription": .text("Wyślij do dwóch modeli i porównaj odpowiedzi."),
+        "chatCompareNeedsMessage": .text("Najpierw wpisz wiadomość"),
+        "chatCompareFirstModel": .text("Pierwszy model"),
+        "chatCompareSecondModel": .text("Drugi model"),
+        "chatCompareChooseModel": .text("Wybierz model"),
+        "chatCompareStart": .text("Porównaj"),
+        "chatCompareErrorUnavailable": .text("Porównywanie modeli nie jest dostępne w tym czacie."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ jest niedostępny na tym serwerze.", .other: "Modele %1$@ są niedostępne na tym serwerze."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ nie potrafi czytać obrazów. Usuń obraz lub wybierz inny model.", .other: "Modele %1$@ nie potrafią czytać obrazów. Usuń obraz lub wybierz inne modele."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ nie może używać wybranego terminala. Wyłącz terminal lub wybierz inny model.", .other: "Modele %1$@ nie mogą używać wybranego terminala. Wyłącz terminal lub wybierz inne modele."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ nie może uruchamiać interpretera kodu. Wyłącz go lub wybierz inny model.", .other: "Modele %1$@ nie mogą uruchamiać interpretera kodu. Wyłącz go lub wybierz inne modele."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Ten czat zapisuje poziom rozumowania, którego model %1$@ nie może używać. Usuń go w ustawieniach czatu lub wybierz inny model.", .other: "Ten czat zapisuje poziom rozumowania, którego modele %1$@ nie mogą używać. Usuń go w ustawieniach czatu lub wybierz inne modele."])]),
+        "chatCompareErrorEffortPicker": .text("Wybrane modele wymagają różnych poziomów rozumowania. Ustaw ten sam poziom dla obu albo wybierz inne modele."),
+        "chatCompareModelPair": .format("%1$@ i %2$@"),
+        "failedToLoadModels": .text("Nie udało się wczytać modeli"),
         "embedPreviewDescription": .text("Wczytaj osadzony podgląd, gdy będzie potrzebny."),
         "toolCallEmbeddedOutput": .text("Osadzone wyjście"),
         "toolCallEmbeddedOutputDescription": .text("Podgląd osadzonego wyjścia wczytuje się na żądanie."),
@@ -3773,6 +4162,7 @@ extension ConduitStrings {
         "messageHintText": .text("Zapytaj Conduit"),
         "send": .text("Wyślij"),
         "stopGenerating": .text("Zatrzymaj generowanie"),
+        "voiceCallTitle": .text("Połączenie głosowe"),
         "attachments": .text("Załączniki"),
         "dictation": .text("Dyktowanie"),
         "stopRecording": .text("Zatrzymaj nagrywanie"),
@@ -3866,6 +4256,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("Czat, konto lub model zmienił się podczas wybierania. Nic nie zostało dołączone."),
         "saveChat": .text("Zapisz czat"),
         "chatSaved": .text("Czat zapisany w historii"),
+        "temporaryChatTooltip": .text("Ten czat nie pojawi się w historii"),
         "chatSaveFailed": .text("Nie udało się zapisać czatu"),
         "computerTitle": .text("Komputer"),
         "enabled": .text("Wł."),
@@ -4033,6 +4424,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Poczekaj na zakończenie odpowiedzi, a potem kompaktuj."),
         "hermesContextCompactFailed": .text("Nie udało się skompaktować tego czatu. Spróbuj ponownie."),
         "hermesContextLoadFailed": .text("Nie udało się wczytać kontekstu i użycia."),
+        "savedRecording": .text("Zapisane nagranie"),
+        "transcribeOnServer": .text("Transkrypcja na serwerze"),
+        "transcribeOnDevice": .text("Transkrypcja na urządzeniu"),
+        "exportRecording": .text("Eksportuj nagranie"),
+        "recordingDiscard": .text("Odrzuć nagranie"),
+        "recordingDiscardConfirmation": .text("Czy na pewno chcesz odrzucić to nagranie?"),
+        "recordingExportFailed": .text("Nie udało się wyeksportować nagrania."),
+        "recordingTranscriptionFailed": .text("Nie udało się utworzyć transkrypcji. Nagranie jest zapisane. Spróbuj ponownie lub wybierz inną metodę transkrypcji."),
+        "recordingDiscardFailed": .text("Nie udało się odrzucić nagrania. Spróbuj ponownie."),
+        "recordingCaptureInterrupted": .text("Nagrywanie przerwane. Zapisane nagranie może być niekompletne."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Wymaga systemu iOS 26 lub nowszego"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Niedostępne dla tego języka"),
+        "transcribeOnDeviceNotAvailable": .text("Niedostępne na tym urządzeniu"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("Rozpoznawanie mowy jest wyłączone dla Conduit w Ustawieniach"),
       ])
     case "ru":
       return (.russian, [
@@ -4178,6 +4583,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Не удалось загрузить предыдущие сообщения. Повторите попытку."),
         "embedPreviewTitle": .text("Встроенный предпросмотр"),
         "chatComparisonTabsLabel": .text("Ответы моделей"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Модель"),
+        "chatComparisonSlotFailed": .text("Ошибка"),
+        "chatComparisonStopAnswerAction": .text("Остановить этот ответ"),
+        "chatStopResponseFailed": .text("Не удалось остановить этот ответ."),
+        "chatMergedResponseTitle": .text("Объединённый ответ"),
+        "chatMergeResponsesAction": .text("Объединить ответы"),
+        "chatMergeStopAction": .text("Остановить объединение"),
+        "chatMergeChooseDescription": .text("Выберите ответы для объединения. Выберите не меньше двух; исходные ответы остаются без изменений."),
+        "chatMergeErrorUnavailable": .text("Этот сервер не может объединять ответы."),
+        "chatMergeErrorFailed": .text("Не удалось объединить ответы. Исходные ответы не изменены."),
+        "chatMergeErrorNotMergeable": .text("Чтобы объединить ответы, каждый из них должен завершаться текстом."),
+        "chatMergeErrorOwnerChanged": .text("Аккаунт или чат изменился, поэтому объединение остановлено."),
+        "chatCompareModelsAction": .text("Сравнить модели"),
+        "chatCompareModelsDescription": .text("Отправить двум моделям и сравнить ответы."),
+        "chatCompareNeedsMessage": .text("Сначала введите сообщение"),
+        "chatCompareFirstModel": .text("Первая модель"),
+        "chatCompareSecondModel": .text("Вторая модель"),
+        "chatCompareChooseModel": .text("Выберите модель"),
+        "chatCompareStart": .text("Сравнить"),
+        "chatCompareErrorUnavailable": .text("Сравнение моделей недоступно в этом чате."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Модель %1$@ недоступна на этом сервере.", .other: "Модели %1$@ недоступны на этом сервере."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Модель %1$@ не умеет читать изображения. Удалите изображение или выберите другую модель.", .other: "Модели %1$@ не умеют читать изображения. Удалите изображение или выберите другие модели."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Модель %1$@ не может использовать выбранный терминал. Отключите терминал или выберите другую модель.", .other: "Модели %1$@ не могут использовать выбранный терминал. Отключите терминал или выберите другие модели."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Модель %1$@ не может запускать интерпретатор кода. Отключите его или выберите другую модель.", .other: "Модели %1$@ не могут запускать интерпретатор кода. Отключите его или выберите другие модели."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "В этом чате сохранён уровень рассуждений, который модель %1$@ не может использовать. Удалите его в настройках чата или выберите другую модель.", .other: "В этом чате сохранён уровень рассуждений, который модели %1$@ не могут использовать. Удалите его в настройках чата или выберите другие модели."])]),
+        "chatCompareErrorEffortPicker": .text("Выбранным моделям нужны разные уровни рассуждений. Задайте одинаковый уровень для обеих или выберите другие модели."),
+        "chatCompareModelPair": .format("%1$@ и %2$@"),
+        "failedToLoadModels": .text("Не удалось загрузить модели"),
         "embedPreviewDescription": .text("Загрузите встроенный предпросмотр, когда он понадобится."),
         "toolCallEmbeddedOutput": .text("Встроенный вывод"),
         "toolCallEmbeddedOutputDescription": .text("Предпросмотр встроенного вывода загружается по запросу."),
@@ -4220,6 +4654,7 @@ extension ConduitStrings {
         "messageHintText": .text("Спросите Conduit"),
         "send": .text("Отправить"),
         "stopGenerating": .text("Остановить генерацию"),
+        "voiceCallTitle": .text("Голосовой звонок"),
         "attachments": .text("Вложения"),
         "dictation": .text("Диктовка"),
         "stopRecording": .text("Остановить запись"),
@@ -4313,6 +4748,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("Чат, аккаунт или модель изменились, пока вы выбирали. Ничего не прикреплено."),
         "saveChat": .text("Сохранить чат"),
         "chatSaved": .text("Чат сохранён в истории"),
+        "temporaryChatTooltip": .text("Этот чат не появится в истории"),
         "chatSaveFailed": .text("Не удалось сохранить чат"),
         "computerTitle": .text("Компьютер"),
         "enabled": .text("Вкл."),
@@ -4480,6 +4916,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Дождитесь окончания ответа, затем сожмите чат."),
         "hermesContextCompactFailed": .text("Не удалось сжать этот чат. Попробуйте ещё раз."),
         "hermesContextLoadFailed": .text("Не удалось загрузить контекст и использование."),
+        "savedRecording": .text("Сохранённая запись"),
+        "transcribeOnServer": .text("Распознать на сервере"),
+        "transcribeOnDevice": .text("Распознать на устройстве"),
+        "exportRecording": .text("Экспортировать запись"),
+        "recordingDiscard": .text("Удалить запись"),
+        "recordingDiscardConfirmation": .text("Вы действительно хотите удалить эту запись?"),
+        "recordingExportFailed": .text("Не удалось экспортировать эту запись. Повторите попытку."),
+        "recordingTranscriptionFailed": .text("Не удалось распознать речь. Запись сохранена."),
+        "recordingDiscardFailed": .text("Не удалось удалить эту запись. Повторите попытку."),
+        "recordingCaptureInterrupted": .text("Запись прервана. Сохранённое аудио может быть неполным."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Требуется iOS 26 или новее"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Недоступно для этого языка"),
+        "transcribeOnDeviceNotAvailable": .text("Недоступно на этом устройстве"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("Распознавание речи для Conduit отключено в Настройках"),
       ])
     case "sk":
       return (.czech, [
@@ -4625,6 +5075,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Staršie správy sa nepodarilo načítať. Skúste to znova."),
         "embedPreviewTitle": .text("Vložená ukážka"),
         "chatComparisonTabsLabel": .text("Odpovede modelov"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Model"),
+        "chatComparisonSlotFailed": .text("Zlyhalo"),
+        "chatComparisonStopAnswerAction": .text("Zastaviť túto odpoveď"),
+        "chatStopResponseFailed": .text("Túto odpoveď sa nepodarilo zastaviť."),
+        "chatMergedResponseTitle": .text("Zlúčená odpoveď"),
+        "chatMergeResponsesAction": .text("Zlúčiť odpovede"),
+        "chatMergeStopAction": .text("Zastaviť zlúčenie"),
+        "chatMergeChooseDescription": .text("Vyberte odpovede na zlúčenie. Vyberte aspoň dve; pôvodné odpovede zostanú nezmenené."),
+        "chatMergeErrorUnavailable": .text("Tento server nevie zlučovať odpovede."),
+        "chatMergeErrorFailed": .text("Zlúčenie odpovedí zlyhalo. Pôvodné odpovede zostávajú nezmenené."),
+        "chatMergeErrorNotMergeable": .text("Skôr než sa odpovede dajú zlúčiť, každá z nich musí končiť nejakým textom."),
+        "chatMergeErrorOwnerChanged": .text("Účet alebo chat sa zmenil, preto sa zlúčenie zastavilo."),
+        "chatCompareModelsAction": .text("Porovnať modely"),
+        "chatCompareModelsDescription": .text("Odoslať dvom modelom a porovnať odpovede."),
+        "chatCompareNeedsMessage": .text("Najprv napíšte správu"),
+        "chatCompareFirstModel": .text("Prvý model"),
+        "chatCompareSecondModel": .text("Druhý model"),
+        "chatCompareChooseModel": .text("Vyberte model"),
+        "chatCompareStart": .text("Porovnať"),
+        "chatCompareErrorUnavailable": .text("Porovnávanie modelov nie je v tomto chate k dispozícii."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ nie je na tomto serveri k dispozícii.", .other: "Modely %1$@ nie sú na tomto serveri k dispozícii."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ nevie čítať obrázky. Odstráňte obrázok alebo vyberte iný model.", .other: "Modely %1$@ nevedia čítať obrázky. Odstráňte obrázok alebo vyberte iné modely."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ nevie použiť vybraný terminál. Vypnite terminál alebo vyberte iný model.", .other: "Modely %1$@ nevedia použiť vybraný terminál. Vypnite terminál alebo vyberte iné modely."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Model %1$@ nevie spúšťať interpret kódu. Vypnite ho alebo vyberte iný model.", .other: "Modely %1$@ nevedia spúšťať interpret kódu. Vypnite ho alebo vyberte iné modely."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "Tento chat ukladá úroveň uvažovania, ktorú model %1$@ nevie použiť. Odstráňte ju v nastaveniach chatu alebo vyberte iný model.", .other: "Tento chat ukladá úroveň uvažovania, ktorú modely %1$@ nevedia použiť. Odstráňte ju v nastaveniach chatu alebo vyberte iné modely."])]),
+        "chatCompareErrorEffortPicker": .text("Vybrané modely potrebujú rôzne úrovne uvažovania. Nastavte pre oba rovnakú úroveň alebo vyberte iné modely."),
+        "chatCompareModelPair": .format("%1$@ a %2$@"),
+        "failedToLoadModels": .text("Modely sa nepodarilo načítať"),
         "embedPreviewDescription": .text("Vložená ukážka sa načíta, keď ju budete potrebovať."),
         "toolCallEmbeddedOutput": .text("Vložený výstup"),
         "toolCallEmbeddedOutputDescription": .text("Ukážka vloženého výstupu sa načíta na požiadanie."),
@@ -4667,6 +5146,7 @@ extension ConduitStrings {
         "messageHintText": .text("Opýtať sa Conduitu"),
         "send": .text("Odoslať"),
         "stopGenerating": .text("Zastaviť generovanie"),
+        "voiceCallTitle": .text("Hlasový hovor"),
         "attachments": .text("Prílohy"),
         "dictation": .text("Diktovanie"),
         "stopRecording": .text("Zastaviť nahrávanie"),
@@ -4760,6 +5240,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("Chat, účet alebo model sa počas výberu zmenil. Nič nebolo pripojené."),
         "saveChat": .text("Uložiť chat"),
         "chatSaved": .text("Chat uložený do histórie"),
+        "temporaryChatTooltip": .text("Tento chat sa nezobrazí v histórii"),
         "chatSaveFailed": .text("Chat sa nepodarilo uložiť"),
         "computerTitle": .text("Počítač"),
         "enabled": .text("Zapnuté"),
@@ -4927,6 +5408,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Počkajte, kým sa odpoveď dokončí, a potom chat zhustite."),
         "hermesContextCompactFailed": .text("Tento chat sa nepodarilo zhustiť. Skúste to znova."),
         "hermesContextLoadFailed": .text("Kontext a využitie sa nepodarilo načítať."),
+        "savedRecording": .text("Uložená nahrávka"),
+        "transcribeOnServer": .text("Prepísať na serveri"),
+        "transcribeOnDevice": .text("Prepísať v zariadení"),
+        "exportRecording": .text("Exportovať nahrávku"),
+        "recordingDiscard": .text("Zahodiť nahrávku"),
+        "recordingDiscardConfirmation": .text("Naozaj chcete túto nahrávku zahodiť?"),
+        "recordingExportFailed": .text("Túto nahrávku sa nepodarilo exportovať. Skúste to znova."),
+        "recordingTranscriptionFailed": .text("Prepis zlyhal. Nahrávka je uložená."),
+        "recordingDiscardFailed": .text("Túto nahrávku sa nepodarilo zahodiť. Skúste to znova."),
+        "recordingCaptureInterrupted": .text("Nahrávanie bolo prerušené. Uložený zvuk nemusí byť úplný."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Vyžaduje iOS 26 alebo novší"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Pre tento jazyk nie je k dispozícii"),
+        "transcribeOnDeviceNotAvailable": .text("Na tomto zariadení nie je k dispozícii"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("Rozpoznávanie reči je pre Conduit v Nastaveniach vypnuté"),
       ])
     case "zh-Hans":
       return (.otherOnly, [
@@ -5072,6 +5567,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("无法加载较早的消息。请重试。"),
         "embedPreviewTitle": .text("嵌入预览"),
         "chatComparisonTabsLabel": .text("模型回复"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("模型"),
+        "chatComparisonSlotFailed": .text("失败"),
+        "chatComparisonStopAnswerAction": .text("停止此回复"),
+        "chatStopResponseFailed": .text("无法停止此回复。"),
+        "chatMergedResponseTitle": .text("合并的回答"),
+        "chatMergeResponsesAction": .text("合并回答"),
+        "chatMergeStopAction": .text("停止合并"),
+        "chatMergeChooseDescription": .text("选择要合并的回复。至少选择两条；原始回复将保持不变。"),
+        "chatMergeErrorUnavailable": .text("此服务器无法合并回复。"),
+        "chatMergeErrorFailed": .text("合并回复失败。原始回复未更改。"),
+        "chatMergeErrorNotMergeable": .text("每条回复都必须以文本结尾，才能合并。"),
+        "chatMergeErrorOwnerChanged": .text("账户或聊天已更改，因此合并已停止。"),
+        "chatCompareModelsAction": .text("比较模型"),
+        "chatCompareModelsDescription": .text("发送给两个模型并比较回复。"),
+        "chatCompareNeedsMessage": .text("请先输入消息"),
+        "chatCompareFirstModel": .text("第一个模型"),
+        "chatCompareSecondModel": .text("第二个模型"),
+        "chatCompareChooseModel": .text("选择模型"),
+        "chatCompareStart": .text("比较"),
+        "chatCompareErrorUnavailable": .text("此聊天中无法比较模型。"),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ 在此服务器上不可用。"])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ 无法读取图片。请移除图片或选择其他模型。"])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ 无法使用所选终端。请关闭终端或选择其他模型。"])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ 无法运行代码解释器。请将其关闭或选择其他模型。"])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "此聊天保存了 %1$@ 无法使用的推理强度。请在聊天设置中移除它，或选择其他模型。"])]),
+        "chatCompareErrorEffortPicker": .text("所选模型需要不同的推理强度。请为两者设置相同的强度，或选择其他模型。"),
+        "chatCompareModelPair": .format("%1$@ 和 %2$@"),
+        "failedToLoadModels": .text("无法加载模型"),
         "embedPreviewDescription": .text("需要时再加载嵌入预览。"),
         "toolCallEmbeddedOutput": .text("嵌入的输出"),
         "toolCallEmbeddedOutputDescription": .text("按需加载嵌入输出的预览。"),
@@ -5114,6 +5638,7 @@ extension ConduitStrings {
         "messageHintText": .text("问 Conduit"),
         "send": .text("发送"),
         "stopGenerating": .text("停止生成"),
+        "voiceCallTitle": .text("语音通话"),
         "attachments": .text("附件"),
         "dictation": .text("听写"),
         "stopRecording": .text("停止录音"),
@@ -5207,6 +5732,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("选择期间聊天、账户或模型已更改。未附加任何内容。"),
         "saveChat": .text("保存聊天"),
         "chatSaved": .text("聊天已保存到历史记录"),
+        "temporaryChatTooltip": .text("此聊天不会出现在历史记录中"),
         "chatSaveFailed": .text("无法保存聊天"),
         "computerTitle": .text("电脑"),
         "enabled": .text("开启"),
@@ -5374,6 +5900,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("请等待回复完成后再压缩。"),
         "hermesContextCompactFailed": .text("无法压缩此聊天，请重试。"),
         "hermesContextLoadFailed": .text("无法加载上下文与用量。"),
+        "savedRecording": .text("已保存的录音"),
+        "transcribeOnServer": .text("在服务器上转写"),
+        "transcribeOnDevice": .text("在设备上转写"),
+        "exportRecording": .text("导出录音"),
+        "recordingDiscard": .text("丢弃录音"),
+        "recordingDiscardConfirmation": .text("确定要丢弃此录音吗？"),
+        "recordingExportFailed": .text("无法导出此录音。请重试。"),
+        "recordingTranscriptionFailed": .text("转写失败。录音已保存。"),
+        "recordingDiscardFailed": .text("无法丢弃此录音。请重试。"),
+        "recordingCaptureInterrupted": .text("录音已中断。保存的音频可能不完整。"),
+        "transcribeOnDeviceNeedsNewerIos": .text("需要 iOS 26 或更高版本"),
+        "transcribeOnDeviceLanguageNotSupported": .text("此语言不可用"),
+        "transcribeOnDeviceNotAvailable": .text("此设备不可用"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("已在“设置”中为 Conduit 关闭语音识别"),
       ])
     case "zh-Hant":
       return (.otherOnly, [
@@ -5519,6 +6059,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("無法載入較早的訊息。請再試一次。"),
         "embedPreviewTitle": .text("嵌入預覽"),
         "chatComparisonTabsLabel": .text("模型回覆"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("模型"),
+        "chatComparisonSlotFailed": .text("失敗"),
+        "chatComparisonStopAnswerAction": .text("停止此回覆"),
+        "chatStopResponseFailed": .text("無法停止此回覆。"),
+        "chatMergedResponseTitle": .text("合併的回答"),
+        "chatMergeResponsesAction": .text("合併回答"),
+        "chatMergeStopAction": .text("停止合併"),
+        "chatMergeChooseDescription": .text("選擇要合併的回覆。至少選擇兩則；原始回覆會維持不變。"),
+        "chatMergeErrorUnavailable": .text("此伺服器無法合併回覆。"),
+        "chatMergeErrorFailed": .text("合併回覆失敗。原始回覆未變更。"),
+        "chatMergeErrorNotMergeable": .text("每則回覆都必須以文字結尾，才能合併。"),
+        "chatMergeErrorOwnerChanged": .text("帳戶或聊天已變更，因此合併已停止。"),
+        "chatCompareModelsAction": .text("比較模型"),
+        "chatCompareModelsDescription": .text("傳送給兩個模型並比較回覆。"),
+        "chatCompareNeedsMessage": .text("請先輸入訊息"),
+        "chatCompareFirstModel": .text("第一個模型"),
+        "chatCompareSecondModel": .text("第二個模型"),
+        "chatCompareChooseModel": .text("選擇模型"),
+        "chatCompareStart": .text("比較"),
+        "chatCompareErrorUnavailable": .text("此聊天中無法比較模型。"),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ 在此伺服器上無法使用。"])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ 無法讀取圖片。請移除圖片或選擇其他模型。"])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ 無法使用所選的終端機。請關閉終端機或選擇其他模型。"])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "%1$@ 無法執行程式碼直譯器。請將其關閉或選擇其他模型。"])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.other: "此聊天儲存了 %1$@ 無法使用的推理強度。請在聊天設定中移除，或選擇其他模型。"])]),
+        "chatCompareErrorEffortPicker": .text("所選模型需要不同的推理強度。請為兩者設定相同的強度，或選擇其他模型。"),
+        "chatCompareModelPair": .format("%1$@ 和 %2$@"),
+        "failedToLoadModels": .text("無法加載模型"),
         "embedPreviewDescription": .text("需要時再載入嵌入預覽。"),
         "toolCallEmbeddedOutput": .text("嵌入的輸出"),
         "toolCallEmbeddedOutputDescription": .text("視需要載入嵌入輸出的預覽。"),
@@ -5561,6 +6130,7 @@ extension ConduitStrings {
         "messageHintText": .text("問 Conduit"),
         "send": .text("發送"),
         "stopGenerating": .text("停止生成"),
+        "voiceCallTitle": .text("語音通話"),
         "attachments": .text("附件"),
         "dictation": .text("聽寫"),
         "stopRecording": .text("停止錄音"),
@@ -5654,6 +6224,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("選擇期間聊天、帳戶或模型已變更。未附加任何內容。"),
         "saveChat": .text("儲存聊天"),
         "chatSaved": .text("聊天已儲存到歷史記錄"),
+        "temporaryChatTooltip": .text("此聊天不會出現在歷史記錄中"),
         "chatSaveFailed": .text("無法儲存聊天"),
         "computerTitle": .text("電腦"),
         "enabled": .text("開啟"),
@@ -5821,6 +6392,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("請等待回覆完成後再壓縮。"),
         "hermesContextCompactFailed": .text("無法壓縮此聊天，請再試一次。"),
         "hermesContextLoadFailed": .text("無法載入上下文與用量。"),
+        "savedRecording": .text("已儲存的錄音"),
+        "transcribeOnServer": .text("在伺服器上轉寫"),
+        "transcribeOnDevice": .text("在裝置上轉寫"),
+        "exportRecording": .text("匯出錄音"),
+        "recordingDiscard": .text("捨棄錄音"),
+        "recordingDiscardConfirmation": .text("確定要捨棄此錄音嗎？"),
+        "recordingExportFailed": .text("無法匯出此錄音。請重試。"),
+        "recordingTranscriptionFailed": .text("轉寫失敗。錄音已儲存。"),
+        "recordingDiscardFailed": .text("無法捨棄此錄音。請重試。"),
+        "recordingCaptureInterrupted": .text("錄音已中斷。儲存的音訊可能不完整。"),
+        "transcribeOnDeviceNeedsNewerIos": .text("需要 iOS 26 或以上版本"),
+        "transcribeOnDeviceLanguageNotSupported": .text("此語言無法使用"),
+        "transcribeOnDeviceNotAvailable": .text("此裝置無法使用"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("已在「設定」中為 Conduit 關閉語音辨識"),
       ])
     default:
       return (.oneOther, [
@@ -5966,6 +6551,35 @@ extension ConduitStrings {
         "chatShowEarlierFailed": .text("Could not load earlier messages. Try again."),
         "embedPreviewTitle": .text("Embedded Preview"),
         "chatComparisonTabsLabel": .text("Model responses"),
+        "chatComparisonSlotLabel": .format("%1$@ · %2$ld"),
+        "chatComparisonUnnamedModel": .text("Model"),
+        "chatComparisonSlotFailed": .text("Failed"),
+        "chatComparisonStopAnswerAction": .text("Stop This Response"),
+        "chatStopResponseFailed": .text("Couldn't stop this response."),
+        "chatMergedResponseTitle": .text("Merged Response"),
+        "chatMergeResponsesAction": .text("Merge Responses"),
+        "chatMergeStopAction": .text("Stop Merging"),
+        "chatMergeChooseDescription": .text("Choose the responses to merge. Pick at least two; the originals stay as they are."),
+        "chatMergeErrorUnavailable": .text("This server can't merge responses."),
+        "chatMergeErrorFailed": .text("Merging the responses failed. The original responses are unchanged."),
+        "chatMergeErrorNotMergeable": .text("Every response needs to finish with some text before they can be merged."),
+        "chatMergeErrorOwnerChanged": .text("The account or chat changed, so the merge was stopped."),
+        "chatCompareModelsAction": .text("Compare Models"),
+        "chatCompareModelsDescription": .text("Send to two models and compare responses."),
+        "chatCompareNeedsMessage": .text("Type a message first"),
+        "chatCompareFirstModel": .text("First Model"),
+        "chatCompareSecondModel": .text("Second Model"),
+        "chatCompareChooseModel": .text("Choose a model"),
+        "chatCompareStart": .text("Compare"),
+        "chatCompareErrorUnavailable": .text("Comparing models isn't available in this chat."),
+        "chatCompareErrorModelUnavailable": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ isn't available on this server.", .other: "%1$@ aren't available on this server."])]),
+        "chatCompareErrorVision": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ can't read images. Remove the image or choose another model.", .other: "%1$@ can't read images. Remove the image or choose other models."])]),
+        "chatCompareErrorTerminal": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ can't use the selected terminal. Turn the terminal off or choose another model.", .other: "%1$@ can't use the selected terminal. Turn the terminal off or choose other models."])]),
+        "chatCompareErrorInterpreter": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "%1$@ can't run the code interpreter. Turn it off or choose another model.", .other: "%1$@ can't run the code interpreter. Turn it off or choose other models."])]),
+        "chatCompareErrorEffortOverride": .plural("%2$#@count_1@", [.init(name: "count_1", argument: 2, cases: [.one: "This chat saves a reasoning effort that %1$@ can't use. Remove it in chat settings or choose another model.", .other: "This chat saves a reasoning effort that %1$@ can't use. Remove it in chat settings or choose other models."])]),
+        "chatCompareErrorEffortPicker": .text("The chosen models need different reasoning efforts. Set the same effort for both or choose other models."),
+        "chatCompareModelPair": .format("%1$@ and %2$@"),
+        "failedToLoadModels": .text("Failed to load models"),
         "embedPreviewDescription": .text("Load the embedded preview when you need it."),
         "toolCallEmbeddedOutput": .text("Embedded Output"),
         "toolCallEmbeddedOutputDescription": .text("Load the embedded output preview on demand."),
@@ -6008,6 +6622,7 @@ extension ConduitStrings {
         "messageHintText": .text("Ask Conduit"),
         "send": .text("Send"),
         "stopGenerating": .text("Stop Generating"),
+        "voiceCallTitle": .text("Voice Call"),
         "attachments": .text("Attachments"),
         "dictation": .text("Dictation"),
         "stopRecording": .text("Stop Recording"),
@@ -6101,6 +6716,7 @@ extension ConduitStrings {
         "attachmentOwnerChanged": .text("The chat, account or model changed while you were choosing. Nothing was attached."),
         "saveChat": .text("Save Chat"),
         "chatSaved": .text("Chat saved to history"),
+        "temporaryChatTooltip": .text("This chat won't appear in history"),
         "chatSaveFailed": .text("Failed to save chat"),
         "computerTitle": .text("Computer"),
         "enabled": .text("On"),
@@ -6268,6 +6884,20 @@ extension ConduitStrings {
         "hermesContextCompactWait": .text("Wait for the reply to finish, then compact."),
         "hermesContextCompactFailed": .text("Couldn't compact this chat. Try again."),
         "hermesContextLoadFailed": .text("Couldn't load context and usage."),
+        "savedRecording": .text("Saved Recording"),
+        "transcribeOnServer": .text("Transcribe on Server"),
+        "transcribeOnDevice": .text("Transcribe on Device"),
+        "exportRecording": .text("Export Recording"),
+        "recordingDiscard": .text("Discard Recording"),
+        "recordingDiscardConfirmation": .text("Are you sure you want to discard this recording?"),
+        "recordingExportFailed": .text("Could not export this recording. Try again."),
+        "recordingTranscriptionFailed": .text("Transcription failed. Recording saved."),
+        "recordingDiscardFailed": .text("Could not discard this recording. Try again."),
+        "recordingCaptureInterrupted": .text("Recording interrupted. Saved audio may be incomplete."),
+        "transcribeOnDeviceNeedsNewerIos": .text("Needs iOS 26 or later"),
+        "transcribeOnDeviceLanguageNotSupported": .text("Not available for this language"),
+        "transcribeOnDeviceNotAvailable": .text("Not available on this device"),
+        "transcribeOnDeviceSpeechRecognitionOff": .text("Speech Recognition is off for Conduit in Settings"),
       ])
     }
   }
@@ -6407,6 +7037,28 @@ extension ConduitStrings {
     ("chatShowEarlierFailed", \.chatShowEarlierFailed),
     ("embedPreviewTitle", \.embedPreviewTitle),
     ("chatComparisonTabsLabel", \.chatComparisonTabsLabel),
+    ("chatComparisonUnnamedModel", \.chatComparisonUnnamedModel),
+    ("chatComparisonSlotFailed", \.chatComparisonSlotFailed),
+    ("chatComparisonStopAnswerAction", \.chatComparisonStopAnswerAction),
+    ("chatStopResponseFailed", \.chatStopResponseFailed),
+    ("chatMergedResponseTitle", \.chatMergedResponseTitle),
+    ("chatMergeResponsesAction", \.chatMergeResponsesAction),
+    ("chatMergeStopAction", \.chatMergeStopAction),
+    ("chatMergeChooseDescription", \.chatMergeChooseDescription),
+    ("chatMergeErrorUnavailable", \.chatMergeErrorUnavailable),
+    ("chatMergeErrorFailed", \.chatMergeErrorFailed),
+    ("chatMergeErrorNotMergeable", \.chatMergeErrorNotMergeable),
+    ("chatMergeErrorOwnerChanged", \.chatMergeErrorOwnerChanged),
+    ("chatCompareModelsAction", \.chatCompareModelsAction),
+    ("chatCompareModelsDescription", \.chatCompareModelsDescription),
+    ("chatCompareNeedsMessage", \.chatCompareNeedsMessage),
+    ("chatCompareFirstModel", \.chatCompareFirstModel),
+    ("chatCompareSecondModel", \.chatCompareSecondModel),
+    ("chatCompareChooseModel", \.chatCompareChooseModel),
+    ("chatCompareStart", \.chatCompareStart),
+    ("chatCompareErrorUnavailable", \.chatCompareErrorUnavailable),
+    ("chatCompareErrorEffortPicker", \.chatCompareErrorEffortPicker),
+    ("failedToLoadModels", \.failedToLoadModels),
     ("embedPreviewDescription", \.embedPreviewDescription),
     ("toolCallEmbeddedOutput", \.toolCallEmbeddedOutput),
     ("toolCallEmbeddedOutputDescription", \.toolCallEmbeddedOutputDescription),
@@ -6441,6 +7093,7 @@ extension ConduitStrings {
     ("messageHintText", \.messageHintText),
     ("send", \.send),
     ("stopGenerating", \.stopGenerating),
+    ("voiceCallTitle", \.voiceCallTitle),
     ("attachments", \.attachments),
     ("dictation", \.dictation),
     ("stopRecording", \.stopRecording),
@@ -6525,6 +7178,7 @@ extension ConduitStrings {
     ("attachmentOwnerChanged", \.attachmentOwnerChanged),
     ("saveChat", \.saveChat),
     ("chatSaved", \.chatSaved),
+    ("temporaryChatTooltip", \.temporaryChatTooltip),
     ("chatSaveFailed", \.chatSaveFailed),
     ("computerTitle", \.computerTitle),
     ("enabled", \.enabled),
@@ -6678,6 +7332,20 @@ extension ConduitStrings {
     ("hermesContextCompactWait", \.hermesContextCompactWait),
     ("hermesContextCompactFailed", \.hermesContextCompactFailed),
     ("hermesContextLoadFailed", \.hermesContextLoadFailed),
+    ("savedRecording", \.savedRecording),
+    ("transcribeOnServer", \.transcribeOnServer),
+    ("transcribeOnDevice", \.transcribeOnDevice),
+    ("exportRecording", \.exportRecording),
+    ("recordingDiscard", \.recordingDiscard),
+    ("recordingDiscardConfirmation", \.recordingDiscardConfirmation),
+    ("recordingExportFailed", \.recordingExportFailed),
+    ("recordingTranscriptionFailed", \.recordingTranscriptionFailed),
+    ("recordingDiscardFailed", \.recordingDiscardFailed),
+    ("recordingCaptureInterrupted", \.recordingCaptureInterrupted),
+    ("transcribeOnDeviceNeedsNewerIos", \.transcribeOnDeviceNeedsNewerIos),
+    ("transcribeOnDeviceLanguageNotSupported", \.transcribeOnDeviceLanguageNotSupported),
+    ("transcribeOnDeviceNotAvailable", \.transcribeOnDeviceNotAvailable),
+    ("transcribeOnDeviceSpeechRecognitionOff", \.transcribeOnDeviceSpeechRecognitionOff),
   ]
 
   /// Archived
@@ -7408,6 +8076,165 @@ extension ConduitStrings {
   /// Accessibility label of the row of tabs that switch between the responses different models gave to the same message.
   public var chatComparisonTabsLabel: String { self.table.text("chatComparisonTabsLabel") }
 
+  /// {model} · {number}
+  ///
+  /// Tab label for one model response when several responses come from the same model. The placeholders are the model's name and its 1-based position among the responses.
+  public func chatComparisonSlotLabel(model a1: String, number a2: Int) -> String {
+    self.table.format("chatComparisonSlotLabel", [a1 as NSString, a2])
+  }
+
+  /// Model
+  ///
+  /// Fallback name for a model response whose model is not known.
+  public var chatComparisonUnnamedModel: String { self.table.text("chatComparisonUnnamedModel") }
+
+  /// Failed
+  ///
+  /// Short status on a model response tab when that model's response failed.
+  public var chatComparisonSlotFailed: String { self.table.text("chatComparisonSlotFailed") }
+
+  /// Stop This Response
+  ///
+  /// Compact action on one model response that is still being written. It stops only that response; the other responses of the comparison keep going.
+  public var chatComparisonStopAnswerAction: String { self.table.text("chatComparisonStopAnswerAction") }
+
+  /// Couldn't stop this response.
+  ///
+  /// Shown when the server refused to stop one model's response in a comparison. That response keeps going.
+  public var chatStopResponseFailed: String { self.table.text("chatStopResponseFailed") }
+
+  /// Merged Response
+  ///
+  /// Heading of the single response that was merged from several model responses and saved with the chat.
+  public var chatMergedResponseTitle: String { self.table.text("chatMergedResponseTitle") }
+
+  /// Merge Responses
+  ///
+  /// Advanced action on a model comparison that merges the models' responses into one response. Also the title and button of the sheet that chooses which responses to merge.
+  public var chatMergeResponsesAction: String { self.table.text("chatMergeResponsesAction") }
+
+  /// Stop Merging
+  ///
+  /// Action that stops a merge of model responses that is still being written. The text written so far is kept.
+  public var chatMergeStopAction: String { self.table.text("chatMergeStopAction") }
+
+  /// Choose the responses to merge. Pick at least two; the originals stay as they are.
+  ///
+  /// Explains the sheet that lists the finished responses of a model comparison to merge: at least two must be chosen and the originals are kept.
+  public var chatMergeChooseDescription: String { self.table.text("chatMergeChooseDescription") }
+
+  /// This server can't merge responses.
+  ///
+  /// Shown when the server has no endpoint for merging model responses.
+  public var chatMergeErrorUnavailable: String { self.table.text("chatMergeErrorUnavailable") }
+
+  /// Merging the responses failed. The original responses are unchanged.
+  ///
+  /// Shown when merging model responses failed. The original responses are not changed.
+  public var chatMergeErrorFailed: String { self.table.text("chatMergeErrorFailed") }
+
+  /// Every response needs to finish with some text before they can be merged.
+  ///
+  /// Shown when responses cannot be merged yet, for example because one is still being written or has no text.
+  public var chatMergeErrorNotMergeable: String { self.table.text("chatMergeErrorNotMergeable") }
+
+  /// The account or chat changed, so the merge was stopped.
+  ///
+  /// Shown when the account, server or chat changed while a merge was running, so the merge was stopped without saving.
+  public var chatMergeErrorOwnerChanged: String { self.table.text("chatMergeErrorOwnerChanged") }
+
+  /// Compare Models
+  ///
+  /// Advanced composer command that sends the typed message to two models at once so their responses can be compared.
+  public var chatCompareModelsAction: String { self.table.text("chatCompareModelsAction") }
+
+  /// Send to two models and compare responses.
+  ///
+  /// Subtitle of the Compare models command and sheet: explains that the message goes to two models. Keep it short; it is shown on one or two lines.
+  public var chatCompareModelsDescription: String { self.table.text("chatCompareModelsDescription") }
+
+  /// Type a message first
+  ///
+  /// Subtitle of the disabled Compare models command while the composer is empty, and the notice if it is chosen then.
+  public var chatCompareNeedsMessage: String { self.table.text("chatCompareNeedsMessage") }
+
+  /// First Model
+  ///
+  /// Label of the first model slot in the Compare models sheet.
+  public var chatCompareFirstModel: String { self.table.text("chatCompareFirstModel") }
+
+  /// Second Model
+  ///
+  /// Label of the second model slot in the Compare models sheet.
+  public var chatCompareSecondModel: String { self.table.text("chatCompareSecondModel") }
+
+  /// Choose a model
+  ///
+  /// Placeholder shown in a model slot of the Compare models sheet until a model is chosen.
+  public var chatCompareChooseModel: String { self.table.text("chatCompareChooseModel") }
+
+  /// Compare
+  ///
+  /// Button of the Compare models sheet that sends the message to both chosen models.
+  public var chatCompareStart: String { self.table.text("chatCompareStart") }
+
+  /// Comparing models isn't available in this chat.
+  ///
+  /// Shown when a model comparison cannot be started in this chat (for example a temporary chat or a Direct or Hermes chat).
+  public var chatCompareErrorUnavailable: String { self.table.text("chatCompareErrorUnavailable") }
+
+  /// {count, plural, one{{models} isn't available on this server.} other{{models} aren't available on this server.}}
+  ///
+  /// Shown when a chosen model is not on the server's model list. models is the model name or names; count is how many models it names.
+  public func chatCompareErrorModelUnavailable(models a1: String, count a2: Int) -> String {
+    self.table.format("chatCompareErrorModelUnavailable", [a1 as NSString, a2])
+  }
+
+  /// {count, plural, one{{models} can't read images. Remove the image or choose another model.} other{{models} can't read images. Remove the image or choose other models.}}
+  ///
+  /// Shown when the message has an image and a chosen model cannot read images. models is the model name or names; count is how many models it names.
+  public func chatCompareErrorVision(models a1: String, count a2: Int) -> String {
+    self.table.format("chatCompareErrorVision", [a1 as NSString, a2])
+  }
+
+  /// {count, plural, one{{models} can't use the selected terminal. Turn the terminal off or choose another model.} other{{models} can't use the selected terminal. Turn the terminal off or choose other models.}}
+  ///
+  /// Shown when a terminal is selected and a chosen model cannot use it. models is the model name or names; count is how many models it names.
+  public func chatCompareErrorTerminal(models a1: String, count a2: Int) -> String {
+    self.table.format("chatCompareErrorTerminal", [a1 as NSString, a2])
+  }
+
+  /// {count, plural, one{{models} can't run the code interpreter. Turn it off or choose another model.} other{{models} can't run the code interpreter. Turn it off or choose other models.}}
+  ///
+  /// Shown when the code interpreter is on and a chosen model cannot run it. models is the model name or names; count is how many models it names.
+  public func chatCompareErrorInterpreter(models a1: String, count a2: Int) -> String {
+    self.table.format("chatCompareErrorInterpreter", [a1 as NSString, a2])
+  }
+
+  /// {count, plural, one{This chat saves a reasoning effort that {models} can't use. Remove it in chat settings or choose another model.} other{This chat saves a reasoning effort that {models} can't use. Remove it in chat settings or choose other models.}}
+  ///
+  /// Shown when the chat saves a reasoning effort that a chosen model cannot use, since one request sends the same setting to every model. models is the model name or names; count is how many models it names.
+  public func chatCompareErrorEffortOverride(models a1: String, count a2: Int) -> String {
+    self.table.format("chatCompareErrorEffortOverride", [a1 as NSString, a2])
+  }
+
+  /// The chosen models need different reasoning efforts. Set the same effort for both or choose other models.
+  ///
+  /// Shown when the chosen models hold different reasoning effort picks, since one request sends the same effort to both.
+  public var chatCompareErrorEffortPicker: String { self.table.text("chatCompareErrorEffortPicker") }
+
+  /// {first} and {second}
+  ///
+  /// Joins two model names in a comparison error, e.g. 'GPT-4o and Claude'. The first placeholder may itself be a comma-separated list when more names are joined.
+  public func chatCompareModelPair(first a1: String, second a2: String) -> String {
+    self.table.format("chatCompareModelPair", [a1 as NSString, a2 as NSString])
+  }
+
+  /// Failed to load models
+  ///
+  /// Error message shown when model list cannot be retrieved.
+  public var failedToLoadModels: String { self.table.text("failedToLoadModels") }
+
   /// Load the embedded preview when you need it.
   ///
   /// Text on the card for embedded web content that has not been loaded yet, saying it loads when the user asks.
@@ -7633,6 +8460,11 @@ extension ConduitStrings {
   ///
   /// Action to stop the assistant's response generation.
   public var stopGenerating: String { self.table.text("stopGenerating") }
+
+  /// Voice Call
+  ///
+  /// Title displayed on the voice call screen.
+  public var voiceCallTitle: String { self.table.text("voiceCallTitle") }
 
   /// Attachments
   ///
@@ -8116,6 +8948,11 @@ extension ConduitStrings {
   ///
   /// Snackbar message shown after saving a temporary chat.
   public var chatSaved: String { self.table.text("chatSaved") }
+
+  /// This chat won't appear in history
+  ///
+  /// Tooltip shown when temporary chat is enabled.
+  public var temporaryChatTooltip: String { self.table.text("temporaryChatTooltip") }
 
   /// Failed to save chat
   ///
@@ -8979,4 +9816,74 @@ extension ConduitStrings {
   ///
   /// Error shown when the Context & usage sheet cannot load.
   public var hermesContextLoadFailed: String { self.table.text("hermesContextLoadFailed") }
+
+  /// Saved Recording
+  ///
+  /// Label for locally saved audio attached to an unsent chat draft.
+  public var savedRecording: String { self.table.text("savedRecording") }
+
+  /// Transcribe on Server
+  ///
+  /// Action to transcribe a saved recording using the server.
+  public var transcribeOnServer: String { self.table.text("transcribeOnServer") }
+
+  /// Transcribe on Device
+  ///
+  /// Action to transcribe a saved recording locally on the device.
+  public var transcribeOnDevice: String { self.table.text("transcribeOnDevice") }
+
+  /// Export Recording
+  ///
+  /// Action to export a saved draft recording as an audio file.
+  public var exportRecording: String { self.table.text("exportRecording") }
+
+  /// Discard Recording
+  ///
+  /// Action to discard a saved draft recording.
+  public var recordingDiscard: String { self.table.text("recordingDiscard") }
+
+  /// Are you sure you want to discard this recording?
+  ///
+  /// Confirmation before permanently discarding an unsent audio recording.
+  public var recordingDiscardConfirmation: String { self.table.text("recordingDiscardConfirmation") }
+
+  /// Could not export this recording. Try again.
+  ///
+  /// Error shown when exporting a saved recording fails.
+  public var recordingExportFailed: String { self.table.text("recordingExportFailed") }
+
+  /// Transcription failed. Recording saved.
+  ///
+  /// Explains that transcription failed while the saved recording remains available.
+  public var recordingTranscriptionFailed: String { self.table.text("recordingTranscriptionFailed") }
+
+  /// Could not discard this recording. Try again.
+  ///
+  /// Error shown when discarding a saved recording fails.
+  public var recordingDiscardFailed: String { self.table.text("recordingDiscardFailed") }
+
+  /// Recording interrupted. Saved audio may be incomplete.
+  ///
+  /// Details explaining that a capture failure may have left only part of a saved recording.
+  public var recordingCaptureInterrupted: String { self.table.text("recordingCaptureInterrupted") }
+
+  /// Needs iOS 26 or later
+  ///
+  /// Under a dimmed Transcribe on Device for a saved recording: transcribing on the iPhone needs iOS 26 or later.
+  public var transcribeOnDeviceNeedsNewerIos: String { self.table.text("transcribeOnDeviceNeedsNewerIos") }
+
+  /// Not available for this language
+  ///
+  /// Under a dimmed Transcribe on Device for a saved recording: the device's own recognizer cannot transcribe the chosen language.
+  public var transcribeOnDeviceLanguageNotSupported: String { self.table.text("transcribeOnDeviceLanguageNotSupported") }
+
+  /// Not available on this device
+  ///
+  /// Under a dimmed Transcribe on Device for a saved recording: this build or device has no on-device recognizer.
+  public var transcribeOnDeviceNotAvailable: String { self.table.text("transcribeOnDeviceNotAvailable") }
+
+  /// Speech Recognition is off for Conduit in Settings
+  ///
+  /// Under a dimmed Transcribe on Device for a saved recording: Speech Recognition is refused for the app in the system Settings.
+  public var transcribeOnDeviceSpeechRecognitionOff: String { self.table.text("transcribeOnDeviceSpeechRecognitionOff") }
 }
