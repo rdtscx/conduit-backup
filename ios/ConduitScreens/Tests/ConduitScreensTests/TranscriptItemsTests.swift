@@ -366,6 +366,14 @@ final class TranscriptItemsTests: XCTestCase {
     XCTAssertFalse(ChunkSelection.stays(segment: 0, text: selected, in: changed))
     XCTAssertFalse(ChunkSelection.stays(segment: 1, text: selected, in: grown))
     XCTAssertFalse(ChunkSelection.stays(segment: 5, text: selected, in: grown))
+    // With maths in a sentence: shown again as the same segment (parsed
+    // again when the row is reconfigured), the selection stays; a changed
+    // formula ends it.
+    let maths = "Speed $v = 1$ and $v = 1$ here.\n\nThen"
+    guard case .text(let held) = TranscriptMarkdown.segments(maths, style: style)[0] else { return XCTFail("text") }
+    XCTAssertTrue(ChunkSelection.stays(segment: 0, text: held, in: TranscriptMarkdown.segments(maths, style: style)))
+    let other = TranscriptMarkdown.segments("Speed $v = 2$ and $v = 1$ here.\n\nThen", style: style)
+    XCTAssertFalse(ChunkSelection.stays(segment: 0, text: held, in: other))
   }
 
   /// A chunk with more text segments than the layout cache holds is not laid
@@ -398,5 +406,16 @@ final class TranscriptItemsTests: XCTestCase {
     let words = String(repeating: "word ", count: (bytes - 2) / 5)
     let body = words + String(repeating: "x", count: bytes - 2 - words.utf8.count)
     return body + "\n\n"
+  }
+
+  /// The last chunk of an answer settles once the answer has finished and
+  /// its paced text has caught up, read back from the server or not.
+  func testTheLastChunkSettlesOnceTheAnswerHasFinishedAndCaughtUp() {
+    XCTAssertTrue(TranscriptItems.settled(chunk: 0, of: 2, live: true, finished: false, caughtUp: false))
+    XCTAssertFalse(TranscriptItems.settled(chunk: 1, of: 2, live: true, finished: false, caughtUp: false))
+    XCTAssertFalse(TranscriptItems.settled(chunk: 1, of: 2, live: true, finished: true, caughtUp: false))
+    XCTAssertTrue(TranscriptItems.settled(chunk: 1, of: 2, live: true, finished: true, caughtUp: true))
+    XCTAssertTrue(TranscriptItems.settled(chunk: 1, of: 2, live: true, finished: true, caughtUp: nil))
+    XCTAssertTrue(TranscriptItems.settled(chunk: 1, of: 2, live: false, finished: true, caughtUp: nil))
   }
 }

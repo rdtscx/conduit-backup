@@ -29,21 +29,6 @@ const _quickPillPrefix = 'quick-pill:';
 const _messageActionsReorderId = 'message-actions-reorder';
 const _androidAssistantTriggerId = 'android-assistant-trigger';
 
-SettingsRow _toggle(
-  String id,
-  String title,
-  bool on, {
-  String? subtitle,
-  SettingsSymbol symbol = SettingsSymbol.circle,
-}) => SettingsRow(
-  id: id,
-  title: title,
-  subtitle: subtitle,
-  symbol: symbol,
-  kind: SettingsRowKind.toggle,
-  value: SettingsValue.flag(on),
-);
-
 /// The name [models] gives [modelId]; the id itself for a model no longer
 /// listed, and null for none chosen.
 String? _modelName(List<Model> models, String? modelId) {
@@ -53,6 +38,12 @@ String? _modelName(List<Model> models, String? modelId) {
   }
   return modelId;
 }
+
+bool showImageGenerationModel(Iterable<Model> models) => models.any(
+  (model) =>
+      model.capabilities?['openrouter'] == true &&
+      model.capabilities?['image_generation'] == true,
+);
 
 /// Settings › Chats.
 ///
@@ -78,21 +69,21 @@ SettingsPage buildChatsPage(
   final behavior = <SettingsSection>[
     SettingsSection(
       rows: [
-        _toggle(
+        settingsToggle(
           'send-on-enter',
           strings.sendOnEnter,
           settings.sendOnEnter,
           subtitle: strings.sendOnEnterDescription,
           symbol: SettingsSymbol.paperplane,
         ),
-        _toggle(
+        settingsToggle(
           'composer-notes-button',
           strings.showComposerNotesButton,
           settings.showComposerNotesButton,
           subtitle: strings.showComposerNotesButtonDescription,
           symbol: SettingsSymbol.noteTextBadgePlus,
         ),
-        _toggle(
+        settingsToggle(
           'composer-model-name',
           strings.showModelNameInComposer,
           settings.showModelNameInComposer,
@@ -103,28 +94,28 @@ SettingsPage buildChatsPage(
     ),
     SettingsSection(
       rows: [
-        _toggle(
+        settingsToggle(
           'computer-enabled',
           strings.computerTitle,
           settings.computerEnabled,
           subtitle: strings.computerEnabledDescription,
           symbol: SettingsSymbol.display,
         ),
-        _toggle(
+        settingsToggle(
           'temporary-chat-default',
           strings.temporaryChatByDefault,
           settings.temporaryChatByDefault,
           subtitle: strings.temporaryChatByDefaultDescription,
           symbol: SettingsSymbol.clockArrowCirclepath,
         ),
-        _toggle(
+        settingsToggle(
           'citation-show-titles',
           strings.citationShowTitles,
           settings.citationShowTitles,
           subtitle: strings.citationShowTitlesDescription,
           symbol: SettingsSymbol.link,
         ),
-        _toggle(
+        settingsToggle(
           'disable-haptics-streaming',
           strings.disableHapticsWhileStreaming,
           settings.disableHapticsWhileStreaming,
@@ -167,7 +158,7 @@ SettingsPage buildChatsPage(
   final advanced = SettingsSection(
     footer: strings.advancedFeaturesFooter,
     rows: [
-      _toggle(
+      settingsToggle(
         'advanced-features',
         strings.advancedFeatures,
         settings.advancedFeaturesEnabled,
@@ -207,11 +198,6 @@ SettingsPage buildChatsPage(
       break;
   }
 
-  final openRouterImages = models.any(
-    (model) =>
-        model.capabilities?['openrouter'] == true &&
-        model.capabilities?['image_generation'] == true,
-  );
   final chosenPills = availableQuickPills(
     settings.quickPills,
     quickPillCandidates(tools: tools, filters: filters),
@@ -230,7 +216,7 @@ SettingsPage buildChatsPage(
             symbol: SettingsSymbol.wandAndStars,
             opens: settingsDefaultModelPageId,
           ),
-          if (openRouterImages)
+          if (showImageGenerationModel(models))
             SettingsRow(
               id: settingsImageGenerationModelPageId,
               title: strings.defaultImageGenerationModel,
@@ -334,7 +320,7 @@ SettingsPage buildMessageActionsPage(
   SettingsRow row(
     ({String id, String label, SettingsSymbol symbol}) action,
     bool on,
-  ) => _toggle(
+  ) => settingsToggle(
     '$_messageActionPrefix${action.id}',
     action.label,
     on,
@@ -357,7 +343,7 @@ SettingsPage buildMessageActionsPage(
       SettingsSection(
         footer: saved == null ? strings.messageActionsDescription : null,
         rows: [
-          _toggle(
+          settingsToggle(
             'message-actions-automatic',
             strings.messageActionsAutomatic,
             saved == null,
@@ -416,13 +402,13 @@ SettingsPage buildQuickPillsPage(
         quickPillCandidates(tools: tools, filters: filters),
       ).toSet();
       rows = [
-        _toggle(
+        settingsToggle(
           '$_quickPillPrefix$quickPillWebId',
           strings.web,
           selected.contains(quickPillWebId),
           symbol: SettingsSymbol.magnifyingglass,
         ),
-        _toggle(
+        settingsToggle(
           '$_quickPillPrefix$quickPillImageId',
           strings.imageGen,
           selected.contains(quickPillImageId),
@@ -430,14 +416,14 @@ SettingsPage buildQuickPillsPage(
         ),
         // A tool's or a filter's name is the server's, shown as written.
         for (final tool in tools)
-          _toggle(
+          settingsToggle(
             '$_quickPillPrefix${tool.id}',
             tool.name,
             selected.contains(tool.id),
             symbol: SettingsSymbol.puzzlepieceExtension,
           ),
         for (final filter in filters)
-          _toggle(
+          settingsToggle(
             '$_quickPillPrefix${quickPillFilterId(filter.id)}',
             filter.name,
             selected.contains(quickPillFilterId(filter.id)),

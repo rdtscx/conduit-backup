@@ -6,6 +6,7 @@ import 'package:conduit_core/features/web_embed/web_embed_document.dart'
     show WebEmbedNetwork;
 import 'package:conduit_core/ports/flush_scheduler.dart';
 import 'package:conduit_core/ports/paths_port.dart';
+import 'package:conduit_core/features/chat/providers/chat_data_session.dart';
 import 'package:conduit_core/ports/post_frame_scheduler.dart';
 import 'package:conduit_core/providers/app_providers.dart'
     show activeServerProvider;
@@ -48,6 +49,9 @@ final class InProcessProtocolHost {
     PathsPort? paths,
     LocalTranscriber? localTranscriber,
     MediaService? media,
+    bool holdsDirectFiles = false,
+    ChatDataFiles chatDataFiles = const ChatDataFiles(),
+    bool offersAppleModels = false,
     this.maxUnacknowledged = 64,
   }) : _container = container,
        _sendBytes = sendBytes,
@@ -61,8 +65,10 @@ final class InProcessProtocolHost {
         paths: paths,
         localTranscriber: localTranscriber,
         sharesAppContainer: true,
+        offersAppleModels: offersAppleModels,
         // The app's container follows the app's language.
         offersSettingsPages: true,
+        chatDataFiles: chatDataFiles,
         // As the app's own embeds do.
         embedNetwork: WebEmbedNetwork.allowed,
         // A protocol chat may stream with no Flutter frame to come: its
@@ -80,8 +86,8 @@ final class InProcessProtocolHost {
     _routes = ProtocolByteRoutes(
       services: () => services.isAttached ? services : null,
       media: _media,
-      // The app's tray holds a Direct model's files on the phone.
-      holdsDirectFiles: false,
+      // The Flutter app has its own tray. A headless host uses the core’s.
+      holdsDirectFiles: holdsDirectFiles,
     );
   }
 
@@ -559,9 +565,11 @@ final class InProcessSession {
 /// A held frame is never sent after a newer state for the same answer, by
 /// any path: whatever else reaches the client for that chat, published or
 /// sent straight to the session (a catch-up), goes after what is held for
-/// it, and a frame of the same kind for the same answer replaces it. A chat
-/// the client stops watching is owed nothing held, and frames held under an
-/// id a chat leaves (`route.remap`) move to its new one.
+/// it, and a frame of the same kind for the same answer replaces it. That
+/// includes `turn.finished`, which is unscoped and names its chat only in
+/// its payload. A chat the client stops watching is owed nothing held, and
+/// frames held under an id a chat leaves (`route.remap`) move to its new
+/// one.
 final class _HeldFrames implements EventGate {
   _HeldFrames(this._session, this._events);
 
@@ -585,21 +593,34 @@ final class _HeldFrames implements EventGate {
     Map<String, dynamic> payload,
   ) => '$event $scope ${payload['messageId'] ?? ''}';
 
+  /// The chat [event] belongs to: its scope, or for an unscoped
+  /// `turn.finished` the chat its payload names.
+  static String? _chatOf(
+    String event,
+    String? scope,
+    Map<String, dynamic> payload,
+  ) => switch ((scope, payload['chatId'])) {
+    (final String scoped, _) => scoped,
+    (null, final String chat) when event == ConduitEvents.turnFinished => chat,
+    _ => null,
+  };
+
   void clear() => _held.clear();
 
   @override
   bool admit(String event, String? scope, Map<String, dynamic> payload) {
     if (_session._closed) return true;
+    final chat = _chatOf(event, scope, payload);
     if (event == ConduitEvents.routeRemap) {
       _move(payload);
-    } else if (scope != null) {
-      if (_intermediate(event) && _session._behind) {
+    } else if (chat != null) {
+      if (scope != null && _intermediate(event) && _session._behind) {
         final key = _key(event, scope, payload);
         _held.remove(key);
         _held[key] = (event: event, scope: scope, payload: payload);
         return false;
       }
-      _before(event, scope, payload);
+      _before(event, chat, payload);
     }
     _session._countAhead();
     return true;
@@ -608,7 +629,8 @@ final class _HeldFrames implements EventGate {
   @override
   void direct(String event, String? scope, Map<String, dynamic> payload) {
     if (_session._closed) return;
-    if (!_releasing && scope != null) _before(event, scope, payload);
+    final chat = _chatOf(event, scope, payload);
+    if (!_releasing && chat != null) _before(event, chat, payload);
     _session._countAhead();
   }
 

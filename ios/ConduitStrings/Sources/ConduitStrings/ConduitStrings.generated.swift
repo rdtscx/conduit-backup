@@ -134,6 +134,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("Tento chat se nepodařilo načíst."),
         "nativeChatPageNotSent": .text("Neodesláno"),
         "nativeChatPageOpensStandardPage": .text("Otevře běžnou stránku chatu."),
+        "nativeChatPageOpensFile": .text("Otevře soubor."),
+        "nativeChatPageFileNotOpened": .text("Soubor se nepodařilo otevřít."),
         "done": .text("Hotovo"),
         "markdownDetailsGroupUnnamedTool": .text("nástroj"),
         "thinkingElapsedMinutes": .format("%1$ld min %2$@ s"),
@@ -168,6 +170,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("Sloučení odpovědí se nezdařilo. Původní odpovědi zůstávají beze změny."),
         "chatMergeErrorNotMergeable": .text("Než půjde odpovědi sloučit, každá z nich musí skončit nějakým textem."),
         "chatMergeErrorOwnerChanged": .text("Účet nebo chat se změnil, proto bylo sloučení zastaveno."),
+        "chatBranchForkChat": .text("Rozvětvit do nového chatu"),
+        "chatBranchForkOpened": .text("Odtud byl otevřen nový chat"),
+        "chatBranchUnavailable": .text("Větve tohoto chatu zde nelze měnit."),
+        "chatBranchMessageMissing": .text("Tato verze už není dostupná."),
+        "chatForkOffline": .text("Pro rozvětvení tohoto chatu se připojte k internetu."),
+        "chatForkForbidden": .text("Váš účet nemůže rozvětvovat chaty."),
+        "chatForkSourceMissing": .text("Server už tento chat nemá."),
+        "chatForkUnsupported": .text("Tento server nemůže rozvětvovat chaty."),
+        "chatForkFailed": .text("Chat se nepodařilo rozvětvit. Zkuste to znovu."),
+        "hermesBranchFromHere": .text("Větvit odsud"),
+        "hermesBranchFailed": .text("Z tohoto chatu se nepodařilo vytvořit větev. Zkuste to znovu."),
+        "hermesUndoLastTurn": .text("Vrátit poslední výměnu zpráv"),
+        "hermesUndoLastTurnDone": .text("Poslední výměna zpráv byla vrácena."),
+        "hermesUndoLastTurnFailed": .text("Poslední výměnu zpráv se nepodařilo vrátit. Zkuste to znovu."),
         "chatCompareModelsAction": .text("Porovnat modely"),
         "chatCompareModelsDescription": .text("Odeslat dvěma modelům a porovnat odpovědi."),
         "chatCompareNeedsMessage": .text("Nejprve napište zprávu"),
@@ -222,6 +238,9 @@ extension ConduitStrings {
         "previousLabel": .text("Předchozí"),
         "file": .text("Soubor"),
         "unableToLoadImage": .text("Obrázek nelze načíst"),
+        "imageFileType": .text("Obrázek"),
+        "audioFileType": .text("Zvuk"),
+        "document": .text("Dokument"),
         "you": .text("Vy"),
         "messageHintText": .text("Zeptat se Conduitu"),
         "send": .text("Odeslat"),
@@ -502,6 +521,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Pro tento jazyk není k dispozici"),
         "transcribeOnDeviceNotAvailable": .text("Na tomto zařízení není k dispozici"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("Rozpoznávání řeči je pro Conduit v Nastavení vypnuté"),
+        "hermesApprovalRequired": .text("Vyžaduje se schválení"),
+        "confirm": .text("Potvrdit"),
+        "hermesApprovalDenyAction": .text("Zamítnout"),
+        "hermesApprovalApproveAction": .text("Schválit"),
+        "openWebUiPromptOther": .text("Jiné"),
+        "openWebUiPromptAnswerHint": .text("Napište svou odpověď"),
+        "openWebUiPromptSubmit": .text("Odeslat"),
+        "hermesApprovalFallback": .text("Agent žádá o povolení pokračovat."),
+        "hermesApprovalAllowOnce": .text("Povolit jednou"),
+        "hermesApprovalAllowSession": .text("Povolit pro relaci"),
+        "hermesApprovalAlwaysAllow": .text("Vždy povolit"),
+        "hermesApprovalCost": .format("Odhadovaná cena: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Využito asi %1$@ z %2$@"),
+        "hermesApprovalSpent": .format("Využito asi %1$@"),
+        "hermesApprovalSpendLimit": .format("Limit %1$@"),
+        "hermesApprovalOverLimit": .text("Toto volání překročí limit útraty tohoto chatu. Můžete ho povolit jen jednou."),
       ])
     case "de":
       return (.oneOther, [
@@ -626,6 +661,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("Dieser Chat konnte nicht geladen werden."),
         "nativeChatPageNotSent": .text("Nicht gesendet"),
         "nativeChatPageOpensStandardPage": .text("Öffnet die normale Chatseite."),
+        "nativeChatPageOpensFile": .text("Öffnet die Datei."),
+        "nativeChatPageFileNotOpened": .text("Die Datei konnte nicht geöffnet werden."),
         "done": .text("Fertig"),
         "markdownDetailsGroupUnnamedTool": .text("Tool"),
         "thinkingElapsedMinutes": .format("%1$ld min %2$@ s"),
@@ -660,6 +697,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("Das Zusammenführen der Antworten ist fehlgeschlagen. Die ursprünglichen Antworten bleiben unverändert."),
         "chatMergeErrorNotMergeable": .text("Jede Antwort muss mit etwas Text enden, bevor sie zusammengeführt werden können."),
         "chatMergeErrorOwnerChanged": .text("Das Konto oder der Chat hat sich geändert, daher wurde das Zusammenführen abgebrochen."),
+        "chatBranchForkChat": .text("In neuem Chat abzweigen"),
+        "chatBranchForkOpened": .text("Neuer Chat ab hier geöffnet"),
+        "chatBranchUnavailable": .text("Die Zweige dieses Chats können hier nicht geändert werden."),
+        "chatBranchMessageMissing": .text("Diese Version ist nicht mehr verfügbar."),
+        "chatForkOffline": .text("Geh online, um diesen Chat abzuzweigen."),
+        "chatForkForbidden": .text("Dein Konto kann keine Chats abzweigen."),
+        "chatForkSourceMissing": .text("Der Server hat diesen Chat nicht mehr."),
+        "chatForkUnsupported": .text("Dieser Server kann keine Chats abzweigen."),
+        "chatForkFailed": .text("Der Chat konnte nicht abgezweigt werden. Versuche es erneut."),
+        "hermesBranchFromHere": .text("Ab hier abzweigen"),
+        "hermesBranchFailed": .text("Von diesem Chat konnte nicht abgezweigt werden. Versuche es erneut."),
+        "hermesUndoLastTurn": .text("Letzten Nachrichtenaustausch rückgängig machen"),
+        "hermesUndoLastTurnDone": .text("Letzter Nachrichtenaustausch rückgängig gemacht."),
+        "hermesUndoLastTurnFailed": .text("Der letzte Nachrichtenaustausch konnte nicht rückgängig gemacht werden. Versuche es erneut."),
         "chatCompareModelsAction": .text("Modelle vergleichen"),
         "chatCompareModelsDescription": .text("An zwei Modelle senden und Antworten vergleichen."),
         "chatCompareNeedsMessage": .text("Schreibe zuerst eine Nachricht"),
@@ -714,6 +765,9 @@ extension ConduitStrings {
         "previousLabel": .text("Zurück"),
         "file": .text("Datei"),
         "unableToLoadImage": .text("Bild kann nicht geladen werden"),
+        "imageFileType": .text("Bild"),
+        "audioFileType": .text("Audio"),
+        "document": .text("Dokument"),
         "you": .text("Du"),
         "messageHintText": .text("Frag Conduit"),
         "send": .text("Senden"),
@@ -994,6 +1048,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Für diese Sprache nicht verfügbar"),
         "transcribeOnDeviceNotAvailable": .text("Auf diesem Gerät nicht verfügbar"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("Spracherkennung ist für Conduit in den Einstellungen deaktiviert"),
+        "hermesApprovalRequired": .text("Freigabe erforderlich"),
+        "confirm": .text("Bestätigen"),
+        "hermesApprovalDenyAction": .text("Ablehnen"),
+        "hermesApprovalApproveAction": .text("Genehmigen"),
+        "openWebUiPromptOther": .text("Sonstiges"),
+        "openWebUiPromptAnswerHint": .text("Antwort eingeben"),
+        "openWebUiPromptSubmit": .text("Absenden"),
+        "hermesApprovalFallback": .text("Der Agent bittet um Erlaubnis, fortzufahren."),
+        "hermesApprovalAllowOnce": .text("Einmal erlauben"),
+        "hermesApprovalAllowSession": .text("Für Sitzung erlauben"),
+        "hermesApprovalAlwaysAllow": .text("Immer erlauben"),
+        "hermesApprovalCost": .format("Geschätzte Kosten: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Etwa %1$@ von %2$@ verbraucht"),
+        "hermesApprovalSpent": .format("Etwa %1$@ verbraucht"),
+        "hermesApprovalSpendLimit": .format("Limit %1$@"),
+        "hermesApprovalOverLimit": .text("Dieser Aufruf überschreitet das Ausgabenlimit dieses Chats. Du kannst ihn nur einmal erlauben."),
       ])
     case "es":
       return (.oneManyOther, [
@@ -1118,6 +1188,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("No se pudo cargar este chat."),
         "nativeChatPageNotSent": .text("No enviado"),
         "nativeChatPageOpensStandardPage": .text("Abre la página de chat estándar."),
+        "nativeChatPageOpensFile": .text("Abre el archivo."),
+        "nativeChatPageFileNotOpened": .text("No se pudo abrir el archivo."),
         "done": .text("Listo"),
         "markdownDetailsGroupUnnamedTool": .text("herramienta"),
         "thinkingElapsedMinutes": .format("%1$ld min %2$@ s"),
@@ -1152,6 +1224,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("Falló la combinación de las respuestas. Las respuestas originales no han cambiado."),
         "chatMergeErrorNotMergeable": .text("Todas las respuestas deben terminar con algo de texto antes de poder combinarse."),
         "chatMergeErrorOwnerChanged": .text("La cuenta o el chat cambió, así que se detuvo la combinación."),
+        "chatBranchForkChat": .text("Bifurcar en un chat nuevo"),
+        "chatBranchForkOpened": .text("Se abrió un chat nuevo desde aquí"),
+        "chatBranchUnavailable": .text("Las ramas de este chat no se pueden cambiar aquí."),
+        "chatBranchMessageMissing": .text("Esa versión ya no está disponible."),
+        "chatForkOffline": .text("Conéctate a internet para bifurcar este chat."),
+        "chatForkForbidden": .text("Tu cuenta no puede bifurcar chats."),
+        "chatForkSourceMissing": .text("El servidor ya no tiene este chat."),
+        "chatForkUnsupported": .text("Este servidor no puede bifurcar chats."),
+        "chatForkFailed": .text("No se pudo bifurcar este chat. Inténtalo de nuevo."),
+        "hermesBranchFromHere": .text("Ramificar desde aquí"),
+        "hermesBranchFailed": .text("No se pudo ramificar este chat. Inténtalo de nuevo."),
+        "hermesUndoLastTurn": .text("Deshacer el último turno"),
+        "hermesUndoLastTurnDone": .text("Se deshizo el último turno."),
+        "hermesUndoLastTurnFailed": .text("No se pudo deshacer el último turno. Inténtalo de nuevo."),
         "chatCompareModelsAction": .text("Comparar modelos"),
         "chatCompareModelsDescription": .text("Envía a dos modelos y compara las respuestas."),
         "chatCompareNeedsMessage": .text("Escribe primero un mensaje"),
@@ -1206,6 +1292,9 @@ extension ConduitStrings {
         "previousLabel": .text("Anterior"),
         "file": .text("Archivo"),
         "unableToLoadImage": .text("No se puede cargar la imagen"),
+        "imageFileType": .text("Imagen"),
+        "audioFileType": .text("Audio"),
+        "document": .text("Documento"),
         "you": .text("Tú"),
         "messageHintText": .text("Pregunta a Conduit"),
         "send": .text("Enviar"),
@@ -1486,6 +1575,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("No disponible para este idioma"),
         "transcribeOnDeviceNotAvailable": .text("No disponible en este dispositivo"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("El reconocimiento de voz está desactivado para Conduit en Ajustes"),
+        "hermesApprovalRequired": .text("Se requiere aprobación"),
+        "confirm": .text("Confirmar"),
+        "hermesApprovalDenyAction": .text("Denegar"),
+        "hermesApprovalApproveAction": .text("Aprobar"),
+        "openWebUiPromptOther": .text("Otro"),
+        "openWebUiPromptAnswerHint": .text("Escribe tu respuesta"),
+        "openWebUiPromptSubmit": .text("Enviar"),
+        "hermesApprovalFallback": .text("El agente solicita permiso para continuar."),
+        "hermesApprovalAllowOnce": .text("Permitir una vez"),
+        "hermesApprovalAllowSession": .text("Permitir durante la sesión"),
+        "hermesApprovalAlwaysAllow": .text("Permitir siempre"),
+        "hermesApprovalCost": .format("Coste estimado: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Usado: aprox. %1$@ de %2$@"),
+        "hermesApprovalSpent": .format("Usado: aprox. %1$@"),
+        "hermesApprovalSpendLimit": .format("Límite: %1$@"),
+        "hermesApprovalOverLimit": .text("Esta llamada supera el límite de gasto de este chat. Solo puedes permitirla una vez."),
       ])
     case "fr":
       return (.french, [
@@ -1610,6 +1715,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("Impossible de charger cette discussion."),
         "nativeChatPageNotSent": .text("Non envoyé"),
         "nativeChatPageOpensStandardPage": .text("Ouvre la page de discussion standard."),
+        "nativeChatPageOpensFile": .text("Ouvre le fichier."),
+        "nativeChatPageFileNotOpened": .text("Impossible d’ouvrir le fichier."),
         "done": .text("Terminé"),
         "markdownDetailsGroupUnnamedTool": .text("outil"),
         "thinkingElapsedMinutes": .format("%1$ld min %2$@ s"),
@@ -1644,6 +1751,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("La fusion des réponses a échoué. Les réponses d'origine restent inchangées."),
         "chatMergeErrorNotMergeable": .text("Chaque réponse doit se terminer par du texte avant de pouvoir être fusionnée."),
         "chatMergeErrorOwnerChanged": .text("Le compte ou le chat a changé, la fusion a donc été arrêtée."),
+        "chatBranchForkChat": .text("Créer une branche dans un nouveau chat"),
+        "chatBranchForkOpened": .text("Nouveau chat ouvert à partir d'ici"),
+        "chatBranchUnavailable": .text("Les branches de ce chat ne peuvent pas être modifiées ici."),
+        "chatBranchMessageMissing": .text("Cette version n'est plus disponible."),
+        "chatForkOffline": .text("Connectez-vous à Internet pour créer une branche de ce chat."),
+        "chatForkForbidden": .text("Votre compte ne peut pas créer de branches de chats."),
+        "chatForkSourceMissing": .text("Le serveur n'a plus ce chat."),
+        "chatForkUnsupported": .text("Ce serveur ne peut pas créer de branches de chats."),
+        "chatForkFailed": .text("Impossible de créer une branche de ce chat. Réessayez."),
+        "hermesBranchFromHere": .text("Créer une branche ici"),
+        "hermesBranchFailed": .text("Impossible de créer une branche de cette conversation. Réessayez."),
+        "hermesUndoLastTurn": .text("Annuler le dernier échange"),
+        "hermesUndoLastTurnDone": .text("Dernier échange annulé."),
+        "hermesUndoLastTurnFailed": .text("Impossible d’annuler le dernier échange. Réessayez."),
         "chatCompareModelsAction": .text("Comparer des modèles"),
         "chatCompareModelsDescription": .text("Envoyer à deux modèles et comparer les réponses."),
         "chatCompareNeedsMessage": .text("Écrivez d'abord un message"),
@@ -1698,6 +1819,9 @@ extension ConduitStrings {
         "previousLabel": .text("Précédent"),
         "file": .text("Fichier"),
         "unableToLoadImage": .text("Impossible de charger l'image"),
+        "imageFileType": .text("Image"),
+        "audioFileType": .text("Audio"),
+        "document": .text("Document"),
         "you": .text("Vous"),
         "messageHintText": .text("Demander à Conduit"),
         "send": .text("Envoyer"),
@@ -1978,6 +2102,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Non disponible pour cette langue"),
         "transcribeOnDeviceNotAvailable": .text("Non disponible sur cet appareil"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("La reconnaissance vocale est désactivée pour Conduit dans Réglages"),
+        "hermesApprovalRequired": .text("Approbation requise"),
+        "confirm": .text("Confirmer"),
+        "hermesApprovalDenyAction": .text("Refuser"),
+        "hermesApprovalApproveAction": .text("Approuver"),
+        "openWebUiPromptOther": .text("Autre"),
+        "openWebUiPromptAnswerHint": .text("Saisissez votre réponse"),
+        "openWebUiPromptSubmit": .text("Envoyer"),
+        "hermesApprovalFallback": .text("L’agent demande l’autorisation de continuer."),
+        "hermesApprovalAllowOnce": .text("Autoriser une fois"),
+        "hermesApprovalAllowSession": .text("Autoriser pour la session"),
+        "hermesApprovalAlwaysAllow": .text("Toujours autoriser"),
+        "hermesApprovalCost": .format("Coût estimé : %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Utilisé : environ %1$@ sur %2$@"),
+        "hermesApprovalSpent": .format("Utilisé : environ %1$@"),
+        "hermesApprovalSpendLimit": .format("Limite : %1$@"),
+        "hermesApprovalOverLimit": .text("Cet appel dépasse la limite de dépenses de ce chat. Vous ne pouvez l'autoriser qu'une fois."),
       ])
     case "it":
       return (.oneManyOther, [
@@ -2102,6 +2242,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("Impossibile caricare questa chat."),
         "nativeChatPageNotSent": .text("Non inviato"),
         "nativeChatPageOpensStandardPage": .text("Apre la pagina chat standard."),
+        "nativeChatPageOpensFile": .text("Apre il file."),
+        "nativeChatPageFileNotOpened": .text("Impossibile aprire il file."),
         "done": .text("Fatto"),
         "markdownDetailsGroupUnnamedTool": .text("strumento"),
         "thinkingElapsedMinutes": .format("%1$ld min %2$@ s"),
@@ -2136,6 +2278,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("L'unione delle risposte non è riuscita. Le risposte originali restano invariate."),
         "chatMergeErrorNotMergeable": .text("Ogni risposta deve terminare con del testo prima di poter essere unita."),
         "chatMergeErrorOwnerChanged": .text("L'account o la chat sono cambiati, quindi l'unione è stata interrotta."),
+        "chatBranchForkChat": .text("Crea un ramo in una nuova chat"),
+        "chatBranchForkOpened": .text("Aperta una nuova chat da qui"),
+        "chatBranchUnavailable": .text("I rami di questa chat non possono essere modificati qui."),
+        "chatBranchMessageMissing": .text("Quella versione non è più disponibile."),
+        "chatForkOffline": .text("Connettiti a internet per creare un ramo di questa chat."),
+        "chatForkForbidden": .text("Il tuo account non può creare rami delle chat."),
+        "chatForkSourceMissing": .text("Il server non ha più questa chat."),
+        "chatForkUnsupported": .text("Questo server non può creare rami delle chat."),
+        "chatForkFailed": .text("Impossibile creare un ramo di questa chat. Riprova."),
+        "hermesBranchFromHere": .text("Dirama da qui"),
+        "hermesBranchFailed": .text("Impossibile diramare questa chat. Riprova."),
+        "hermesUndoLastTurn": .text("Annulla l’ultimo scambio"),
+        "hermesUndoLastTurnDone": .text("Ultimo scambio annullato."),
+        "hermesUndoLastTurnFailed": .text("Impossibile annullare l’ultimo scambio. Riprova."),
         "chatCompareModelsAction": .text("Confronta modelli"),
         "chatCompareModelsDescription": .text("Invia a due modelli e confronta le risposte."),
         "chatCompareNeedsMessage": .text("Scrivi prima un messaggio"),
@@ -2190,6 +2346,9 @@ extension ConduitStrings {
         "previousLabel": .text("Precedente"),
         "file": .text("File"),
         "unableToLoadImage": .text("Impossibile caricare l'immagine"),
+        "imageFileType": .text("Immagine"),
+        "audioFileType": .text("Audio"),
+        "document": .text("Documento"),
         "you": .text("Tu"),
         "messageHintText": .text("Chiedi a Conduit"),
         "send": .text("Invia"),
@@ -2470,6 +2629,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Non disponibile per questa lingua"),
         "transcribeOnDeviceNotAvailable": .text("Non disponibile su questo dispositivo"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("Il riconoscimento vocale è disattivato per Conduit in Impostazioni"),
+        "hermesApprovalRequired": .text("Approvazione richiesta"),
+        "confirm": .text("Conferma"),
+        "hermesApprovalDenyAction": .text("Rifiuta"),
+        "hermesApprovalApproveAction": .text("Approva"),
+        "openWebUiPromptOther": .text("Altro"),
+        "openWebUiPromptAnswerHint": .text("Digita la risposta"),
+        "openWebUiPromptSubmit": .text("Invia"),
+        "hermesApprovalFallback": .text("L'agente chiede il permesso di continuare."),
+        "hermesApprovalAllowOnce": .text("Consenti una volta"),
+        "hermesApprovalAllowSession": .text("Consenti per la sessione"),
+        "hermesApprovalAlwaysAllow": .text("Consenti sempre"),
+        "hermesApprovalCost": .format("Costo stimato: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Usati circa %1$@ su %2$@"),
+        "hermesApprovalSpent": .format("Usati circa %1$@"),
+        "hermesApprovalSpendLimit": .format("Limite %1$@"),
+        "hermesApprovalOverLimit": .text("Questa chiamata supera il limite di spesa di questa chat. Puoi consentirla solo una volta."),
       ])
     case "ja":
       return (.otherOnly, [
@@ -2594,6 +2769,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("このチャットを読み込めませんでした。"),
         "nativeChatPageNotSent": .text("未送信"),
         "nativeChatPageOpensStandardPage": .text("通常のチャットページを開きます。"),
+        "nativeChatPageOpensFile": .text("ファイルを開きます。"),
+        "nativeChatPageFileNotOpened": .text("ファイルを開けませんでした。"),
         "done": .text("完了"),
         "markdownDetailsGroupUnnamedTool": .text("ツール"),
         "thinkingElapsedMinutes": .format("%1$ld分%2$@秒"),
@@ -2628,6 +2805,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("応答の統合に失敗しました。元の応答は変更されていません。"),
         "chatMergeErrorNotMergeable": .text("統合するには、すべての応答がテキストで終わっている必要があります。"),
         "chatMergeErrorOwnerChanged": .text("アカウントまたはチャットが変更されたため、統合を中止しました。"),
+        "chatBranchForkChat": .text("新しいチャットに分岐"),
+        "chatBranchForkOpened": .text("ここから新しいチャットを開きました"),
+        "chatBranchUnavailable": .text("このチャットのブランチはここでは変更できません。"),
+        "chatBranchMessageMissing": .text("そのバージョンは利用できなくなりました。"),
+        "chatForkOffline": .text("このチャットを分岐するにはオンラインにしてください。"),
+        "chatForkForbidden": .text("このアカウントではチャットを分岐できません。"),
+        "chatForkSourceMissing": .text("サーバーにこのチャットがなくなりました。"),
+        "chatForkUnsupported": .text("このサーバーではチャットを分岐できません。"),
+        "chatForkFailed": .text("このチャットを分岐できませんでした。もう一度お試しください。"),
+        "hermesBranchFromHere": .text("ここから分岐"),
+        "hermesBranchFailed": .text("このチャットを分岐できませんでした。もう一度お試しください。"),
+        "hermesUndoLastTurn": .text("最後のやり取りを取り消す"),
+        "hermesUndoLastTurnDone": .text("最後のやり取りを取り消しました。"),
+        "hermesUndoLastTurnFailed": .text("最後のやり取りを取り消せませんでした。もう一度お試しください。"),
         "chatCompareModelsAction": .text("モデルを比較"),
         "chatCompareModelsDescription": .text("2つのモデルに送信して応答を比較します。"),
         "chatCompareNeedsMessage": .text("先にメッセージを入力してください"),
@@ -2682,6 +2873,9 @@ extension ConduitStrings {
         "previousLabel": .text("前へ"),
         "file": .text("ファイル"),
         "unableToLoadImage": .text("画像を読み込めません"),
+        "imageFileType": .text("画像"),
+        "audioFileType": .text("音声"),
+        "document": .text("ドキュメント"),
         "you": .text("あなた"),
         "messageHintText": .text("Conduit に質問"),
         "send": .text("送信"),
@@ -2962,6 +3156,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("この言語では使用できません"),
         "transcribeOnDeviceNotAvailable": .text("このデバイスでは使用できません"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("設定で Conduit の音声認識がオフになっています"),
+        "hermesApprovalRequired": .text("承認が必要です"),
+        "confirm": .text("確認"),
+        "hermesApprovalDenyAction": .text("拒否"),
+        "hermesApprovalApproveAction": .text("承認"),
+        "openWebUiPromptOther": .text("その他"),
+        "openWebUiPromptAnswerHint": .text("回答を入力"),
+        "openWebUiPromptSubmit": .text("送信"),
+        "hermesApprovalFallback": .text("エージェントが続行の許可を求めています。"),
+        "hermesApprovalAllowOnce": .text("1 回だけ許可"),
+        "hermesApprovalAllowSession": .text("セッション中は許可"),
+        "hermesApprovalAlwaysAllow": .text("常に許可"),
+        "hermesApprovalCost": .format("推定コスト: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("%2$@ 中 約 %1$@ 使用済み"),
+        "hermesApprovalSpent": .format("約 %1$@ 使用済み"),
+        "hermesApprovalSpendLimit": .format("上限 %1$@"),
+        "hermesApprovalOverLimit": .text("この呼び出しはこのチャットの利用上限を超えます。許可できるのは今回のみです。"),
       ])
     case "ko":
       return (.otherOnly, [
@@ -3086,6 +3296,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("이 채팅을 불러오지 못했습니다."),
         "nativeChatPageNotSent": .text("전송되지 않음"),
         "nativeChatPageOpensStandardPage": .text("일반 채팅 페이지를 엽니다."),
+        "nativeChatPageOpensFile": .text("파일을 엽니다."),
+        "nativeChatPageFileNotOpened": .text("파일을 열 수 없습니다."),
         "done": .text("완료"),
         "markdownDetailsGroupUnnamedTool": .text("도구"),
         "thinkingElapsedMinutes": .format("%1$ld분 %2$@초"),
@@ -3120,6 +3332,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("응답을 병합하지 못했습니다. 원래 응답은 변경되지 않았습니다."),
         "chatMergeErrorNotMergeable": .text("병합하려면 모든 응답이 텍스트로 끝나야 합니다."),
         "chatMergeErrorOwnerChanged": .text("계정 또는 채팅이 변경되어 병합이 중지되었습니다."),
+        "chatBranchForkChat": .text("새 채팅으로 분기"),
+        "chatBranchForkOpened": .text("여기서 새 채팅을 열었습니다"),
+        "chatBranchUnavailable": .text("이 채팅의 분기는 여기서 변경할 수 없습니다."),
+        "chatBranchMessageMissing": .text("해당 버전은 더 이상 사용할 수 없습니다."),
+        "chatForkOffline": .text("이 채팅을 분기하려면 온라인 상태여야 합니다."),
+        "chatForkForbidden": .text("이 계정으로는 채팅을 분기할 수 없습니다."),
+        "chatForkSourceMissing": .text("서버에 더 이상 이 채팅이 없습니다."),
+        "chatForkUnsupported": .text("이 서버에서는 채팅을 분기할 수 없습니다."),
+        "chatForkFailed": .text("이 채팅을 분기하지 못했습니다. 다시 시도하세요."),
+        "hermesBranchFromHere": .text("여기서 분기"),
+        "hermesBranchFailed": .text("이 채팅을 분기할 수 없습니다. 다시 시도하세요."),
+        "hermesUndoLastTurn": .text("마지막 주고받은 메시지 취소"),
+        "hermesUndoLastTurnDone": .text("마지막으로 주고받은 메시지를 취소했습니다."),
+        "hermesUndoLastTurnFailed": .text("마지막으로 주고받은 메시지를 취소할 수 없습니다. 다시 시도하세요."),
         "chatCompareModelsAction": .text("모델 비교"),
         "chatCompareModelsDescription": .text("두 모델에 보내 응답을 비교합니다."),
         "chatCompareNeedsMessage": .text("먼저 메시지를 입력하세요"),
@@ -3174,6 +3400,9 @@ extension ConduitStrings {
         "previousLabel": .text("이전"),
         "file": .text("파일"),
         "unableToLoadImage": .text("이미지를 불러올 수 없습니다"),
+        "imageFileType": .text("이미지"),
+        "audioFileType": .text("오디오"),
+        "document": .text("문서"),
         "you": .text("프로필"),
         "messageHintText": .text("Conduit에게 물어보기"),
         "send": .text("전송"),
@@ -3454,6 +3683,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("이 언어에서는 사용할 수 없습니다"),
         "transcribeOnDeviceNotAvailable": .text("이 기기에서는 사용할 수 없습니다"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("설정에서 Conduit의 음성 인식이 꺼져 있습니다"),
+        "hermesApprovalRequired": .text("승인 필요"),
+        "confirm": .text("확인"),
+        "hermesApprovalDenyAction": .text("거부"),
+        "hermesApprovalApproveAction": .text("승인"),
+        "openWebUiPromptOther": .text("기타"),
+        "openWebUiPromptAnswerHint": .text("답변 입력"),
+        "openWebUiPromptSubmit": .text("제출"),
+        "hermesApprovalFallback": .text("에이전트가 계속 진행할 권한을 요청하고 있습니다."),
+        "hermesApprovalAllowOnce": .text("한 번만 허용"),
+        "hermesApprovalAllowSession": .text("세션 동안 허용"),
+        "hermesApprovalAlwaysAllow": .text("항상 허용"),
+        "hermesApprovalCost": .format("예상 비용: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("%2$@ 중 약 %1$@ 사용"),
+        "hermesApprovalSpent": .format("약 %1$@ 사용"),
+        "hermesApprovalSpendLimit": .format("한도 %1$@"),
+        "hermesApprovalOverLimit": .text("이 호출은 이 채팅의 지출 한도를 넘습니다. 이번 한 번만 허용할 수 있습니다."),
       ])
     case "nl":
       return (.oneOther, [
@@ -3578,6 +3823,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("Deze chat kon niet worden geladen."),
         "nativeChatPageNotSent": .text("Niet verzonden"),
         "nativeChatPageOpensStandardPage": .text("Opent de standaard chatpagina."),
+        "nativeChatPageOpensFile": .text("Opent het bestand."),
+        "nativeChatPageFileNotOpened": .text("Het bestand kon niet worden geopend."),
         "done": .text("Gereed"),
         "markdownDetailsGroupUnnamedTool": .text("tool"),
         "thinkingElapsedMinutes": .format("%1$ld min %2$@ s"),
@@ -3612,6 +3859,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("Het samenvoegen van de reacties is mislukt. De oorspronkelijke reacties zijn ongewijzigd."),
         "chatMergeErrorNotMergeable": .text("Elke reactie moet met tekst eindigen voordat ze kunnen worden samengevoegd."),
         "chatMergeErrorOwnerChanged": .text("Het account of de chat is gewijzigd, dus het samenvoegen is gestopt."),
+        "chatBranchForkChat": .text("Vertakken naar nieuwe chat"),
+        "chatBranchForkOpened": .text("Nieuwe chat vanaf hier geopend"),
+        "chatBranchUnavailable": .text("De takken van deze chat kunnen hier niet worden gewijzigd."),
+        "chatBranchMessageMissing": .text("Die versie is niet meer beschikbaar."),
+        "chatForkOffline": .text("Ga online om deze chat te vertakken."),
+        "chatForkForbidden": .text("Je account kan geen chats vertakken."),
+        "chatForkSourceMissing": .text("De server heeft deze chat niet meer."),
+        "chatForkUnsupported": .text("Deze server kan geen chats vertakken."),
+        "chatForkFailed": .text("Kon deze chat niet vertakken. Probeer het opnieuw."),
+        "hermesBranchFromHere": .text("Vanaf hier vertakken"),
+        "hermesBranchFailed": .text("Deze chat kon niet worden vertakt. Probeer het opnieuw."),
+        "hermesUndoLastTurn": .text("Laatste beurt ongedaan maken"),
+        "hermesUndoLastTurnDone": .text("Laatste beurt ongedaan gemaakt."),
+        "hermesUndoLastTurnFailed": .text("De laatste beurt kon niet ongedaan worden gemaakt. Probeer het opnieuw."),
         "chatCompareModelsAction": .text("Modellen vergelijken"),
         "chatCompareModelsDescription": .text("Stuur naar twee modellen en vergelijk de reacties."),
         "chatCompareNeedsMessage": .text("Typ eerst een bericht"),
@@ -3666,6 +3927,9 @@ extension ConduitStrings {
         "previousLabel": .text("Vorige"),
         "file": .text("Bestand"),
         "unableToLoadImage": .text("Kan afbeelding niet laden"),
+        "imageFileType": .text("Afbeelding"),
+        "audioFileType": .text("Audio"),
+        "document": .text("Document"),
         "you": .text("Jij"),
         "messageHintText": .text("Vraag Conduit"),
         "send": .text("Verzenden"),
@@ -3946,6 +4210,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Niet beschikbaar voor deze taal"),
         "transcribeOnDeviceNotAvailable": .text("Niet beschikbaar op dit apparaat"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("Spraakherkenning staat uit voor Conduit in Instellingen"),
+        "hermesApprovalRequired": .text("Toestemming vereist"),
+        "confirm": .text("Bevestigen"),
+        "hermesApprovalDenyAction": .text("Weigeren"),
+        "hermesApprovalApproveAction": .text("Goedkeuren"),
+        "openWebUiPromptOther": .text("Anders"),
+        "openWebUiPromptAnswerHint": .text("Typ je antwoord"),
+        "openWebUiPromptSubmit": .text("Indienen"),
+        "hermesApprovalFallback": .text("De agent vraagt toestemming om door te gaan."),
+        "hermesApprovalAllowOnce": .text("Eenmaal toestaan"),
+        "hermesApprovalAllowSession": .text("Toestaan voor sessie"),
+        "hermesApprovalAlwaysAllow": .text("Altijd toestaan"),
+        "hermesApprovalCost": .format("Geschatte kosten: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Ongeveer %1$@ van %2$@ gebruikt"),
+        "hermesApprovalSpent": .format("Ongeveer %1$@ gebruikt"),
+        "hermesApprovalSpendLimit": .format("Limiet %1$@"),
+        "hermesApprovalOverLimit": .text("Deze aanroep gaat over de bestedingslimiet van deze chat. Je kunt hem maar één keer toestaan."),
       ])
     case "pl":
       return (.polish, [
@@ -4070,6 +4350,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("Nie udało się wczytać tego czatu."),
         "nativeChatPageNotSent": .text("Nie wysłano"),
         "nativeChatPageOpensStandardPage": .text("Otwiera zwykłą stronę czatu."),
+        "nativeChatPageOpensFile": .text("Otwiera plik."),
+        "nativeChatPageFileNotOpened": .text("Nie udało się otworzyć pliku."),
         "done": .text("Gotowe"),
         "markdownDetailsGroupUnnamedTool": .text("narzędzie"),
         "thinkingElapsedMinutes": .format("%1$ld min %2$@ s"),
@@ -4104,6 +4386,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("Nie udało się scalić odpowiedzi. Oryginalne odpowiedzi pozostały bez zmian."),
         "chatMergeErrorNotMergeable": .text("Każda odpowiedź musi kończyć się tekstem, aby można je było scalić."),
         "chatMergeErrorOwnerChanged": .text("Konto lub czat zostały zmienione, więc scalanie zostało zatrzymane."),
+        "chatBranchForkChat": .text("Rozgałęź do nowego czatu"),
+        "chatBranchForkOpened": .text("Otwarto nowy czat od tego miejsca"),
+        "chatBranchUnavailable": .text("Gałęzi tego czatu nie można tutaj zmieniać."),
+        "chatBranchMessageMissing": .text("Ta wersja nie jest już dostępna."),
+        "chatForkOffline": .text("Połącz się z internetem, aby rozgałęzić ten czat."),
+        "chatForkForbidden": .text("Twoje konto nie może rozgałęziać czatów."),
+        "chatForkSourceMissing": .text("Serwer nie ma już tego czatu."),
+        "chatForkUnsupported": .text("Ten serwer nie może rozgałęziać czatów."),
+        "chatForkFailed": .text("Nie udało się rozgałęzić tego czatu. Spróbuj ponownie."),
+        "hermesBranchFromHere": .text("Rozgałęź od tego miejsca"),
+        "hermesBranchFailed": .text("Nie można rozgałęzić tego czatu. Spróbuj ponownie."),
+        "hermesUndoLastTurn": .text("Cofnij ostatnią wymianę"),
+        "hermesUndoLastTurnDone": .text("Cofnięto ostatnią wymianę."),
+        "hermesUndoLastTurnFailed": .text("Nie można cofnąć ostatniej wymiany. Spróbuj ponownie."),
         "chatCompareModelsAction": .text("Porównaj modele"),
         "chatCompareModelsDescription": .text("Wyślij do dwóch modeli i porównaj odpowiedzi."),
         "chatCompareNeedsMessage": .text("Najpierw wpisz wiadomość"),
@@ -4158,6 +4454,9 @@ extension ConduitStrings {
         "previousLabel": .text("Poprzednia"),
         "file": .text("Plik"),
         "unableToLoadImage": .text("Nie można wczytać obrazu"),
+        "imageFileType": .text("Obraz"),
+        "audioFileType": .text("Audio"),
+        "document": .text("Dokument"),
         "you": .text("Ty"),
         "messageHintText": .text("Zapytaj Conduit"),
         "send": .text("Wyślij"),
@@ -4438,6 +4737,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Niedostępne dla tego języka"),
         "transcribeOnDeviceNotAvailable": .text("Niedostępne na tym urządzeniu"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("Rozpoznawanie mowy jest wyłączone dla Conduit w Ustawieniach"),
+        "hermesApprovalRequired": .text("Wymagana zgoda"),
+        "confirm": .text("Potwierdź"),
+        "hermesApprovalDenyAction": .text("Odrzuć"),
+        "hermesApprovalApproveAction": .text("Zatwierdź"),
+        "openWebUiPromptOther": .text("Inne"),
+        "openWebUiPromptAnswerHint": .text("Wpisz odpowiedź"),
+        "openWebUiPromptSubmit": .text("Prześlij"),
+        "hermesApprovalFallback": .text("Agent prosi o pozwolenie na kontynuowanie."),
+        "hermesApprovalAllowOnce": .text("Zezwól raz"),
+        "hermesApprovalAllowSession": .text("Zezwól w sesji"),
+        "hermesApprovalAlwaysAllow": .text("Zawsze zezwalaj"),
+        "hermesApprovalCost": .format("Szacowany koszt: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Wykorzystano około %1$@ z %2$@"),
+        "hermesApprovalSpent": .format("Wykorzystano około %1$@"),
+        "hermesApprovalSpendLimit": .format("Limit %1$@"),
+        "hermesApprovalOverLimit": .text("To wywołanie przekracza limit wydatków tego czatu. Możesz zezwolić na nie tylko raz."),
       ])
     case "ru":
       return (.russian, [
@@ -4562,6 +4877,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("Не удалось загрузить этот чат."),
         "nativeChatPageNotSent": .text("Не отправлено"),
         "nativeChatPageOpensStandardPage": .text("Открывает обычную страницу чата."),
+        "nativeChatPageOpensFile": .text("Открывает файл."),
+        "nativeChatPageFileNotOpened": .text("Не удалось открыть файл."),
         "done": .text("Готово"),
         "markdownDetailsGroupUnnamedTool": .text("инструмент"),
         "thinkingElapsedMinutes": .format("%1$ld мин %2$@ с"),
@@ -4596,6 +4913,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("Не удалось объединить ответы. Исходные ответы не изменены."),
         "chatMergeErrorNotMergeable": .text("Чтобы объединить ответы, каждый из них должен завершаться текстом."),
         "chatMergeErrorOwnerChanged": .text("Аккаунт или чат изменился, поэтому объединение остановлено."),
+        "chatBranchForkChat": .text("Ветка в новом чате"),
+        "chatBranchForkOpened": .text("Открыт новый чат отсюда"),
+        "chatBranchUnavailable": .text("Ветки этого чата нельзя изменить здесь."),
+        "chatBranchMessageMissing": .text("Эта версия больше недоступна."),
+        "chatForkOffline": .text("Подключитесь к интернету, чтобы создать ветку этого чата."),
+        "chatForkForbidden": .text("Ваша учётная запись не может создавать ветки чатов."),
+        "chatForkSourceMissing": .text("На сервере больше нет этого чата."),
+        "chatForkUnsupported": .text("Этот сервер не может создавать ветки чатов."),
+        "chatForkFailed": .text("Не удалось создать ветку этого чата. Попробуйте ещё раз."),
+        "hermesBranchFromHere": .text("Ответвить отсюда"),
+        "hermesBranchFailed": .text("Не удалось создать ответвление этого чата. Повторите попытку."),
+        "hermesUndoLastTurn": .text("Отменить последний обмен"),
+        "hermesUndoLastTurnDone": .text("Последний обмен отменён."),
+        "hermesUndoLastTurnFailed": .text("Не удалось отменить последний обмен. Повторите попытку."),
         "chatCompareModelsAction": .text("Сравнить модели"),
         "chatCompareModelsDescription": .text("Отправить двум моделям и сравнить ответы."),
         "chatCompareNeedsMessage": .text("Сначала введите сообщение"),
@@ -4650,6 +4981,9 @@ extension ConduitStrings {
         "previousLabel": .text("Назад"),
         "file": .text("Файл"),
         "unableToLoadImage": .text("Не удалось загрузить изображение"),
+        "imageFileType": .text("Изображение"),
+        "audioFileType": .text("Аудио"),
+        "document": .text("Документ"),
         "you": .text("Вы"),
         "messageHintText": .text("Спросите Conduit"),
         "send": .text("Отправить"),
@@ -4930,6 +5264,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Недоступно для этого языка"),
         "transcribeOnDeviceNotAvailable": .text("Недоступно на этом устройстве"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("Распознавание речи для Conduit отключено в Настройках"),
+        "hermesApprovalRequired": .text("Требуется подтверждение"),
+        "confirm": .text("Подтвердить"),
+        "hermesApprovalDenyAction": .text("Отклонить"),
+        "hermesApprovalApproveAction": .text("Одобрить"),
+        "openWebUiPromptOther": .text("Другое"),
+        "openWebUiPromptAnswerHint": .text("Введите ответ"),
+        "openWebUiPromptSubmit": .text("Отправить"),
+        "hermesApprovalFallback": .text("Агент запрашивает разрешение на продолжение."),
+        "hermesApprovalAllowOnce": .text("Разрешить один раз"),
+        "hermesApprovalAllowSession": .text("Разрешить на сеанс"),
+        "hermesApprovalAlwaysAllow": .text("Всегда разрешать"),
+        "hermesApprovalCost": .format("Ориентировочная стоимость: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Использовано около %1$@ из %2$@"),
+        "hermesApprovalSpent": .format("Использовано около %1$@"),
+        "hermesApprovalSpendLimit": .format("Лимит %1$@"),
+        "hermesApprovalOverLimit": .text("Этот вызов превышает лимит расходов чата. Его можно разрешить только один раз."),
       ])
     case "sk":
       return (.czech, [
@@ -5054,6 +5404,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("Tento chat sa nepodarilo načítať."),
         "nativeChatPageNotSent": .text("Neodoslané"),
         "nativeChatPageOpensStandardPage": .text("Otvorí bežnú stránku chatu."),
+        "nativeChatPageOpensFile": .text("Otvorí súbor."),
+        "nativeChatPageFileNotOpened": .text("Súbor sa nepodarilo otvoriť."),
         "done": .text("Hotovo"),
         "markdownDetailsGroupUnnamedTool": .text("nástroj"),
         "thinkingElapsedMinutes": .format("%1$ld min %2$@ s"),
@@ -5088,6 +5440,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("Zlúčenie odpovedí zlyhalo. Pôvodné odpovede zostávajú nezmenené."),
         "chatMergeErrorNotMergeable": .text("Skôr než sa odpovede dajú zlúčiť, každá z nich musí končiť nejakým textom."),
         "chatMergeErrorOwnerChanged": .text("Účet alebo chat sa zmenil, preto sa zlúčenie zastavilo."),
+        "chatBranchForkChat": .text("Rozvetviť do nového chatu"),
+        "chatBranchForkOpened": .text("Odtiaľto sa otvoril nový chat"),
+        "chatBranchUnavailable": .text("Vetvy tohto chatu tu nemožno meniť."),
+        "chatBranchMessageMissing": .text("Táto verzia už nie je dostupná."),
+        "chatForkOffline": .text("Na rozvetvenie tohto chatu sa pripojte k internetu."),
+        "chatForkForbidden": .text("Váš účet nemôže rozvetvovať chaty."),
+        "chatForkSourceMissing": .text("Server už tento chat nemá."),
+        "chatForkUnsupported": .text("Tento server nemôže rozvetvovať chaty."),
+        "chatForkFailed": .text("Chat sa nepodarilo rozvetviť. Skúste to znova."),
+        "hermesBranchFromHere": .text("Rozvetviť odtiaľto"),
+        "hermesBranchFailed": .text("Z tohto chatu sa nepodarilo vytvoriť vetvu. Skúste to znova."),
+        "hermesUndoLastTurn": .text("Vrátiť poslednú výmenu správ"),
+        "hermesUndoLastTurnDone": .text("Posledná výmena správ bola vrátená."),
+        "hermesUndoLastTurnFailed": .text("Poslednú výmenu správ sa nepodarilo vrátiť. Skúste to znova."),
         "chatCompareModelsAction": .text("Porovnať modely"),
         "chatCompareModelsDescription": .text("Odoslať dvom modelom a porovnať odpovede."),
         "chatCompareNeedsMessage": .text("Najprv napíšte správu"),
@@ -5142,6 +5508,9 @@ extension ConduitStrings {
         "previousLabel": .text("Predchádzajúce"),
         "file": .text("Súbor"),
         "unableToLoadImage": .text("Obrázok sa nedá načítať"),
+        "imageFileType": .text("Obrázok"),
+        "audioFileType": .text("Zvuk"),
+        "document": .text("Dokument"),
         "you": .text("Vy"),
         "messageHintText": .text("Opýtať sa Conduitu"),
         "send": .text("Odoslať"),
@@ -5422,6 +5791,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Pre tento jazyk nie je k dispozícii"),
         "transcribeOnDeviceNotAvailable": .text("Na tomto zariadení nie je k dispozícii"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("Rozpoznávanie reči je pre Conduit v Nastaveniach vypnuté"),
+        "hermesApprovalRequired": .text("Vyžaduje sa schválenie"),
+        "confirm": .text("Potvrdiť"),
+        "hermesApprovalDenyAction": .text("Zamietnuť"),
+        "hermesApprovalApproveAction": .text("Schváliť"),
+        "openWebUiPromptOther": .text("Iné"),
+        "openWebUiPromptAnswerHint": .text("Napíšte svoju odpoveď"),
+        "openWebUiPromptSubmit": .text("Odoslať"),
+        "hermesApprovalFallback": .text("Agent žiada o povolenie pokračovať."),
+        "hermesApprovalAllowOnce": .text("Povoliť raz"),
+        "hermesApprovalAllowSession": .text("Povoliť pre reláciu"),
+        "hermesApprovalAlwaysAllow": .text("Vždy povoliť"),
+        "hermesApprovalCost": .format("Odhadovaná cena: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Využité približne %1$@ z %2$@"),
+        "hermesApprovalSpent": .format("Využité približne %1$@"),
+        "hermesApprovalSpendLimit": .format("Limit %1$@"),
+        "hermesApprovalOverLimit": .text("Toto volanie prekročí limit výdavkov tohto chatu. Môžete ho povoliť iba raz."),
       ])
     case "zh-Hans":
       return (.otherOnly, [
@@ -5546,6 +5931,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("无法加载此聊天。"),
         "nativeChatPageNotSent": .text("未发送"),
         "nativeChatPageOpensStandardPage": .text("打开标准聊天页面。"),
+        "nativeChatPageOpensFile": .text("打开文件。"),
+        "nativeChatPageFileNotOpened": .text("无法打开文件。"),
         "done": .text("完成"),
         "markdownDetailsGroupUnnamedTool": .text("工具"),
         "thinkingElapsedMinutes": .format("%1$ld 分 %2$@ 秒"),
@@ -5580,6 +5967,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("合并回复失败。原始回复未更改。"),
         "chatMergeErrorNotMergeable": .text("每条回复都必须以文本结尾，才能合并。"),
         "chatMergeErrorOwnerChanged": .text("账户或聊天已更改，因此合并已停止。"),
+        "chatBranchForkChat": .text("在新聊天中分支"),
+        "chatBranchForkOpened": .text("已从这里打开新聊天"),
+        "chatBranchUnavailable": .text("无法在此处更改此聊天的分支。"),
+        "chatBranchMessageMissing": .text("该版本已不可用。"),
+        "chatForkOffline": .text("请联网后再为此聊天创建分支。"),
+        "chatForkForbidden": .text("你的账户无法为聊天创建分支。"),
+        "chatForkSourceMissing": .text("服务器上已没有此聊天。"),
+        "chatForkUnsupported": .text("此服务器无法为聊天创建分支。"),
+        "chatForkFailed": .text("无法为此聊天创建分支，请重试。"),
+        "hermesBranchFromHere": .text("从此处分支"),
+        "hermesBranchFailed": .text("无法为此聊天创建分支。请重试。"),
+        "hermesUndoLastTurn": .text("撤销上一轮对话"),
+        "hermesUndoLastTurnDone": .text("已撤销上一轮对话。"),
+        "hermesUndoLastTurnFailed": .text("无法撤销上一轮对话。请重试。"),
         "chatCompareModelsAction": .text("比较模型"),
         "chatCompareModelsDescription": .text("发送给两个模型并比较回复。"),
         "chatCompareNeedsMessage": .text("请先输入消息"),
@@ -5634,6 +6035,9 @@ extension ConduitStrings {
         "previousLabel": .text("上一步"),
         "file": .text("文件"),
         "unableToLoadImage": .text("无法加载图像"),
+        "imageFileType": .text("图片"),
+        "audioFileType": .text("音频"),
+        "document": .text("文档"),
         "you": .text("你"),
         "messageHintText": .text("问 Conduit"),
         "send": .text("发送"),
@@ -5914,6 +6318,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("此语言不可用"),
         "transcribeOnDeviceNotAvailable": .text("此设备不可用"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("已在“设置”中为 Conduit 关闭语音识别"),
+        "hermesApprovalRequired": .text("需要批准"),
+        "confirm": .text("确认"),
+        "hermesApprovalDenyAction": .text("拒绝"),
+        "hermesApprovalApproveAction": .text("批准"),
+        "openWebUiPromptOther": .text("其他"),
+        "openWebUiPromptAnswerHint": .text("输入你的回答"),
+        "openWebUiPromptSubmit": .text("提交"),
+        "hermesApprovalFallback": .text("智能体正在请求继续操作的许可。"),
+        "hermesApprovalAllowOnce": .text("允许一次"),
+        "hermesApprovalAllowSession": .text("本次会话允许"),
+        "hermesApprovalAlwaysAllow": .text("始终允许"),
+        "hermesApprovalCost": .format("预计费用：%1$@"),
+        "hermesApprovalSpentOfLimit": .format("已用约 %1$@，上限 %2$@"),
+        "hermesApprovalSpent": .format("已用约 %1$@"),
+        "hermesApprovalSpendLimit": .format("上限 %1$@"),
+        "hermesApprovalOverLimit": .text("此调用会超出本聊天的花费上限，只能允许这一次。"),
       ])
     case "zh-Hant":
       return (.otherOnly, [
@@ -6038,6 +6458,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("無法載入此聊天。"),
         "nativeChatPageNotSent": .text("未傳送"),
         "nativeChatPageOpensStandardPage": .text("開啟標準聊天頁面。"),
+        "nativeChatPageOpensFile": .text("開啟檔案。"),
+        "nativeChatPageFileNotOpened": .text("無法開啟檔案。"),
         "done": .text("完成"),
         "markdownDetailsGroupUnnamedTool": .text("工具"),
         "thinkingElapsedMinutes": .format("%1$ld 分 %2$@ 秒"),
@@ -6072,6 +6494,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("合併回覆失敗。原始回覆未變更。"),
         "chatMergeErrorNotMergeable": .text("每則回覆都必須以文字結尾，才能合併。"),
         "chatMergeErrorOwnerChanged": .text("帳戶或聊天已變更，因此合併已停止。"),
+        "chatBranchForkChat": .text("在新聊天中分支"),
+        "chatBranchForkOpened": .text("已從這裡開啟新聊天"),
+        "chatBranchUnavailable": .text("無法在此處變更此聊天的分支。"),
+        "chatBranchMessageMissing": .text("該版本已無法使用。"),
+        "chatForkOffline": .text("請連線後再為此聊天建立分支。"),
+        "chatForkForbidden": .text("你的帳戶無法為聊天建立分支。"),
+        "chatForkSourceMissing": .text("伺服器上已沒有此聊天。"),
+        "chatForkUnsupported": .text("此伺服器無法為聊天建立分支。"),
+        "chatForkFailed": .text("無法為此聊天建立分支，請再試一次。"),
+        "hermesBranchFromHere": .text("從此處分支"),
+        "hermesBranchFailed": .text("無法為此聊天建立分支。請再試一次。"),
+        "hermesUndoLastTurn": .text("復原上一輪對話"),
+        "hermesUndoLastTurnDone": .text("已復原上一輪對話。"),
+        "hermesUndoLastTurnFailed": .text("無法復原上一輪對話。請再試一次。"),
         "chatCompareModelsAction": .text("比較模型"),
         "chatCompareModelsDescription": .text("傳送給兩個模型並比較回覆。"),
         "chatCompareNeedsMessage": .text("請先輸入訊息"),
@@ -6126,6 +6562,9 @@ extension ConduitStrings {
         "previousLabel": .text("上一步"),
         "file": .text("文件"),
         "unableToLoadImage": .text("無法加載圖像"),
+        "imageFileType": .text("圖片"),
+        "audioFileType": .text("音訊"),
+        "document": .text("文檔"),
         "you": .text("你"),
         "messageHintText": .text("問 Conduit"),
         "send": .text("發送"),
@@ -6406,6 +6845,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("此語言無法使用"),
         "transcribeOnDeviceNotAvailable": .text("此裝置無法使用"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("已在「設定」中為 Conduit 關閉語音辨識"),
+        "hermesApprovalRequired": .text("需要核准"),
+        "confirm": .text("確認"),
+        "hermesApprovalDenyAction": .text("拒絕"),
+        "hermesApprovalApproveAction": .text("核准"),
+        "openWebUiPromptOther": .text("其他"),
+        "openWebUiPromptAnswerHint": .text("輸入你的回答"),
+        "openWebUiPromptSubmit": .text("提交"),
+        "hermesApprovalFallback": .text("代理程式正在請求繼續執行的權限。"),
+        "hermesApprovalAllowOnce": .text("允許一次"),
+        "hermesApprovalAllowSession": .text("本次工作階段允許"),
+        "hermesApprovalAlwaysAllow": .text("永遠允許"),
+        "hermesApprovalCost": .format("預估費用：%1$@"),
+        "hermesApprovalSpentOfLimit": .format("已用約 %1$@，上限 %2$@"),
+        "hermesApprovalSpent": .format("已用約 %1$@"),
+        "hermesApprovalSpendLimit": .format("上限 %1$@"),
+        "hermesApprovalOverLimit": .text("此呼叫會超出本聊天的花費上限，只能允許這一次。"),
       ])
     default:
       return (.oneOther, [
@@ -6530,6 +6985,8 @@ extension ConduitStrings {
         "nativeChatPageLoadFailed": .text("This chat could not be loaded."),
         "nativeChatPageNotSent": .text("Not sent"),
         "nativeChatPageOpensStandardPage": .text("Opens the standard chat page."),
+        "nativeChatPageOpensFile": .text("Opens the file."),
+        "nativeChatPageFileNotOpened": .text("The file couldn't be opened."),
         "done": .text("Done"),
         "markdownDetailsGroupUnnamedTool": .text("tool"),
         "thinkingElapsedMinutes": .format("%1$ldm %2$@s"),
@@ -6564,6 +7021,20 @@ extension ConduitStrings {
         "chatMergeErrorFailed": .text("Merging the responses failed. The original responses are unchanged."),
         "chatMergeErrorNotMergeable": .text("Every response needs to finish with some text before they can be merged."),
         "chatMergeErrorOwnerChanged": .text("The account or chat changed, so the merge was stopped."),
+        "chatBranchForkChat": .text("Branch in New Chat"),
+        "chatBranchForkOpened": .text("Opened a new chat from here"),
+        "chatBranchUnavailable": .text("This chat's branches can't be changed here."),
+        "chatBranchMessageMissing": .text("That version is no longer available."),
+        "chatForkOffline": .text("Go online to branch this chat."),
+        "chatForkForbidden": .text("Your account can't branch chats."),
+        "chatForkSourceMissing": .text("The server no longer has this chat."),
+        "chatForkUnsupported": .text("This server can't branch chats."),
+        "chatForkFailed": .text("Couldn't branch this chat. Try again."),
+        "hermesBranchFromHere": .text("Branch from Here"),
+        "hermesBranchFailed": .text("Couldn't branch this chat. Try again."),
+        "hermesUndoLastTurn": .text("Undo Last Turn"),
+        "hermesUndoLastTurnDone": .text("Last turn undone."),
+        "hermesUndoLastTurnFailed": .text("Couldn't undo the last turn. Try again."),
         "chatCompareModelsAction": .text("Compare Models"),
         "chatCompareModelsDescription": .text("Send to two models and compare responses."),
         "chatCompareNeedsMessage": .text("Type a message first"),
@@ -6618,6 +7089,9 @@ extension ConduitStrings {
         "previousLabel": .text("Prev"),
         "file": .text("File"),
         "unableToLoadImage": .text("Unable to load image"),
+        "imageFileType": .text("Image"),
+        "audioFileType": .text("Audio"),
+        "document": .text("Document"),
         "you": .text("You"),
         "messageHintText": .text("Ask Conduit"),
         "send": .text("Send"),
@@ -6898,6 +7372,22 @@ extension ConduitStrings {
         "transcribeOnDeviceLanguageNotSupported": .text("Not available for this language"),
         "transcribeOnDeviceNotAvailable": .text("Not available on this device"),
         "transcribeOnDeviceSpeechRecognitionOff": .text("Speech Recognition is off for Conduit in Settings"),
+        "hermesApprovalRequired": .text("Approval Required"),
+        "confirm": .text("Confirm"),
+        "hermesApprovalDenyAction": .text("Deny"),
+        "hermesApprovalApproveAction": .text("Approve"),
+        "openWebUiPromptOther": .text("Other"),
+        "openWebUiPromptAnswerHint": .text("Type your answer"),
+        "openWebUiPromptSubmit": .text("Submit"),
+        "hermesApprovalFallback": .text("The agent is requesting permission to continue."),
+        "hermesApprovalAllowOnce": .text("Allow Once"),
+        "hermesApprovalAllowSession": .text("Allow for Session"),
+        "hermesApprovalAlwaysAllow": .text("Always Allow"),
+        "hermesApprovalCost": .format("Estimated cost: %1$@"),
+        "hermesApprovalSpentOfLimit": .format("Used about %1$@ of %2$@"),
+        "hermesApprovalSpent": .format("Used about %1$@"),
+        "hermesApprovalSpendLimit": .format("Limit %1$@"),
+        "hermesApprovalOverLimit": .text("This call goes past this chat's spend limit. You can only allow it once."),
       ])
     }
   }
@@ -7021,6 +7511,8 @@ extension ConduitStrings {
     ("nativeChatPageLoadFailed", \.nativeChatPageLoadFailed),
     ("nativeChatPageNotSent", \.nativeChatPageNotSent),
     ("nativeChatPageOpensStandardPage", \.nativeChatPageOpensStandardPage),
+    ("nativeChatPageOpensFile", \.nativeChatPageOpensFile),
+    ("nativeChatPageFileNotOpened", \.nativeChatPageFileNotOpened),
     ("done", \.done),
     ("markdownDetailsGroupUnnamedTool", \.markdownDetailsGroupUnnamedTool),
     ("copy", \.copy),
@@ -7049,6 +7541,20 @@ extension ConduitStrings {
     ("chatMergeErrorFailed", \.chatMergeErrorFailed),
     ("chatMergeErrorNotMergeable", \.chatMergeErrorNotMergeable),
     ("chatMergeErrorOwnerChanged", \.chatMergeErrorOwnerChanged),
+    ("chatBranchForkChat", \.chatBranchForkChat),
+    ("chatBranchForkOpened", \.chatBranchForkOpened),
+    ("chatBranchUnavailable", \.chatBranchUnavailable),
+    ("chatBranchMessageMissing", \.chatBranchMessageMissing),
+    ("chatForkOffline", \.chatForkOffline),
+    ("chatForkForbidden", \.chatForkForbidden),
+    ("chatForkSourceMissing", \.chatForkSourceMissing),
+    ("chatForkUnsupported", \.chatForkUnsupported),
+    ("chatForkFailed", \.chatForkFailed),
+    ("hermesBranchFromHere", \.hermesBranchFromHere),
+    ("hermesBranchFailed", \.hermesBranchFailed),
+    ("hermesUndoLastTurn", \.hermesUndoLastTurn),
+    ("hermesUndoLastTurnDone", \.hermesUndoLastTurnDone),
+    ("hermesUndoLastTurnFailed", \.hermesUndoLastTurnFailed),
     ("chatCompareModelsAction", \.chatCompareModelsAction),
     ("chatCompareModelsDescription", \.chatCompareModelsDescription),
     ("chatCompareNeedsMessage", \.chatCompareNeedsMessage),
@@ -7089,6 +7595,9 @@ extension ConduitStrings {
     ("previousLabel", \.previousLabel),
     ("file", \.file),
     ("unableToLoadImage", \.unableToLoadImage),
+    ("imageFileType", \.imageFileType),
+    ("audioFileType", \.audioFileType),
+    ("document", \.document),
     ("you", \.you),
     ("messageHintText", \.messageHintText),
     ("send", \.send),
@@ -7346,6 +7855,18 @@ extension ConduitStrings {
     ("transcribeOnDeviceLanguageNotSupported", \.transcribeOnDeviceLanguageNotSupported),
     ("transcribeOnDeviceNotAvailable", \.transcribeOnDeviceNotAvailable),
     ("transcribeOnDeviceSpeechRecognitionOff", \.transcribeOnDeviceSpeechRecognitionOff),
+    ("hermesApprovalRequired", \.hermesApprovalRequired),
+    ("confirm", \.confirm),
+    ("hermesApprovalDenyAction", \.hermesApprovalDenyAction),
+    ("hermesApprovalApproveAction", \.hermesApprovalApproveAction),
+    ("openWebUiPromptOther", \.openWebUiPromptOther),
+    ("openWebUiPromptAnswerHint", \.openWebUiPromptAnswerHint),
+    ("openWebUiPromptSubmit", \.openWebUiPromptSubmit),
+    ("hermesApprovalFallback", \.hermesApprovalFallback),
+    ("hermesApprovalAllowOnce", \.hermesApprovalAllowOnce),
+    ("hermesApprovalAllowSession", \.hermesApprovalAllowSession),
+    ("hermesApprovalAlwaysAllow", \.hermesApprovalAlwaysAllow),
+    ("hermesApprovalOverLimit", \.hermesApprovalOverLimit),
   ]
 
   /// Archived
@@ -7961,6 +8482,16 @@ extension ConduitStrings {
   /// Spoken by VoiceOver after a control on the native iPhone chat page that leaves it for the app's usual chat page (for content the native page cannot show yet). A short sentence.
   public var nativeChatPageOpensStandardPage: String { self.table.text("nativeChatPageOpensStandardPage") }
 
+  /// Opens the file.
+  ///
+  /// Spoken by VoiceOver after a file's chip on the native iPhone chat page that opens the file in the system's viewer (Quick Look). A short sentence.
+  public var nativeChatPageOpensFile: String { self.table.text("nativeChatPageOpensFile") }
+
+  /// The file couldn't be opened.
+  ///
+  /// Notice on the native iPhone chat page when a file in a message could not be fetched from the server or shown (offline, removed, too large).
+  public var nativeChatPageFileNotOpened: String { self.table.text("nativeChatPageFileNotOpened") }
+
   /// Done
   ///
   /// Ends editing, such as typing in a note, and hides the keyboard.
@@ -8142,6 +8673,76 @@ extension ConduitStrings {
   ///
   /// Shown when the account, server or chat changed while a merge was running, so the merge was stopped without saving.
   public var chatMergeErrorOwnerChanged: String { self.table.text("chatMergeErrorOwnerChanged") }
+
+  /// Branch in New Chat
+  ///
+  /// Response action that copies the chat up to this response into a new chat and opens it (Open WebUI's fork).
+  public var chatBranchForkChat: String { self.table.text("chatBranchForkChat") }
+
+  /// Opened a new chat from here
+  ///
+  /// Confirmation shown after the chat was branched into a new chat from a response and that new chat was opened.
+  public var chatBranchForkOpened: String { self.table.text("chatBranchForkOpened") }
+
+  /// This chat's branches can't be changed here.
+  ///
+  /// Shown when a chat's branches cannot be changed from the app, such as a temporary chat or another user's chat.
+  public var chatBranchUnavailable: String { self.table.text("chatBranchUnavailable") }
+
+  /// That version is no longer available.
+  ///
+  /// Shown when the chosen message version no longer exists in the chat.
+  public var chatBranchMessageMissing: String { self.table.text("chatBranchMessageMissing") }
+
+  /// Go online to branch this chat.
+  ///
+  /// Shown when the user tries to fork a chat without a connection; forking needs the server.
+  public var chatForkOffline: String { self.table.text("chatForkOffline") }
+
+  /// Your account can't branch chats.
+  ///
+  /// Shown when the server refuses to fork a chat because the account may not import chats.
+  public var chatForkForbidden: String { self.table.text("chatForkForbidden") }
+
+  /// The server no longer has this chat.
+  ///
+  /// Shown when the server no longer has the chat that was to be forked.
+  public var chatForkSourceMissing: String { self.table.text("chatForkSourceMissing") }
+
+  /// This server can't branch chats.
+  ///
+  /// Shown when the connected server does not offer the fork-a-chat feature.
+  public var chatForkUnsupported: String { self.table.text("chatForkUnsupported") }
+
+  /// Couldn't branch this chat. Try again.
+  ///
+  /// Generic failure shown when forking a chat did not work.
+  public var chatForkFailed: String { self.table.text("chatForkFailed") }
+
+  /// Branch from Here
+  ///
+  /// Hermes reply menu action that opens a new chat continuing the conversation up to this reply.
+  public var hermesBranchFromHere: String { self.table.text("hermesBranchFromHere") }
+
+  /// Couldn't branch this chat. Try again.
+  ///
+  /// Error shown when branching a Hermes chat from a reply fails.
+  public var hermesBranchFailed: String { self.table.text("hermesBranchFailed") }
+
+  /// Undo Last Turn
+  ///
+  /// Hermes reply menu action that removes the last message and its reply from the chat and from the Hermes server.
+  public var hermesUndoLastTurn: String { self.table.text("hermesUndoLastTurn") }
+
+  /// Last turn undone.
+  ///
+  /// Confirmation shown after the last turn of a Hermes chat is undone.
+  public var hermesUndoLastTurnDone: String { self.table.text("hermesUndoLastTurnDone") }
+
+  /// Couldn't undo the last turn. Try again.
+  ///
+  /// Error shown when undoing the last turn of a Hermes chat fails.
+  public var hermesUndoLastTurnFailed: String { self.table.text("hermesUndoLastTurnFailed") }
 
   /// Compare Models
   ///
@@ -8440,6 +9041,21 @@ extension ConduitStrings {
   ///
   /// General failure to load an image.
   public var unableToLoadImage: String { self.table.text("unableToLoadImage") }
+
+  /// Image
+  ///
+  /// Label for image file type.
+  public var imageFileType: String { self.table.text("imageFileType") }
+
+  /// Audio
+  ///
+  /// Label for audio file type.
+  public var audioFileType: String { self.table.text("audioFileType") }
+
+  /// Document
+  ///
+  /// Generic document label used in UI.
+  public var document: String { self.table.text("document") }
 
   /// You
   ///
@@ -9886,4 +10502,92 @@ extension ConduitStrings {
   ///
   /// Under a dimmed Transcribe on Device for a saved recording: Speech Recognition is refused for the app in the system Settings.
   public var transcribeOnDeviceSpeechRecognitionOff: String { self.table.text("transcribeOnDeviceSpeechRecognitionOff") }
+
+  /// Approval Required
+  ///
+  /// Title of a Hermes human-approval request card.
+  public var hermesApprovalRequired: String { self.table.text("hermesApprovalRequired") }
+
+  /// Confirm
+  ///
+  /// Confirmation button label.
+  public var confirm: String { self.table.text("confirm") }
+
+  /// Deny
+  ///
+  /// Button that denies a Hermes request.
+  public var hermesApprovalDenyAction: String { self.table.text("hermesApprovalDenyAction") }
+
+  /// Approve
+  ///
+  /// Button that approves a Hermes request.
+  public var hermesApprovalApproveAction: String { self.table.text("hermesApprovalApproveAction") }
+
+  /// Other
+  ///
+  /// Label for a free-form answer to an Open WebUI ask-user question.
+  public var openWebUiPromptOther: String { self.table.text("openWebUiPromptOther") }
+
+  /// Type your answer
+  ///
+  /// Placeholder for a free-form Open WebUI ask-user answer.
+  public var openWebUiPromptAnswerHint: String { self.table.text("openWebUiPromptAnswerHint") }
+
+  /// Submit
+  ///
+  /// Action that submits all answers to an Open WebUI ask-user prompt.
+  public var openWebUiPromptSubmit: String { self.table.text("openWebUiPromptSubmit") }
+
+  /// The agent is requesting permission to continue.
+  ///
+  /// Fallback description for a Hermes approval request.
+  public var hermesApprovalFallback: String { self.table.text("hermesApprovalFallback") }
+
+  /// Allow Once
+  ///
+  /// Approval option that permits a Hermes tool call once.
+  public var hermesApprovalAllowOnce: String { self.table.text("hermesApprovalAllowOnce") }
+
+  /// Allow for Session
+  ///
+  /// Approval option that permits a Hermes tool call for the session.
+  public var hermesApprovalAllowSession: String { self.table.text("hermesApprovalAllowSession") }
+
+  /// Always Allow
+  ///
+  /// Approval option that always permits a Hermes tool call.
+  public var hermesApprovalAlwaysAllow: String { self.table.text("hermesApprovalAlwaysAllow") }
+
+  /// Estimated cost: {cost}
+  ///
+  /// Screen reader text for the price chip on a Hermes approval for a paid tool. cost is the price as Hermes states it, for example 5 credits.
+  public func hermesApprovalCost(cost a1: String) -> String {
+    self.table.format("hermesApprovalCost", [a1 as NSString])
+  }
+
+  /// Used about {spent} of {limit}
+  ///
+  /// Chip on a Hermes approval for a paid tool: what this chat spent on the tool's server, which Hermes gives as an estimate, and its spend limit there. spent includes the unit, for example 20 credits.
+  public func hermesApprovalSpentOfLimit(spent a1: String, limit a2: String) -> String {
+    self.table.format("hermesApprovalSpentOfLimit", [a1 as NSString, a2 as NSString])
+  }
+
+  /// Used about {spent}
+  ///
+  /// Chip on a Hermes approval for a paid tool: what this chat spent on the tool's server, which Hermes gives as an estimate; the server has no spend limit.
+  public func hermesApprovalSpent(spent a1: String) -> String {
+    self.table.format("hermesApprovalSpent", [a1 as NSString])
+  }
+
+  /// Limit {limit}
+  ///
+  /// Chip on a Hermes approval for a paid tool: this chat's spend limit on the tool's server, before anything was spent.
+  public func hermesApprovalSpendLimit(limit a1: String) -> String {
+    self.table.format("hermesApprovalSpendLimit", [a1 as NSString])
+  }
+
+  /// This call goes past this chat's spend limit. You can only allow it once.
+  ///
+  /// Warning on a Hermes approval whose paid tool call would take the chat past its spend limit.
+  public var hermesApprovalOverLimit: String { self.table.text("hermesApprovalOverLimit") }
 }

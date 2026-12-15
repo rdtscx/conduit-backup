@@ -26,6 +26,19 @@ class FakeSyncClock implements SyncClock {
   int nowEpochSeconds() => now;
 }
 
+class _FolderListClient extends FakeSyncApiClient {
+  _FolderListClient(super.server);
+
+  Future<void> Function()? afterList;
+
+  @override
+  Future<(List<Map<String, dynamic>>, bool)> getFoldersRaw() async {
+    final snapshot = await super.getFoldersRaw();
+    await afterList?.call();
+    return snapshot;
+  }
+}
+
 /// Seeds a server-origin folder row (clean) directly.
 Future<void> seedServerFolderRow(
   AppDatabase db, {
@@ -96,6 +109,27 @@ void main() {
   });
 
   group('pull LWW is dirty-aware (§7.6)', () {
+    test(
+      'a delayed list cannot delete a folder created during the read',
+      () async {
+        await seedServerFolderRow(db, id: 'removed');
+        server.seedFolder('listed');
+        final delayed = _FolderListClient(server)
+          ..afterList = () =>
+              db.foldersDao.upsertServerFolder(rawFolder('new'));
+        final pull = PullSync(client: delayed, db: db, locks: chatLocks);
+        await pull.run();
+        check(await db.foldersDao.getFolder('removed')).isNull();
+        check(await db.foldersDao.getFolder('listed')).isNotNull();
+        check(await db.foldersDao.getFolder('new')).isNotNull();
+
+        // A later list is authoritative again.
+        delayed.afterList = null;
+        await pull.run();
+        check(await db.foldersDao.getFolder('new')).isNull();
+      },
+    );
+
     test(
       'a dirty local folder edit is NOT clobbered by the server payload',
       () async {
@@ -449,8 +483,12 @@ void main() {
         updatedAt: 100,
       );
 
-      await check(push.pushUpdateChat('chat1'))
-          .throws<OutboxDeferralException>();
+      await check(
+        push.pushUpdateChat(
+          'chat1',
+          edits: ChatUpdateEdits.decode('{"v":2,"folderEdit":true}'),
+        ),
+      ).throws<OutboxDeferralException>();
 
       // No server write/move happens while the folder id is still local.
       check(client.updateChatCalls).equals(0);
@@ -480,7 +518,7 @@ void main() {
               ChatsCompanion.insert(
                 id: 'chat2',
                 title: 'Chat2',
-                folderId: const Value('serverFolder'),
+                folderId: const Value('local:atlas'),
                 createdAt: 50,
                 updatedAt: 100,
                 serverUpdatedAt: const Value(100),
@@ -502,6 +540,13 @@ void main() {
               ),
             );
 
+        await remapper.remapFolder(
+          localId: 'local:atlas',
+          serverId: 'serverFolder',
+          serverUpdatedAt: 101,
+        );
+        final update = (await db.outboxDao.pendingForChat('chat2')).single;
+        expect(jsonDecode(update.payload), {'v': 2, 'folderEdit': true});
         await push.pushUpdateChat('chat2');
 
         // The real folder id reached the server.

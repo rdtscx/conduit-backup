@@ -21,6 +21,7 @@ dependencies:
   http_parser: ^4.0.2
   ollama_dart: ^4.1.0
   web_socket_channel: ^3.0.3
+  characters: ^1.4.1
   clock: ^1.1.2
   collection: ^1.19.1
   hive_ce: ^2.14.0
@@ -34,6 +35,8 @@ dependencies:
   # (features/workspace/services/workspace_model_avatar_bounds.dart), so the
   # core needs no widget raster path.
   image: ^4.12.0
+  conduit_theme:
+    path: ../conduit_theme
   conduit_markdown:
     path: ../conduit_markdown
   # On-device web search for Direct models (vendored `ddgs`, see its

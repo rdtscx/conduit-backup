@@ -5,11 +5,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:conduit_core/auth/api_auth_interceptor.dart';
+import 'package:conduit_core/database/account_storage_isolation.dart';
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/database/mappers/note_mapper.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/features/notes/providers/notes_providers.dart';
+import 'package:conduit_core/features/workspace/models/workspace_capabilities.dart';
 import 'package:conduit_core/features/workspace/providers/workspace_capabilities_provider.dart';
 import 'package:conduit_core/models/file_info.dart';
 import 'package:conduit_core/models/note.dart';
@@ -59,7 +61,64 @@ final class _NoNotes extends NotesList {
 /// Holds the notes list's next read while set.
 Completer<void>? _listHold;
 
+final class _Certifying extends OpenWebUiAccountStorageIsolation {
+  final ready = Completer<void>();
+  final waiting = Completer<void>();
+
+  @override
+  void build() {}
+
+  @override
+  Future<void> get settled {
+    if (!waiting.isCompleted) waiting.complete();
+    return ready.future;
+  }
+}
+
 void main() {
+  test(
+    'sharing reload only announces a newly resolved or changed flag',
+    () async {
+      var share = false;
+      final container = ProviderContainer(
+        overrides: [
+          notesListProvider.overrideWith(_NoNotes.new),
+          workspaceCapabilitiesProvider.overrideWith(
+            (ref) async =>
+                share ? WorkspaceCapabilities.all : WorkspaceCapabilities.none,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final events = EventBus();
+      var changes = 0;
+      events.attach('window', (event) {
+        if (event.event == ConduitEventSpecs.notesChanged.name) changes++;
+      });
+      final notes = NotesService(container, events: events);
+      addTearDown(notes.close);
+      await container.read(notesListProvider.future);
+      await container.read(workspaceCapabilitiesProvider.future);
+      expect(changes, 2); // Initial list and initial permission.
+
+      Future<void> reload(bool allowed) async {
+        share = allowed;
+        container.invalidate(workspaceCapabilitiesProvider, asReload: true);
+        expect(container.read(workspaceCapabilitiesProvider).isLoading, isTrue);
+        await container.read(workspaceCapabilitiesProvider.future);
+      }
+
+      await reload(false);
+      expect(changes, 2);
+      await reload(true);
+      expect(changes, 3);
+      await reload(true);
+      expect(changes, 3);
+      await reload(false);
+      expect(changes, 4);
+    },
+  );
+
   group('an account switch', () {
     late AppDatabase first;
     late AppDatabase second;
@@ -82,6 +141,9 @@ void main() {
       await PreferencesStore.put(PreferenceKeys.activeServerId, 'server-a');
       container = ProviderContainer(
         overrides: [
+          openWebUiAccountStorageIsolationProvider.overrideWith(
+            _Certifying.new,
+          ),
           appDatabaseProvider.overrideWith((ref) => active),
           notesListProvider.overrideWith(_NoNotes.new),
           currentUserProvider2.overrideWithValue(null),
@@ -104,6 +166,60 @@ void main() {
       await first.close();
       await second.close();
       PreferencesStore.debugReset();
+    });
+
+    test(
+      'a pending delete cannot follow a switch to another account',
+      () async {
+        final storage = container.read(
+          openWebUiAccountStorageIsolationProvider.notifier,
+        ) as _Certifying;
+        final notes = NotesService(container);
+        addTearDown(notes.close);
+        final deleting = notes.delete('trail-log');
+        await storage.waiting.future;
+        await PreferencesStore.put(PreferenceKeys.activeServerId, 'server-b');
+        active = second;
+        container.invalidate(appDatabaseProvider);
+        storage.ready.complete();
+        await expectLater(
+          deleting,
+          throwsA(
+            isA<RpcError>().having(
+              (error) => error.code,
+              'code',
+              ConduitErrorCodes.sessionExpired,
+            ),
+          ),
+        );
+      },
+    );
+
+    test('note summaries never split an emoji at the preview limit', () async {
+      final notes = NotesService(container);
+      addTearDown(notes.close);
+      final prefix = 'a' * 198;
+      for (final (id, body, expected) in [
+        ('fits', '$prefix🌱', '$prefix🌱'),
+        ('after', '$prefix🌱b', '$prefix🌱…'),
+        ('across', '${prefix}b🌱', '${prefix}b…'),
+      ]) {
+        await first
+            .into(first.notes)
+            .insert(
+              serverToNoteRow({
+                'id': id,
+                'title': 'Seedlings',
+                'data': {
+                  'content': {'md': body},
+                },
+                'created_at': 1,
+                'updated_at': 1,
+              }).copyWith(dirtyData: const Value(true)),
+            );
+        final summary = (await notes.get(id))!.summary;
+        expect(summary.preview, expected, reason: id);
+      }
     });
 
     test('keeps a note opened under one account out of the next', () async {
@@ -587,7 +703,7 @@ void main() {
     expect(firstDone, isTrue, reason: 'the second close did not wait');
     await first;
   });
-  test('a new note given as markdown is stored as written', () async {
+  test('offline saves wait for storage and keep markdown', () async {
     // Save as Note: an answer's words as the server stores them. As Quill
     // ops, each line end would have been a paragraph of its own.
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -598,9 +714,13 @@ void main() {
     await PreferencesStore.put(PreferenceKeys.activeServerId, 'server-a');
     final api = _OfflineApi();
     addTearDown(api.dispose);
+    final storage = _Certifying();
     final container = ProviderContainer(
       overrides: [
-        appDatabaseProvider.overrideWith((ref) => db),
+        openWebUiAccountStorageIsolationProvider.overrideWith(() => storage),
+        appDatabaseProvider.overrideWith(
+          (ref) => storage.ready.isCompleted ? db : null,
+        ),
         notesListProvider.overrideWith(_NoNotes.new),
         apiServiceProvider.overrideWith((ref) => api),
         isAuthenticatedProvider2.overrideWithValue(true),
@@ -613,13 +733,20 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
+    container.read(openWebUiAccountStorageIsolationProvider);
     final notes = NotesService(container);
     addTearDown(notes.close);
     const words =
         'A packet of basil seed costs about \$5 [1].\n\n'
         'Keep the receipt in case it fails to grow.';
 
-    await notes.save(const NoteSave(title: '2026-12-01', markdown: words));
+    final saving = notes.save(
+      const NoteSave(title: '2026-12-01', markdown: words),
+    );
+    await Future.any<void>([storage.waiting.future, saving.then((_) {})]);
+    storage.ready.complete();
+    container.invalidate(appDatabaseProvider);
+    await saving;
 
     final row = await db.select(db.notes).getSingle();
     final content = (noteRowToServer(row)['data'] as Map)['content'] as Map;

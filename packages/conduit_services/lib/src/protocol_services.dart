@@ -1,3 +1,4 @@
+import 'package:conduit_core/features/chat/providers/chat_data_session.dart';
 import 'package:conduit_core/features/chat/composer/composer_draft_context.dart'
     show composerDraftContextProvider;
 import 'package:conduit_core/features/web_embed/web_embed_document.dart'
@@ -82,7 +83,9 @@ final class ProtocolHostPorts {
     this.localTranscriber,
     this.chatScopeOverrides,
     this.sharesAppContainer = false,
+    this.offersAppleModels = false,
     this.offersSettingsPages = false,
+    this.chatDataFiles = const ChatDataFiles(),
     this.embedNetwork = WebEmbedNetwork.blocked,
   });
 
@@ -108,18 +111,24 @@ final class ProtocolHostPorts {
   final List<Override> Function()? chatScopeOverrides;
 
   /// The services run over a container an app's own interface also uses
-  /// (the phone). The app keeps its read-aloud, calls, Apple models and
+  /// (the phone). By default the app keeps read-aloud, calls, Apple models and
   /// location, so none of their window bridges is built, nothing the app
   /// installed process-wide is replaced, and [sharedContainerNotOffered]
   /// answer `rpc.unsupported`. The host applies no [WindowPorts.overrides]
   /// to that container either.
   final bool sharesAppContainer;
 
+  /// An embedded client can serve Apple commands when it owns the window
+  /// whose Apple bridge is already installed in the runtime's container.
+  final bool offersAppleModels;
+
   /// The host serves `settingsPages.*`, whose text the core words in the
-  /// app's language: the container must know that language
-  /// (`coreStringsLocaleProvider`), and follow it when it changes. Without
-  /// it the namespace answers `rpc.unsupported`.
+  /// app's language. A standalone host uses the window's handshake locale
+  /// when no language is selected.
   final bool offersSettingsPages;
+
+  /// Only hosts with a native picker and access to its selections opt in.
+  final ChatDataFiles chatDataFiles;
 
   /// Whether the page `embeds.document` gives may reach the network: the
   /// phones allow it, as their own embeds do; the Mac's pages block it.
@@ -276,7 +285,12 @@ final class ProtocolServices {
     _webSearch = WebSearchService(container);
     _tailscale = TailscaleService(container, events: events);
     if (ports.offersSettingsPages) {
-      _settingsPages = SettingsPagesService(container, events: events);
+      _settingsPages = SettingsPagesService(
+        container,
+        events: events,
+        useWindowLocale: !shared,
+        chatDataFiles: ports.chatDataFiles,
+      );
     }
     _notes = NotesService(container, events: events, paths: ports.paths);
     _channels = ChannelsService(
@@ -326,7 +340,7 @@ final class ProtocolServices {
     _calendar = CalendarService(container, events: events);
     _automations = AutomationsService(container, events: events);
     _releaseNotes = ReleaseNotesRpcService(container);
-    _data = DataService(container, events: events);
+    _data = DataService(container, events: events, files: ports.chatDataFiles);
     _chatSettings = ChatSettingsService(
       container,
       scopeOf: (chatId) => turns.scopeOf(chatId),
@@ -350,12 +364,12 @@ final class ProtocolServices {
         ports: ports.window.calls,
         speech: speech,
       );
-      // Apple's on-device model: the chat runs here, the model in the
-      // window.
-      ports.window.apple.bind(events);
       // `{{USER_LOCATION}}`: the window asks the device's location services.
       ports.window.location.bind(events);
       _timeZone = TimeZoneSync(container, system);
+    }
+    if (!shared || ports.offersAppleModels) {
+      ports.window.apple.bind(events);
       _apple = AppleModelsService(container, bridge: ports.window.apple);
     }
     voice.speechOfChat = (chatId) async =>
@@ -366,7 +380,9 @@ final class ProtocolServices {
       container,
       events: events,
       notOffered: <HostNamespace>[
-        if (shared) ...sharedContainerNotOffered,
+        if (shared)
+          for (final namespace in sharedContainerNotOffered)
+            if (namespace != HostNamespace.apple || _apple == null) namespace,
         if (!ports.offersSettingsPages) HostNamespace.settingsPages,
       ],
       // Not from inside the constructor: a host that refuses the first
@@ -651,10 +667,8 @@ final class ProtocolServices {
     _ports.window.handoff.detach();
     // The window ports the host keeps reach none of this aggregate's
     // windows once it is gone.
-    if (_apple != null) {
-      _ports.window.apple.unbind();
-      _ports.window.location.unbind();
-    }
+    if (_apple != null) _ports.window.apple.unbind();
+    if (_timeZone != null) _ports.window.location.unbind();
     if (_attached) _ports.window.openUrl.detach();
     _calendar?.dispose();
     _automations?.dispose();

@@ -21,6 +21,8 @@ import 'package:conduit_core/utils/debug_logger.dart';
 
 import 'socket_tls_override.dart';
 
+part 'socket_service_forms.dart';
+
 typedef SocketChatEventHandler = void Function(
   Map<String, dynamic> event,
   void Function(dynamic response)? ack,
@@ -653,13 +655,12 @@ class SocketService {
 
   SocketChatHandoffHandler? _chatHandoffHandler;
 
-  /// Whether MCP elicitation requests (`request:elicitation`) go to the
-  /// chat's stream, whose host draws a form for them. Off, they are
-  /// cancelled on arrival. Set by the owner that ties the service to an
-  /// account.
-  bool answersElicitation = false;
-
   static const String _takenKey = 'conduit:interaction_taken';
+
+  /// Who waits for the server's end of an interactive request, by its id
+  /// ([SocketInteractionDone.onInteractionDone]).
+  final Map<String, Set<void Function()>> _interactionEnds =
+      <String, Set<void Function()>>{};
 
   /// Called by the handler that answers an interactive request [event]
   /// handed to it: the stream of the answer whose tool asked, by its own
@@ -671,34 +672,6 @@ class SocketService {
   /// Whether a handler took the interactive request [event].
   static bool interactionTaken(Map<String, dynamic> event) =>
       event[_takenKey] == true;
-
-  /// Answers `cancel` to an MCP form for this session that no handler has
-  /// taken, and marks it taken so that it is answered once. Whether it was.
-  bool _cancelUnownedForm(
-    Map<String, dynamic> event,
-    void Function(dynamic)? ack,
-  ) {
-    final data = event['data'];
-    if (ack == null ||
-        data is! Map ||
-        data['type'] != 'request:elicitation' ||
-        interactionTaken(event)) {
-      return false;
-    }
-    final session = _extractSessionId(event);
-    if (session != null && session != sessionId) return false;
-    markInteractionTaken(event);
-    ack(const <String, dynamic>{'action': 'cancel'});
-    return true;
-  }
-
-  void _cancelUnownedForms(
-    Iterable<(Map<String, dynamic>, void Function(dynamic)?)> events,
-  ) {
-    for (final (event, ack) in events) {
-      _cancelUnownedForm(event, ack);
-    }
-  }
 
   /// Told when the user's Tether devices change what they offer (Open
   /// WebUI's `terminals:changed`, sent to the account rather than a chat).
@@ -1297,6 +1270,7 @@ class SocketService {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _endAllInteractions();
     _retireToolCalls();
     _stopHeartbeat();
     _clearPendingResumeReconnect();
@@ -1644,8 +1618,10 @@ class SocketService {
     // Reset latency info on disconnect
     _lastHeartbeatLatencyMs = -1;
 
-    // A call still running belongs to the connection that just ended.
+    // A call still running belongs to the connection that just ended, and
+    // so does a request the server waits on.
     _retireToolCalls();
+    _endAllInteractions();
 
     // Fail any pending connection waiters
     _connectionCompleter?.completeError(
@@ -1738,11 +1714,6 @@ class SocketService {
       // read, and no user terminal open for the shell tools.
       'request:terminal' => const <String, dynamic>{},
       'request:terminal:state' => const <String, dynamic>{'connected': false},
-      // MCP elicitation, where the host has no form for it: cancelling
-      // lets the tool go on.
-      'request:elicitation' when !answersElicitation => const <String, dynamic>{
-        'action': 'cancel',
-      },
       // Conduit shows no voice avatar, so a gesture has nothing to play.
       'voice:play_animation' => const <String, dynamic>{
         'status': 'unavailable',
@@ -1755,10 +1726,7 @@ class SocketService {
       ackFn(unsupported);
       return;
     }
-    // Says an interactive request was answered or timed out on the server.
-    // Conduit's prompts keep their own deadline; only an MCP form, which a
-    // host that draws them holds, is taken down by it.
-    if (type == 'request:interaction:done' && !answersElicitation) return;
+    if (type == 'request:interaction:done') _endInteraction(event);
 
     // Open WebUI 0.13.5 names it `machines:changed`.
     if (type == 'terminals:changed' || type == 'machines:changed') {

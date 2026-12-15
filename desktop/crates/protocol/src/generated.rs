@@ -20,7 +20,7 @@ use crate::{EventSpec, MethodSpec};
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-pub const PROTOCOL_VERSION: &str = "wire-e5e4a0908a1b";
+pub const PROTOCOL_VERSION: &str = "wire-6de9df22c246";
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -1769,6 +1769,40 @@ impl std::fmt::Debug for AdminSettingsResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("AdminSettingsResult(<redacted>)")
     }
+}
+
+/// The current answer, with its model resolved against the local catalog.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerPresentationDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_model_id: Option<String>,
+    /// An enabled Regenerate or Retry action is present.
+    pub can_regenerate: bool,
+    /// In display order. Hosts omit unsupported ids and never infer missing actions.
+    pub footer_actions: Vec<AnswerFooterActionDto>,
+    /// Ordered by the core's messageActionLayout, including disabled actions.
+    /// Together these lists partition `footerActions` by id exactly once.
+    /// Preferences naming unavailable actions add nothing. Clients look up
+    /// each id in `footerActions` and skip actions they cannot present.
+    /// If either list is absent, use the previous `footerActions` layout.
+    /// An empty list is intentional. Re-read after settings.changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_action_ids: Option<Vec<String>>,
+    /// The More menu in display order. See `inlineActionIds`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_action_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerFooterActionDto {
+    /// The action id used by Message Actions, e.g. retry-without-effort.
+    pub id: String,
+    pub enabled: bool,
+    pub shows_stop: bool,
 }
 
 /// Apple's Foundation Models: the one on this Mac (`onDevice`), or the one
@@ -5721,23 +5755,24 @@ pub struct ChatMessageDto {
     pub timestamp_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// The name `model` went by when it answered, as the stored answer keeps
-    /// it (the core's `modelName`): what the header shows when `model` is
-    /// not among the models on offer, as a Hermes answer's agent id after a
-    /// confirmed model switch. Null when the answer kept none.
+    /// The stored model name, independent of the current catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_name: Option<String>,
+    /// Current assistant rows only. Absent means no footer actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<AnswerPresentationDto>,
+    /// Enabled question actions in menu order (edit, copy, delete). Ignore
+    /// unknown ids. Absent or empty means no actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_actions: Option<Vec<String>>,
     /// True while the daemon is still appending to `content`.
     #[serde(default)]
     pub streaming: bool,
     /// Set when the turn failed; localized in the UI like every other code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
-    /// Other answers to the same prompt, oldest first.
-    ///
-    /// A regenerate creates a sibling on the server instead of replacing
-    /// the answer. Without these, the answer that was regenerated away
-    /// could not be reached from this app at all.
+    /// Earlier answers to the same prompt, oldest first. Regeneration
+    /// creates a sibling on the server and leaves the prior answer in place.
     #[serde(default)]
     pub versions: Vec<ChatMessageVersionDto>,
     /// What the answer drew on -- web results, files, a knowledge base --
@@ -5791,10 +5826,8 @@ pub struct ChatMessageDto {
     /// picks them.
     #[serde(default)]
     pub mergeable_ids: Vec<String>,
-    /// This message and its `versions`, by id, in the order the server keeps
-    /// them (its parent's `childrenIds`), so a window shows where the one on
-    /// screen stands (`2 / 3`) whichever is current. Empty when it has no
-    /// versions.
+    /// This message and its versions in server order, for the version
+    /// counter. Empty without versions.
     #[serde(default)]
     pub sibling_ids: Vec<String>,
     /// An assistant answer whose request is waiting to go out: sent while
@@ -6408,8 +6441,7 @@ fn default_folder_knowledge_item_type() -> String {
     "file".to_owned()
 }
 
-/// Reply to `folders.get` and `folders.update`: a folder's settings, as
-/// its page and settings sheet edit them.
+/// Settings returned by `folders.get` and `folders.update`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderSettings {
@@ -6434,22 +6466,18 @@ pub struct FolderSettings {
     /// The name and icon may be changed (the account owns the folder).
     #[serde(default)]
     pub can_rename: bool,
-    /// The system prompt, models and knowledge may be changed (the owner, or
-    /// a write grant).
+    /// The owner or a writer can change the models and knowledge.
     #[serde(default)]
     pub can_write: bool,
-    /// The system prompt may be changed too (a write grant, and the
-    /// account's chat permissions allow system prompts).
+    /// System prompts also require the account's chat permission.
     #[serde(default)]
     pub can_edit_system_prompt: bool,
     /// Its access may be changed (Share Folder).
     #[serde(default)]
     pub can_share: bool,
-    /// The icons to choose from.
     #[serde(default)]
     pub icon_choices: Vec<FolderIconChoice>,
-    /// The models a folder may start its chats on: the server's own, not
-    /// this computer's Direct or Hermes ones.
+    /// Only server models can be folder defaults.
     #[serde(default)]
     pub model_choices: Vec<FolderModelChoice>,
 }
@@ -6477,13 +6505,18 @@ pub struct FolderUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct FolderDraftModel {
     pub folder_id: String,
-    /// The folder's default models this server offers, in slot order; the
-    /// first is the new chat's. Empty: the account's own default applies.
+    /// Available slots in order. Use the first or the account default if empty.
     #[serde(default)]
     pub model_ids: Vec<String>,
     /// The folder saved models, but the server offers none of them.
     #[serde(default)]
     pub missing: bool,
+    /// Start a stored draft with both slots, even with Advanced off.
+    #[serde(default)]
+    pub compare: bool,
+    /// Warn that some saved slots could not be used, even if two remain.
+    #[serde(default)]
+    pub comparison_fallback: bool,
 }
 
 /// Reply to `chats.folder`: every conversation in a folder, newest first.
@@ -7257,6 +7290,14 @@ pub struct ComposerTemporary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposerOptions {
+    /// The model display name or native Hermes bot title, already shortened
+    /// for the localized composer hint. A blank bot title falls back to the
+    /// model. Absent without a known model or when the addressed chat or
+    /// model could not be resolved. Independent of showModelNameInComposer.
+    /// Refresh on models.changed and chats.changed. settings.changed only
+    /// affects whether to use this name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder_name: Option<String>,
     #[serde(default)]
     pub web_search: bool,
     #[serde(default)]
@@ -7429,6 +7470,9 @@ pub struct KnowledgeSummary {
 pub struct KnowledgeQuery {
     #[serde(default)]
     pub query: String,
+    /// One-based for a picker with its own pages. Omit for the # menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<i64>,
 }
 
 /// Reply to `composer.knowledge`.
@@ -7437,6 +7481,9 @@ pub struct KnowledgeQuery {
 pub struct KnowledgeList {
     #[serde(default)]
     pub items: Vec<KnowledgeSummary>,
+    /// Matching collections across all pages, for a paged request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
 }
 
 /// Which attachment kinds the + menu offers for the selected model.
@@ -8039,6 +8086,134 @@ fn default_connection_health_allow_polling() -> bool {
 
 fn default_connection_health_allow_websocket() -> bool {
     true
+}
+
+/// Params for `diagrams.render`: a Mermaid diagram's source, as a fenced
+/// `mermaid` block in an answer carries it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagramQuery {
+    pub code: String,
+    /// In Mermaid's dark theme, as the phone draws a diagram in dark mode.
+    #[serde(default)]
+    pub dark: bool,
+}
+
+/// Reply to `diagrams.render`: the diagram laid out by the engine the
+/// phone's Flutter page draws with (`third_party/mermaid`), resolved to
+/// shapes and text in points, y down, to draw in `ops`' order. A host draws
+/// what it is told: no layout or styling is left to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagramSceneDto {
+    pub width: f64,
+    pub height: f64,
+    /// The diagram's own background, as 0xAARRGGBB, when it sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<i64>,
+    #[serde(default)]
+    pub ops: Vec<DiagramOpDto>,
+}
+
+/// What a `DiagramOpDto` draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DiagramOpKind {
+    /// A rectangle in its box, with corner radii.
+    #[serde(rename = "rect")]
+    Rect,
+    /// An ellipse filling its box (a circle when it is square).
+    #[serde(rename = "ellipse")]
+    Ellipse,
+    /// A path (`DiagramOpDto.path`).
+    #[serde(rename = "path")]
+    Path,
+    /// Text, wrapped to its box's width and drawn inside the box.
+    #[serde(rename = "text")]
+    Text,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DiagramTextAlign {
+    #[serde(rename = "left")]
+    Left,
+    #[serde(rename = "center")]
+    Center,
+    #[serde(rename = "right")]
+    Right,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+/// One thing a diagram draws. One flat record for every `DiagramOpKind`:
+/// `kind` says which fields are set. Colours are 0xAARRGGBB.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagramOpDto {
+    pub kind: DiagramOpKind,
+    /// `rect`, `ellipse`, `text`: its box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// `rect`: its corner radii.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ry: Option<f64>,
+    /// `path`: SVG path data in absolute `M`, `L`, `C`, `Q` and `Z`
+    /// commands only, numbers separated by spaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// A shape's fill, or the colour of `text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<i64>,
+    /// A shape's fill as a linear gradient, over `fill`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<DiagramGradientDto>,
+    /// A shape's outline: its colour, width and dash pattern (on, off, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<Vec<f64>>,
+    /// `text`: what it says (may hold line breaks) and how.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<i64>,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<DiagramTextAlign>,
+    /// `text`: degrees clockwise about its box's centre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+}
+
+/// A linear gradient from (x1, y1) to (x2, y2), its colours evenly spaced.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagramGradientDto {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+    pub colors: Vec<i64>,
 }
 
 /// Params for `dictation.status`: what dictation is for. The model names
@@ -13504,6 +13679,16 @@ fn default_merge_progress_running() -> bool {
     true
 }
 
+/// The model memory controls a picker can open on a self-hosted, device
+/// connection. A snapshot, not a grant. Read direct.ollamaModels again on
+/// opening it. Actions use the current profile and provider model id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OllamaModelRef {
+    pub profile_id: String,
+    pub remote_model_id: String,
+}
+
 /// A model the active server offers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13525,6 +13710,9 @@ pub struct ModelSummary {
     /// and the server may too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
+    /// Absent for Ollama Cloud, server-relayed and non-Ollama models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ollama: Option<OllamaModelRef>,
     /// A direct model's maker (or provider): the id of a logo in the
     /// app's bundled models.dev catalog (`openai`, `ollama-cloud`). Null
     /// draws the model's initial.
@@ -13548,6 +13736,11 @@ pub struct ModelSummary {
 pub struct ModelList {
     #[serde(default)]
     pub models: Vec<ModelSummary>,
+    /// Show the default image generation model setting. One catalog model
+    /// must offer both OpenRouter and image generation. Hidden selections
+    /// and terminal agents do not count. Re-read on `models.changed`.
+    #[serde(default)]
+    pub show_image_generation_model: bool,
     /// The one new turns use when the caller does not name another. Null
     /// when the server offers none, which the composer shows rather than
     /// discovering at send time.
@@ -17338,7 +17531,9 @@ pub enum UiRequestKind {
     /// A Hermes run needs a decision before it continues. `messageCode`
     /// says which: `hermes.approval` (run a command or write a file:
     /// `messageArgs.summary`, `detail.choices` from `once`, `session`,
-    /// `always` and `deny`, and a paid tool's `detail.cost` `{price,
+    /// `always` and `deny` (for the app's open chat, none when Hermes offered
+    /// none: the card then offers Approve, answered `once`, and Deny), and a
+    /// paid tool's `detail.cost` `{price,
     /// approximate, note, spent, limit, server, overLimit}`), answered with
     /// `ui.respond`; or `hermes.mcpSetup` (set up an MCP server:
     /// `messageArgs.server`, `messageArgs.action`), answered with
@@ -23431,6 +23626,21 @@ pub mod methods {
         type Result = super::EmbedDocument;
     }
 
+    /// A diagram's scene (`DiagramSceneDto`), with the engine the phone's
+    /// Flutter page draws with. Refused `rpc.invalidParams` with
+    /// `args.reason` `syntax` (with `line` when known), `unsupported` or
+    /// `tooLarge`, and `rpc.timeout` when it takes too long to lay out.
+    ///
+    /// `diagrams.render`: DiagramQuery -> DiagramSceneDto.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct DiagramsRender;
+
+    impl RpcMethod for DiagramsRender {
+        const NAME: &'static str = "diagrams.render";
+        type Params = super::DiagramQuery;
+        type Result = super::DiagramSceneDto;
+    }
+
     /// The reading now, with its sentences.
     ///
     /// `speech.get`: no params -> SpeechState.
@@ -27887,6 +28097,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("EmbedDocument"),
     },
     MethodSpec {
+        name: "diagrams.render",
+        params: Some("DiagramQuery"),
+        result: Some("DiagramSceneDto"),
+    },
+    MethodSpec {
         name: "speech.get",
         params: None,
         result: Some("SpeechState"),
@@ -30266,7 +30481,9 @@ pub mod conformance {
         "AdminUserQuery",
         "AdminUserRef",
         "AdminUserRow",
+        "AnswerFooterActionDto",
         "AnswerNotice",
+        "AnswerPresentationDto",
         "AnswerRef",
         "AnswerText",
         "ApiKeyCreated",
@@ -30455,6 +30672,10 @@ pub mod conformance {
         "DeleteMessages",
         "DeletedResult",
         "DiagnosticsExport",
+        "DiagramGradientDto",
+        "DiagramOpDto",
+        "DiagramQuery",
+        "DiagramSceneDto",
         "DictationStatus",
         "DictationTarget",
         "DiffLineDto",
@@ -30774,6 +30995,7 @@ pub mod conformance {
         "OkResult",
         "OllamaModelAction",
         "OllamaModelList",
+        "OllamaModelRef",
         "OllamaModelStatus",
         "OpenChat",
         "OpenUrl",
@@ -31112,7 +31334,9 @@ pub mod conformance {
             "AdminUserQuery" => roundtrip::<super::AdminUserQuery>(json),
             "AdminUserRef" => roundtrip::<super::AdminUserRef>(json),
             "AdminUserRow" => roundtrip::<super::AdminUserRow>(json),
+            "AnswerFooterActionDto" => roundtrip::<super::AnswerFooterActionDto>(json),
             "AnswerNotice" => roundtrip::<super::AnswerNotice>(json),
+            "AnswerPresentationDto" => roundtrip::<super::AnswerPresentationDto>(json),
             "AnswerRef" => roundtrip::<super::AnswerRef>(json),
             "AnswerText" => roundtrip::<super::AnswerText>(json),
             "ApiKeyCreated" => roundtrip::<super::ApiKeyCreated>(json),
@@ -31301,6 +31525,10 @@ pub mod conformance {
             "DeleteMessages" => roundtrip::<super::DeleteMessages>(json),
             "DeletedResult" => roundtrip::<super::DeletedResult>(json),
             "DiagnosticsExport" => roundtrip::<super::DiagnosticsExport>(json),
+            "DiagramGradientDto" => roundtrip::<super::DiagramGradientDto>(json),
+            "DiagramOpDto" => roundtrip::<super::DiagramOpDto>(json),
+            "DiagramQuery" => roundtrip::<super::DiagramQuery>(json),
+            "DiagramSceneDto" => roundtrip::<super::DiagramSceneDto>(json),
             "DictationStatus" => roundtrip::<super::DictationStatus>(json),
             "DictationTarget" => roundtrip::<super::DictationTarget>(json),
             "DiffLineDto" => roundtrip::<super::DiffLineDto>(json),
@@ -31624,6 +31852,7 @@ pub mod conformance {
             "OkResult" => roundtrip::<super::OkResult>(json),
             "OllamaModelAction" => roundtrip::<super::OllamaModelAction>(json),
             "OllamaModelList" => roundtrip::<super::OllamaModelList>(json),
+            "OllamaModelRef" => roundtrip::<super::OllamaModelRef>(json),
             "OllamaModelStatus" => roundtrip::<super::OllamaModelStatus>(json),
             "OpenChat" => roundtrip::<super::OpenChat>(json),
             "OpenUrl" => roundtrip::<super::OpenUrl>(json),

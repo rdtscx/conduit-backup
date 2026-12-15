@@ -30,7 +30,6 @@ import 'package:conduit_core/providers/app_providers.dart'
         activeChatsSyncProvider,
         activeServerProvider,
         apiServiceProvider,
-        socketAnswersElicitationProvider,
         socketServiceManagerProvider;
 import 'package:conduit_core/features/chat/services/request_completion_runner.dart'
     show chatRequestCompletionRunnerProvider;
@@ -48,6 +47,10 @@ import 'package:conduit_core/sync/request_completion_runner_provider.dart';
 import 'package:conduit_core/features/chat/read_aloud/text_to_speech_controller.dart'
     show readAloudLiveDeviceSpeechProvider;
 import 'package:conduit_core/sync/sync_engine.dart';
+import 'package:conduit_core/sync/sync_api_client.dart'
+    show syncApiClientProvider;
+import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart'
+    show isAuthenticatedProvider2;
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:mcp_dart/mcp_dart.dart' as mcp;
 import 'package:conduit_core/features/chat/read_aloud/text_to_speech_controller.dart'
@@ -116,7 +119,6 @@ final class CoreHostPolicy {
   const CoreHostPolicy({
     required this.settingsDefaults,
     required this.readAloudLiveDeviceSpeech,
-    this.answersElicitation = false,
   });
 
   /// The settings a new install starts with where hosts differ.
@@ -125,10 +127,6 @@ final class CoreHostPolicy {
   /// Read aloud speaks live through the device's voices, reporting each
   /// word, rather than as rendered clips.
   final bool readAloudLiveDeviceSpeech;
-
-  /// An MCP server's request for input reaches the chat's windows as a
-  /// form (`chatPrompts`), rather than being cancelled on arrival.
-  final bool answersElicitation;
 }
 
 /// Hosts `conduit_core` for the protocol's services.
@@ -163,8 +161,7 @@ final class CoreRuntime {
   WindowLocationBridge get location => window.location;
 
   /// Always open here: [start] keeps them in the host's secure store.
-  DaemonHermesDashboardCookies get dashboardCookies =>
-      window.dashboardCookies!;
+  DaemonHermesDashboardCookies get dashboardCookies => window.dashboardCookies!;
 
   /// Takes a window's view of the network, which arrives as an event where
   /// the port can only poll.
@@ -315,20 +312,39 @@ final class CoreRuntime {
         ),
         secureStorageProvider.overrideWithValue(host.secureStore),
         hiveBoxesProvider.overrideWithValue(host.hiveBoxes),
-        // Mobile routes the post-certification catch-up through its sync
-        // triggers, which also watch lifecycle and connectivity. This host
-        // runs no triggers, so it asks the engine directly.
-        hostPostCertificationSyncProvider.overrideWithValue(
-          () => unawaited(_pullAfterCertification(container)),
-        ),
+        hostPostCertificationSyncProvider.overrideWith((ref) {
+          // Certification can precede the database reopening or the new
+          // API client. Keep one pending pull until all three gates open.
+          var pending = false;
+          void tryPull() {
+            if (!pending ||
+                !ref.mounted ||
+                !ref.read(isAuthenticatedProvider2) ||
+                ref.read(appDatabaseProvider) == null ||
+                ref.read(syncApiClientProvider) == null) {
+              return;
+            }
+            pending = false;
+            unawaited(_pullAfterCertification(container));
+          }
+
+          void changed() {
+            if (pending) scheduleMicrotask(tryPull);
+          }
+
+          ref.listen(isAuthenticatedProvider2, (_, _) => changed());
+          ref.listen(appDatabaseProvider, (_, _) => changed());
+          ref.listen(syncApiClientProvider, (_, _) => changed());
+          return () {
+            pending = true;
+            scheduleMicrotask(tryPull);
+          };
+        }),
         appSettingsHostDefaultsProvider.overrideWithValue(
           policy.settingsDefaults,
         ),
         readAloudLiveDeviceSpeechProvider.overrideWithValue(
           policy.readAloudLiveDeviceSpeech,
-        ),
-        socketAnswersElicitationProvider.overrideWithValue(
-          policy.answersElicitation,
         ),
         // A voice call speaks through the read-aloud engine, as the
         // phone's does.
@@ -342,6 +358,8 @@ final class CoreRuntime {
       ],
     );
     holdCoreSession(container);
+    // Riverpod pauses a provider's listeners when nothing holds it.
+    container.listen(hostPostCertificationSyncProvider, (_, _) {});
     return CoreRuntime._(container: container, window: window, host: host);
   }
 

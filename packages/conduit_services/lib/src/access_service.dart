@@ -7,6 +7,8 @@ import 'package:conduit_core/features/sharing/providers/principal_lookup.dart';
 import 'package:conduit_core/features/sharing/providers/resource_access_controller.dart';
 import 'package:conduit_core/features/workspace/models/workspace_capabilities.dart';
 import 'package:conduit_core/features/workspace/models/workspace_common.dart';
+import 'package:conduit_core/features/workspace/models/workspace_grant_editor.dart';
+import 'package:conduit_core/features/workspace/models/workspace_grants.dart';
 import 'package:conduit_core/features/workspace/providers/workspace_capabilities_provider.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/api_service.dart';
@@ -174,19 +176,17 @@ final class AccessService {
       debugMessage: message,
     );
     final held = <String>{
-      for (final row in loaded)
-        '${row.principalType.name}:${row.principalId}',
+      for (final row in loaded) '${row.principalType.name}:${row.principalId}',
     };
     for (final grant in edit.grants) {
       if (grant.principalId.isEmpty || grant.principalId == '*') continue;
       final type = _principalType(grant.principalType);
       if (held.contains('${type.name}:${grant.principalId}')) continue;
-      final allowed = switch (type) {
-        WorkspacePrincipalType.user => sharing.allowUserGrants,
-        WorkspacePrincipalType.group => sharing.allowGroupGrants,
-        // A team's grant is kept, never added: no window offers one.
-        WorkspacePrincipalType.team => false,
-      };
+      final allowed = workspacePrincipalAllowed(
+        type,
+        users: sharing.allowUserGrants,
+        groups: sharing.allowGroupGrants,
+      );
       if (!allowed) {
         refuse('${type.name}Grants', 'this account may not add ${type.name}s');
       }
@@ -346,20 +346,9 @@ final class AccessService {
     required Object session,
   }) async {
     final sharing = await _sharing(kind);
-    final byPrincipal = <String, AccessGrantDto>{};
-    for (final row in rows) {
-      if (row.principalId == '*') continue;
-      final key = '${row.principalType.name}:${row.principalId}';
-      final known = byPrincipal[key];
-      final write = row.permission == WorkspaceGrantPermission.write;
-      byPrincipal[key] =
-          (known ??
-                  AccessGrantDto(
-                    principalType: row.principalType.name,
-                    principalId: row.principalId,
-                  ))
-              .copyWith(write: (known?.write ?? false) || write);
-    }
+    final principals = workspacePrincipalsInOrder(
+      rows.where((row) => row.principalId != '*'),
+    );
     final lookup = _container.read(workspacePrincipalLookupProvider);
     if (lookup != null) {
       try {
@@ -372,13 +361,13 @@ final class AccessService {
       }
     }
     final grants = <AccessGrantDto>[
-      for (final grant in byPrincipal.values)
+      for (final principal in principals)
         () {
-          final preview = lookup?.cached(
-            _principalType(grant.principalType),
-            grant.principalId,
-          );
-          return grant.copyWith(
+          final preview = lookup?.cached(principal.type, principal.id);
+          return AccessGrantDto(
+            principalType: principal.type.name,
+            principalId: principal.id,
+            write: principal.canWrite,
             name: preview?.name ?? '',
             email: preview?.email,
           );

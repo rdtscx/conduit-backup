@@ -14,6 +14,8 @@ import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit/core/services/haptic_service.dart';
 import 'package:conduit/features/workspace/models/workspace_capabilities.dart';
 import 'package:conduit_core/features/workspace/models/workspace_common.dart';
+import 'package:conduit_core/features/workspace/models/workspace_grants.dart';
+import 'package:conduit_core/features/workspace/models/workspace_grant_editor.dart';
 import 'package:conduit/features/workspace/providers/workspace_session.dart';
 import 'package:conduit/features/profile/widgets/adaptive_segmented_selector.dart';
 import 'package:conduit/features/workspace/widgets/workspace_editor_fields.dart';
@@ -30,213 +32,7 @@ import 'package:conduit/shared/widgets/sheet_handle.dart';
 import 'package:conduit/shared/widgets/themed_sheets.dart';
 import 'package:conduit/shared/widgets/user_avatar.dart';
 
-// ---------------------------------------------------------------------------
-// Pure grant algebra (mirrors Open WebUI AccessControl.svelte semantics).
-// These are deterministic and side-effect free so they can be unit tested and
-// reused by every section editor.
-// ---------------------------------------------------------------------------
-
-String _grantKey(
-  WorkspacePrincipalType type,
-  String id,
-  WorkspaceGrantPermission permission,
-) => '${type.name}:$id:${permission.name}';
-
-String _principalKey(WorkspacePrincipalType type, String id) =>
-    '${type.name}:$id';
-
-bool _isPublicGrant(WorkspaceAccessGrantInput grant) =>
-    grant.principalType == WorkspacePrincipalType.user &&
-    grant.principalId == '*';
-
-/// Removes duplicate grants (same principal + permission) while preserving the
-/// first-seen order. Empty principal ids are dropped.
-List<WorkspaceAccessGrantInput> normalizeWorkspaceGrants(
-  Iterable<WorkspaceAccessGrantInput> grants,
-) {
-  final map = <String, WorkspaceAccessGrantInput>{};
-  for (final grant in grants) {
-    if (grant.principalId.isEmpty) continue;
-    map[_grantKey(
-      grant.principalType,
-      grant.principalId,
-      grant.permission,
-    )] = WorkspaceAccessGrantInput(
-      principalType: grant.principalType,
-      principalId: grant.principalId,
-      permission: grant.permission,
-    );
-  }
-  return List<WorkspaceAccessGrantInput>.unmodifiable(map.values);
-}
-
-/// The grants as `type:id:permission` keys, for comparing two grant lists
-/// whatever their order or duplicates.
-Set<String> workspaceGrantKeys(Iterable<WorkspaceAccessGrantInput> grants) => {
-  for (final grant in grants)
-    if (grant.principalId.isNotEmpty)
-      _grantKey(grant.principalType, grant.principalId, grant.permission),
-};
-
-/// Public sharing is represented by a single wildcard user read grant.
-bool workspaceGrantsArePublic(Iterable<WorkspaceAccessGrantInput> grants) =>
-    grants.any(
-      (grant) =>
-          _isPublicGrant(grant) &&
-          grant.permission == WorkspaceGrantPermission.read,
-    );
-
-/// Adds/removes the wildcard user read grant. Toggling on strips any other
-/// wildcard grants first so the public flag is expressed by exactly one entry.
-List<WorkspaceAccessGrantInput> setWorkspacePublicGrant(
-  Iterable<WorkspaceAccessGrantInput> grants,
-  bool isPublic,
-) {
-  final next = grants.where((grant) => !_isPublicGrant(grant)).toList();
-  if (isPublic) {
-    next.add(
-      const WorkspaceAccessGrantInput(
-        principalType: WorkspacePrincipalType.user,
-        principalId: '*',
-        permission: WorkspaceGrantPermission.read,
-      ),
-    );
-  }
-  return normalizeWorkspaceGrants(next);
-}
-
-/// Ensures a principal has (at minimum) a read grant.
-List<WorkspaceAccessGrantInput> upsertWorkspacePrincipalGrant(
-  Iterable<WorkspaceAccessGrantInput> grants,
-  WorkspacePrincipalType type,
-  String id,
-) => normalizeWorkspaceGrants([
-  ...grants,
-  WorkspaceAccessGrantInput(
-    principalType: type,
-    principalId: id,
-    permission: WorkspaceGrantPermission.read,
-  ),
-]);
-
-/// Drops every grant (read and write) for a principal.
-List<WorkspaceAccessGrantInput> removeWorkspacePrincipal(
-  Iterable<WorkspaceAccessGrantInput> grants,
-  WorkspacePrincipalType type,
-  String id,
-) => normalizeWorkspaceGrants(
-  grants.where(
-    (grant) => !(grant.principalType == type && grant.principalId == id),
-  ),
-);
-
-bool workspacePrincipalCanWrite(
-  Iterable<WorkspaceAccessGrantInput> grants,
-  WorkspacePrincipalType type,
-  String id,
-) => grants.any(
-  (grant) =>
-      grant.principalType == type &&
-      grant.principalId == id &&
-      grant.permission == WorkspaceGrantPermission.write,
-);
-
-/// Sets the write flag for a principal. Enabling write also guarantees a read
-/// grant; disabling write leaves the principal with read access.
-List<WorkspaceAccessGrantInput> setWorkspacePrincipalWrite(
-  Iterable<WorkspaceAccessGrantInput> grants,
-  WorkspacePrincipalType type,
-  String id,
-  bool canWrite,
-) {
-  final next = grants
-      .where(
-        (grant) => !(grant.principalType == type && grant.principalId == id),
-      )
-      .toList();
-  next.add(
-    WorkspaceAccessGrantInput(
-      principalType: type,
-      principalId: id,
-      permission: WorkspaceGrantPermission.read,
-    ),
-  );
-  if (canWrite) {
-    next.add(
-      WorkspaceAccessGrantInput(
-        principalType: type,
-        principalId: id,
-        permission: WorkspaceGrantPermission.write,
-      ),
-    );
-  }
-  return normalizeWorkspaceGrants(next);
-}
-
-/// A distinct principal referenced by the grant set (public wildcard excluded).
-@immutable
-class WorkspaceSharedPrincipal {
-  const WorkspaceSharedPrincipal({
-    required this.type,
-    required this.id,
-    required this.canWrite,
-  });
-
-  final WorkspacePrincipalType type;
-  final String id;
-  final bool canWrite;
-}
-
-/// Distinct, non-public principals ordered by id for a stable list.
-List<WorkspaceSharedPrincipal> workspaceSharedPrincipals(
-  Iterable<WorkspaceAccessGrantInput> grants,
-) {
-  final seen = <String, WorkspaceSharedPrincipal>{};
-  for (final grant in grants) {
-    if (_isPublicGrant(grant)) continue;
-    final key = _principalKey(grant.principalType, grant.principalId);
-    seen[key] = WorkspaceSharedPrincipal(
-      type: grant.principalType,
-      id: grant.principalId,
-      canWrite:
-          seen[key]?.canWrite == true ||
-          grant.permission == WorkspaceGrantPermission.write,
-    );
-  }
-  final result = seen.values.toList()
-    ..sort((a, b) => a.id.toLowerCase().compareTo(b.id.toLowerCase()));
-  return List<WorkspaceSharedPrincipal>.unmodifiable(result);
-}
-
-/// The people and groups [submitted] gave access to that [kept] no longer
-/// names: what a save asked for and the server did not keep.
-List<WorkspaceSharedPrincipal> workspaceDroppedPrincipals(
-  Iterable<WorkspaceAccessGrantInput> submitted,
-  Iterable<WorkspaceAccessGrantInput> kept,
-) {
-  final keptKeys = {
-    for (final principal in workspaceSharedPrincipals(kept))
-      _principalKey(principal.type, principal.id),
-  };
-  return [
-    for (final principal in workspaceSharedPrincipals(submitted))
-      if (!keptKeys.contains(_principalKey(principal.type, principal.id)))
-        principal,
-  ];
-}
-
-/// Who beyond the people and groups added can open a resource, as the
-/// General access row offers it.
-enum WorkspaceGeneralAccess {
-  /// Only the owner and the people and groups added.
-  restricted,
-
-  /// Everyone with an account on the server (a `user` grant for `*`).
-  server,
-
-  /// Anyone with the link (a chat's `anyone` grant for `*`).
-  link,
-}
+export 'package:conduit_core/features/workspace/models/workspace_grants.dart';
 
 /// One line describing who can open a resource, for the access row of a
 /// workspace editor: only the owner, a count of people and groups, or
@@ -269,8 +65,9 @@ IconData workspaceAccessSummaryIcon(
 // tests can substitute in-memory fakes.
 // ---------------------------------------------------------------------------
 
-typedef WorkspaceUserSearch =
-    Future<List<WorkspacePrincipalPreview>> Function(String query);
+typedef WorkspaceUserSearch = Future<List<WorkspacePrincipalPreview>> Function(
+  String query,
+);
 typedef WorkspaceGroupLoader =
     Future<List<WorkspacePrincipalPreview>> Function();
 
@@ -574,8 +371,6 @@ class WorkspaceAccessGrantSheet extends ConsumerStatefulWidget {
       _WorkspaceAccessGrantSheetState();
 }
 
-enum _AccessLevelAction { view, edit, keep, remove }
-
 /// What one access row shows for a principal.
 class _PrincipalView {
   const _PrincipalView({
@@ -597,10 +392,20 @@ class _PrincipalView {
 
 class _WorkspaceAccessGrantSheetState
     extends ConsumerState<WorkspaceAccessGrantSheet> {
-  late List<WorkspaceAccessGrantInput> _grants;
-  late Set<String> _baselineKeys;
-  ResourceAudience? _baselineAudience;
-  ResourceAudience? _pickedAudience;
+  late final WorkspaceGrantEditor _editor;
+  List<WorkspaceAccessGrantInput> get _grants => _editor.grants;
+  bool get _dirty => _editor.edited;
+  WorkspaceGeneralAccess get _generalAccess => _editor.access;
+  WorkspaceGrantRules get _rules => WorkspaceGrantRules(
+    section: widget.capabilities,
+    users: widget.allowUserGrants,
+    groups: widget.allowGroupGrants,
+    saving: _saving,
+    readOnly: widget.readOnly,
+    write: widget.allowWriteGrants,
+    visibility: widget.showVisibility,
+    open: widget.audience?.canChooseOpen ?? false,
+  );
   bool _saving = false;
   String? _saveError;
 
@@ -612,55 +417,18 @@ class _WorkspaceAccessGrantSheetState
   /// People and groups picked in this sheet, by `type:id`.
   final Map<String, WorkspacePrincipalPreview> _picked = {};
 
-  bool get _isReadOnly => widget.readOnly || !widget.capabilities.share;
+  bool get _isReadOnly => !_rules.editable;
   bool get _canGrantAny => widget.allowUserGrants || widget.allowGroupGrants;
 
   @override
   void initState() {
     super.initState();
-    _adoptBaseline(
-      normalizeWorkspaceGrants(widget.initialGrants),
-      widget.audience?.initial,
+    _editor = WorkspaceGrantEditor(
+      widget.initialGrants,
+      audience: widget.audience?.initial,
     );
     _lookup = ref.read(workspacePrincipalLookupProvider);
     unawaited(_resolveNames(initial: true));
-  }
-
-  void _adoptBaseline(
-    List<WorkspaceAccessGrantInput> grants,
-    ResourceAudience? audience,
-  ) {
-    _grants = grants;
-    _baselineKeys = workspaceGrantKeys(grants);
-    _baselineAudience = audience;
-    _pickedAudience = null;
-  }
-
-  /// Whether anything differs from what the sheet opened with, or from the
-  /// server's answer after a partial save.
-  bool get _dirty {
-    final keys = workspaceGrantKeys(_grants);
-    final grantsChanged =
-        keys.length != _baselineKeys.length || !keys.containsAll(_baselineKeys);
-    return grantsChanged ||
-        (_pickedAudience != null && _pickedAudience != _baselineAudience);
-  }
-
-  /// The audience on screen: the user's pick, else what was loaded.
-  ResourceAudience get _audience =>
-      _pickedAudience ?? _baselineAudience ?? ResourceAudience.private;
-
-  WorkspaceGeneralAccess get _generalAccess {
-    if (widget.audience != null) {
-      return switch (_audience) {
-        ResourceAudience.private => WorkspaceGeneralAccess.restricted,
-        ResourceAudience.public => WorkspaceGeneralAccess.server,
-        ResourceAudience.open => WorkspaceGeneralAccess.link,
-      };
-    }
-    return workspaceGrantsArePublic(_grants)
-        ? WorkspaceGeneralAccess.server
-        : WorkspaceGeneralAccess.restricted;
   }
 
   bool get _lookupIsCurrent {
@@ -690,41 +458,8 @@ class _WorkspaceAccessGrantSheetState
     setState(() => _resolving--);
   }
 
-  /// Mirrors the web editor's `setVisibility`: an explicit pick drops every
-  /// wildcard row first, then Public adds its read row. The `anyone` rows
-  /// live outside these grants and are replaced when the audience is saved.
-  void _pickAudience(ResourceAudience next) {
-    final grants = setWorkspacePublicGrant(
-      _grants,
-      next == ResourceAudience.public,
-    );
-    setState(() {
-      _pickedAudience = next;
-      _grants = grants;
-      _saveError = null;
-    });
-  }
-
   void _pickGeneralAccess(WorkspaceGeneralAccess next) {
-    if (next == _generalAccess) return;
-    if (widget.audience != null) {
-      _pickAudience(switch (next) {
-        WorkspaceGeneralAccess.restricted => ResourceAudience.private,
-        WorkspaceGeneralAccess.server => ResourceAudience.public,
-        WorkspaceGeneralAccess.link => ResourceAudience.open,
-      });
-      return;
-    }
-    _update(
-      setWorkspacePublicGrant(_grants, next == WorkspaceGeneralAccess.server),
-    );
-  }
-
-  void _update(List<WorkspaceAccessGrantInput> next) {
-    setState(() {
-      _grants = next;
-      _saveError = null;
-    });
+    if (_editor.choose(_rules, next)) setState(() => _saveError = null);
   }
 
   void _close() => Navigator.of(context).maybePop();
@@ -735,7 +470,7 @@ class _WorkspaceAccessGrantSheetState
   }
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (!_editor.canSubmit(_rules)) return;
     final onSave = widget.onSave;
     if (onSave == null) {
       Navigator.of(context).pop(_dirty ? _grants : null);
@@ -744,7 +479,7 @@ class _WorkspaceAccessGrantSheetState
     // What is submitted is what closes the sheet, whatever the form shows by
     // the time the owner answers.
     final submitted = _grants;
-    final audience = _pickedAudience;
+    final audience = _editor.pickedAudience;
     setState(() {
       _saving = true;
       _saveError = null;
@@ -774,10 +509,7 @@ class _WorkspaceAccessGrantSheetState
     ];
     setState(() {
       _saving = false;
-      _adoptBaseline(
-        normalizeWorkspaceGrants(kept),
-        outcome.keptAudience ?? _baselineAudience,
-      );
+      _editor.adopt(kept, audience: outcome.keptAudience);
       _saveError = dropped.isEmpty
           ? outcome.message
           : l10n.libraryAccessPartialSave(dropped.join(', '));
@@ -793,27 +525,31 @@ class _WorkspaceAccessGrantSheetState
       directory: directory,
       allowUsers: widget.allowUserGrants,
       allowGroups: widget.allowGroupGrants,
-      existing: {
-        for (final principal in workspaceSharedPrincipals(_grants))
-          _principalKey(principal.type, principal.id),
-      },
+      existing: _editor.existing,
       existingLabel: l10n.libraryPickerHasAccess,
     );
     // A picker opened before Save can still answer while the save is in
     // flight, when the form no longer takes changes.
-    if (picked == null || picked.isEmpty || !mounted || _saving) return;
-    // Only the account the sheet belongs to keeps what it picked.
-    if (_lookupIsCurrent) _lookup!.remember(picked);
-    var next = _grants;
-    for (final principal in picked) {
-      _picked[_principalKey(principal.type, principal.id)] = principal;
-      next = upsertWorkspacePrincipalGrant(next, principal.type, principal.id);
+    if (picked == null ||
+        !mounted ||
+        !identical(directory, ref.read(workspacePrincipalDirectoryProvider))) {
+      return;
     }
-    _update(next);
+    final rules = _rules;
+    final added = [
+      for (final principal in picked)
+        if (_editor.add(rules, principal.type, principal.id)) principal,
+    ];
+    if (added.isEmpty) return;
+    if (_lookupIsCurrent) _lookup!.remember(added);
+    for (final principal in added) {
+      _picked[workspacePrincipalKey(principal.type, principal.id)] = principal;
+    }
+    setState(() => _saveError = null);
     DebugLogger.log(
       'access grants added',
       scope: 'workspace/access',
-      data: {'count': picked.length},
+      data: {'count': added.length},
     );
   }
 
@@ -823,7 +559,7 @@ class _WorkspaceAccessGrantSheetState
     bool lookupCurrent,
   ) {
     final isGroup = principal.type == WorkspacePrincipalType.group;
-    final key = _principalKey(principal.type, principal.id);
+    final key = workspacePrincipalKey(principal.type, principal.id);
     final lookup = lookupCurrent ? _lookup : null;
     final preview =
         lookup?.cached(principal.type, principal.id) ?? _picked[key];
@@ -871,9 +607,7 @@ class _WorkspaceAccessGrantSheetState
     int rank(WorkspacePrincipalType type) =>
         type == WorkspacePrincipalType.user ? 0 : 1;
     views.sort((a, b) {
-      final byType = rank(
-        a.principal.type,
-      ).compareTo(rank(b.principal.type));
+      final byType = rank(a.principal.type).compareTo(rank(b.principal.type));
       if (byType != 0) return byType;
       if (a.known != b.known) return a.known ? -1 : 1;
       final byName = a.title.toLowerCase().compareTo(b.title.toLowerCase());
@@ -896,7 +630,8 @@ class _WorkspaceAccessGrantSheetState
     if (currentLookup != null &&
         !identical(currentLookup, previous) &&
         (previous == null ||
-            (previous.owner != null && currentLookup.owner == previous.owner))) {
+            (previous.owner != null &&
+                currentLookup.owner == previous.owner))) {
       _lookup = currentLookup;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_resolveNames());
@@ -1033,7 +768,9 @@ class _WorkspaceAccessGrantSheetState
                   isFullWidth: true,
                   isLoading: _saving,
                   // Done also closes an untouched sheet; Save needs a change.
-                  onPressed: _saving || (widget.onSave != null && !dirty)
+                  onPressed:
+                      !_editor.canSubmit(_rules) ||
+                          (widget.onSave != null && !dirty)
                       ? null
                       : _save,
                 ),
@@ -1061,30 +798,16 @@ class _WorkspaceAccessGrantSheetState
     };
   }
 
-  bool get _canChooseServer =>
-      !_isReadOnly && widget.capabilities.sharePublicly;
+  bool get _canChooseServer => _rules.canChooseServer;
+  bool get _canChooseLink => _rules.canChooseLink;
 
-  bool get _canChooseLink =>
-      !_isReadOnly && (widget.audience?.canChooseOpen ?? false);
-
-  /// The general access choices on offer. One the resource already has stays
-  /// selectable, as in the web editor, so a restricted account still sees
-  /// where it stands.
-  List<(WorkspaceGeneralAccess, bool)> _generalOptions() {
-    final current = _generalAccess;
-    return [
-      (WorkspaceGeneralAccess.restricted, true),
-      (
-        WorkspaceGeneralAccess.server,
-        _canChooseServer || current == WorkspaceGeneralAccess.server,
-      ),
-      if (widget.audience != null)
-        (
-          WorkspaceGeneralAccess.link,
-          _canChooseLink || current == WorkspaceGeneralAccess.link,
-        ),
-    ];
-  }
+  List<(WorkspaceGeneralAccess, bool)> _generalOptions() =>
+      workspaceGeneralOptions(
+        current: _generalAccess,
+        canChooseServer: _canChooseServer,
+        canChooseLink: _canChooseLink,
+        offersLink: widget.audience != null,
+      );
 
   /// One notice per choice the account may not make, unless the resource
   /// already has that choice.
@@ -1223,25 +946,9 @@ class _WorkspaceAccessGrantSheetState
     );
   }
 
-  void _setLevel(WorkspaceSharedPrincipal principal, _AccessLevelAction act) {
-    switch (act) {
-      case _AccessLevelAction.view || _AccessLevelAction.edit:
-        final canWrite = act == _AccessLevelAction.edit;
-        if (canWrite == principal.canWrite) return;
-        _update(
-          setWorkspacePrincipalWrite(
-            _grants,
-            principal.type,
-            principal.id,
-            canWrite,
-          ),
-        );
-      case _AccessLevelAction.keep:
-        return;
-      case _AccessLevelAction.remove:
-        _update(
-          removeWorkspacePrincipal(_grants, principal.type, principal.id),
-        );
+  void _setLevel(WorkspaceSharedPrincipal principal, WorkspaceGrantAction act) {
+    if (_editor.change(_rules, principal.type, principal.id, act)) {
+      setState(() => _saveError = null);
     }
   }
 
@@ -1271,35 +978,35 @@ class _WorkspaceAccessGrantSheetState
         button: true,
         child: IgnorePointer(
           ignoring: _saving,
-          child: AdaptivePopupMenuButton.text<_AccessLevelAction>(
+          child: AdaptivePopupMenuButton.text<WorkspaceGrantAction>(
             key: Key('workspace-access-level-$suffix'),
             label: '$level ▾',
             height: TouchTarget.minimum,
             tint: theme.textSecondary,
             items: [
               if (widget.allowWriteGrants) ...[
-                AdaptivePopupMenuItem<_AccessLevelAction>(
+                AdaptivePopupMenuItem<WorkspaceGrantAction>(
                   key: Key('workspace-access-view-$suffix'),
-                  value: _AccessLevelAction.view,
+                  value: WorkspaceGrantAction.view,
                   label: l10n.libraryAccessCanView,
                   checked: !principal.canWrite,
                 ),
-                AdaptivePopupMenuItem<_AccessLevelAction>(
+                AdaptivePopupMenuItem<WorkspaceGrantAction>(
                   key: Key('workspace-access-edit-$suffix'),
-                  value: _AccessLevelAction.edit,
+                  value: WorkspaceGrantAction.edit,
                   label: l10n.workspaceAccessCanEdit,
                   checked: principal.canWrite,
                 ),
               ] else
-                AdaptivePopupMenuItem<_AccessLevelAction>(
-                  value: _AccessLevelAction.keep,
+                AdaptivePopupMenuItem<WorkspaceGrantAction>(
+                  value: WorkspaceGrantAction.keep,
                   label: level,
                   checked: true,
                 ),
               const AdaptivePopupMenuDivider(),
-              AdaptivePopupMenuItem<_AccessLevelAction>(
+              AdaptivePopupMenuItem<WorkspaceGrantAction>(
                 key: Key('workspace-access-remove-$suffix'),
-                value: _AccessLevelAction.remove,
+                value: WorkspaceGrantAction.remove,
                 label: l10n.workspaceAccessRemoveGrant,
                 isDestructive: true,
               ),
@@ -1320,7 +1027,7 @@ class _WorkspaceAccessGrantSheetState
               CustomSemanticsAction(
                 label: l10n.libraryAccessRemovePrincipal(view.title),
               ): () =>
-                  _setLevel(principal, _AccessLevelAction.remove),
+                  _setLevel(principal, WorkspaceGrantAction.remove),
             }
           : null,
       child: WorkspaceResourceTile(
@@ -1599,7 +1306,7 @@ class _WorkspacePrincipalPickerState extends State<WorkspacePrincipalPicker> {
   int _requestGeneration = 0;
 
   /// What is checked, by `type:id`, in the order it was checked.
-  final Map<String, WorkspacePrincipalPreview> _selected = {};
+  final _selected = WorkspacePrincipalSelection();
 
   @override
   void initState() {
@@ -1619,7 +1326,7 @@ class _WorkspacePrincipalPickerState extends State<WorkspacePrincipalPicker> {
   }
 
   static String _keyOf(WorkspacePrincipalPreview principal) =>
-      _principalKey(principal.type, principal.id);
+      workspacePrincipalKey(principal.type, principal.id);
 
   void _onQueryChanged(String value) {
     _debounce?.cancel();
@@ -1743,10 +1450,14 @@ class _WorkspacePrincipalPickerState extends State<WorkspacePrincipalPicker> {
   }
 
   void _toggle(WorkspacePrincipalPreview principal) {
-    final key = _keyOf(principal);
-    setState(() {
-      if (_selected.remove(key) == null) _selected[key] = principal;
-    });
+    setState(
+      () => _selected.toggle(
+        principal,
+        users: widget.allowUsers,
+        groups: widget.allowGroups,
+        existing: widget.existing,
+      ),
+    );
   }
 
   @override
@@ -1858,9 +1569,9 @@ class _WorkspacePrincipalPickerState extends State<WorkspacePrincipalPicker> {
             const SizedBox(height: Spacing.sm),
             ConduitButton(
               key: const Key('workspace-principal-add'),
-              text: l10n.libraryPickerAddCount(_selected.length),
+              text: l10n.libraryPickerAddCount(_selected.values.length),
               isFullWidth: true,
-              onPressed: _selected.isEmpty
+              onPressed: _selected.values.isEmpty
                   ? null
                   : () => Navigator.of(
                       context,
@@ -1870,16 +1581,6 @@ class _WorkspacePrincipalPickerState extends State<WorkspacePrincipalPicker> {
         ],
       ),
     );
-  }
-
-  List<WorkspacePrincipalPreview> get _visibleGroups {
-    final needle = _controller.text.trim().toLowerCase();
-    final groups = _groups ?? const <WorkspacePrincipalPreview>[];
-    if (needle.isEmpty) return groups;
-    return [
-      for (final group in groups)
-        if (group.name.toLowerCase().contains(needle)) group,
-    ];
   }
 
   Widget _body(BuildContext context, AppLocalizations l10n) {
@@ -1921,7 +1622,11 @@ class _WorkspacePrincipalPickerState extends State<WorkspacePrincipalPicker> {
         message: l10n.workspacePrincipalSearchPrompt,
       );
     }
-    final results = _showingGroups ? _visibleGroups : _people;
+    final results = workspacePickerResults(
+      _showingGroups ? _groups ?? const [] : _people,
+      groups: _showingGroups,
+      query: _controller.text,
+    );
     if (results.isEmpty) {
       return _emptyMessage(
         context,
@@ -1948,7 +1653,7 @@ class _WorkspacePrincipalPickerState extends State<WorkspacePrincipalPicker> {
     final isGroup = principal.type == WorkspacePrincipalType.group;
     final key = _keyOf(principal);
     final hasAccess = widget.existing.contains(key);
-    final checked = hasAccess || _selected.containsKey(key);
+    final checked = hasAccess || _selected.contains(key);
     final email = principal.email?.trim();
     final name = principal.name.trim().isNotEmpty
         ? principal.name.trim()
@@ -2029,10 +1734,7 @@ class _WorkspacePrincipalPickerState extends State<WorkspacePrincipalPicker> {
             textAlign: TextAlign.center,
             style: theme.bodySmall?.copyWith(color: theme.textSecondary),
           ),
-          if (action != null) ...[
-            const SizedBox(height: Spacing.sm),
-            action,
-          ],
+          if (action != null) ...[const SizedBox(height: Spacing.sm), action],
         ],
       ),
     );

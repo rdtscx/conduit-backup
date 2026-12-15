@@ -15,7 +15,10 @@
       var selectText: () -> Void
       var version: (Int) -> Void
       var openSource: (URL) -> Void
-      var previewImage: (ChatFileDto) -> Void
+      /// A message's file: Quick Look, the standard page, or nothing
+      /// (`ChatFileWay`); and whether it is arriving.
+      var openFile: (ChatFileDto) -> Void
+      var fileOpening: (ChatFileDto) -> Bool
       var regenerate: () -> Void
       var followUp: (String) -> Void
       /// A question's menu as the rule offers it now.
@@ -41,6 +44,8 @@
       var stopAnswer: (String) -> Void
       var merge: () -> Void
       var stopMerge: () -> Void
+      /// Retry Without Reasoning Effort, Fork, Branch from Here, Undo Last Turn.
+      var history: (AnswerAction) -> Void
     }
 
     /// The gap above a question's bubble within its item.
@@ -200,6 +205,9 @@
       contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(
         top: top, leading: 16, bottom: bottom, trailing: 16)
     }
+
+    /// Whether its chunk's segment `index` shows as a picture.
+    func drawn(_ index: Int) -> Bool { (body as? ChunkView)?.drawn(index) ?? false }
 
     func showOlder(title: String, loading: Bool, tap: @escaping () -> Void) {
       released = false
@@ -443,9 +451,10 @@
 
   // MARK: Files
 
-  /// Files in a row: an image the chat holds inline shows its picture and
-  /// opens in Quick Look; any other file is a card that opens the standard
-  /// page, which loads it.
+  /// Files in a row: an image the chat holds inline shows its picture; any
+  /// other file is a chip with its name and a symbol of its kind. A tap
+  /// opens it as `ChatFileWay` says: in Quick Look, in the standard page,
+  /// or not at all (a file with nothing to load, as Flutter's card).
   private final class FileStrip: UIView, UIContextMenuInteractionDelegate {
     private let scroll = UIScrollView()
     private var names: [String] = []
@@ -509,22 +518,53 @@
           configuration.background.imageContentMode = .scaleAspectFill
           let button = FileButton(configuration: configuration)
           button.accessibilityLabel = file.name
-          button.addAction(UIAction { _ in actions.previewImage(file) }, for: .primaryActionTriggered)
+          button.addAction(UIAction { _ in actions.openFile(file) }, for: .primaryActionTriggered)
           button.widthAnchor.constraint(equalToConstant: 96).isActive = true
           button.heightAnchor.constraint(equalToConstant: 96).isActive = true
           button.clipsToBounds = true
           stack.addArrangedSubview(button)
         } else {
-          configuration.image = UIImage(systemName: file.image ? "photo" : "doc")
+          let kind = ChatFileWay.kind(file)
+          configuration.image = UIImage(systemName: Self.symbol(kind))
           configuration.imagePadding = 6
           configuration.title = file.name.isEmpty ? strings.file : file.name
           configuration.titleLineBreakMode = .byTruncatingMiddle
+          configuration.showsActivityIndicator = actions.fileOpening(file)
           let button = FileButton(configuration: configuration)
-          button.accessibilityHint = strings.nativeChatPageOpensStandardPage
-          button.addAction(UIAction { _ in actions.stepAside() }, for: .primaryActionTriggered)
+          button.accessibilityValue = Self.words(kind, strings)
+          switch ChatFileWay(file) {
+          case .server:
+            button.accessibilityHint = strings.nativeChatPageOpensFile
+            button.addAction(UIAction { _ in actions.openFile(file) }, for: .primaryActionTriggered)
+          case .nameOnly:
+            // Nothing to open: a label, whose touches reach the strip's menu.
+            button.isUserInteractionEnabled = false
+            button.accessibilityTraits = .staticText
+          case .inline, .standardPage:
+            button.accessibilityHint = strings.nativeChatPageOpensStandardPage
+            button.addAction(UIAction { _ in actions.stepAside() }, for: .primaryActionTriggered)
+          }
           button.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
           stack.addArrangedSubview(button)
         }
+      }
+    }
+
+    private static func symbol(_ kind: ChatFileWay.Kind) -> String {
+      switch kind {
+      case .image: "photo"
+      case .audio: "waveform"
+      case .document: "doc.text"
+      case .file: "doc"
+      }
+    }
+
+    private static func words(_ kind: ChatFileWay.Kind, _ strings: ConduitStrings) -> String {
+      switch kind {
+      case .image: strings.imageFileType
+      case .audio: strings.audioFileType
+      case .document: strings.document
+      case .file: strings.file
       }
     }
 
@@ -986,9 +1026,10 @@
       case .delete: ("trash", strings.delete)
       case .merge: ("arrow.triangle.merge", strings.chatMergeResponsesAction)
       case .stopMerge: ("stop.circle", strings.chatMergeStopAction)
-      // Not served here (`BarActions.served`): never in a bar.
-      case .retryWithoutEffort, .fork, .hermesBranch, .hermesUndo:
-        ("arrow.up.forward.app", strings.nativeChatPageStepAside)
+      case .retryWithoutEffort: ("slash.circle", strings.retryWithoutReasoningEffort)
+      case .fork: ("arrow.triangle.branch", strings.chatBranchForkChat)
+      case .hermesBranch: ("arrow.triangle.branch", strings.hermesBranchFromHere)
+      case .hermesUndo: ("arrow.uturn.backward", strings.hermesUndoLastTurn)
       }
     }
 
@@ -1007,7 +1048,7 @@
       case .delete: actions.delete()
       case .merge: actions.merge()
       case .stopMerge: actions.stopMerge()
-      case .retryWithoutEffort, .fork, .hermesBranch, .hermesUndo: actions.stepAside()
+      case .retryWithoutEffort, .fork, .hermesBranch, .hermesUndo: actions.history(state.action)
       }
     }
   }

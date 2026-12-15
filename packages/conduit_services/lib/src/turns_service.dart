@@ -14,6 +14,8 @@ import 'package:conduit_core/features/chat/providers/chat_model_choice.dart'
 import 'package:conduit_core/features/chat/composer/composer_busy.dart';
 import 'package:conduit_core/features/chat/attachments/attachment_routing.dart'
     show AttachmentDestination;
+import 'package:conduit_core/features/chat/composer/openwebui_prompt_answers.dart'
+    show canUsePersistedOpenWebUiPrompt;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
 import 'package:conduit_core/features/chat/providers/openwebui_chat_prompt_provider.dart';
@@ -48,19 +50,22 @@ import 'package:conduit_core/features/direct_connections/services/direct_chat_br
 import 'package:conduit_core/features/direct_connections/services/direct_model_registry.dart';
 import 'package:conduit_core/features/hermes/controllers/hermes_busy_turn_controller.dart';
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
+import 'package:conduit_core/features/hermes/models/hermes_session_tools.dart'
+    show HermesRestoredHistory, hermesRestoredHistory;
 import 'package:conduit_core/features/hermes/models/hermes_files_rule.dart'
     show HermesFilesRefusedException, hermesFilesAllowedInChat;
 import 'package:conduit_core/features/hermes/models/hermes_model.dart';
-import 'package:conduit_core/features/hermes/models/hermes_approval_cost.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/features/hermes/services/hermes_backend_service.dart'
     show HermesSteerUncertain;
+import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart'
+    show HermesDesktopApiService;
 import 'package:conduit_core/features/hermes/services/hermes_desktop_transport.dart'
     show HermesDesktopRpcException;
 import 'package:conduit_core/features/hermes/services/hermes_message_mapper.dart'
     show mergeHermesTranscriptResetPage;
 import 'package:conduit_core/features/hermes/services/hermes_run_transport.dart'
-    show kHermesApprovalMeta, kHermesTransport;
+    show kHermesTransport;
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
 import 'package:conduit_core/features/terminal/providers/terminal_providers.dart'
     show
@@ -129,6 +134,8 @@ import 'settled.dart';
 import 'temporary_chats.dart';
 import 'ui_requests_service.dart';
 
+part 'open_chat_approvals.dart';
+part 'open_chat_prompts.dart';
 part 'open_chat_send.dart';
 part 'queue_service.dart';
 
@@ -172,8 +179,11 @@ part 'queue_service.dart';
 /// answer. Every turn running there is followed, whoever started it (the
 /// app's composer, an intent, a notification), while a window shows the
 /// chat; the follow ends when the app opens another chat or an account
-/// change ends this one. The app's own turns, approvals and prompts stay the
-/// app's: nothing here stops, answers or stores them.
+/// change ends this one. Open WebUI's questions and approvals there are
+/// offered on `chatPrompts.*` as the app's page shows them, and answered as
+/// it answers them, never by default ([OpenChatPrompts]). The app's other
+/// turns and approvals stay the app's: nothing here stops, answers or
+/// stores them.
 final class TurnsService implements ChatTurns, AddressReplies {
   TurnsService(
     this._container,
@@ -594,7 +604,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
 
   /// Whether a merge (Merge Responses) is writing in [chatId].
   @override
-  bool mergeRunning(String chatId) => _sessionOf(chatId)?.merge != null;
+  bool mergeRunning(String chatId) => mergeTarget(chatId) != null;
+
+  @override
+  String? mergeTarget(String chatId) => _sessionOf(chatId)?.merge?.targetId;
 
   @override
   List<ChatMessage>? openMessages(String chatId) {
@@ -1024,6 +1037,8 @@ final class TurnsService implements ChatTurns, AddressReplies {
         (_, _) => _publishQueue(session),
       ),
     ]);
+    _followAppChatPrompts(session);
+    _followAppChatApprovals(session);
     return session;
   }
 
@@ -1950,10 +1965,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
         final conversation = session.scope.conversation;
         final offered = conversation == null
             ? null
-            : await chatActionAvailability(
-                _actOn(session),
-                conversation,
-              );
+            : await chatActionAvailability(_actOn(session), conversation);
         requireGoing();
         if (offered == null || !offered.continueResponse) {
           throw const RpcError(
@@ -2397,9 +2409,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
         }
         rethrow;
       }
-      if (result.success &&
-          result.historyRemoved > 0 &&
-          hermes.connection.gateway != began) {
+      final history = hermesRestoredHistory(
+        success: result.success,
+        removed: result.historyRemoved,
+        sameGateway: hermes.connection.gateway == began,
+      );
+      if (history == HermesRestoredHistory.stale) {
         // Another connection since: nothing of its is forgotten or
         // announced. This scope's copy is its own connection's, and stale.
         if (!session.scope.isDisposed) {
@@ -2414,7 +2429,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
         }
         return result.copyWith(refreshed: false);
       }
-      if (result.success && result.historyRemoved > 0) {
+      if (history == HermesRestoredHistory.reload) {
         // The answer that ended here last is gone on the gateway: never
         // replayed to a window that opens the chat now.
         session.ended = null;
@@ -3739,6 +3754,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       _reconcileAppChat();
       return;
     }
+    if (session.root) _hostAppSavedPrompt(session);
     final messages = session.scope.messages;
     final pending = session.pending;
     if (pending != null && !pending.started.isCompleted) {
@@ -3791,7 +3807,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       }
       return;
     }
-    final answer = _find(session, messages, turn.messageId);
+    final answer = _answerOf(session, turn);
     if (answer == null) {
       if (_requestHeld(turn.messageId)) _endHeld(session, turn);
       return;
@@ -3819,7 +3835,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     for (final entry in turn.companions.entries) {
       final companion = entry.value;
       if (companion.finished) continue;
-      final other = messages.where((m) => m.id == entry.key).lastOrNull;
+      final other = _answerOf(session, turn, entry.key);
       if (other == null) continue;
       if (other.isStreaming) {
         final live = session.scope.container
@@ -3855,9 +3871,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     bool finished = false,
   }) {
     final companion = turn.companions[id]!;
-    final answer = session.scope.isDisposed
-        ? null
-        : session.scope.messages.where((m) => m.id == id).lastOrNull;
+    final answer = _answerOf(session, turn, id);
     final inputs = answer == null ? null : messageBlockInputsHash(answer);
     if (companion.hasParsedBlocks &&
         companion.parsedText == companion.text &&
@@ -3882,9 +3896,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     bool finished = false,
   }) {
     final companion = turn.companions[id]!;
-    final answer = session.scope.isDisposed
-        ? null
-        : session.scope.messages.where((m) => m.id == id).lastOrNull;
+    final answer = _answerOf(session, turn, id);
     if (answer != null) {
       companion.blocksEpoch++;
       if (!finished && companion.blocksInFlight) {
@@ -4565,9 +4577,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       companion.blocksReschedule = true;
       return;
     }
-    final answer = session.scope.isDisposed
-        ? null
-        : session.scope.messages.where((m) => m.id == id).lastOrNull;
+    final answer = _answerOf(session, turn, id);
     final text = companion.text;
     if (answer == null) {
       companion.lastArtifacts = MessageBlocks.artifacts(text);
@@ -4736,9 +4746,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     // A comparison's answers that had not ended end with the turn.
     for (final id in turn.companions.keys.toList()) {
       if (turn.companions[id]!.finished) continue;
-      final other = session.scope.isDisposed
-          ? null
-          : session.scope.messages.where((m) => m.id == id).lastOrNull;
+      final other = _answerOf(session, turn, id);
       _finishCompanion(
         session,
         turn,
@@ -4982,20 +4990,16 @@ final class TurnsService implements ChatTurns, AddressReplies {
         session.asked.add('openwebui:${toolPrompt.callId}')) {
       // Docked above the chat's composer until answered there (or on
       // another device).
-      _chatPrompts?.offerStored(promptChat, toolPrompt);
+      _chatPrompts?.offerStored(promptChat, toolPrompt, by: session);
+    }
+    if (promptChat != null) {
+      _chatPrompts?.settleAnswered(promptChat, <ChatMessage>[answer]);
     }
     final hermes = pendingHermesApprovalOf(session.scope.container, answer);
     if (hermes != null &&
         session.scope.conversation != null &&
         session.asked.add('hermes:${hermes.approvalId}')) {
-      final approval = answer.metadata?[kHermesApprovalMeta];
-      unawaited(
-        _answerHermesApproval(
-          session,
-          hermes,
-          storedCost: approval is Map ? approval['cost'] : null,
-        ),
-      );
+      unawaited(_answerHermesApproval(session, hermes));
     }
     // A clarify form, a sudo password, a secret or an MCP set-up the agent
     // waits on, docked above the composer until answered (or gone).
@@ -5131,27 +5135,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
             timeout: kDirectToolApprovalTimeout,
           );
     try {
-      switch (choice) {
-        case 'allow':
-          registry.resolveMcpApprovalById(
-            id,
-            DirectToolApprovalDecision.allowOnce,
-          );
-        case 'allowSession':
-          registry.resolveMcpApprovalById(
-            id,
-            DirectToolApprovalDecision.allowSession,
-          );
-        case 'allowAlways':
-          final servers = _container.read(directMcpServersProvider.notifier);
-          await registry.resolveMcpApprovalAlwaysById(
-            id,
-            servers.rememberApproval,
-            servers.revokeRememberedApproval,
-          );
-        default:
-          registry.resolveMcpApprovalById(id, DirectToolApprovalDecision.deny);
-      }
+      await _decideMcpApproval(id, choice);
     } on Object catch (error, stackTrace) {
       DebugLogger.error(
         'mcp-approval-failed',
@@ -5204,6 +5188,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       },
       onElicit: (response) =>
           notifier()?.respondElicitation(identity, response),
+      by: session,
     );
   }
 
@@ -5320,33 +5305,15 @@ final class TurnsService implements ChatTurns, AddressReplies {
 
   Future<void> _answerHermesApproval(
     _ChatSession session,
-    HermesPendingApproval approval, {
-    Object? storedCost,
-  }) async {
+    HermesPendingApproval approval,
+  ) async {
     final ask = _uiRequests;
-    final choices = approval.choices.isEmpty
-        ? const <String>['once', 'deny']
-        : approval.choices;
-    // A paid tool's price comes out of the text and shows as chips, as on
-    // mobile's approval card.
-    final shown = hermesApprovalPresentation(approval.summary, storedCost);
-    final cost = shown.cost;
     final choice = ask == null
         ? 'deny'
         : await ask.askHermesApproval(
-            summary: shown.summary ?? '',
-            choices: choices,
-            cost: cost == null
-                ? null
-                : <String, dynamic>{
-                    'price': ?cost.cost,
-                    'approximate': cost.approximate,
-                    'note': ?cost.note,
-                    'spent': ?cost.spent,
-                    'limit': ?cost.limit,
-                    'server': ?cost.server,
-                    'overLimit': cost.overLimit,
-                  },
+            summary: approval.summary ?? '',
+            choices: OpenChatApprovals._hermesApprovalChoices(approval),
+            cost: OpenChatApprovals._hermesApprovalCost(approval),
           );
     if (session.scope.isDisposed) return;
     final answered = await resolveHermesApproval(
@@ -5843,6 +5810,8 @@ final class TurnsService implements ChatTurns, AddressReplies {
   void _close(_ChatSession session, {bool afterRead = false}) {
     session.linger?.cancel();
     if (identical(_appChat, session)) _appChat = null;
+    _releasePrompts(session);
+    _releaseAppApprovals(session);
     final turn = session.turn;
     // The app's answer runs on, followed no more: nothing of it is sent or
     // settled from here.
@@ -6190,6 +6159,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
 
   /// The container [chatId]'s live scope runs in, or null when the chat has
   /// none open: `chatSettings.*` saves there, so the open chat follows.
+  @override
   ProviderContainer? scopeOf(String chatId) {
     final session = _sessionOf(chatId);
     return session == null || session.scope.isDisposed
@@ -6674,9 +6644,50 @@ final class TurnsService implements ChatTurns, AddressReplies {
   static ConversationCitations _citations(_ChatSession session, _Turn turn) =>
       turn.citations ??= ConversationCitations(session.scope.messages);
 
-  static ChatMessage? _answerOf(_ChatSession session, _Turn turn) {
+  static ChatMessage? _answerOf(
+    _ChatSession session,
+    _Turn turn, [
+    String? companionId,
+  ]) {
     if (session.scope.isDisposed) return null;
-    return _find(session, session.scope.messages, turn.messageId);
+    final id = companionId ?? turn.messageId;
+    final messages = session.scope.messages;
+    final row = _find(session, messages, id);
+    if (turn.companions.isEmpty) return row;
+
+    // A pull can fold the live rows into one answer and its versions before
+    // the turn settles. Either column can be the row the server kept.
+    final current =
+        row ??
+        messages.lastWhereOrNull(
+          (m) =>
+              turn.answers.contains(m.id) && m.versions.any((v) => v.id == id),
+        );
+    if (current == null) return null;
+    final unfinished = current.metadata?[kMessageUnfinishedAnswersMetadataKey];
+    final writing = unfinished is List && unfinished.contains(id);
+    if (row != null) {
+      return writing && !row.isStreaming
+          ? row.copyWith(isStreaming: true)
+          : row;
+    }
+    final version = current.versions.firstWhere((v) => v.id == id);
+    return ChatMessage(
+      id: id,
+      role: 'assistant',
+      content: version.content,
+      timestamp: version.timestamp,
+      isStreaming: writing,
+      model: version.model,
+      files: version.files,
+      output: version.output,
+      embeds: version.embeds,
+      sources: version.sources,
+      followUps: version.followUps,
+      codeExecutions: version.codeExecutions,
+      usage: version.usage,
+      error: version.error,
+    );
   }
 
   /// The message the windows know as [id] in [messages]. A LibreChat turn's
@@ -6851,6 +6862,10 @@ final class _ChatSession {
 
   /// Approvals already put to the user, so each is asked once.
   final Set<String> asked = <String>{};
+
+  /// The app's open chat's approvals put to the windows, each with what
+  /// takes its request back ([OpenChatApprovals]).
+  final Map<String, Completer<void>> appApprovals = <String, Completer<void>>{};
 
   /// The LibreChat pause a card waits on: the answer it paused, and how to
   /// take its card back, at once, once that answer no longer waits on it.

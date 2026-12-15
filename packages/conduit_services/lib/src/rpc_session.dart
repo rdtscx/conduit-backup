@@ -48,6 +48,7 @@ import 'librechat_service.dart';
 import 'intents_service.dart';
 import 'speech_service.dart';
 import 'voice_service.dart';
+import 'diagrams_service.dart';
 import 'dictation_service.dart';
 import 'recordings_service.dart';
 import 'core_settings_service.dart';
@@ -311,6 +312,7 @@ class RpcSession {
   LibreChatService? get _libreChat => _services().libreChat;
   ChatPromptsService? get _chatPrompts => _services().chatPrompts;
   McpAppsService? get _mcpApps => _services().mcpApps;
+  static final DiagramsService _diagrams = DiagramsService();
   HermesCardsService? get _hermesCards => _services().hermesCards;
   SpeechService? get _speech => _services().speech;
   CallsService? get _calls => _services().calls;
@@ -367,6 +369,7 @@ class RpcSession {
     _apple?.forgetWindow(sessionId);
     // The Settings pages it had open are on no screen.
     _settingsPages?.forgetWindow(sessionId);
+    _data?.forgetWindow(this);
     // The import it read, passwords and all, goes with it.
     _admin?.forgetWindow(sessionId);
     // What this window was recording is kept for its next launch.
@@ -939,30 +942,33 @@ class RpcSession {
       ConduitMethodSpecs.releaseNotesDismiss,
       (_) => _need(_releaseNotes).dismiss(),
     );
-    // A window's Delete All answers to the summary that window was shown.
-    _on(
-      ConduitMethodSpecs.dataSummary,
-      (_) => _need(_data).summary(caller: this),
-    );
-    _on(ConduitMethodSpecs.dataSync, (_) => _need(_data).sync(caller: this));
-    _on(ConduitMethodSpecs.dataExport, (r) => _need(_data).export(r));
+    DataService data() => _need(_data);
+    _on(ConduitMethodSpecs.dataSummary, (_) => data().summary(caller: this));
+    _on(ConduitMethodSpecs.dataSync, (_) => data().sync(caller: this));
+    _on(ConduitMethodSpecs.dataExport, (r) => data().export(r, caller: this));
     _on(
       ConduitMethodSpecs.dataPreviewImport,
-      (r) => _need(_data).previewImport(r),
+      (r) => data().previewImport(r, caller: this),
     );
-    _on(ConduitMethodSpecs.dataImport, (r) => _need(_data).import(r));
-    _on(ConduitMethodSpecs.dataArchiveAll, (_) => _need(_data).archiveAll());
+    _on(ConduitMethodSpecs.dataImport, (r) => data().import(r, caller: this));
+    _on(
+      ConduitMethodSpecs.dataArchiveAll,
+      (_) => data().archiveAll(caller: this),
+    );
     _on(
       ConduitMethodSpecs.dataUnarchiveAll,
-      (_) => _need(_data).unarchiveAll(),
+      (_) => data().unarchiveAll(caller: this),
     );
-    _on(ConduitMethodSpecs.dataUnshareAll, (_) => _need(_data).unshareAll());
+    _on(
+      ConduitMethodSpecs.dataUnshareAll,
+      (_) => data().unshareAll(caller: this),
+    );
     _on(
       ConduitMethodSpecs.dataDeleteAll,
-      (r) => _need(_data).deleteAll(r, caller: this),
+      (r) => data().deleteAll(r, caller: this),
     );
-    _on(ConduitMethodSpecs.dataConnection, (_) => _need(_data).connection());
-    _on(ConduitMethodSpecs.dataReconnect, (_) => _need(_data).reconnect());
+    _on(ConduitMethodSpecs.dataConnection, (_) => data().connection());
+    _on(ConduitMethodSpecs.dataReconnect, (_) => data().reconnect());
   }
 
   /// [service], or `rpc.daemonUnavailable` while the core is coming up.
@@ -1307,6 +1313,8 @@ class RpcSession {
       ConduitMethodSpecs.embedsDocument,
       (r) async => _need(_mcpApps).embedDocument(r),
     );
+    // diagrams.*: pure, one layout service for every session in the process.
+    _on(ConduitMethodSpecs.diagramsRender, _diagrams.render);
 
     // queue.*: messages queued behind a running answer.
     _on(ConduitMethodSpecs.queueGet, (r) => _requireTurns().queueGet(r.id));
@@ -1393,7 +1401,8 @@ class RpcSession {
     });
     _on(
       ConduitMethodSpecs.composerKnowledge,
-      (request) => _requireComposer().knowledge(request.query),
+      (request) =>
+          _requireComposer().knowledge(request.query, page: request.page),
     );
 
     // direct.*.
@@ -1484,7 +1493,8 @@ class RpcSession {
     // settingsPages.*.
     _on(
       ConduitMethodSpecs.settingsPagesOpen,
-      (p) => _need(_settingsPages).open(sessionId, p),
+      (p) =>
+          _need(_settingsPages).open(sessionId, p, locale: _handshake?.locale),
     );
     _on(
       ConduitMethodSpecs.settingsPagesAct,

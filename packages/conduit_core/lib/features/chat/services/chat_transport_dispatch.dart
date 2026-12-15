@@ -318,6 +318,7 @@ Future<bool> dispatchChatTransport({
   /// stream refuses events for the turn's other answers. Null is an ordinary
   /// single-answer dispatch.
   String? slotMessageId,
+  int? comparisonActivityMark,
 
   /// The assistant message ids of the turn's other answers. The stream sees the
   /// transcript as if only its own answer ended it.
@@ -400,7 +401,9 @@ Future<bool> dispatchChatTransport({
     session: session,
     conversationId: activeConversationId,
   )) {
-    ref.read(activeChatIdsProvider.notifier).setActive(activeConversationId!);
+    ref
+        .read(activeChatIdsProvider.notifier)
+        .setActive(activeConversationId!, since: comparisonActivityMark);
   }
 
   // 4. Build the effective session ID for socket event matching.
@@ -549,27 +552,16 @@ Future<bool> dispatchChatTransport({
       }
       ref.read(terminalDisplayFileProvider.notifier).handleEvent(type, data);
     },
-    onInteractivePrompt: (type, data, acknowledge) {
-      final conversationId = activeConversationId;
-      if (!ownsConversation() ||
-          conversationId == null ||
-          conversationId.isEmpty) {
-        acknowledge(switch (type) {
-          'confirmation' => false,
-          'request:elicitation' => const <String, dynamic>{'action': 'cancel'},
-          _ => const <String, dynamic>{'status': 'cancelled', 'answers': {}},
-        });
-        return;
-      }
-      ref
-          .read(openWebUiLivePromptProvider.notifier)
-          .handleSocketRequest(
-            conversationId: conversationId,
-            type: type,
-            data: data,
-            acknowledge: acknowledge,
-          );
-    },
+    onInteractivePrompt: (type, data, acknowledge) => ref
+        .read(openWebUiLivePromptProvider.notifier)
+        .takeFromStream(
+          owned: ownsConversation(),
+          conversationId: activeConversationId,
+          type: type,
+          data: data,
+          acknowledge: acknowledge,
+          socket: socketService,
+        ),
     onRemoteMessageBound: (remoteMessageId) {
       if (!ownsConversation() || slot != null) return;
       // Record the foreign server id bound to this assistant so the poll

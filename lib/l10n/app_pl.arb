@@ -40,6 +40,7 @@
   "@connectionIssueSubtitle": {
     "description": "Subtitle explaining available actions when the server cannot be reached"
   },
+  "answerRatingDisclosure": "Zapisanie spowoduje wysłanie oceny i kopii tej rozmowy do Open WebUI. Administratorzy serwera mogą odczytać obie te informacje.",
   "serverIncompatibleTitle": "Serwer nieobsługiwany",
   "@serverIncompatibleTitle": {
     "description": "Title shown when the connected Open WebUI server is newer than the app supports"
@@ -112,6 +113,13 @@
   },
   "slidingSidebar": "Połącz karty panelu bocznego",
   "slidingSidebarDescription": "Pokazuje Notatki, Terminal i Kanały nad listą czatów zamiast jako karty, a na telefonie zostawia część czatu na widoku.",
+  "settingsPrivacy": "Prywatność",
+  "settingsData": "Dane i połączenie",
+  "settingsAccessibility": "Dostępność",
+  "settingsReduceMotion": "Ogranicz ruch",
+  "settingsAnimationSpeed": "Szybkość animacji",
+  "settingsHighContrast": "Wysoki kontrast",
+  "settingsTransportSignIn": "Zaloguj się do Open WebUI, aby zmienić tryb połączenia.",
   "settingsAppearance": "Wygląd",
   "@settingsAppearance": {
     "description": "Settings destination for app appearance options."
@@ -392,6 +400,47 @@
   "@files": {
     "description": "Generic plural label for files."
   },
+  "chatImageBudget": "Obrazy ({used}/{max}) · łącznie {size}",
+  "@chatImageBudget": {
+    "description": "Image count in this draft, maximum count and combined size limit for a Direct model.",
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "chatDocumentBudget": "Dokumenty ({used}/{max}) · po {size} na plik",
+  "@chatDocumentBudget": {
+    "description": "Document count in this draft, maximum count and size limit per document for a Direct model.",
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "chatPdfBudget": "Pliki PDF · łącznie {size}",
+  "@chatPdfBudget": {
+    "description": "Combined PDF size limit for a Direct model that accepts PDFs.",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "saveChatPhotoPurpose": "Conduit dodaje do biblioteki zdjęć obrazy wybrane do zapisania z czatu.",
+  "cameraChatPurpose": "Conduit korzysta z aparatu do robienia zdjęć, które chcesz dołączyć do czatu.",
   "takePhoto": "Zrób zdjęcie",
   "@takePhoto": {
     "description": "Action to open camera and capture a new photo."
@@ -6165,6 +6214,8 @@
   "@directConnectionsCombinedDescription": {
     "description": "Introductory copy explaining that direct connections can come from Open WebUI or local device storage."
   },
+  "directAccountDisclosure": "Zapisanie spowoduje wysłanie adresu URL dostawcy i ewentualnego klucza API na Twój serwer Open WebUI. Inne aplikacje zalogowane na to konto będą mogły korzystać z tego połączenia.",
+  "directAccountSaveUnconfirmed": "Open WebUI nie potwierdził zapisu. Sprawdź połączenia przed ponowną próbą.",
   "openWebUiDirectConnectionsSectionTitle": "Serwer Open WebUI",
   "@openWebUiDirectConnectionsSectionTitle": {
     "description": "Section title above direct connections synced from the signed-in Open WebUI server."
@@ -6754,6 +6805,22 @@
   "@openWebUiPromptAnswerHint": {"description": "Placeholder for a free-form Open WebUI ask-user answer."},
   "openWebUiPromptSubmit": "Prześlij",
   "@openWebUiPromptSubmit": {"description": "Action that submits all answers to an Open WebUI ask-user prompt."},
+  "openWebUiElicitationTitle": "Prośba o dane",
+  "@openWebUiElicitationTitle": {"description": "Heading of the card for an MCP server's request for input (a form the server asks the user to fill in during an answer), shown when the server gave no name of its own."},
+  "openWebUiElicitationDecline": "Odrzuć",
+  "@openWebUiElicitationDecline": {"description": "Button on the card of an MCP server's request for input (a form the server asks the user to fill in during an answer): says no to the request, telling the server the user declines to give the input. Cancel, beside it, dismisses the request without an answer."},
+  "openWebUiElicitationYes": "Tak",
+  "@openWebUiElicitationYes": {"description": "Choice for a yes-or-no field of an MCP server's form, on its request card above the composer."},
+  "openWebUiElicitationNo": "Nie",
+  "@openWebUiElicitationNo": {"description": "Choice for a yes-or-no field of an MCP server's form, on its request card above the composer."},
+  "openWebUiElicitationUnsupported": "Conduit nie może wyświetlić tego formularza. Odrzuć go lub anuluj.",
+  "@openWebUiElicitationUnsupported": {"description": "Shown on the card of an MCP server's request for input when the form uses a kind of field Conduit can't show. Decline and Cancel are the card's two buttons."},
+  "openWebUiElicitationInvalidValue": "{field}: nieprawidłowa wartość",
+  "@openWebUiElicitationInvalidValue": {"description": "Under an MCP server's form when Submit finds a field whose value doesn't fit (too long, out of range, not an email address, not a date, too many choices). {field} is the field's title as the server wrote it.", "placeholders": {"field": {"type": "String", "example": "Crew size"}}},
+  "openWebUiElicitationOpenLinkHint": "Otwórz ten link, aby kontynuować:",
+  "@openWebUiElicitationOpenLinkHint": {"description": "On the card of an MCP server's request that asks the user to open a web page instead of filling in a form; the page's full address follows on the next line, and Open in Browser opens it."},
+  "openWebUiElicitationOpenLinkFailed": "Nie udało się otworzyć linku.",
+  "@openWebUiElicitationOpenLinkFailed": {"description": "Under an MCP server's request to open a web page, when the page could not be opened; the request keeps waiting."},
   "hermesApprovalApproved": "Zatwierdzono ✓",
   "@hermesApprovalApproved": {
     "description": "Resolved status for an approved Hermes request."
@@ -10053,6 +10120,8 @@
   "nativeChatPageLoadFailed": "Nie udało się wczytać tego czatu.",
   "nativeChatPageNotSent": "Nie wysłano",
   "nativeChatPageOpensStandardPage": "Otwiera zwykłą stronę czatu.",
+  "nativeChatPageOpensFile": "Otwiera plik.",
+  "nativeChatPageFileNotOpened": "Nie udało się otworzyć pliku.",
   "nativeChatPageEditing": "Edycja",
   "nativeChatPageRemoveAttachment": "Usuń",
   "nativeChatPageAttachmentWaiting": "Oczekuje na przesłanie",

@@ -1,7 +1,6 @@
 #if os(iOS)
   import ConduitProtocol
   import ConduitStrings
-  import QuickLook
   import SafariServices
   import UIKit
   import os
@@ -57,12 +56,22 @@
     /// sheet, which closes as the diff sheet does and holds the one web view.
     var embedDocuments: EmbedDocuments?
     private(set) weak var embedSheet: UINavigationController?
+    /// A message's files, opened over the list.
+    private var filePreviews: ChatFilePreviews?
 
     private let model: TranscriptModel
     private var strings: ConduitStrings
+    /// The bar's Fork, Branch from Here and Undo Last Turn.
+    private lazy var historyActions = AnswerHistoryActions(client: model.client) { [weak model] in
+      (model?.chatId, model?.conversation ?? -1)
+    }
     private var collectionView: TranscriptCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
     private var renderer = ChunkRenderer()
+    /// The page's diagrams, laid out by the core.
+    private lazy var diagrams = DiagramScenes(client: model.client)
+    /// The page's one formula renderer: its web view goes when the page stops.
+    private lazy var formulas = FormulaRenderer()
     private var rows: [String: TranscriptRow] = [:]
     private var items: [String: TranscriptItem] = [:]
     private var rowItems: [String: [String]] = [:]
@@ -137,12 +146,36 @@
       model.onRows = { [weak self] in self?.rowsChanged() }
       model.onLive = { [weak self] in self?.liveChanged($0) }
       model.onOlderLoading = { [weak self] _ in self?.reconfigure([Self.olderItem]) }
+      setUpFiles()
       rowsChanged()
+    }
+
+    private func setUpFiles() {
+      let files = ChatFiles(client: model.client) { [weak model] in (model?.chatId, model?.conversation ?? -1) }
+      files.onChange = { [weak self] in self?.filesChanged() }
+      let previews = ChatFilePreviews(files: files, strings: strings)
+      previews.host = self
+      previews.stepAside = { [weak self] in self?.handOff?(.stepAside) }
+      previews.say = { [weak self] in self?.say?($0) }
+      filePreviews = previews
+    }
+
+    /// A file started or stopped arriving: its chip shows it.
+    private func filesChanged() {
+      reconfigure(
+        items.values.filter { item in
+          switch item.content {
+          case .questionFiles: true
+          case .block(let block, _): block.kind == .files
+          default: false
+          }
+        }.map(\.id))
     }
 
     func show(strings: ConduitStrings) {
       guard strings.localization != self.strings.localization else { return }
       self.strings = strings
+      filePreviews?.strings = strings
       guard isViewLoaded else { return }
       jump.accessibilityLabel = strings.scrollToBottom
       // A box's header holds words of the language: its height may change.
@@ -157,6 +190,8 @@
 
     func stop() {
       stopped = true
+      formulas.drop()
+      filePreviews?.leave()
       displayLink?.invalidate()
       displayLink = nil
       landingFallback?.cancel()
@@ -247,6 +282,7 @@
         for sheet in [diffSheet, embedSheet] where sheet?.isBeingDismissed == false {
           sheet?.presentingViewController?.dismiss(animated: false)
         }
+        filePreviews?.leave()
       }
       var next: [String: TranscriptRow] = [:]
       for row in model.rows {
@@ -380,7 +416,10 @@
         let k = change.from + offset
         let item = TranscriptItem(
           id: TranscriptItems.chunkId(row.id, part: change.part, chunk: k), row: row.id,
-          content: .chunk(text, settled: k < change.count - 1))
+          content: .chunk(
+            text,
+            settled: TranscriptItems.settled(
+              chunk: k, of: change.count, live: true, finished: row.finished, caughtUp: paces[row.id]?.caughtUp)))
         guard let previous = items[item.id] else {
           added.append(item.id)
           items[item.id] = item
@@ -746,7 +785,7 @@
       let context = ChunkContext(
         strings: strings,
         openLink: { [weak self] url in self?.openLink(url, row: item.row) ?? false },
-        stepAside: { [weak self] in self?.handOff?(.stepAside) })
+        stepAside: { [weak self] in self?.handOff?(.stepAside) }, diagrams: diagrams, formulas: formulas)
       cell.show(
         item, row: row, renderer: renderer, context: context, open: open.contains(id),
         actions: actions(for: item.row))
@@ -757,11 +796,11 @@
       if let row, Self.speaks(item.content, leads: leads) {
         // Worked out only when VoiceOver asks.
         cell.speak(
-          as: { [weak self] in
+          as: { [weak self, weak cell] in
             guard let self, let row = self.rows[item.row], let item = self.items[id] else { return "" }
             return TranscriptWords(self.strings).spoken(
               item, header: row.header, leads: leads, held: row.held, notSent: row.notSent,
-              style: self.renderer.style) ?? ""
+              style: self.renderer.style, drawn: { cell?.item?.id == id && cell?.drawn($0) == true }) ?? ""
           },
           header: leads && row.header != nil,
           actions: { [weak self] in self?.rows[row.id].map { self?.accessibilityActions($0) ?? [] } ?? [] })
@@ -813,7 +852,8 @@
           self?.model.showVersion(of: rowId, step: step)
         },
         openSource: { [weak self] url in _ = self?.openAllowed(url) },
-        previewImage: { [weak self] file in self?.preview(file) },
+        openFile: { [weak self] file in self?.filePreviews?.open(file) },
+        fileOpening: { [weak self] file in self?.filePreviews?.isOpening(file) ?? false },
         regenerate: { [weak self] in self?.regenerate(rowId) },
         followUp: { [weak self] text in self?.onFollowUp?(text) },
         questionMenu: { [weak self] in self?.rows[rowId]?.menu ?? [] },
@@ -834,7 +874,8 @@
         },
         stopAnswer: { [weak self] answer in self?.onCompare?(.stop(answer)) },
         merge: { [weak self] in self?.onCompare?(.merge(rowId)) },
-        stopMerge: { [weak self] in self?.onCompare?(.stopMerge(rowId)) })
+        stopMerge: { [weak self] in self?.onCompare?(.stopMerge(rowId)) },
+        history: { [weak self] action in self?.history(action, rowId) })
     }
 
     /// The working directory changed: changed files are listed again.
@@ -959,9 +1000,40 @@
       present(popover, animated: true)
     }
 
+    /// The bar's Retry Without Reasoning Effort, Fork, Branch from Here and
+    /// Undo Last Turn: none asks first, as on Flutter's bar. A fork or a
+    /// branch opens the chat it made; an undo's chat is read again when the
+    /// host says it changed.
+    private func history(_ action: AnswerAction, _ rowId: String) {
+      guard let chatId = model.chatId else { return }
+      let actions = historyActions
+      let run: () async -> AnswerHistoryActions.Outcome
+      switch action {
+      case .retryWithoutEffort:
+        return regenerate(rowId, withoutReasoningEffort: true)
+      case .fork:
+        guard let target = model.forkTarget(of: rowId) else { return }
+        let openWebUi = model.chatFacts?.abilities.openWebUi == true
+        run = { await actions.fork(target, of: chatId, openWebUi: openWebUi) }
+      case .hermesBranch: run = { await actions.branch(rowId, of: chatId) }
+      case .hermesUndo: run = { await actions.undo(chatId) }
+      default: return
+      }
+      Task { [weak self] in
+        let outcome = await run()
+        guard let self else { return }
+        if let words = AnswerHistoryActions.words(outcome, strings: self.strings) { self.say?(words) }
+        switch outcome {
+        case .openChat(let id): self.handOff?(.openChat(id))
+        case .openSession(let id): self.handOff?(.openHermesSession(id))
+        default: break
+        }
+      }
+    }
+
     /// Regenerate on a response's bar: the whole response from its first
     /// row, as Flutter's does.
-    private func regenerate(_ rowId: String) {
+    private func regenerate(_ rowId: String, withoutReasoningEffort: Bool = false) {
       guard let row = rows[rowId] else { return }
       if temporaryChat() {
         handOff?(.stepAside)
@@ -971,7 +1043,7 @@
       let conversation = model.conversation
       Task { [weak self] in
         do {
-          try await self?.model.regenerate(first)
+          try await self?.model.regenerate(first, withoutReasoningEffort: withoutReasoningEffort)
         } catch {
           // The answer stays as it was; the refusal says why, in the words
           // a refused send uses, while the same chat still shows.
@@ -1140,31 +1212,6 @@
       }
     }
 
-    /// The one preview up, which owns its file until it goes.
-    private var previewSource: PreviewSource?
-
-    /// An image stored inline in the chat, in Quick Look.
-    private func preview(_ file: ChatFileDto) {
-      guard let data = InlineImage.data(file.dataUrl) else {
-        handOff?(.stepAside)
-        return
-      }
-      // Something is up already: nothing is written that could not show.
-      guard presentedViewController == nil else { return }
-      let name = file.name.isEmpty ? "image" : (file.name as NSString).lastPathComponent
-      let url = FileManager.default.temporaryDirectory.appendingPathComponent("conduit-preview-\(UUID().uuidString)-\(name)")
-      do { try data.write(to: url, options: .completeFileProtection) } catch { return }
-      let source = PreviewSource(url: url)
-      previewSource = source
-      let preview = QLPreviewController()
-      preview.dataSource = source
-      source.onDismiss = { [weak self, weak source] in
-        if self?.previewSource === source { self?.previewSource = nil }
-      }
-      preview.delegate = source
-      present(preview, animated: true)
-    }
-
     // MARK: VoiceOver
 
     /// Whether an item is an element with words of its own: a question, a
@@ -1263,48 +1310,6 @@
     let onFrame: (Double) -> Void
     init(_ onFrame: @escaping (Double) -> Void) { self.onFrame = onFrame }
     @objc func frame(_ link: CADisplayLink) { onFrame(link.timestamp) }
-  }
-
-  /// A Quick Look preview's one item, a file it owns: removed when the
-  /// preview goes, or with the source if it never showed.
-  private final class PreviewSource: NSObject, QLPreviewControllerDataSource,
-    QLPreviewControllerDelegate
-  {
-    let url: URL
-    var onDismiss: (() -> Void)?
-    init(url: URL) { self.url = url }
-    deinit { try? FileManager.default.removeItem(at: url) }
-    func previewControllerDidDismiss(_ controller: QLPreviewController) { onDismiss?() }
-    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-      url as NSURL
-    }
-  }
-
-  /// An image stored in the chat itself, as a `data:` address.
-  enum InlineImage {
-    static func data(_ dataUrl: String?) -> Data? {
-      guard let dataUrl, dataUrl.hasPrefix("data:"), let comma = dataUrl.firstIndex(of: ",") else {
-        return nil
-      }
-      let header = dataUrl[..<comma]
-      guard header.hasSuffix(";base64") else { return nil }
-      return Data(base64Encoded: String(dataUrl[dataUrl.index(after: comma)...]), options: .ignoreUnknownCharacters)
-    }
-
-    /// A small picture of it, decoded at the size it is drawn.
-    static func thumbnail(_ data: Data, side: CGFloat) -> UIImage? {
-      guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-      let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceThumbnailMaxPixelSize: side * UIScreen.main.scale,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-      ]
-      guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-        return nil
-      }
-      return UIImage(cgImage: image)
-    }
   }
 
   /// A whole answer in one text view, to select any part of it.

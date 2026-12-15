@@ -5,16 +5,23 @@ import 'package:conduit_core/features/tailscale/models/tailscale_models.dart';
 
 import 'package:conduit_core/features/direct_connections/controllers/direct_connection_editor_draft.dart';
 
+import 'package:conduit_core/features/direct_connections/controllers/direct_connection_editor_workflow.dart';
+
 import 'direct_custom_headers_controller.dart';
 
 /// Owns editable direct-connection fields, draft validation, and presentation
 /// preferences. Persistence and operation state belong to the workflow.
-final class DirectConnectionEditorForm extends ChangeNotifier {
+final class DirectConnectionEditorForm extends ChangeNotifier
+    implements DirectEditorFields {
   DirectConnectionEditorForm({
     required this.mode,
     this.defaultName = 'My provider',
   }) {
-    headers = DirectCustomHeadersController(onChanged: _handleHeaderChanged);
+    headers = DirectCustomHeadersController(
+      onChanged: _handleHeaderChanged,
+      apiKeyHeader: () =>
+          authentication == DirectAuthenticationMode.apiKeyHeader,
+    );
     name.addListener(_generalTextChanged);
     baseUrl.addListener(_baseUrlTextChanged);
     apiKey.addListener(_apiKeyTextChanged);
@@ -61,52 +68,70 @@ final class DirectConnectionEditorForm extends ChangeNotifier {
   TextEditingController get headerValue => headers.value;
   FocusNode get headerValueFocusNode => headers.valueFocusNode;
   Map<String, String> get customHeaders => headers.headers;
+  @override
   DirectConnectionProfile? get savedProfile => _savedProfile;
   DirectAuthenticationMode? get savedAuthentication => _savedAuthentication;
   String get adapterKey => _adapterKey;
   String get providerPreset => _providerPreset;
   DirectOpenAiApiMode get openAiApiMode => _openAiApiMode;
+  @override
   DirectAuthenticationMode get authentication => _authentication;
   ServerTailscaleRouting get tailscaleRouting => _tailscaleRouting;
   bool get enabled => _enabled;
   bool get apiKeyDirty => _apiKeyDirty;
   bool get showApiKey => _showApiKey;
   bool get showAdvancedSettings => _showAdvancedSettings;
+  @override
   bool get originSecretsConfirmed => _originSecretsConfirmed;
   DirectDraftErrors get errors => _errors;
-  DirectHeaderValidationError? get headerError => headers.error;
+  DirectHeaderValidationError? get headerError {
+    final conflict = _draftSnapshot.conflictingHeader;
+    return headers.error ??
+        (conflict == null
+            ? null
+            : DirectHeaderValidationError(
+                DirectHeaderValidationIssue.reservedName,
+                headerName: conflict,
+              ));
+  }
+
   bool get isOllama => adapterKey == kOllamaAdapterKey;
   bool get isOpenRouter => providerPreset == kOpenRouterProviderPreset;
   DirectConnectionEditorPolicy get policy => mode.policy;
-  bool get canSelectApiKeyHeader => policy.allowsApiKeyHeader && !isOpenRouter;
-  bool get canSelectNoAuthentication =>
-      policy.allowsManagedAnonymousAuth || !isOpenRouter;
+  bool get canSelectApiKeyHeader => policy.allowsAuthentication(
+    DirectAuthenticationMode.apiKeyHeader,
+    isOpenRouter: isOpenRouter,
+  );
+  bool get canSelectNoAuthentication => policy.allowsAuthentication(
+    DirectAuthenticationMode.none,
+    isOpenRouter: isOpenRouter,
+  );
   bool get canAddCustomHeader => headerName.text.trim().isNotEmpty;
+  @override
   int get draftRevision => _draftRevision;
 
+  @override
   bool get originChanged => directConnectionOriginChanged(
     savedProfile: savedProfile,
     baseUrl: baseUrl.text,
   );
 
-  bool get savedHasOriginBoundSecrets {
-    final saved = savedProfile;
-    return saved != null &&
-        ((saved.apiKey?.isNotEmpty ?? false) || saved.customHeaders.isNotEmpty);
-  }
+  @override
+  bool get savedHasOriginBoundSecrets =>
+      savedProfile?.hasOriginBoundSecrets ?? false;
 
-  bool get originBoundSecretsReviewed {
-    final saved = savedProfile;
-    if (saved == null || !originChanged) return true;
-    final apiKeyReviewed = !(saved.apiKey?.isNotEmpty ?? false) || apiKeyDirty;
-    final headersReviewed = saved.customHeaders.isEmpty || headers.isDirty;
-    return apiKeyReviewed && headersReviewed;
-  }
+  bool get originBoundSecretsReviewed => directOriginSecretsReviewed(
+    saved: savedProfile,
+    originChanged: originChanged,
+    apiKeyDirty: apiKeyDirty,
+    headersDirty: headers.isDirty,
+  );
 
   bool get apiKeyRequired => _draftSnapshot.apiKeyRequired;
 
   bool get isReadyToSubmit => _draftSnapshot.isReadyToSubmit;
 
+  @override
   void hydrate(
     DirectConnectionProfile? profile, {
     DirectAuthenticationMode? authentication,
@@ -140,6 +165,7 @@ final class DirectConnectionEditorForm extends ChangeNotifier {
     });
   }
 
+  @override
   bool refreshBaseline(
     DirectConnectionProfile? profile, {
     required DirectAuthenticationMode? authentication,
@@ -202,9 +228,10 @@ final class DirectConnectionEditorForm extends ChangeNotifier {
 
   void setAuthentication(DirectAuthenticationMode value) {
     if (authentication == value ||
-        value == DirectAuthenticationMode.unsupported) {
+        !policy.allowsAuthentication(value, isOpenRouter: isOpenRouter)) {
       return;
     }
+    headers.clearError();
     _authentication = value;
     _apiKeyDirty = true;
     _originSecretsConfirmed = false;
@@ -260,6 +287,7 @@ final class DirectConnectionEditorForm extends ChangeNotifier {
 
   void removeCustomHeader(String name) => headers.remove(name);
 
+  @override
   DirectDraftBuildResult buildDraft({
     required bool validateFields,
     required String openWebUiFallbackName,
@@ -296,6 +324,7 @@ final class DirectConnectionEditorForm extends ChangeNotifier {
     tailscaleRouting: tailscaleRouting,
   );
 
+  @override
   void confirmOriginSecrets() {
     if (originSecretsConfirmed) return;
     _originSecretsConfirmed = true;

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:conduit_core/database/account_storage_isolation.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/database/mappers/note_mapper.dart';
 import 'package:conduit_core/error/api_error.dart';
@@ -27,6 +28,7 @@ import 'package:conduit_core/sync/chat_locks.dart';
 import 'package:conduit_core/sync/sync_engine.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/api_service.dart';
+import 'package:conduit_core/utils/unicode_prefix.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
@@ -78,7 +80,21 @@ final class NotesService {
   /// One recordings controller per note asked about.
   final Map<String, _NoteRecorder> _recorders = <String, _NoteRecorder>{};
 
+  // The list can settle from the API while sign-in is still certifying
+  // local storage. Changing databases mid-write makes the core discard the
+  // result even when the server accepted it.
+  Future<void> _waitForStorage(AccountScope account) async {
+    if (_container.read(openWebUiAccountStorageIsolationProvider.exists)) {
+      await _container
+          .read(openWebUiAccountStorageIsolationProvider.notifier)
+          .settled;
+    }
+    account.require('note storage was ready');
+  }
+
   Future<NoteList> list(String query) async {
+    final account = AccountScope.capture(_container);
+    await _waitForStorage(account);
     final notes = query.trim().isEmpty
         ? await readSettled(_container, notesListProvider.future)
         : await readSettled(_container, filteredNotesProvider(query).future);
@@ -89,6 +105,7 @@ final class NotesService {
       });
     final conflicts = await _conflictCopyIds();
     final access = await _access();
+    account.require('notes were listed');
     return NoteList(
       notes: <NoteSummary>[
         for (final note in sorted)
@@ -140,6 +157,7 @@ final class NotesService {
     // remembered as that account's.
     final account = AccountScope.capture(_container);
     final scope = account.preferenceAccount;
+    await _waitForStorage(account);
     final db = _container.read(appDatabaseProvider);
     final access = await _access();
     if (db != null) {
@@ -315,6 +333,8 @@ final class NotesService {
     change, {
     String? pageId,
   }) async {
+    final account = AccountScope.capture(_container);
+    await _waitForStorage(account);
     await readSettled(_container, notesListProvider.future);
     // Whether the server has note pages comes from its config, which
     // nothing else in the daemon may have read yet.
@@ -323,6 +343,7 @@ final class NotesService {
     } on Object {
       // Unknown: treated as an older server, as the core treats it.
     }
+    account.require('note attachments were changed');
     final pagesServer = _container.read(notePagesServerProvider) == true;
     final db = _container.read(appDatabaseProvider);
     if (db == null) {
@@ -334,6 +355,7 @@ final class NotesService {
     final id = await db.notesDao.resolveNoteRemapTarget(noteId);
     await _container.read(noteLocksProvider).runExclusive(id, () async {
       final row = await db.notesDao.getNote(id);
+      account.require('note attachments were changed');
       if (row == null || row.deleted) {
         throw RpcError(
           code: ConduitErrorCodes.notFound,
@@ -382,12 +404,7 @@ final class NotesService {
     // The editor's own account, when it says: another one active (a switch
     // this side has made and the window not yet heard of) takes nothing.
     _requireExpected(request.accountId, request.id);
-    // Settled first. The providers check that the session they started in
-    // is still current when their request returns; straight after signing
-    // in the account's database is still being certified, appears during
-    // that request, and the note was reported as lost to a session change.
-    // The list depends on the same database and account, so once it has
-    // settled they have too.
+    await _waitForStorage(account);
     await readSettled(_container, notesListProvider.future);
     final title = request.title.trim();
     final markdown =
@@ -588,6 +605,9 @@ final class NotesService {
   );
 
   Future<void> delete(String id) async {
+    final account = AccountScope.capture(_container);
+    await _waitForStorage(account);
+    account.require('a note was deleted');
     final deleted = await _container
         .read(noteDeleterProvider.notifier)
         .deleteNote(id);
@@ -604,7 +624,10 @@ final class NotesService {
   /// wanted value with its outbox operation, so a list that is a moment
   /// stale cannot turn a pin into an unpin.
   Future<NoteSummary> setPinned(String id, {required bool pinned}) async {
+    final account = AccountScope.capture(_container);
+    await _waitForStorage(account);
     await readSettled(_container, notesListProvider.future);
+    account.require('a note was pinned');
     final db = _container.read(appDatabaseProvider);
     Note? updated;
     if (db != null) {
@@ -617,6 +640,7 @@ final class NotesService {
     } else {
       // No database (reviewer mode): the API toggles, so only when needed.
       final note = await readSettled(_container, noteByIdProvider(id).future);
+      account.require('a note was pinned');
       if (note == null) {
         throw RpcError(
           code: ConduitErrorCodes.notFound,
@@ -963,12 +987,15 @@ final class NotesService {
     // summary's Share Access… depends on: straight after signing in the
     // list can come first. The phone's list watches it and redraws; here
     // the app lists again. (The list itself waits for the account.)
+    // A reload can pass through loading with no previous data.
+    bool? announcedShare;
     _container.listen<AsyncValue<WorkspaceCapabilities>>(
       workspaceCapabilitiesProvider,
-      (previous, next) {
-        final was = previous?.asData?.value.notes.section.share;
+      (_, next) {
         final now = next.asData?.value.notes.section.share;
-        if (now != null && now != was) changed();
+        if (now == null || now == announcedShare) return;
+        announcedShare = now;
+        changed();
       },
     );
   }
@@ -1008,7 +1035,7 @@ final class NotesService {
 
   static String _preview(String markdown) {
     final text = markdown.trim();
-    return text.length <= 200 ? text : '${text.substring(0, 200)}…';
+    return text.length <= 200 ? text : '${takeUtf16Prefix(text, 200)}…';
   }
 }
 

@@ -58,26 +58,32 @@
             self.select(in: piece, at: point)
           }
         case .code(let language, let code):
+          if let diagram = view as? DiagramView {
+            // Drawn once settled: a diagram still arriving shows as its code.
+            diagram.onLanded = { [weak self] in self?.setNeedsLayout() }
+            diagram.show(
+              code, strings: context?.strings, scenes: context?.diagrams, settled: settled,
+              onAside: context?.stepAside)
+            continue
+          }
           guard let box = view as? CodeBox else { continue }
           guard let context else {
             box.show(title: language ?? "code", text: code)
             continue
           }
-          let diagram = language?.lowercased() == "mermaid"
           box.show(
-            title: diagram ? context.strings.nativeChatPageDiagram : language ?? context.strings.code,
-            text: code, copy: context.strings.copy,
-            aside: diagram ? context.strings.nativeChatPageStepAside : nil,
+            title: language ?? context.strings.code, text: code, copy: context.strings.copy, aside: nil,
             onAside: context.stepAside)
         case .table(let rows):
           guard let box = view as? CodeBox else { continue }
           box.show(title: context == nil ? "table (grid not in M1)" : nil, text: Self.grid(rows))
         case .math(let formula):
-          guard let box = view as? CodeBox else { continue }
-          let strings = context?.strings
-          box.show(
-            title: strings?.nativeChatPageFormula ?? "formula", text: formula, copy: strings?.copy,
-            aside: strings?.nativeChatPageStepAside, onAside: context?.stepAside)
+          guard let piece = view as? FormulaView else { continue }
+          // Drawn once settled: a formula still arriving shows as its source.
+          piece.onLanded = { [weak self] in self?.setNeedsLayout() }
+          piece.show(
+            formula, strings: context?.strings, renderer: context?.formulas, settled: settled,
+            onAside: context?.stepAside)
         }
       }
       if bounds.width > 0 { place() }
@@ -131,6 +137,12 @@
 
     private func pieceHeight(_ index: Int, _ width: CGFloat) -> CGFloat {
       if pieces[index] is ChunkTextView { return textLayout(index, width)?.height ?? 0 }
+      // Its picture's height, or its code box's: changes when the scene
+      // lands, so never kept with the boxes'.
+      if let diagram = pieces[index] as? DiagramView { return diagram.height(for: width) }
+      // Its picture's height, or its source box's: changes when the picture
+      // lands, so never kept with the boxes'.
+      if let formula = pieces[index] as? FormulaView { return formula.height(for: width) }
       guard let shown, let key = key(index, width) else { return 0 }
       if let height = boxHeights[key] { return height }
       // A box measures itself once per content and width; its content is
@@ -153,10 +165,63 @@
         let key = key(index, width)
       else { return nil }
       if let made = layouts[key] { return made }
+      if shown.settled, let formulas = context?.formulas, Self.holdsInlineMath(text) {
+        let made = mathLayout(text, key, formulas, shown.renderer)
+        layouts[key] = made
+        return made
+      }
       let made = (shown.settled ? shown.renderer.layout(key) : nil) ?? ChunkTextLayout(text, width: width)
       if shown.settled { shown.renderer.store(made, key) }
       layouts[key] = made
       return made
+    }
+
+    // MARK: Maths inside a sentence
+
+    /// A segment with maths in a sentence, its formulas drawn as pictures
+    /// where they are made. Kept by the renderer under a key of its own once
+    /// every picture is in (a layout made ahead holds the TeX as written);
+    /// until then laid out again when a picture lands.
+    private func mathLayout(
+      _ text: NSAttributedString, _ key: SegmentKey, _ formulas: FormulaRenderer, _ renderer: ChunkRenderer
+    ) -> ChunkTextLayout {
+      let drawn = InlineMath.drawnKey(key, look: Self.look(traitCollection))
+      if let kept = renderer.layout(drawn) { return kept }
+      let resolved = InlineMathPictures.resolve(text, renderer: formulas, traits: traitCollection) { [weak self] in
+        self?.layouts = [:]
+        self?.setNeedsLayout()
+      }
+      let made = ChunkTextLayout(resolved.text, width: CGFloat(key.width))
+      if resolved.complete { renderer.store(made, drawn) }
+      return made
+    }
+
+    /// What a drawn formula's ink depends on besides the text size.
+    private static func look(_ traits: UITraitCollection) -> String {
+      "\(traits.userInterfaceStyle.rawValue) \(traits.accessibilityContrast.rawValue) \(traits.displayScale)"
+    }
+
+    /// A change of look or text size while it is on screen: its formulas
+    /// are drawn again in the new one (the layouts it holds keep the old ink).
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+      super.traitCollectionDidChange(previous)
+      guard let previous, shown != nil,
+        Self.look(previous) != Self.look(traitCollection) || Self.textSize(previous) != Self.textSize(traitCollection)
+      else { return }
+      layouts = [:]
+      setNeedsLayout()
+    }
+
+    private static func holdsInlineMath(_ text: NSAttributedString) -> Bool {
+      guard text.string.contains("$") else { return false }
+      var found = false
+      text.enumerateAttribute(InlineMath.key, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+        if value != nil {
+          found = true
+          stop.pointee = true
+        }
+      }
+      return found
     }
 
     static func textSize(_ traits: UITraitCollection) -> String {
@@ -165,8 +230,8 @@
 
     // MARK: Reuse
 
-    /// The views for `next` in order; those left over are emptied, hidden
-    /// and kept, up to `maxSpares`.
+    /// The views for `next` in order; those left over are emptied, which
+    /// stops what they wait for, and up to `maxSpares` are hidden and kept.
     private func arrange(_ next: [Int]) {
       let have = pieces + spares
       let plan = SegmentViews.plan(have: have.map(Self.kind(of:)), next: next)
@@ -176,27 +241,47 @@
         if piece.superview !== self { addSubview(piece) }
       }
       let left = plan.left.map { have[$0] }
-      spares = Array(left.prefix(Self.maxSpares))
-      for view in spares {
+      for view in left {
         view.isHidden = true
         Self.empty(view)
       }
+      spares = Array(left.prefix(Self.maxSpares))
       for view in left.dropFirst(Self.maxSpares) { view.removeFromSuperview() }
       kinds = next
     }
 
-    private func make(_ kind: Int) -> UIView { kind == 0 ? ChunkTextView() : CodeBox() }
+    private func make(_ kind: Int) -> UIView {
+      switch kind {
+      case 0: ChunkTextView()
+      case 3: DiagramView()
+      case 2: FormulaView()
+      default: CodeBox()
+      }
+    }
 
-    private static func kind(of view: UIView) -> Int { view is ChunkTextView ? 0 : 1 }
+    private static func kind(of view: UIView) -> Int {
+      switch view {
+      case is ChunkTextView: 0
+      case is DiagramView: 3
+      case is FormulaView: 2
+      default: 1
+      }
+    }
 
     static func kind(_ segment: TranscriptMarkdown.Segment) -> Int {
-      if case .text = segment { return 0 }
-      return 1
+      switch segment {
+      case .text: 0
+      case .code(let language, _) where language?.lowercased() == "mermaid": 3
+      case .math: 2
+      case .code, .table: 1
+      }
     }
 
     private static func empty(_ view: UIView) {
       (view as? ChunkTextView)?.release()
       (view as? CodeBox)?.show(title: "", text: "")
+      (view as? DiagramView)?.release()
+      (view as? FormulaView)?.release()
     }
 
     // MARK: Selecting
@@ -212,7 +297,16 @@
       textView.frame = piece.frame
       addSubview(textView)
       piece.isHidden = true
-      selecting = (textView, piece, layout.text)
+      // The segment as parsed, not as laid out: its formulas drawn as
+      // pictures are object characters there, and it is what the next
+      // `show` compares with.
+      let source = pieces.firstIndex { $0 === piece }.flatMap { index -> NSAttributedString? in
+        guard let shown, shown.segments.indices.contains(index), case .text(let text) = shown.segments[index] else {
+          return nil
+        }
+        return text
+      }
+      selecting = (textView, piece, source ?? layout.text)
       textView.layoutIfNeeded()
       guard textView.becomeFirstResponder(), let position = textView.closestPosition(to: point) else { return }
       textView.selectedTextRange =
@@ -243,7 +337,14 @@
     // MARK: VoiceOver
 
     /// Whether a code, table or formula box is among its pieces.
-    var hasBoxes: Bool { pieces.contains { $0 is CodeBox } }
+    var hasBoxes: Bool { pieces.contains { $0 is CodeBox || $0 is DiagramView || $0 is FormulaView } }
+
+    /// Whether segment `index` shows as a picture (a drawn diagram or
+    /// formula), which says its own words.
+    func drawn(_ index: Int) -> Bool {
+      guard pieces.indices.contains(index) else { return false }
+      return (pieces[index] as? DiagramView)?.drawn ?? (pieces[index] as? FormulaView)?.drawn ?? false
+    }
 
     /// Its prose is said by the message it belongs to: hidden from
     /// VoiceOver. Its boxes say only their buttons.
@@ -251,6 +352,10 @@
       for view in pieces {
         if let box = view as? CodeBox {
           box.speaksBody = false
+        } else if let diagram = view as? DiagramView {
+          diagram.speaksBody = false
+        } else if let formula = view as? FormulaView {
+          formula.speaksBody = false
         } else {
           view.accessibilityElementsHidden = true
         }
@@ -271,7 +376,7 @@
       element.accessibilityTraits = message.header ? .header : .staticText
       element.frameView = first
       var elements: [Any] = [element]
-      for case let box as CodeBox in pieces { elements.append(box) }
+      for box in pieces where box is CodeBox || box is DiagramView || box is FormulaView { elements.append(box) }
       accessibilityElements = elements
     }
 
@@ -310,7 +415,7 @@
     }
 
     static func textView() -> UITextView {
-      let view = UITextView(usingTextLayoutManager: true)
+      let view = InlineMathPictures.SelectingTextView(usingTextLayoutManager: true)
       view.isEditable = false
       view.isScrollEnabled = false
       view.scrollsToTop = false

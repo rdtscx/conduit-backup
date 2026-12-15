@@ -11,6 +11,7 @@ import 'package:conduit_core/features/workspace/providers/workspace_capabilities
 import 'package:conduit_core/features/automations/providers/automation_providers.dart'
     show automationsAvailableProvider;
 import 'package:conduit_core/models/folder.dart';
+import 'package:conduit_core/models/folder_settings_access.dart';
 import 'package:conduit_core/models/folder_overview.dart';
 import 'package:conduit_core/models/folder_icons.dart';
 import 'package:conduit_core/models/model.dart' as core;
@@ -196,7 +197,7 @@ final class FolderSettingsService {
         : normalizeFolderIconAlias(request.icon) ?? '';
     if ((name != null && name != folder.name) ||
         (icon != null && icon != (_icon(folder) ?? ''))) {
-      if (folder.shared) {
+      if (!folder.canRenameFolder) {
         throw const RpcError(
           code: ConduitErrorCodes.unsupported,
           debugMessage: "only a folder's owner may rename it",
@@ -282,6 +283,8 @@ final class FolderSettingsService {
       folderId: folderId,
       modelIds: <String>[for (final model in resolved.usable) model.id],
       missing: resolved.missing,
+      compare: resolved.compare,
+      comparisonFallback: resolved.comparisonFallback,
     );
   }
 
@@ -353,10 +356,9 @@ final class FolderSettingsService {
       canEditPrompt = false;
     }
     var canShare = false;
-    // As mobile's folder page: a shared folder's access is its owner's to
-    // change, or an admin's.
-    if (!folder.shared ||
-        _container.read(currentUserProvider2)?.role == 'admin') {
+    if (folder.canManageFolderAccess(
+      _container.read(currentUserProvider2)?.role,
+    )) {
       try {
         final caps = await readSettled(
           _container,
@@ -390,9 +392,9 @@ final class FolderSettingsService {
       ],
       shared: folder.shared,
       ownerName: folder.shared ? folder.ownerName : null,
-      canRename: !folder.shared,
+      canRename: folder.canRenameFolder,
       canWrite: folder.canWrite,
-      canEditSystemPrompt: folder.canWrite && canEditPrompt,
+      canEditSystemPrompt: folder.canEditProjectPrompt(canEditPrompt),
       canShare: canShare,
       iconChoices: <FolderIconChoice>[
         // An icon chosen on the web stays the folder's choice.

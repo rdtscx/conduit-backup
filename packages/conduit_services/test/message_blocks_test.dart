@@ -172,6 +172,74 @@ void main() {
   });
 
   group('on the wire', () {
+    test('unsafe tool arguments leave the following answer intact', () {
+      final deep = '${'[' * 3000}0${']' * 3000}';
+      for (final arguments in [
+        '{"__labels__":"internal","n":1e999}',
+        '{"__approval__":true,"n":$deep}',
+        {'n': jsonDecode(deep)},
+        {'n': double.nan},
+      ]) {
+        final blocks = parseOpenWebUIStructuredOutput([
+          {
+            'type': 'function_call',
+            'call_id': 'sample',
+            'name': 'measure',
+            'arguments': arguments,
+          },
+          {
+            'type': 'message',
+            'content': [
+              {'type': 'output_text', 'text': 'Still visible.'},
+            ],
+          },
+        ]);
+        final content = renderStructuredOutputBlocks(blocks);
+        final dtos = MessageBlocks().forMessage(
+          answer(content: content).copyWith(sources: const []),
+        );
+        expect(dtos.first.calls!.single.arguments, '{}');
+        expect(dtos.last.markdown, contains('Still visible.'));
+      }
+    });
+
+    test(
+      'unsafe MCP fields fall back independently and preserve later blocks',
+      () {
+        final deep = jsonDecode('${'[' * 3000}0${']' * 3000}');
+        for (final value in [
+          double.infinity,
+          double.negativeInfinity,
+          double.nan,
+          deep,
+        ]) {
+          final message = answer(content: '> [!TIP]\n> Still visible.')
+              .copyWith(
+                sources: const [],
+                embeds: [
+                  for (final field in ['arguments', 'result'])
+                    {
+                      'type': 'mcp_app',
+                      'server_id': 'sample',
+                      'tool_name': 'measure',
+                      'binding': 'demo',
+                      'arguments': {'n': 1},
+                      'result': {'n': 2},
+                      field: {'n': value},
+                    },
+                ],
+              );
+          final dtos = MessageBlocks().forMessage(message);
+          final apps = dtos.first.embeds!;
+          expect(apps.first.app!.arguments, '{}');
+          expect(apps.first.app!.result, '{"n":2}');
+          expect(apps.last.app!.arguments, '{"n":1}');
+          expect(apps.last.app!.result, '{}');
+          expect(dtos.last.markdown, 'Still visible.');
+        }
+      },
+    );
+
     test('alerts, embeds and a tool call\'s embeds have kinds of their own', () {
       final message = ChatMessage(
         id: 'msg-rich',
@@ -747,10 +815,12 @@ void main() {
       expect(described?.name, 'report.pdf');
     });
 
-    // A file sent to Hermes went to the agent, and one sent to LibreChat to
-    // a server the window does not load from: the window draws each as a
-    // chip with its name, never an image to fetch, nor drops it.
-    test('a file sent to Hermes or LibreChat is a chip with its name', () {
+    // A file sent to Hermes went to the agent, one sent to LibreChat to a
+    // server the window does not load from, and a Direct model's document
+    // stayed on the device: the window draws each as a chip with its name,
+    // never a file to fetch, nor drops it.
+    test('a file sent to Hermes, LibreChat or a Direct model is a chip with '
+        'its name', () {
       expect(
         chatFileDtos(<Map<String, dynamic>>[
           <String, dynamic>{
@@ -786,6 +856,29 @@ void main() {
             'content_type': 'image/png',
             'libreChatFileId': 'lc-file-2',
           },
+          // As the core describes a Direct document read on the device, and
+          // a PDF that goes to OpenRouter with each message: their `url` is
+          // the device's attachment id, not a server's file.
+          <String, dynamic>{
+            'type': 'file',
+            'source': 'direct_local',
+            'id': 'doc-tides',
+            'url': 'attachment-tides',
+            'name': 'tide-table.csv',
+            'filename': 'tide-table.csv',
+            'size': 120,
+            'content_type': 'text/csv',
+            'direct_extracted_text': 'high,low',
+          },
+          <String, dynamic>{
+            'type': 'file',
+            'source': 'direct_openrouter_pdf',
+            'url': 'attachment-ferry',
+            'name': 'ferry-times.pdf',
+            'filename': 'ferry-times.pdf',
+            'size': 900,
+            'content_type': 'application/pdf',
+          },
         ]),
         const <ChatFileDto>[
           ChatFileDto(name: 'tides.txt', contentType: 'text/plain'),
@@ -793,6 +886,8 @@ void main() {
           ChatFileDto(name: 'ferry.pdf'),
           ChatFileDto(name: 'harbour-notes.txt', contentType: 'text/plain'),
           ChatFileDto(name: 'heron.png', contentType: 'image/png'),
+          ChatFileDto(name: 'tide-table.csv', contentType: 'text/csv'),
+          ChatFileDto(name: 'ferry-times.pdf', contentType: 'application/pdf'),
         ],
       );
     });

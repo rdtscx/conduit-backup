@@ -37,6 +37,10 @@
   "@connectionIssueSubtitle": {
     "description": "Subtitle explaining available actions when the server cannot be reached"
   },
+  "answerRatingDisclosure": "Saving sends your rating and a snapshot of this conversation to Open WebUI. Server administrators can read both.",
+  "@answerRatingDisclosure": {
+    "description": "Privacy notice shown before saving an answer rating to the user's Open WebUI server."
+  },
   "serverIncompatibleTitle": "Server Not Supported",
   "@serverIncompatibleTitle": {
     "description": "Title shown when the connected Open WebUI server is newer than the app supports"
@@ -117,6 +121,34 @@
   "slidingSidebarDescription": "Shows Notes, Terminal, and Channels above your chats instead of as tabs, and on a phone keeps part of the chat in view.",
   "@slidingSidebarDescription": {
     "description": "Footer under the Combine Sidebar Tabs toggle in Appearance (and subtitle on Android). One sentence that must be true on phones and tablets: on every device Notes, Terminal and Channels show above the chat list instead of as sidebar tabs; on a phone the sidebar also leaves part of the chat visible. Keep the feature names as the sidebar tabs write them."
+  },
+  "settingsPrivacy": "Privacy",
+  "@settingsPrivacy": {
+    "description": "Title of the page for chat privacy preferences."
+  },
+  "settingsData": "Data and Connection",
+  "@settingsData": {
+    "description": "Title of the data and connection preferences page."
+  },
+  "settingsAccessibility": "Accessibility",
+  "@settingsAccessibility": {
+    "description": "Title of the accessibility preferences page."
+  },
+  "settingsReduceMotion": "Reduce Motion",
+  "@settingsReduceMotion": {
+    "description": "Switch for reducing motion in the interface."
+  },
+  "settingsAnimationSpeed": "Animation Speed",
+  "@settingsAnimationSpeed": {
+    "description": "Slider for the animation speed multiplier."
+  },
+  "settingsHighContrast": "High Contrast",
+  "@settingsHighContrast": {
+    "description": "Switch for increasing contrast in the interface."
+  },
+  "settingsTransportSignIn": "Sign in to Open WebUI to change the connection mode.",
+  "@settingsTransportSignIn": {
+    "description": "Explains why socket transport settings are unavailable without an Open WebUI account."
   },
   "settingsAppearance": "Appearance",
   "@settingsAppearance": {
@@ -400,6 +432,53 @@
   "files": "Files",
   "@files": {
     "description": "Generic plural label for files."
+  },
+  "chatImageBudget": "Images ({used}/{max}) · {size} total",
+  "@chatImageBudget": {
+    "description": "Image count in this draft, maximum count and combined size limit for a Direct model.",
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "chatDocumentBudget": "Documents ({used}/{max}) · {size} each",
+  "@chatDocumentBudget": {
+    "description": "Document count in this draft, maximum count and size limit per document for a Direct model.",
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "chatPdfBudget": "PDFs · {size} total",
+  "@chatPdfBudget": {
+    "description": "Combined PDF size limit for a Direct model that accepts PDFs.",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "saveChatPhotoPurpose": "Conduit adds images you choose to save from a chat to your photo library.",
+  "@saveChatPhotoPurpose": {
+    "description": "iOS permission explaining why Conduit requests add-only access when saving a chat image."
+  },
+  "cameraChatPurpose": "Conduit uses the camera to take photos you choose to attach to a chat.",
+  "@cameraChatPurpose": {
+    "description": "iOS camera permission explanation for taking pictures to attach in chat."
   },
   "takePhoto": "Take a Photo",
   "@takePhoto": {
@@ -5838,6 +5917,14 @@
   "@directConnectionsCombinedDescription": {
     "description": "Introductory copy explaining that direct connections can come from Open WebUI or local device storage."
   },
+  "directAccountDisclosure": "Saving sends the provider URL and any API key to your Open WebUI server. Other clients signed in to this account can use the connection.",
+  "@directAccountDisclosure": {
+    "description": "Warning before saving a provider URL and optional API key in the Open WebUI account."
+  },
+  "directAccountSaveUnconfirmed": "Open WebUI didn’t confirm the save. Check your connections before trying again.",
+  "@directAccountSaveUnconfirmed": {
+    "description": "A connection write may have succeeded. Check the server list before resubmitting."
+  },
   "openWebUiDirectConnectionsSectionTitle": "Open WebUI Server",
   "@openWebUiDirectConnectionsSectionTitle": {
     "description": "Section title above direct connections synced from the signed-in Open WebUI server."
@@ -6431,6 +6518,22 @@
   "@openWebUiPromptAnswerHint": {"description": "Placeholder for a free-form Open WebUI ask-user answer."},
   "openWebUiPromptSubmit": "Submit",
   "@openWebUiPromptSubmit": {"description": "Action that submits all answers to an Open WebUI ask-user prompt."},
+  "openWebUiElicitationTitle": "Request for input",
+  "@openWebUiElicitationTitle": {"description": "Heading of the card for an MCP server's request for input (a form the server asks the user to fill in during an answer), shown when the server gave no name of its own."},
+  "openWebUiElicitationDecline": "Decline",
+  "@openWebUiElicitationDecline": {"description": "Button on the card of an MCP server's request for input (a form the server asks the user to fill in during an answer): says no to the request, telling the server the user declines to give the input. Cancel, beside it, dismisses the request without an answer."},
+  "openWebUiElicitationYes": "Yes",
+  "@openWebUiElicitationYes": {"description": "Choice for a yes-or-no field of an MCP server's form, on its request card above the composer."},
+  "openWebUiElicitationNo": "No",
+  "@openWebUiElicitationNo": {"description": "Choice for a yes-or-no field of an MCP server's form, on its request card above the composer."},
+  "openWebUiElicitationUnsupported": "Conduit can't show this form. Decline or cancel it.",
+  "@openWebUiElicitationUnsupported": {"description": "Shown on the card of an MCP server's request for input when the form uses a kind of field Conduit can't show. Decline and Cancel are the card's two buttons."},
+  "openWebUiElicitationInvalidValue": "{field}: Invalid value",
+  "@openWebUiElicitationInvalidValue": {"description": "Under an MCP server's form when Submit finds a field whose value doesn't fit (too long, out of range, not an email address, not a date, too many choices). {field} is the field's title as the server wrote it.", "placeholders": {"field": {"type": "String", "example": "Crew size"}}},
+  "openWebUiElicitationOpenLinkHint": "Open this link to continue:",
+  "@openWebUiElicitationOpenLinkHint": {"description": "On the card of an MCP server's request that asks the user to open a web page instead of filling in a form; the page's full address follows on the next line, and Open in Browser opens it."},
+  "openWebUiElicitationOpenLinkFailed": "Couldn't open the link.",
+  "@openWebUiElicitationOpenLinkFailed": {"description": "Under an MCP server's request to open a web page, when the page could not be opened; the request keeps waiting."},
   "hermesApprovalApproved": "Approved ✓",
   "@hermesApprovalApproved": {
     "description": "Resolved status for an approved Hermes request."
@@ -12370,6 +12473,14 @@
   "nativeChatPageOpensStandardPage": "Opens the standard chat page.",
   "@nativeChatPageOpensStandardPage": {
     "description": "Spoken by VoiceOver after a control on the native iPhone chat page that leaves it for the app's usual chat page (for content the native page cannot show yet). A short sentence."
+  },
+  "nativeChatPageOpensFile": "Opens the file.",
+  "@nativeChatPageOpensFile": {
+    "description": "Spoken by VoiceOver after a file's chip on the native iPhone chat page that opens the file in the system's viewer (Quick Look). A short sentence."
+  },
+  "nativeChatPageFileNotOpened": "The file couldn't be opened.",
+  "@nativeChatPageFileNotOpened": {
+    "description": "Notice on the native iPhone chat page when a file in a message could not be fetched from the server or shown (offline, removed, too large)."
   },
   "nativeChatPageEditing": "Editing",
   "@nativeChatPageEditing": {
