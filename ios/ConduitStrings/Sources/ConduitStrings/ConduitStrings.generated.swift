@@ -528,6 +528,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Jiné"),
         "openWebUiPromptAnswerHint": .text("Napište svou odpověď"),
         "openWebUiPromptSubmit": .text("Odeslat"),
+        "openWebUiElicitationTitle": .text("Žádost o údaje"),
+        "openWebUiElicitationDecline": .text("Odmítnout"),
+        "openWebUiElicitationYes": .text("Ano"),
+        "openWebUiElicitationNo": .text("Ne"),
+        "openWebUiElicitationUnsupported": .text("Conduit tento formulář nedokáže zobrazit. Odmítněte ho nebo ho zrušte."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: Neplatná hodnota"),
+        "openWebUiElicitationOpenLinkHint": .text("Pokračujte otevřením tohoto odkazu:"),
+        "openWebUiElicitationOpenLinkFailed": .text("Odkaz se nepodařilo otevřít."),
+        "terminalOpenInBrowserAction": .text("Otevřít v prohlížeči"),
+        "computerReconnecting": .text("Obnovování připojení…"),
+        "clear": .text("Vymazat"),
+        "settingsAddAction": .text("Přidat"),
         "hermesApprovalFallback": .text("Agent žádá o povolení pokračovat."),
         "hermesApprovalAllowOnce": .text("Povolit jednou"),
         "hermesApprovalAllowSession": .text("Povolit pro relaci"),
@@ -537,6 +549,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Využito asi %1$@"),
         "hermesApprovalSpendLimit": .format("Limit %1$@"),
         "hermesApprovalOverLimit": .text("Toto volání překročí limit útraty tohoto chatu. Můžete ho povolit jen jednou."),
+        "hermesClarificationTitle": .text("Hermes potřebuje upřesnění"),
+        "hermesClarifyProgress": .format("Vyřízeno %1$ld z %2$ld"),
+        "hermesClarifyAnswerOrSkip": .text("Odpovězte na každou otázku, nebo ji přeskočte."),
+        "hermesSendResponse": .text("Odeslat odpověď"),
+        "hermesClarifySkip": .text("Přeskočit"),
+        "hermesClarifyOtherAnswer": .text("Nebo napište vlastní odpověď"),
+        "hermesResponse": .text("Odpověď"),
+        "hermesClarifyRecommended": .text("Doporučeno"),
+        "hermesClarifySkipped": .text("Přeskočeno"),
+        "hermesClarifyAlreadySettled": .text("Na tuto otázku už bylo odpovězeno jinde nebo vypršela, takže vaše odpověď nebyla odeslána."),
+        "hermesClarifySendFailed": .text("Odpovědi se nepodařilo odeslat. Zkuste to znovu."),
+        "hermesResponseSent": .text("Odpověď odeslána"),
+        "hermesSudoTitle": .text("Hermes potřebuje přístup sudo"),
+        "hermesSecretTitle": .text("Hermes potřebuje tajný klíč"),
+        "hermesSensitiveResponse": .text("Citlivá odpověď"),
+        "hermesMcpSetupTitle": .text("Hermes potřebuje nastavení MCP"),
+        "hermesNotNow": .text("Teď ne"),
+        "hermesSetUp": .text("Nastavit"),
       ])
     case "de":
       return (.oneOther, [
@@ -1055,6 +1085,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Sonstiges"),
         "openWebUiPromptAnswerHint": .text("Antwort eingeben"),
         "openWebUiPromptSubmit": .text("Absenden"),
+        "openWebUiElicitationTitle": .text("Eingabe angefordert"),
+        "openWebUiElicitationDecline": .text("Ablehnen"),
+        "openWebUiElicitationYes": .text("Ja"),
+        "openWebUiElicitationNo": .text("Nein"),
+        "openWebUiElicitationUnsupported": .text("Conduit kann dieses Formular nicht anzeigen. Lehne es ab oder brich es ab."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: Ungültiger Wert"),
+        "openWebUiElicitationOpenLinkHint": .text("Öffne diesen Link, um fortzufahren:"),
+        "openWebUiElicitationOpenLinkFailed": .text("Der Link konnte nicht geöffnet werden."),
+        "terminalOpenInBrowserAction": .text("Im Browser öffnen"),
+        "computerReconnecting": .text("Verbindung wird wiederhergestellt…"),
+        "clear": .text("Leeren"),
+        "settingsAddAction": .text("Hinzufügen"),
         "hermesApprovalFallback": .text("Der Agent bittet um Erlaubnis, fortzufahren."),
         "hermesApprovalAllowOnce": .text("Einmal erlauben"),
         "hermesApprovalAllowSession": .text("Für Sitzung erlauben"),
@@ -1064,6 +1106,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Etwa %1$@ verbraucht"),
         "hermesApprovalSpendLimit": .format("Limit %1$@"),
         "hermesApprovalOverLimit": .text("Dieser Aufruf überschreitet das Ausgabenlimit dieses Chats. Du kannst ihn nur einmal erlauben."),
+        "hermesClarificationTitle": .text("Hermes benötigt eine Klärung"),
+        "hermesClarifyProgress": .format("%1$ld von %2$ld erledigt"),
+        "hermesClarifyAnswerOrSkip": .text("Beantworte oder überspringe jede Frage."),
+        "hermesSendResponse": .text("Antwort senden"),
+        "hermesClarifySkip": .text("Überspringen"),
+        "hermesClarifyOtherAnswer": .text("Oder eigene Antwort eingeben"),
+        "hermesResponse": .text("Antwort"),
+        "hermesClarifyRecommended": .text("Empfohlen"),
+        "hermesClarifySkipped": .text("Übersprungen"),
+        "hermesClarifyAlreadySettled": .text("Diese Frage wurde bereits anderswo beantwortet oder ist abgelaufen, daher wurde deine Antwort nicht gesendet."),
+        "hermesClarifySendFailed": .text("Deine Antworten konnten nicht gesendet werden. Versuche es erneut."),
+        "hermesResponseSent": .text("Antwort gesendet"),
+        "hermesSudoTitle": .text("Hermes benötigt sudo-Zugriff"),
+        "hermesSecretTitle": .text("Hermes benötigt ein Geheimnis"),
+        "hermesSensitiveResponse": .text("Sensible Antwort"),
+        "hermesMcpSetupTitle": .text("Hermes benötigt eine MCP-Einrichtung"),
+        "hermesNotNow": .text("Jetzt nicht"),
+        "hermesSetUp": .text("Einrichten"),
       ])
     case "es":
       return (.oneManyOther, [
@@ -1582,6 +1642,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Otro"),
         "openWebUiPromptAnswerHint": .text("Escribe tu respuesta"),
         "openWebUiPromptSubmit": .text("Enviar"),
+        "openWebUiElicitationTitle": .text("Solicitud de datos"),
+        "openWebUiElicitationDecline": .text("Rechazar"),
+        "openWebUiElicitationYes": .text("Sí"),
+        "openWebUiElicitationNo": .text("No"),
+        "openWebUiElicitationUnsupported": .text("Conduit no puede mostrar este formulario. Recházalo o cancélalo."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: Valor no válido"),
+        "openWebUiElicitationOpenLinkHint": .text("Abre este enlace para continuar:"),
+        "openWebUiElicitationOpenLinkFailed": .text("No se pudo abrir el enlace."),
+        "terminalOpenInBrowserAction": .text("Abrir en el navegador"),
+        "computerReconnecting": .text("Reconectando…"),
+        "clear": .text("Limpiar"),
+        "settingsAddAction": .text("Añadir"),
         "hermesApprovalFallback": .text("El agente solicita permiso para continuar."),
         "hermesApprovalAllowOnce": .text("Permitir una vez"),
         "hermesApprovalAllowSession": .text("Permitir durante la sesión"),
@@ -1591,6 +1663,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Usado: aprox. %1$@"),
         "hermesApprovalSpendLimit": .format("Límite: %1$@"),
         "hermesApprovalOverLimit": .text("Esta llamada supera el límite de gasto de este chat. Solo puedes permitirla una vez."),
+        "hermesClarificationTitle": .text("Hermes necesita una aclaración"),
+        "hermesClarifyProgress": .format("%1$ld de %2$ld resueltas"),
+        "hermesClarifyAnswerOrSkip": .text("Responde u omite cada pregunta."),
+        "hermesSendResponse": .text("Enviar respuesta"),
+        "hermesClarifySkip": .text("Omitir"),
+        "hermesClarifyOtherAnswer": .text("O escribe tu propia respuesta"),
+        "hermesResponse": .text("Respuesta"),
+        "hermesClarifyRecommended": .text("Recomendada"),
+        "hermesClarifySkipped": .text("Omitida"),
+        "hermesClarifyAlreadySettled": .text("Esta pregunta ya se respondió en otro lugar o caducó, así que tu respuesta no se envió."),
+        "hermesClarifySendFailed": .text("No se pudieron enviar tus respuestas. Inténtalo de nuevo."),
+        "hermesResponseSent": .text("Respuesta enviada"),
+        "hermesSudoTitle": .text("Hermes necesita acceso sudo"),
+        "hermesSecretTitle": .text("Hermes necesita un secreto"),
+        "hermesSensitiveResponse": .text("Respuesta sensible"),
+        "hermesMcpSetupTitle": .text("Hermes necesita configurar MCP"),
+        "hermesNotNow": .text("Ahora no"),
+        "hermesSetUp": .text("Configurar"),
       ])
     case "fr":
       return (.french, [
@@ -2109,6 +2199,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Autre"),
         "openWebUiPromptAnswerHint": .text("Saisissez votre réponse"),
         "openWebUiPromptSubmit": .text("Envoyer"),
+        "openWebUiElicitationTitle": .text("Demande de saisie"),
+        "openWebUiElicitationDecline": .text("Refuser"),
+        "openWebUiElicitationYes": .text("Oui"),
+        "openWebUiElicitationNo": .text("Non"),
+        "openWebUiElicitationUnsupported": .text("Conduit ne peut pas afficher ce formulaire. Refusez-le ou annulez-le."),
+        "openWebUiElicitationInvalidValue": .format("%1$@ : valeur non valide"),
+        "openWebUiElicitationOpenLinkHint": .text("Ouvrez ce lien pour continuer :"),
+        "openWebUiElicitationOpenLinkFailed": .text("Impossible d'ouvrir le lien."),
+        "terminalOpenInBrowserAction": .text("Ouvrir dans le navigateur"),
+        "computerReconnecting": .text("Reconnexion…"),
+        "clear": .text("Effacer"),
+        "settingsAddAction": .text("Ajouter"),
         "hermesApprovalFallback": .text("L’agent demande l’autorisation de continuer."),
         "hermesApprovalAllowOnce": .text("Autoriser une fois"),
         "hermesApprovalAllowSession": .text("Autoriser pour la session"),
@@ -2118,6 +2220,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Utilisé : environ %1$@"),
         "hermesApprovalSpendLimit": .format("Limite : %1$@"),
         "hermesApprovalOverLimit": .text("Cet appel dépasse la limite de dépenses de ce chat. Vous ne pouvez l'autoriser qu'une fois."),
+        "hermesClarificationTitle": .text("Hermes a besoin d'une clarification"),
+        "hermesClarifyProgress": .format("%1$ld sur %2$ld traitées"),
+        "hermesClarifyAnswerOrSkip": .text("Répondez à chaque question ou passez-la."),
+        "hermesSendResponse": .text("Envoyer la réponse"),
+        "hermesClarifySkip": .text("Passer"),
+        "hermesClarifyOtherAnswer": .text("Ou saisissez votre propre réponse"),
+        "hermesResponse": .text("Réponse"),
+        "hermesClarifyRecommended": .text("Recommandé"),
+        "hermesClarifySkipped": .text("Passée"),
+        "hermesClarifyAlreadySettled": .text("Cette question a déjà reçu une réponse ailleurs ou a expiré : votre réponse n'a pas été envoyée."),
+        "hermesClarifySendFailed": .text("Impossible d'envoyer vos réponses. Réessayez."),
+        "hermesResponseSent": .text("Réponse envoyée"),
+        "hermesSudoTitle": .text("Hermes a besoin d'un accès sudo"),
+        "hermesSecretTitle": .text("Hermes a besoin d'un secret"),
+        "hermesSensitiveResponse": .text("Réponse sensible"),
+        "hermesMcpSetupTitle": .text("Hermes a besoin d'une configuration MCP"),
+        "hermesNotNow": .text("Pas maintenant"),
+        "hermesSetUp": .text("Configurer"),
       ])
     case "it":
       return (.oneManyOther, [
@@ -2636,6 +2756,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Altro"),
         "openWebUiPromptAnswerHint": .text("Digita la risposta"),
         "openWebUiPromptSubmit": .text("Invia"),
+        "openWebUiElicitationTitle": .text("Richiesta di dati"),
+        "openWebUiElicitationDecline": .text("Rifiuta"),
+        "openWebUiElicitationYes": .text("Sì"),
+        "openWebUiElicitationNo": .text("No"),
+        "openWebUiElicitationUnsupported": .text("Conduit non può mostrare questo modulo. Rifiutalo o annullalo."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: valore non valido"),
+        "openWebUiElicitationOpenLinkHint": .text("Apri questo link per continuare:"),
+        "openWebUiElicitationOpenLinkFailed": .text("Impossibile aprire il link."),
+        "terminalOpenInBrowserAction": .text("Apri nel browser"),
+        "computerReconnecting": .text("Riconnessione…"),
+        "clear": .text("Pulisci"),
+        "settingsAddAction": .text("Aggiungi"),
         "hermesApprovalFallback": .text("L'agente chiede il permesso di continuare."),
         "hermesApprovalAllowOnce": .text("Consenti una volta"),
         "hermesApprovalAllowSession": .text("Consenti per la sessione"),
@@ -2645,6 +2777,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Usati circa %1$@"),
         "hermesApprovalSpendLimit": .format("Limite %1$@"),
         "hermesApprovalOverLimit": .text("Questa chiamata supera il limite di spesa di questa chat. Puoi consentirla solo una volta."),
+        "hermesClarificationTitle": .text("Hermes ha bisogno di un chiarimento"),
+        "hermesClarifyProgress": .format("%1$ld di %2$ld completate"),
+        "hermesClarifyAnswerOrSkip": .text("Rispondi o salta ogni domanda."),
+        "hermesSendResponse": .text("Invia risposta"),
+        "hermesClarifySkip": .text("Salta"),
+        "hermesClarifyOtherAnswer": .text("Oppure scrivi la tua risposta"),
+        "hermesResponse": .text("Risposta"),
+        "hermesClarifyRecommended": .text("Consigliata"),
+        "hermesClarifySkipped": .text("Saltata"),
+        "hermesClarifyAlreadySettled": .text("A questa domanda è già stata data risposta altrove oppure è scaduta, quindi la tua risposta non è stata inviata."),
+        "hermesClarifySendFailed": .text("Impossibile inviare le risposte. Riprova."),
+        "hermesResponseSent": .text("Risposta inviata"),
+        "hermesSudoTitle": .text("Hermes ha bisogno dell'accesso sudo"),
+        "hermesSecretTitle": .text("Hermes ha bisogno di un segreto"),
+        "hermesSensitiveResponse": .text("Risposta sensibile"),
+        "hermesMcpSetupTitle": .text("Hermes ha bisogno della configurazione MCP"),
+        "hermesNotNow": .text("Non ora"),
+        "hermesSetUp": .text("Configura"),
       ])
     case "ja":
       return (.otherOnly, [
@@ -3163,6 +3313,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("その他"),
         "openWebUiPromptAnswerHint": .text("回答を入力"),
         "openWebUiPromptSubmit": .text("送信"),
+        "openWebUiElicitationTitle": .text("入力のリクエスト"),
+        "openWebUiElicitationDecline": .text("拒否"),
+        "openWebUiElicitationYes": .text("はい"),
+        "openWebUiElicitationNo": .text("いいえ"),
+        "openWebUiElicitationUnsupported": .text("Conduit ではこのフォームを表示できません。拒否するかキャンセルしてください。"),
+        "openWebUiElicitationInvalidValue": .format("%1$@: 無効な値です"),
+        "openWebUiElicitationOpenLinkHint": .text("続行するには、このリンクを開いてください:"),
+        "openWebUiElicitationOpenLinkFailed": .text("リンクを開けませんでした。"),
+        "terminalOpenInBrowserAction": .text("ブラウザーで開く"),
+        "computerReconnecting": .text("再接続中…"),
+        "clear": .text("クリア"),
+        "settingsAddAction": .text("追加"),
         "hermesApprovalFallback": .text("エージェントが続行の許可を求めています。"),
         "hermesApprovalAllowOnce": .text("1 回だけ許可"),
         "hermesApprovalAllowSession": .text("セッション中は許可"),
@@ -3172,6 +3334,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("約 %1$@ 使用済み"),
         "hermesApprovalSpendLimit": .format("上限 %1$@"),
         "hermesApprovalOverLimit": .text("この呼び出しはこのチャットの利用上限を超えます。許可できるのは今回のみです。"),
+        "hermesClarificationTitle": .text("Hermes が確認を求めています"),
+        "hermesClarifyProgress": .format("%2$ld 件中 %1$ld 件完了"),
+        "hermesClarifyAnswerOrSkip": .text("各質問に回答するか、スキップしてください。"),
+        "hermesSendResponse": .text("応答を送信"),
+        "hermesClarifySkip": .text("スキップ"),
+        "hermesClarifyOtherAnswer": .text("または自分で回答を入力"),
+        "hermesResponse": .text("応答"),
+        "hermesClarifyRecommended": .text("おすすめ"),
+        "hermesClarifySkipped": .text("スキップ済み"),
+        "hermesClarifyAlreadySettled": .text("この質問は別の場所で回答済みか期限切れのため、回答は送信されませんでした。"),
+        "hermesClarifySendFailed": .text("回答を送信できませんでした。もう一度お試しください。"),
+        "hermesResponseSent": .text("応答を送信しました"),
+        "hermesSudoTitle": .text("Hermes が sudo アクセスを必要としています"),
+        "hermesSecretTitle": .text("Hermes がシークレットを必要としています"),
+        "hermesSensitiveResponse": .text("機密の応答"),
+        "hermesMcpSetupTitle": .text("Hermes が MCP のセットアップを必要としています"),
+        "hermesNotNow": .text("後で"),
+        "hermesSetUp": .text("セットアップ"),
       ])
     case "ko":
       return (.otherOnly, [
@@ -3690,6 +3870,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("기타"),
         "openWebUiPromptAnswerHint": .text("답변 입력"),
         "openWebUiPromptSubmit": .text("제출"),
+        "openWebUiElicitationTitle": .text("입력 요청"),
+        "openWebUiElicitationDecline": .text("거절"),
+        "openWebUiElicitationYes": .text("예"),
+        "openWebUiElicitationNo": .text("아니요"),
+        "openWebUiElicitationUnsupported": .text("Conduit에서 이 양식을 표시할 수 없습니다. 거절하거나 취소하세요."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: 잘못된 값"),
+        "openWebUiElicitationOpenLinkHint": .text("계속하려면 이 링크를 여세요:"),
+        "openWebUiElicitationOpenLinkFailed": .text("링크를 열 수 없습니다."),
+        "terminalOpenInBrowserAction": .text("브라우저에서 열기"),
+        "computerReconnecting": .text("다시 연결 중…"),
+        "clear": .text("지우기"),
+        "settingsAddAction": .text("추가"),
         "hermesApprovalFallback": .text("에이전트가 계속 진행할 권한을 요청하고 있습니다."),
         "hermesApprovalAllowOnce": .text("한 번만 허용"),
         "hermesApprovalAllowSession": .text("세션 동안 허용"),
@@ -3699,6 +3891,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("약 %1$@ 사용"),
         "hermesApprovalSpendLimit": .format("한도 %1$@"),
         "hermesApprovalOverLimit": .text("이 호출은 이 채팅의 지출 한도를 넘습니다. 이번 한 번만 허용할 수 있습니다."),
+        "hermesClarificationTitle": .text("Hermes에 설명이 필요합니다"),
+        "hermesClarifyProgress": .format("%2$ld개 중 %1$ld개 완료"),
+        "hermesClarifyAnswerOrSkip": .text("각 질문에 답하거나 건너뛰세요."),
+        "hermesSendResponse": .text("응답 보내기"),
+        "hermesClarifySkip": .text("건너뛰기"),
+        "hermesClarifyOtherAnswer": .text("또는 직접 답변 입력"),
+        "hermesResponse": .text("응답"),
+        "hermesClarifyRecommended": .text("추천"),
+        "hermesClarifySkipped": .text("건너뜀"),
+        "hermesClarifyAlreadySettled": .text("이 질문은 이미 다른 곳에서 답변되었거나 만료되어 답변을 보내지 않았습니다."),
+        "hermesClarifySendFailed": .text("답변을 보내지 못했습니다. 다시 시도하세요."),
+        "hermesResponseSent": .text("응답을 보냈습니다"),
+        "hermesSudoTitle": .text("Hermes에 sudo 액세스가 필요합니다"),
+        "hermesSecretTitle": .text("Hermes에 시크릿이 필요합니다"),
+        "hermesSensitiveResponse": .text("민감한 응답"),
+        "hermesMcpSetupTitle": .text("Hermes에 MCP 설정이 필요합니다"),
+        "hermesNotNow": .text("나중에"),
+        "hermesSetUp": .text("설정"),
       ])
     case "nl":
       return (.oneOther, [
@@ -4217,6 +4427,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Anders"),
         "openWebUiPromptAnswerHint": .text("Typ je antwoord"),
         "openWebUiPromptSubmit": .text("Indienen"),
+        "openWebUiElicitationTitle": .text("Verzoek om invoer"),
+        "openWebUiElicitationDecline": .text("Weigeren"),
+        "openWebUiElicitationYes": .text("Ja"),
+        "openWebUiElicitationNo": .text("Nee"),
+        "openWebUiElicitationUnsupported": .text("Conduit kan dit formulier niet tonen. Weiger of annuleer het."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: ongeldige waarde"),
+        "openWebUiElicitationOpenLinkHint": .text("Open deze link om verder te gaan:"),
+        "openWebUiElicitationOpenLinkFailed": .text("De link kon niet worden geopend."),
+        "terminalOpenInBrowserAction": .text("Openen in browser"),
+        "computerReconnecting": .text("Opnieuw verbinden…"),
+        "clear": .text("Wissen"),
+        "settingsAddAction": .text("Toevoegen"),
         "hermesApprovalFallback": .text("De agent vraagt toestemming om door te gaan."),
         "hermesApprovalAllowOnce": .text("Eenmaal toestaan"),
         "hermesApprovalAllowSession": .text("Toestaan voor sessie"),
@@ -4226,6 +4448,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Ongeveer %1$@ gebruikt"),
         "hermesApprovalSpendLimit": .format("Limiet %1$@"),
         "hermesApprovalOverLimit": .text("Deze aanroep gaat over de bestedingslimiet van deze chat. Je kunt hem maar één keer toestaan."),
+        "hermesClarificationTitle": .text("Hermes heeft verduidelijking nodig"),
+        "hermesClarifyProgress": .format("%1$ld van %2$ld afgehandeld"),
+        "hermesClarifyAnswerOrSkip": .text("Beantwoord of sla elke vraag over."),
+        "hermesSendResponse": .text("Antwoord verzenden"),
+        "hermesClarifySkip": .text("Overslaan"),
+        "hermesClarifyOtherAnswer": .text("Of typ je eigen antwoord"),
+        "hermesResponse": .text("Antwoord"),
+        "hermesClarifyRecommended": .text("Aanbevolen"),
+        "hermesClarifySkipped": .text("Overgeslagen"),
+        "hermesClarifyAlreadySettled": .text("Deze vraag is elders al beantwoord of verlopen, dus je antwoord is niet verzonden."),
+        "hermesClarifySendFailed": .text("Je antwoorden konden niet worden verzonden. Probeer het opnieuw."),
+        "hermesResponseSent": .text("Antwoord verzonden"),
+        "hermesSudoTitle": .text("Hermes heeft sudo-toegang nodig"),
+        "hermesSecretTitle": .text("Hermes heeft een geheim nodig"),
+        "hermesSensitiveResponse": .text("Gevoelig antwoord"),
+        "hermesMcpSetupTitle": .text("Hermes heeft MCP-configuratie nodig"),
+        "hermesNotNow": .text("Niet nu"),
+        "hermesSetUp": .text("Instellen"),
       ])
     case "pl":
       return (.polish, [
@@ -4744,6 +4984,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Inne"),
         "openWebUiPromptAnswerHint": .text("Wpisz odpowiedź"),
         "openWebUiPromptSubmit": .text("Prześlij"),
+        "openWebUiElicitationTitle": .text("Prośba o dane"),
+        "openWebUiElicitationDecline": .text("Odrzuć"),
+        "openWebUiElicitationYes": .text("Tak"),
+        "openWebUiElicitationNo": .text("Nie"),
+        "openWebUiElicitationUnsupported": .text("Conduit nie może wyświetlić tego formularza. Odrzuć go lub anuluj."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: nieprawidłowa wartość"),
+        "openWebUiElicitationOpenLinkHint": .text("Otwórz ten link, aby kontynuować:"),
+        "openWebUiElicitationOpenLinkFailed": .text("Nie udało się otworzyć linku."),
+        "terminalOpenInBrowserAction": .text("Otwórz w przeglądarce"),
+        "computerReconnecting": .text("Ponowne łączenie…"),
+        "clear": .text("Wyczyść"),
+        "settingsAddAction": .text("Dodaj"),
         "hermesApprovalFallback": .text("Agent prosi o pozwolenie na kontynuowanie."),
         "hermesApprovalAllowOnce": .text("Zezwól raz"),
         "hermesApprovalAllowSession": .text("Zezwól w sesji"),
@@ -4753,6 +5005,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Wykorzystano około %1$@"),
         "hermesApprovalSpendLimit": .format("Limit %1$@"),
         "hermesApprovalOverLimit": .text("To wywołanie przekracza limit wydatków tego czatu. Możesz zezwolić na nie tylko raz."),
+        "hermesClarificationTitle": .text("Hermes potrzebuje doprecyzowania"),
+        "hermesClarifyProgress": .format("Gotowe: %1$ld z %2$ld"),
+        "hermesClarifyAnswerOrSkip": .text("Odpowiedz na każde pytanie lub je pomiń."),
+        "hermesSendResponse": .text("Wyślij odpowiedź"),
+        "hermesClarifySkip": .text("Pomiń"),
+        "hermesClarifyOtherAnswer": .text("Lub wpisz własną odpowiedź"),
+        "hermesResponse": .text("Odpowiedź"),
+        "hermesClarifyRecommended": .text("Zalecane"),
+        "hermesClarifySkipped": .text("Pominięto"),
+        "hermesClarifyAlreadySettled": .text("Na to pytanie już odpowiedziano gdzie indziej lub wygasło, więc Twoja odpowiedź nie została wysłana."),
+        "hermesClarifySendFailed": .text("Nie udało się wysłać odpowiedzi. Spróbuj ponownie."),
+        "hermesResponseSent": .text("Wysłano odpowiedź"),
+        "hermesSudoTitle": .text("Hermes potrzebuje dostępu sudo"),
+        "hermesSecretTitle": .text("Hermes potrzebuje sekretu"),
+        "hermesSensitiveResponse": .text("Wrażliwa odpowiedź"),
+        "hermesMcpSetupTitle": .text("Hermes potrzebuje konfiguracji MCP"),
+        "hermesNotNow": .text("Nie teraz"),
+        "hermesSetUp": .text("Skonfiguruj"),
       ])
     case "ru":
       return (.russian, [
@@ -5271,6 +5541,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Другое"),
         "openWebUiPromptAnswerHint": .text("Введите ответ"),
         "openWebUiPromptSubmit": .text("Отправить"),
+        "openWebUiElicitationTitle": .text("Запрос данных"),
+        "openWebUiElicitationDecline": .text("Отклонить"),
+        "openWebUiElicitationYes": .text("Да"),
+        "openWebUiElicitationNo": .text("Нет"),
+        "openWebUiElicitationUnsupported": .text("Conduit не может показать эту форму. Отклоните или отмените её."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: недопустимое значение"),
+        "openWebUiElicitationOpenLinkHint": .text("Чтобы продолжить, откройте эту ссылку:"),
+        "openWebUiElicitationOpenLinkFailed": .text("Не удалось открыть ссылку."),
+        "terminalOpenInBrowserAction": .text("Открыть в браузере"),
+        "computerReconnecting": .text("Повторное подключение…"),
+        "clear": .text("Очистить"),
+        "settingsAddAction": .text("Добавить"),
         "hermesApprovalFallback": .text("Агент запрашивает разрешение на продолжение."),
         "hermesApprovalAllowOnce": .text("Разрешить один раз"),
         "hermesApprovalAllowSession": .text("Разрешить на сеанс"),
@@ -5280,6 +5562,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Использовано около %1$@"),
         "hermesApprovalSpendLimit": .format("Лимит %1$@"),
         "hermesApprovalOverLimit": .text("Этот вызов превышает лимит расходов чата. Его можно разрешить только один раз."),
+        "hermesClarificationTitle": .text("Hermes требуется уточнение"),
+        "hermesClarifyProgress": .format("Готово: %1$ld из %2$ld"),
+        "hermesClarifyAnswerOrSkip": .text("Ответьте на каждый вопрос или пропустите его."),
+        "hermesSendResponse": .text("Отправить ответ"),
+        "hermesClarifySkip": .text("Пропустить"),
+        "hermesClarifyOtherAnswer": .text("Или введите свой ответ"),
+        "hermesResponse": .text("Ответ"),
+        "hermesClarifyRecommended": .text("Рекомендуется"),
+        "hermesClarifySkipped": .text("Пропущено"),
+        "hermesClarifyAlreadySettled": .text("На этот вопрос уже ответили в другом месте, или его срок истёк, поэтому ваш ответ не отправлен."),
+        "hermesClarifySendFailed": .text("Не удалось отправить ответы. Попробуйте ещё раз."),
+        "hermesResponseSent": .text("Ответ отправлен"),
+        "hermesSudoTitle": .text("Hermes требуется доступ sudo"),
+        "hermesSecretTitle": .text("Hermes требуется секрет"),
+        "hermesSensitiveResponse": .text("Конфиденциальный ответ"),
+        "hermesMcpSetupTitle": .text("Hermes требуется настройка MCP"),
+        "hermesNotNow": .text("Не сейчас"),
+        "hermesSetUp": .text("Настроить"),
       ])
     case "sk":
       return (.czech, [
@@ -5798,6 +6098,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Iné"),
         "openWebUiPromptAnswerHint": .text("Napíšte svoju odpoveď"),
         "openWebUiPromptSubmit": .text("Odoslať"),
+        "openWebUiElicitationTitle": .text("Žiadosť o údaje"),
+        "openWebUiElicitationDecline": .text("Odmietnuť"),
+        "openWebUiElicitationYes": .text("Áno"),
+        "openWebUiElicitationNo": .text("Nie"),
+        "openWebUiElicitationUnsupported": .text("Conduit tento formulár nedokáže zobraziť. Odmietnite ho alebo ho zrušte."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: Neplatná hodnota"),
+        "openWebUiElicitationOpenLinkHint": .text("Pokračujte otvorením tohto odkazu:"),
+        "openWebUiElicitationOpenLinkFailed": .text("Odkaz sa nepodarilo otvoriť."),
+        "terminalOpenInBrowserAction": .text("Otvoriť v prehliadači"),
+        "computerReconnecting": .text("Obnovovanie pripojenia…"),
+        "clear": .text("Vymazať"),
+        "settingsAddAction": .text("Pridať"),
         "hermesApprovalFallback": .text("Agent žiada o povolenie pokračovať."),
         "hermesApprovalAllowOnce": .text("Povoliť raz"),
         "hermesApprovalAllowSession": .text("Povoliť pre reláciu"),
@@ -5807,6 +6119,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Využité približne %1$@"),
         "hermesApprovalSpendLimit": .format("Limit %1$@"),
         "hermesApprovalOverLimit": .text("Toto volanie prekročí limit výdavkov tohto chatu. Môžete ho povoliť iba raz."),
+        "hermesClarificationTitle": .text("Hermes potrebuje spresnenie"),
+        "hermesClarifyProgress": .format("Vybavené %1$ld z %2$ld"),
+        "hermesClarifyAnswerOrSkip": .text("Odpovedzte na každú otázku alebo ju preskočte."),
+        "hermesSendResponse": .text("Odoslať odpoveď"),
+        "hermesClarifySkip": .text("Preskočiť"),
+        "hermesClarifyOtherAnswer": .text("Alebo napíšte vlastnú odpoveď"),
+        "hermesResponse": .text("Odpoveď"),
+        "hermesClarifyRecommended": .text("Odporúčané"),
+        "hermesClarifySkipped": .text("Preskočené"),
+        "hermesClarifyAlreadySettled": .text("Na túto otázku už bolo odpovedané inde alebo jej platnosť vypršala, takže vaša odpoveď nebola odoslaná."),
+        "hermesClarifySendFailed": .text("Odpovede sa nepodarilo odoslať. Skúste to znova."),
+        "hermesResponseSent": .text("Odpoveď odoslaná"),
+        "hermesSudoTitle": .text("Hermes potrebuje prístup sudo"),
+        "hermesSecretTitle": .text("Hermes potrebuje tajný kľúč"),
+        "hermesSensitiveResponse": .text("Citlivá odpoveď"),
+        "hermesMcpSetupTitle": .text("Hermes potrebuje nastavenie MCP"),
+        "hermesNotNow": .text("Teraz nie"),
+        "hermesSetUp": .text("Nastaviť"),
       ])
     case "zh-Hans":
       return (.otherOnly, [
@@ -6325,6 +6655,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("其他"),
         "openWebUiPromptAnswerHint": .text("输入你的回答"),
         "openWebUiPromptSubmit": .text("提交"),
+        "openWebUiElicitationTitle": .text("请求输入"),
+        "openWebUiElicitationDecline": .text("拒绝"),
+        "openWebUiElicitationYes": .text("是"),
+        "openWebUiElicitationNo": .text("否"),
+        "openWebUiElicitationUnsupported": .text("Conduit 无法显示此表单。请拒绝或取消。"),
+        "openWebUiElicitationInvalidValue": .format("%1$@：值无效"),
+        "openWebUiElicitationOpenLinkHint": .text("打开此链接以继续："),
+        "openWebUiElicitationOpenLinkFailed": .text("无法打开链接。"),
+        "terminalOpenInBrowserAction": .text("在浏览器中打开"),
+        "computerReconnecting": .text("正在重新连接…"),
+        "clear": .text("清除"),
+        "settingsAddAction": .text("添加"),
         "hermesApprovalFallback": .text("智能体正在请求继续操作的许可。"),
         "hermesApprovalAllowOnce": .text("允许一次"),
         "hermesApprovalAllowSession": .text("本次会话允许"),
@@ -6334,6 +6676,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("已用约 %1$@"),
         "hermesApprovalSpendLimit": .format("上限 %1$@"),
         "hermesApprovalOverLimit": .text("此调用会超出本聊天的花费上限，只能允许这一次。"),
+        "hermesClarificationTitle": .text("Hermes 需要澄清"),
+        "hermesClarifyProgress": .format("已完成 %1$ld/%2$ld"),
+        "hermesClarifyAnswerOrSkip": .text("请回答或跳过每个问题。"),
+        "hermesSendResponse": .text("发送回复"),
+        "hermesClarifySkip": .text("跳过"),
+        "hermesClarifyOtherAnswer": .text("或输入你自己的回答"),
+        "hermesResponse": .text("回复"),
+        "hermesClarifyRecommended": .text("推荐"),
+        "hermesClarifySkipped": .text("已跳过"),
+        "hermesClarifyAlreadySettled": .text("此问题已在别处回答或已过期，因此你的回答未发送。"),
+        "hermesClarifySendFailed": .text("无法发送你的回答。请重试。"),
+        "hermesResponseSent": .text("已发送回复"),
+        "hermesSudoTitle": .text("Hermes 需要 sudo 权限"),
+        "hermesSecretTitle": .text("Hermes 需要一个密钥"),
+        "hermesSensitiveResponse": .text("敏感回复"),
+        "hermesMcpSetupTitle": .text("Hermes 需要设置 MCP"),
+        "hermesNotNow": .text("暂不"),
+        "hermesSetUp": .text("设置"),
       ])
     case "zh-Hant":
       return (.otherOnly, [
@@ -6852,6 +7212,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("其他"),
         "openWebUiPromptAnswerHint": .text("輸入你的回答"),
         "openWebUiPromptSubmit": .text("提交"),
+        "openWebUiElicitationTitle": .text("請求輸入"),
+        "openWebUiElicitationDecline": .text("拒絕"),
+        "openWebUiElicitationYes": .text("是"),
+        "openWebUiElicitationNo": .text("否"),
+        "openWebUiElicitationUnsupported": .text("Conduit 無法顯示此表單。請拒絕或取消。"),
+        "openWebUiElicitationInvalidValue": .format("%1$@：值無效"),
+        "openWebUiElicitationOpenLinkHint": .text("開啟此連結以繼續："),
+        "openWebUiElicitationOpenLinkFailed": .text("無法開啟連結。"),
+        "terminalOpenInBrowserAction": .text("在瀏覽器中開啟"),
+        "computerReconnecting": .text("正在重新連線…"),
+        "clear": .text("清除"),
+        "settingsAddAction": .text("新增"),
         "hermesApprovalFallback": .text("代理程式正在請求繼續執行的權限。"),
         "hermesApprovalAllowOnce": .text("允許一次"),
         "hermesApprovalAllowSession": .text("本次工作階段允許"),
@@ -6861,6 +7233,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("已用約 %1$@"),
         "hermesApprovalSpendLimit": .format("上限 %1$@"),
         "hermesApprovalOverLimit": .text("此呼叫會超出本聊天的花費上限，只能允許這一次。"),
+        "hermesClarificationTitle": .text("Hermes 需要釐清"),
+        "hermesClarifyProgress": .format("已完成 %1$ld/%2$ld"),
+        "hermesClarifyAnswerOrSkip": .text("請回答或略過每個問題。"),
+        "hermesSendResponse": .text("傳送回覆"),
+        "hermesClarifySkip": .text("略過"),
+        "hermesClarifyOtherAnswer": .text("或輸入你自己的回答"),
+        "hermesResponse": .text("回覆"),
+        "hermesClarifyRecommended": .text("推薦"),
+        "hermesClarifySkipped": .text("已略過"),
+        "hermesClarifyAlreadySettled": .text("此問題已在別處回答或已過期，因此你的回答未傳送。"),
+        "hermesClarifySendFailed": .text("無法傳送你的回答。請再試一次。"),
+        "hermesResponseSent": .text("已傳送回覆"),
+        "hermesSudoTitle": .text("Hermes 需要 sudo 權限"),
+        "hermesSecretTitle": .text("Hermes 需要一組密鑰"),
+        "hermesSensitiveResponse": .text("敏感回覆"),
+        "hermesMcpSetupTitle": .text("Hermes 需要設定 MCP"),
+        "hermesNotNow": .text("暫不"),
+        "hermesSetUp": .text("設定"),
       ])
     default:
       return (.oneOther, [
@@ -7379,6 +7769,18 @@ extension ConduitStrings {
         "openWebUiPromptOther": .text("Other"),
         "openWebUiPromptAnswerHint": .text("Type your answer"),
         "openWebUiPromptSubmit": .text("Submit"),
+        "openWebUiElicitationTitle": .text("Request for input"),
+        "openWebUiElicitationDecline": .text("Decline"),
+        "openWebUiElicitationYes": .text("Yes"),
+        "openWebUiElicitationNo": .text("No"),
+        "openWebUiElicitationUnsupported": .text("Conduit can't show this form. Decline or cancel it."),
+        "openWebUiElicitationInvalidValue": .format("%1$@: Invalid value"),
+        "openWebUiElicitationOpenLinkHint": .text("Open this link to continue:"),
+        "openWebUiElicitationOpenLinkFailed": .text("Couldn't open the link."),
+        "terminalOpenInBrowserAction": .text("Open in Browser"),
+        "computerReconnecting": .text("Reconnecting…"),
+        "clear": .text("Clear"),
+        "settingsAddAction": .text("Add"),
         "hermesApprovalFallback": .text("The agent is requesting permission to continue."),
         "hermesApprovalAllowOnce": .text("Allow Once"),
         "hermesApprovalAllowSession": .text("Allow for Session"),
@@ -7388,6 +7790,24 @@ extension ConduitStrings {
         "hermesApprovalSpent": .format("Used about %1$@"),
         "hermesApprovalSpendLimit": .format("Limit %1$@"),
         "hermesApprovalOverLimit": .text("This call goes past this chat's spend limit. You can only allow it once."),
+        "hermesClarificationTitle": .text("Hermes Needs Clarification"),
+        "hermesClarifyProgress": .format("%1$ld of %2$ld done"),
+        "hermesClarifyAnswerOrSkip": .text("Answer or skip each question."),
+        "hermesSendResponse": .text("Send Response"),
+        "hermesClarifySkip": .text("Skip"),
+        "hermesClarifyOtherAnswer": .text("Or type your own answer"),
+        "hermesResponse": .text("Response"),
+        "hermesClarifyRecommended": .text("Recommended"),
+        "hermesClarifySkipped": .text("Skipped"),
+        "hermesClarifyAlreadySettled": .text("This question was already answered elsewhere or has expired, so your answer wasn't sent."),
+        "hermesClarifySendFailed": .text("Couldn't send your answers. Try again."),
+        "hermesResponseSent": .text("Response sent"),
+        "hermesSudoTitle": .text("Hermes Needs Sudo Access"),
+        "hermesSecretTitle": .text("Hermes Needs a Secret"),
+        "hermesSensitiveResponse": .text("Sensitive Response"),
+        "hermesMcpSetupTitle": .text("Hermes Needs MCP Setup"),
+        "hermesNotNow": .text("Not Now"),
+        "hermesSetUp": .text("Set Up"),
       ])
     }
   }
@@ -7862,11 +8282,39 @@ extension ConduitStrings {
     ("openWebUiPromptOther", \.openWebUiPromptOther),
     ("openWebUiPromptAnswerHint", \.openWebUiPromptAnswerHint),
     ("openWebUiPromptSubmit", \.openWebUiPromptSubmit),
+    ("openWebUiElicitationTitle", \.openWebUiElicitationTitle),
+    ("openWebUiElicitationDecline", \.openWebUiElicitationDecline),
+    ("openWebUiElicitationYes", \.openWebUiElicitationYes),
+    ("openWebUiElicitationNo", \.openWebUiElicitationNo),
+    ("openWebUiElicitationUnsupported", \.openWebUiElicitationUnsupported),
+    ("openWebUiElicitationOpenLinkHint", \.openWebUiElicitationOpenLinkHint),
+    ("openWebUiElicitationOpenLinkFailed", \.openWebUiElicitationOpenLinkFailed),
+    ("terminalOpenInBrowserAction", \.terminalOpenInBrowserAction),
+    ("computerReconnecting", \.computerReconnecting),
+    ("clear", \.clear),
+    ("settingsAddAction", \.settingsAddAction),
     ("hermesApprovalFallback", \.hermesApprovalFallback),
     ("hermesApprovalAllowOnce", \.hermesApprovalAllowOnce),
     ("hermesApprovalAllowSession", \.hermesApprovalAllowSession),
     ("hermesApprovalAlwaysAllow", \.hermesApprovalAlwaysAllow),
     ("hermesApprovalOverLimit", \.hermesApprovalOverLimit),
+    ("hermesClarificationTitle", \.hermesClarificationTitle),
+    ("hermesClarifyAnswerOrSkip", \.hermesClarifyAnswerOrSkip),
+    ("hermesSendResponse", \.hermesSendResponse),
+    ("hermesClarifySkip", \.hermesClarifySkip),
+    ("hermesClarifyOtherAnswer", \.hermesClarifyOtherAnswer),
+    ("hermesResponse", \.hermesResponse),
+    ("hermesClarifyRecommended", \.hermesClarifyRecommended),
+    ("hermesClarifySkipped", \.hermesClarifySkipped),
+    ("hermesClarifyAlreadySettled", \.hermesClarifyAlreadySettled),
+    ("hermesClarifySendFailed", \.hermesClarifySendFailed),
+    ("hermesResponseSent", \.hermesResponseSent),
+    ("hermesSudoTitle", \.hermesSudoTitle),
+    ("hermesSecretTitle", \.hermesSecretTitle),
+    ("hermesSensitiveResponse", \.hermesSensitiveResponse),
+    ("hermesMcpSetupTitle", \.hermesMcpSetupTitle),
+    ("hermesNotNow", \.hermesNotNow),
+    ("hermesSetUp", \.hermesSetUp),
   ]
 
   /// Archived
@@ -10538,6 +10986,68 @@ extension ConduitStrings {
   /// Action that submits all answers to an Open WebUI ask-user prompt.
   public var openWebUiPromptSubmit: String { self.table.text("openWebUiPromptSubmit") }
 
+  /// Request for input
+  ///
+  /// Heading of the card for an MCP server's request for input (a form the server asks the user to fill in during an answer), shown when the server gave no name of its own.
+  public var openWebUiElicitationTitle: String { self.table.text("openWebUiElicitationTitle") }
+
+  /// Decline
+  ///
+  /// Button on the card of an MCP server's request for input (a form the server asks the user to fill in during an answer): says no to the request, telling the server the user declines to give the input. Cancel, beside it, dismisses the request without an answer.
+  public var openWebUiElicitationDecline: String { self.table.text("openWebUiElicitationDecline") }
+
+  /// Yes
+  ///
+  /// Choice for a yes-or-no field of an MCP server's form, on its request card above the composer.
+  public var openWebUiElicitationYes: String { self.table.text("openWebUiElicitationYes") }
+
+  /// No
+  ///
+  /// Choice for a yes-or-no field of an MCP server's form, on its request card above the composer.
+  public var openWebUiElicitationNo: String { self.table.text("openWebUiElicitationNo") }
+
+  /// Conduit can't show this form. Decline or cancel it.
+  ///
+  /// Shown on the card of an MCP server's request for input when the form uses a kind of field Conduit can't show. Decline and Cancel are the card's two buttons.
+  public var openWebUiElicitationUnsupported: String { self.table.text("openWebUiElicitationUnsupported") }
+
+  /// {field}: Invalid value
+  ///
+  /// Under an MCP server's form when Submit finds a field whose value doesn't fit (too long, out of range, not an email address, not a date, too many choices). {field} is the field's title as the server wrote it.
+  public func openWebUiElicitationInvalidValue(field a1: String) -> String {
+    self.table.format("openWebUiElicitationInvalidValue", [a1 as NSString])
+  }
+
+  /// Open this link to continue:
+  ///
+  /// On the card of an MCP server's request that asks the user to open a web page instead of filling in a form; the page's full address follows on the next line, and Open in Browser opens it.
+  public var openWebUiElicitationOpenLinkHint: String { self.table.text("openWebUiElicitationOpenLinkHint") }
+
+  /// Couldn't open the link.
+  ///
+  /// Under an MCP server's request to open a web page, when the page could not be opened; the request keeps waiting.
+  public var openWebUiElicitationOpenLinkFailed: String { self.table.text("openWebUiElicitationOpenLinkFailed") }
+
+  /// Open in Browser
+  ///
+  /// Action label for opening a forwarded port in the browser.
+  public var terminalOpenInBrowserAction: String { self.table.text("terminalOpenInBrowserAction") }
+
+  /// Reconnecting…
+  ///
+  /// Computer viewer: Reconnecting.
+  public var computerReconnecting: String { self.table.text("computerReconnecting") }
+
+  /// Clear
+  ///
+  /// Action to clear input or selection.
+  public var clear: String { self.table.text("clear") }
+
+  /// Add
+  ///
+  /// Read aloud for the plus button in a Settings page's bar that adds an item, such as a calendar event.
+  public var settingsAddAction: String { self.table.text("settingsAddAction") }
+
   /// The agent is requesting permission to continue.
   ///
   /// Fallback description for a Hermes approval request.
@@ -10590,4 +11100,96 @@ extension ConduitStrings {
   ///
   /// Warning on a Hermes approval whose paid tool call would take the chat past its spend limit.
   public var hermesApprovalOverLimit: String { self.table.text("hermesApprovalOverLimit") }
+
+  /// Hermes Needs Clarification
+  ///
+  /// Title of a Hermes card asking the user to clarify a request.
+  public var hermesClarificationTitle: String { self.table.text("hermesClarificationTitle") }
+
+  /// {answered} of {total} done
+  ///
+  /// Counter on a Hermes question form: how many of its questions have an answer or were skipped, out of all of them.
+  public func hermesClarifyProgress(answered a1: Int, total a2: Int) -> String {
+    self.table.format("hermesClarifyProgress", [a1, a2])
+  }
+
+  /// Answer or skip each question.
+  ///
+  /// Hint next to the disabled send button of a Hermes question form until every question has an answer or is skipped.
+  public var hermesClarifyAnswerOrSkip: String { self.table.text("hermesClarifyAnswerOrSkip") }
+
+  /// Send Response
+  ///
+  /// Button that sends a reply from a Hermes decision card.
+  public var hermesSendResponse: String { self.table.text("hermesSendResponse") }
+
+  /// Skip
+  ///
+  /// Toggle on one question of a Hermes question form that sends no answer for it.
+  public var hermesClarifySkip: String { self.table.text("hermesClarifySkip") }
+
+  /// Or type your own answer
+  ///
+  /// Placeholder of the text field under a Hermes question's choices, for an answer that is not one of them.
+  public var hermesClarifyOtherAnswer: String { self.table.text("hermesClarifyOtherAnswer") }
+
+  /// Response
+  ///
+  /// Label for the reply field on a Hermes decision card.
+  public var hermesResponse: String { self.table.text("hermesResponse") }
+
+  /// Recommended
+  ///
+  /// Badge on the choice Hermes recommends in a question form.
+  public var hermesClarifyRecommended: String { self.table.text("hermesClarifyRecommended") }
+
+  /// Skipped
+  ///
+  /// Shown for a Hermes question that was skipped on another device.
+  public var hermesClarifySkipped: String { self.table.text("hermesClarifySkipped") }
+
+  /// This question was already answered elsewhere or has expired, so your answer wasn't sent.
+  ///
+  /// Shown when a Hermes question form is answered after Hermes stopped listing it (answered on another surface, or expired); the form closes and the answer was not sent.
+  public var hermesClarifyAlreadySettled: String { self.table.text("hermesClarifyAlreadySettled") }
+
+  /// Couldn't send your answers. Try again.
+  ///
+  /// Error on a Hermes question form when its answers could not be sent.
+  public var hermesClarifySendFailed: String { self.table.text("hermesClarifySendFailed") }
+
+  /// Response sent
+  ///
+  /// Status shown after sending a reply to a Hermes decision card.
+  public var hermesResponseSent: String { self.table.text("hermesResponseSent") }
+
+  /// Hermes Needs Sudo Access
+  ///
+  /// Title of a Hermes card requesting sudo access.
+  public var hermesSudoTitle: String { self.table.text("hermesSudoTitle") }
+
+  /// Hermes Needs a Secret
+  ///
+  /// Title of a Hermes card requesting a secret.
+  public var hermesSecretTitle: String { self.table.text("hermesSecretTitle") }
+
+  /// Sensitive Response
+  ///
+  /// Label for a sensitive reply field on a Hermes decision card.
+  public var hermesSensitiveResponse: String { self.table.text("hermesSensitiveResponse") }
+
+  /// Hermes Needs MCP Setup
+  ///
+  /// Title of a Hermes card requesting MCP setup.
+  public var hermesMcpSetupTitle: String { self.table.text("hermesMcpSetupTitle") }
+
+  /// Not Now
+  ///
+  /// Button that dismisses a Hermes setup request for now.
+  public var hermesNotNow: String { self.table.text("hermesNotNow") }
+
+  /// Set Up
+  ///
+  /// Button that starts setup from a Hermes decision card.
+  public var hermesSetUp: String { self.table.text("hermesSetUp") }
 }

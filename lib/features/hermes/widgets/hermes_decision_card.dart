@@ -45,6 +45,10 @@ final class _HermesDecisionCardState extends State<HermesDecisionCard> {
   bool _resolved = false;
   final Set<String> _selectedChoices = <String>{};
 
+  /// Only an action the card names may be approved: Hermes runs what it
+  /// asked, which may remove the server.
+  bool get _canApprove => kHermesNamedMcpActions.contains(widget.mcpAction);
+
   bool get _sensitive =>
       widget.kind == HermesDecisionKind.sudo ||
       widget.kind == HermesDecisionKind.secret;
@@ -108,26 +112,31 @@ final class _HermesDecisionCardState extends State<HermesDecisionCard> {
           else ...[
             if (widget.kind == HermesDecisionKind.mcpSetup) ...[
               Text(
-                '${widget.mcpAction ?? 'Set up'} ${widget.mcpServer ?? 'MCP server'}',
+                [
+                  if (_canApprove) widget.mcpAction!,
+                  widget.mcpServer ?? 'MCP server',
+                ].join(' '),
                 style: AppTypography.bodySmallStyle.copyWith(
                   color: theme.textSecondary,
                 ),
               ),
               const SizedBox(height: Spacing.sm),
-              Row(
+              Wrap(
+                spacing: Spacing.sm,
+                runSpacing: Spacing.sm,
                 children: [
                   ConduitButton(
                     text: l10n.hermesNotNow,
                     isCompact: true,
                     onPressed: _submitting ? null : () => _submit('decline'),
                   ),
-                  const SizedBox(width: Spacing.sm),
-                  ConduitButton(
-                    text: l10n.hermesSetUp,
-                    isCompact: true,
-                    isLoading: _submitting,
-                    onPressed: _submitting ? null : () => _submit('approve'),
-                  ),
+                  if (_canApprove)
+                    ConduitButton(
+                      text: l10n.hermesSetUp,
+                      isCompact: true,
+                      isLoading: _submitting,
+                      onPressed: _submitting ? null : () => _submit('approve'),
+                    ),
                 ],
               ),
             ] else ...[

@@ -10,7 +10,11 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     show answerHermesDecision, chatMessagesProvider, pendingHermesDecisionOf;
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
+import 'package:conduit_core/features/hermes/services/hermes_decision_projection.dart';
 import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart';
+import 'package:conduit_core/features/hermes/services/hermes_message_mapper.dart'
+    show restoreHermesDesktopRunningMessage;
+import 'package:conduit_core/features/hermes/services/hermes_pending_decision_store.dart';
 import 'package:conduit_core/features/hermes/services/hermes_run_transport.dart'
     show kHermesApprovalMeta, kHermesDecisionMeta, kHermesTransport;
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart'
@@ -471,6 +475,67 @@ void main() {
       check(answersSent().single['id']).equals('srq-2');
     });
 
+    // A resumed session replays the form with the answers another surface
+    // locked meanwhile: under new ids, or under the same ones (Hermes keeps
+    // a request's id while its locks change, and the core reads a replay
+    // with more locked as news).
+    for (final (name, requestId, runtimeId) in [
+      ('new ids', 'srq-2', 'rt-2'),
+      ('the same ids', 'srq-1', 'rt-stored-1'),
+    ]) {
+      test('a form asked again under $name with a question locked elsewhere '
+          'sends no answer for that question, so the lock stands', () async {
+        List<Map<String, Object?>> questions({required bool locked}) => [
+          <String, Object?>{
+            'qid': 'q1',
+            'question': 'Which pots?',
+            'choices': <String>['Clay', 'Plastic'],
+            'multi_select': true,
+            if (locked) 'locked': true,
+            if (locked) 'answer': '["Clay"]',
+          },
+          <String, Object?>{'qid': 'q2', 'question': 'Which paint?'},
+        ];
+        final put = await askedOf(
+          waitingOn(<String, Object?>{
+            'kind': 'clarification',
+            'questions': questions(locked: false),
+          }),
+        );
+
+        // The same card, the same request.
+        show(
+          waitingOn(<String, Object?>{
+            'kind': 'clarification',
+            'questions': questions(locked: true),
+            'requestId': requestId,
+            'runtimeId': runtimeId,
+          }),
+        );
+        await pumpEventQueue();
+        check(asked()).length.equals(1);
+
+        // The page still shows the question as it was asked, and answers it.
+        final took = await cards.answer(
+          HermesDecisionAnswer(
+            requestId: put.requestId,
+            answers: const <HermesClarifyAnswer>[
+              HermesClarifyAnswer(questionId: 'q1', answer: '["Plastic"]'),
+              HermesClarifyAnswer(questionId: 'q2', answer: 'Teal'),
+            ],
+          ),
+        );
+        check(took.status).equals(HermesDecisionStatus.answered);
+        check(answersSent().single['id']).equals(requestId);
+        check(answersSent().single['result'])
+            .isA<Map<Object?, Object?>>()
+            .deepEquals(<String, Object?>{
+              'answers': <String, Object?>{'q2': 'Teal'},
+              'outcome': 'submitted',
+            });
+      });
+    }
+
     test('an approval on the same answer shows first, as on the app\'s '
         'card; the question follows once it is answered', () async {
       final put = await askedOf(
@@ -495,6 +560,95 @@ void main() {
       await hears((e) => requests(e, 2));
       check(request(1).messageCode).equals('hermes.sudo');
     });
+
+    // The app reopens a chat whose turn still waits on a secret: the
+    // transcript, then the question as saved (its own row), then the
+    // running turn's row, onto which the resume replays the same question.
+    for (final value in ['', 'demo-secret-7f']) {
+      test(
+        'a question asked again on reopening, and answered there '
+        '(${value.isEmpty ? 'skipped' : 'typed'}), leaves nothing waiting',
+        () async {
+          final expires = DateTime.now().toUtc().add(
+            const Duration(minutes: 5),
+          );
+          var messages = <ChatMessage>[
+            ChatMessage(
+              id: 'answer-0',
+              role: 'assistant',
+              content: 'Here is the forecast plan.',
+              timestamp: now,
+              metadata: const <String, dynamic>{
+                'transport': kHermesTransport,
+                'hermesSessionId': 'stored-1',
+              },
+            ),
+            ...hermesPendingDesktopDecisionMessages(
+              <HermesPendingDesktopDecision>[
+                HermesPendingDesktopDecision(
+                  origin: gateway.baseUrl,
+                  storedSessionId: 'stored-1',
+                  runtimeId: 'rt-stored-1',
+                  requestId: 'srq-1',
+                  kind: HermesPendingDesktopDecisionKind.secret,
+                  expiresAt: expires,
+                  prompt: 'Enter your Demo Weather API key',
+                ),
+              ],
+              modelId: 'hermes:agent:demo',
+            ),
+          ];
+          messages = restoreHermesDesktopRunningMessage(
+            messages,
+            sessionId: 'stored-1',
+            modelId: 'hermes:agent:demo',
+            isRunning: true,
+          );
+          final running = messages.last;
+          messages[messages.length - 1] = running.copyWith(
+            metadata: <String, dynamic>{
+              ...?running.metadata,
+              'transport': kHermesTransport,
+              'hermesSessionId': 'stored-1',
+              kHermesDecisionMeta: <String, Object?>{
+                'state': 'pending',
+                'kind': 'secret',
+                'requestId': 'srq-1',
+                'runtimeId': 'rt-stored-1',
+                'storedSessionId': 'stored-1',
+                'prompt': 'Enter your Demo Weather API key',
+                'expiresAt': expires.toIso8601String(),
+              },
+            },
+          );
+          runtime.container
+              .read(chatMessagesProvider.notifier)
+              .setMessages(messages);
+          subscribeWindow(events, turns, 'window', <String>[chat.id]);
+          await pumpEventQueue();
+          final put = asked().single;
+
+          final took = await cards.answer(
+            HermesDecisionAnswer(requestId: put.requestId, value: value),
+          );
+          check(took.status).equals(HermesDecisionStatus.answered);
+          await settled(put.requestId);
+          await pumpEventQueue();
+          check(answersSent()).length.equals(1);
+          check(answersSent().single['result'] as Map)
+              .deepEquals(<String, Object?>{'value': value});
+          // Hermes took it: nothing waits on either row, so neither page shows
+          // the question again.
+          check(
+            runtime.container
+                .read(chatMessagesProvider)
+                .map(pendingHermesDecisionOf)
+                .nonNulls,
+          ).isEmpty();
+          check(asked()).length.equals(1);
+        },
+      );
+    }
 
     test('a password or secret goes only into the answer: never a log, an '
         'event, a request put again, or anything saved', () async {
