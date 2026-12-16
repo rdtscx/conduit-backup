@@ -2945,9 +2945,11 @@
   "notificationSoundDescription": "알림이 도착하면 소리를 재생합니다.",
   "notificationSoundTitle": "소리",
   "notificationSystemDescription": "앱이 백그라운드에 있을 때 앱 외부에 알림을 표시합니다.",
+  "notificationNoAppBadge": "Conduit는 앱 아이콘 배지를 사용하지 않습니다.",
   "notificationSystemTitle": "시스템 알림",
   "notificationViewAction": "보기",
   "notificationReplyFailedBody": "응답을 완료하지 못했습니다.",
+  "notificationWaitingBody": "사용자의 답변을 기다리고 있습니다",
   "notificationTargetUnavailable": "이 알림의 계정 또는 연결이 더 이상 이 기기에 없습니다.",
   "notificationsEnabledDescription": "앱이 백그라운드에 있을 때와 앱 내에서 알림을 받습니다.",
   "notificationsEnabledTitle": "알림 사용",
@@ -4860,9 +4862,13 @@
   "pushCronTitle": "예약된 작업",
   "pushTestTitle": "푸시 알림이 작동합니다",
   "pushTestBody": "이 테스트 알림은 사용자의 서버에서 보냈습니다.",
+  "pushWaitingTitle": "채팅이 기다리고 있습니다",
   "pushSectionTitle": "푸시 알림",
   "pushEnabledTitle": "푸시 알림",
   "pushEnabledDescription": "Conduit가 닫혀 있어도 알림을 받습니다. 종단 간 암호화됩니다.",
+  "pushLocalOnlyLibreChat": "LibreChat 채팅에는 푸시 알림이 없습니다. 응답 알림은 Conduit가 실행 중일 때만 받습니다.",
+  "pushLocalOnlyDirect": "Direct 채팅에는 푸시 알림이 없습니다. 응답 알림은 Conduit가 실행 중일 때만 받습니다.",
+  "pushLocalOnlyApple": "Apple 채팅에는 푸시 알림이 없습니다. 응답 알림은 Conduit가 실행 중일 때만 받습니다.",
   "pushUnavailableBuild": "이 빌드에서는 사용할 수 없음",
   "pushUnavailableAndroid": "이 빌드에서는 UnifiedPush 배포자가 있어야 사용할 수 있음",
   "pushGetDistributor": "UnifiedPush 배포자 받기",
@@ -4968,6 +4974,8 @@
   "pushAttentionChip": "푸시 확인 필요",
   "notificationScheduledTitle": "예약된 작업",
   "notificationScheduledDescription": "Hermes 예약 작업이 결과를 전달하면 알립니다.",
+  "notificationOpenWebUiScheduledTitle": "이 계정의 예약된 작업",
+  "notificationOpenWebUiScheduledDescription": "이 계정의 예약 작업이 성공적으로 실행되면 알립니다.",
   "hermesJobNotifyTitle": "알림 받기",
   "hermesJobNotifyDescription": "이 작업이 결과를 전달하면 푸시 알림을 보냅니다.",
   "pushAskAdminMessage": "우리 Open WebUI 서버에 Conduit Push를 설정해 줄 수 있나요? Conduit가 종단 간 암호화된 푸시 알림을 보낼 수 있게 됩니다. 관리자 패널 → 함수에서 {url}을(를) 가져오고 함수 ID를 {functionId}(으)로 설정하세요. 설정 가이드: {guide}",
@@ -5021,7 +5029,7 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "앱이 닫혀 있어도 캘린더 일정을 알려 줍니다.",
+  "notificationCalendarDescription": "앱이 닫혀 있어도 이 계정의 캘린더 일정을 알려 줍니다.",
   "@notificationCalendarDescription": {
     "description": "Toggle description for calendar event reminders."
   },
@@ -5344,5 +5352,13 @@
   "chatShareUnavailableTemporary": "임시 채팅은 저장되지 않아 공유할 링크가 없습니다.",
   "chatShareUnavailableHermes": "Hermes 채팅에는 공유할 링크가 없습니다.",
   "chatShareUnavailableReadOnly": "이 채팅은 다른 사람의 것이므로 공유할 수 없습니다.",
-  "chatContextNotTaken": "이 모델은 노트, 지식, 웹 페이지를 사용할 수 없습니다. 보내려면 제거하세요."
+  "chatContextNotTaken": "이 모델은 노트, 지식, 웹 페이지를 사용할 수 없습니다. 보내려면 제거하세요.",
+  "visualizationFallbackTitle": "시각화",
+  "visualizationDrawingPreview": "미리보기를 그리는 중…",
+  "visualizationPreparing": "시각화를 준비하는 중…",
+  "visualizationIncomplete": "시각화가 완료되지 않았습니다.",
+  "visualizationInvalidArguments": "시각화 인수가 불완전하거나 잘못되었습니다.",
+  "visualizationCouldNotStart": "시각화를 시작할 수 없습니다.",
+  "visualizationLibrariesUnavailable": "차트 라이브러리를 불러올 수 없어 이 시각화를 그릴 수 없습니다.",
+  "visualizationSendMessageTitle": "시각화에서 이 메시지를 보낼까요?"
 }

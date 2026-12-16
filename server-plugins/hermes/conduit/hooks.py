@@ -11,9 +11,17 @@ first hook only remembers the reply; the second decides what it was:
 Only sessions Conduit started push. A ``mobile`` session is a Conduit desktop
 chat (``source: "mobile"`` over the dashboard socket). An ``api_server``
 session pushes only while Conduit holds a ``watch`` on it, so Open WebUI and
-other API clients sharing the gateway stay quiet. Cron runs, Telegram and
-everything else never push replies; cron reaches devices only through
-``deliver: conduit``.
+other API clients sharing the gateway stay quiet. Hermes moves a compressed
+chat to a new session, mid-turn too, so a reply in a compression continuation
+of a watched session pushes as that session, the chat Conduit knows. Cron
+runs, Telegram and everything else never push replies; cron reaches devices
+only through ``deliver: conduit``.
+
+When a run in such a session stops to wait for the person (an approval, a
+question, a password), Hermes fires ``on_human_input_request`` and, once the
+wait ends, ``on_human_input_resolved`` with the same ``request_id``. A prompt
+still open after ``WAITING_GRACE_SECONDS`` pushes ``waiting`` to the devices
+that asked for that kind, with the chat's title and none of the prompt's text.
 
 Sending happens on two daemon threads behind a bounded queue, so a slow relay
 never holds up a turn and nothing here can raise into Hermes.
@@ -40,6 +48,78 @@ WATCHED_ONLY = ("api_server",)
 _PENDING_MAX = 256
 _PENDING_TTL = 900.0
 _MISSING: Any = object()
+# How far up a compressed chat's lineage a reply's session is matched to a watch: Hermes's own
+# bound for the same walks (real lineages run some 180 deep).
+MAX_LINEAGE_HOPS = 1000
+# The lookup runs on the send threads every profile in the process shares, for replies nobody may
+# watch: a busy `state.db` (seconds) or a walk past its budget reads as no watch, never as a wait.
+LINEAGE_BUSY_TIMEOUT = 0.05
+# A prompt answered within this many seconds (on any device) pushes nothing.
+WAITING_GRACE_SECONDS = 10.0
+_PROMPTS_MAX = 256
+LINEAGE_BUDGET = 0.1
+
+
+# The session a child continues after a compression, as Hermes's tip walk reads the edge: the one
+# that admits a `/v1/runs` turn and lists the chat (`_CHAIN_STEP_SQL`, through `get_compression_tip`
+# and `get_compression_chain`). The parent ended by compression, and the child is the one child the
+# step picks: no tool session and no fork marker at all (a worker's compression copies its parent's
+# onto the continuation), not a row a subagent created under a chat, ranked as the step ranks them.
+def _config(alias: str, key: str) -> str:
+    return (f"json_extract(CASE WHEN json_valid({alias}.model_config) THEN {alias}.model_config"
+            f" ELSE json_object() END, '$.{key}')")
+
+
+def _continues(child: str) -> str:
+    return "".join(
+        f" AND {_config(child, marker)} IS NULL"
+        for marker in ("_branched_from", "_delegate_from", "_reset_from")
+    ) + f" AND COALESCE({child}.source, '') != 'tool'"
+
+
+# Hermes's `_SUBAGENT_CHILD_CLAUSE` at its pin: a chat's continuation is never a row its subagent
+# created, unless the chat adopted it (`_chat_adopted`); a worker's own segments continue each other.
+def _not_a_subagent_row(child: str, parent: str) -> str:
+    worker_parent = (
+        f"((COALESCE({parent}.created_source, '') = 'subagent' OR COALESCE({parent}.source, '') = 'subagent'"
+        f" OR COALESCE({_config(parent, '_delegate_from')}, '') <> '')"
+        f" AND {_config(parent, '_chat_adopted')} IS NULL)")
+    delegate_child = (
+        f"((COALESCE({_config(child, '_delegate_from')}, '') <> ''"
+        f" OR COALESCE({child}.created_source, '') = 'subagent')"
+        f" AND {_config(child, '_reset_from')} IS NULL AND {_config(child, '_chat_adopted')} IS NULL)")
+    return f" AND NOT (NOT {worker_parent} AND {delegate_child})"
+
+
+# Hermes's `_sql_session_last_active` at its pin: the freshest of `last_activity_at` and the newest
+# message, else `started_at`, each only inside its epoch window.
+_EPOCH_WINDOW = "BETWEEN 0.0 AND 4200000000.0"
+
+
+def _last_active(alias: str) -> str:
+    newest_message = (f"(SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = {alias}.id"
+                      f" AND m.timestamp {_EPOCH_WINDOW})")
+    return (f"COALESCE((SELECT MAX(a.v) FROM (SELECT {alias}.last_activity_at AS v UNION ALL"
+            f" SELECT {newest_message}) a WHERE a.v {_EPOCH_WINDOW}),"
+            f" (SELECT w.v FROM (SELECT {alias}.started_at AS v) w WHERE w.v {_EPOCH_WINDOW}))")
+
+
+def _compression_parent_sql(subagent_clause: bool) -> str:
+    return (
+        "SELECT p.id FROM sessions c JOIN sessions p ON p.id = c.parent_session_id"
+        " WHERE c.id = ? AND p.end_reason = 'compression' AND c.id = ("
+        "SELECT s.id FROM sessions s WHERE s.parent_session_id = p.id" + _continues("s")
+        + (_not_a_subagent_row("s", "p") if subagent_clause else "")
+        + " ORDER BY CASE WHEN s.end_reason = 'compression' THEN 0 WHEN s.ended_at IS NULL THEN 1"
+        f" ELSE 2 END, {_last_active('s')} DESC, s.started_at DESC, s.id DESC LIMIT 1)"
+    )
+
+
+_COMPRESSION_PARENT_SQL = _compression_parent_sql(True)
+# A store from before `created_source` (Hermes 0.21.x) has no subagent-created row without the
+# `_delegate_from` marker already refused, so Hermes drops the clause there too
+# (`_CHAIN_STEP_SQL_WITHOUT_CREATED`).
+_COMPRESSION_PARENT_SQL_WITHOUT_CREATED = _compression_parent_sql(False)
 
 
 def _hermes_home() -> Path:
@@ -64,15 +144,24 @@ class _Job(NamedTuple):
     text: str
 
 
+class _Prompt(NamedTuple):
+    platform: str
+    session_id: str
+    home: Path
+
+
 _pending: Dict[Tuple[str, str], _Reply] = {}
 _pending_lock = threading.Lock()
+_prompts: Dict[str, _Prompt] = {}
+_prompts_lock = threading.Lock()
 
 
 class Dispatcher:
     """A small bounded queue drained by daemon threads (they never block exit)."""
 
-    def __init__(self, workers: int = 2, maxsize: int = 64) -> None:
+    def __init__(self, workers: int = 2, maxsize: int = 64, name: str = "conduit-push") -> None:
         self._workers = workers
+        self._name = name
         self._queue: "queue.Queue[Tuple[Callable[..., Any], tuple]]" = queue.Queue(maxsize=maxsize)
         self._lock = threading.Lock()
         self._pid: Optional[int] = None
@@ -84,7 +173,7 @@ class Dispatcher:
             self._pid = os.getpid()
             for index in range(self._workers):
                 threading.Thread(
-                    target=self._loop, name=f"conduit-push-{index}", daemon=True,
+                    target=self._loop, name=f"{self._name}-{index}", daemon=True,
                 ).start()
 
     def submit(self, fn: Callable[..., Any], *args: Any) -> bool:
@@ -112,6 +201,54 @@ class Dispatcher:
 
 
 dispatcher = Dispatcher()
+# Waiting pushes have their own small lane: a slow endpoint or a burst of prompts can drop a waiting
+# push, never a reply's place in the queue above or a reply's send thread.
+waiting_dispatcher = Dispatcher(workers=1, maxsize=8, name="conduit-push-waiting")
+
+
+class _Scheduler:
+    """Runs ``fn(*args)`` once, ``delay`` seconds after ``call_later``, unless cancelled first. One
+    daemon thread serves every pending key; at most ``_PROMPTS_MAX`` are pending."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._due: Dict[str, Tuple[float, Callable[..., Any], tuple]] = {}
+        self._pid: Optional[int] = None
+
+    def call_later(self, key: str, delay: float, fn: Callable[..., Any], *args: Any) -> None:
+        with self._cond:
+            if self._pid != os.getpid():
+                self._pid = os.getpid()
+                threading.Thread(target=self._loop, name="conduit-push-timer", daemon=True).start()
+            self._due[key] = (time.monotonic() + delay, fn, args)
+            self._cond.notify()
+
+    def cancel(self, key: str) -> None:
+        with self._cond:
+            self._due.pop(key, None)
+
+    def pending(self) -> int:
+        with self._cond:
+            return len(self._due)
+
+    def _loop(self) -> None:
+        while True:
+            with self._cond:
+                now = time.monotonic()
+                ready = [key for key, (at, _, _) in self._due.items() if at <= now]
+                if not ready:
+                    soonest = min((at for at, _, _ in self._due.values()), default=None)
+                    self._cond.wait(None if soonest is None else soonest - now)
+                    continue
+                jobs = [self._due.pop(key) for key in ready]
+            for _, fn, args in jobs:
+                try:
+                    fn(*args)
+                except Exception as error:
+                    logger.warning("conduit push: scheduled check failed (%s)", type(error).__name__)
+
+
+scheduler = _Scheduler()
 
 
 def session_title(home: Path, session_id: str) -> str:
@@ -130,12 +267,64 @@ def session_title(home: Path, session_id: str) -> str:
     return str(row[0]) if row and row[0] else ""
 
 
+def watched_session(home: Path, session_id: str, store: Store, now: float) -> Optional[str]:
+    """``session_id``, or the nearest compression ancestor of it Conduit watches, else None.
+
+    Reads ``state.db`` read-only; a missing file, an older schema or any error reads as no lineage.
+    """
+    watched = store.watched(now)
+    if session_id in watched:
+        return session_id
+    path = Path(home) / "state.db"
+    if not path.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=LINEAGE_BUSY_TIMEOUT)
+        try:
+            # One indexed lookup per hop, stopping at the first watched ancestor; `seen` guards a cycle.
+            current, seen = session_id, {session_id}
+            deadline = time.monotonic() + LINEAGE_BUDGET
+            sql = _COMPRESSION_PARENT_SQL
+            for _ in range(MAX_LINEAGE_HOPS):
+                if time.monotonic() > deadline:
+                    return None
+                try:
+                    row = conn.execute(sql, (current,)).fetchone()
+                except sqlite3.OperationalError as error:
+                    if sql is _COMPRESSION_PARENT_SQL_WITHOUT_CREATED or "created_source" not in str(error):
+                        raise
+                    sql = _COMPRESSION_PARENT_SQL_WITHOUT_CREATED
+                    row = conn.execute(sql, (current,)).fetchone()
+                if row is None or row[0] in seen:
+                    return None
+                current = str(row[0])
+                if current in watched:
+                    return current
+                seen.add(current)
+        finally:
+            conn.close()
+    except Exception:
+        return None
+    return None
+
+
+def _pushed_session(home: Path, platform: str, session_id: str, kind: str, now: float) -> Optional[str]:
+    """The session a push for ``session_id`` names, or None when Conduit doesn't watch it."""
+    if platform not in WATCHED_ONLY:
+        return session_id
+    watched = watched_session(home, session_id, Store(home), now)
+    if watched is None:
+        logger.info("conduit push: kind=%s skipped=unwatched", kind)
+    return watched
+
+
 def _send_reply(job: _Job) -> None:
     now = time.time()
-    if job.platform in WATCHED_ONLY and not Store(job.home).is_watched(job.session_id, now):
+    session_id = _pushed_session(job.home, job.platform, job.session_id, job.kind, now)
+    if session_id is None:
         return
     push = sender.reply_payload(
-        job.kind, job.session_id, job.turn_id, session_title(job.home, job.session_id), job.text,
+        job.kind, session_id, job.turn_id, session_title(job.home, session_id), job.text,
     )
     sender.deliver(job.home, push, now=now)
 
@@ -195,6 +384,72 @@ def on_session_end(
     return None
 
 
+def _send_waiting(request_id: str) -> None:
+    with _prompts_lock:
+        prompt = _prompts.get(request_id)
+    if prompt is None:
+        return
+    now = time.time()
+    session_id = _pushed_session(prompt.home, prompt.platform, prompt.session_id, "waiting", now)
+    # Answered while this push waited for a send thread, or for the lineage read: nothing to say.
+    with _prompts_lock:
+        still_open = _prompts.pop(request_id, None) is not None
+    if session_id is None or not still_open:
+        return
+    push = sender.waiting_payload(session_id, request_id, session_title(prompt.home, session_id))
+    sender.deliver(prompt.home, push, now=now)
+
+
+def _prompt_due(request_id: str) -> None:
+    with _prompts_lock:
+        due = request_id in _prompts
+    if due and not waiting_dispatcher.submit(_send_waiting, request_id):
+        with _prompts_lock:
+            _prompts.pop(request_id, None)
+
+
+def on_human_input_request(
+    request_id: Any = None, session_id: Any = None, platform: Any = None, **_: Any,
+) -> None:
+    """Remembers a prompt the run now waits on, and checks on it after the grace period."""
+    try:
+        if platform not in PUSH_PLATFORMS or not session_id or not request_id:
+            return None
+        home, now = _hermes_home(), time.time()
+        # Cheap checks before anything is scheduled: a device asked for `waiting`, and an API server
+        # session can be watched at all (the send checks which session, lineage included).
+        store = Store(home)
+        if not any(sender.wants(sub, "waiting") for sub in store.subscriptions(now)):
+            return None
+        if platform in WATCHED_ONLY and not store.watched(now):
+            logger.info("conduit push: kind=waiting skipped=unwatched")
+            return None
+        key = str(request_id)
+        with _prompts_lock:
+            while len(_prompts) >= _PROMPTS_MAX:
+                oldest = next(iter(_prompts))
+                del _prompts[oldest]
+                scheduler.cancel(oldest)
+            _prompts[key] = _Prompt(str(platform), str(session_id), home)
+        scheduler.call_later(key, WAITING_GRACE_SECONDS, _prompt_due, key)
+    except Exception as error:
+        logger.warning("conduit push: on_human_input_request hook failed (%s)", type(error).__name__)
+    return None
+
+
+def on_human_input_resolved(request_id: Any = None, **_: Any) -> None:
+    """A prompt that was answered, timed out or withdrawn no longer pushes."""
+    try:
+        with _prompts_lock:
+            _prompts.pop(str(request_id), None)
+        scheduler.cancel(str(request_id))
+    except Exception as error:
+        logger.warning("conduit push: on_human_input_resolved hook failed (%s)", type(error).__name__)
+    return None
+
+
 def register(ctx) -> None:
     ctx.register_hook("post_llm_call", on_post_llm_call)
     ctx.register_hook("on_session_end", on_session_end)
+    ctx.register_hook("on_human_input_request", on_human_input_request)
+    ctx.register_hook("on_human_input_resolved", on_human_input_resolved)

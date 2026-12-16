@@ -9,9 +9,9 @@ import '../models/notification_scope.dart';
 /// Returns null for anything that isn't a valid `cp/1` payload: another
 /// version, an unknown kind or source, a missing dedup key, a source that
 /// doesn't match [scope] (an Open WebUI payload on a Hermes subscription, say),
-/// or a reply or channel message without the id it points at. A scheduled
-/// task without its job id (a Hermes delivery that came from no job) stays,
-/// with its dedup key as [AppNotification.sourceId]. Unknown keys are
+/// or a reply, channel message or Open WebUI scheduled task without the id
+/// it points at. A Hermes scheduled task without its job id (a delivery that
+/// came from no job) stays, with its dedup key as [AppNotification.sourceId]. Unknown keys are
 /// ignored. Never throws.
 ///
 /// The app-wide dedup key is `<scope>|<dk>`, the same key the app's own
@@ -75,15 +75,17 @@ AppNotification? appNotificationFromCp1(
       kind = NotificationKind.channelMessage;
       sourceId = id('channel');
     case 'cron':
-      if (fromOpenWebUi) return null;
       kind = NotificationKind.scheduledTask;
-      // A delivery from no job (the agent sending text to the phone) names
-      // none. A tap opens the scheduled tasks either way, so the dedup key
-      // stands in for the id.
-      sourceId = id('job') ?? dedupKey;
+      // A Hermes delivery from no job (the agent sending text to the phone)
+      // names none. A tap opens the scheduled tasks either way, so the dedup
+      // key stands in for the id. An Open WebUI one opens its task.
+      sourceId = fromOpenWebUi ? id('job') : id('job') ?? dedupKey;
     case 'test':
       kind = NotificationKind.pushTest;
       sourceId = nonce ?? '';
+    case 'waiting':
+      kind = NotificationKind.chatWaiting;
+      sourceId = fromOpenWebUi ? id('chat') : id('session');
     default:
       return null;
   }
@@ -95,7 +97,8 @@ AppNotification? appNotificationFromCp1(
     title: kind == NotificationKind.channelMessage
         ? _channelTitle(author ?? '', title ?? '')
         : title ?? '',
-    body: body ?? '',
+    // A waiting prompt's text stays on the server: the device writes its line.
+    body: kind == NotificationKind.chatWaiting ? '' : body ?? '',
     sourceId: sourceId,
     dedupKey: parsedScope.dedupKey(dedupKey),
     group: group == null || group.isEmpty ? null : group,

@@ -5103,6 +5103,10 @@
   "@notificationSystemDescription": {
     "description": "Toggle description for system notifications."
   },
+  "notificationNoAppBadge": "Conduit doesn't use the app icon badge.",
+  "@notificationNoAppBadge": {
+    "description": "Footer under the in-app banner and system notification switches, on iOS only: Conduit never asks for or sets a count on its app icon."
+  },
   "notificationChatTitle": "Chat Responses",
   "@notificationChatTitle": {
     "description": "Toggle title for notifications when an assistant response finishes."
@@ -5154,6 +5158,10 @@
   "notificationReplyFailedBody": "The reply couldn't be finished.",
   "@notificationReplyFailedBody": {
     "description": "Notification body for a reply that failed, when the source gives no detail."
+  },
+  "notificationWaitingBody": "Waiting for your answer",
+  "@notificationWaitingBody": {
+    "description": "Notification body for a chat that is waiting for the user's answer, such as an approval. Shown instead of the server's text."
   },
   "notificationTargetUnavailable": "The account or connection for this notification is no longer on this device.",
   "@notificationTargetUnavailable": {
@@ -11659,7 +11667,7 @@
   },
   "pushCronTitle": "Scheduled task",
   "@pushCronTitle": {
-    "description": "Title of a push notification for a Hermes scheduled task result when the job has no name."
+    "description": "Title of a push notification for a scheduled task (Open WebUI or Hermes) when the task has no name."
   },
   "pushTestTitle": "Push notifications work",
   "@pushTestTitle": {
@@ -11668,6 +11676,10 @@
   "pushTestBody": "This test notification came from your server.",
   "@pushTestBody": {
     "description": "Body of the test push notification Conduit asks the user's server to send while setting up push."
+  },
+  "pushWaitingTitle": "A chat is waiting",
+  "@pushWaitingTitle": {
+    "description": "Title of a push notification for a chat that is waiting for the user's answer, used when the server sends no chat title."
   },
   "pushSectionTitle": "Push Notifications",
   "@pushSectionTitle": {
@@ -11680,6 +11692,18 @@
   "pushEnabledDescription": "Get notified while Conduit is closed. End-to-end encrypted.",
   "@pushEnabledDescription": {
     "description": "Subtitle of the push notifications switch."
+  },
+  "pushLocalOnlyLibreChat": "LibreChat chats get no push notifications. Their replies notify you only while Conduit is running.",
+  "@pushLocalOnlyLibreChat": {
+    "description": "Footer line of the Push Notifications group, shown when a LibreChat account is saved: LibreChat has no push, so its replies notify only while the app is running."
+  },
+  "pushLocalOnlyDirect": "Direct chats get no push notifications. Their replies notify you only while Conduit is running.",
+  "@pushLocalOnlyDirect": {
+    "description": "Footer line of the Push Notifications group, shown when a Direct connection is saved: Direct connections have no push, so their replies notify only while the app is running."
+  },
+  "pushLocalOnlyApple": "Apple chats get no push notifications. Their replies notify you only while Conduit is running.",
+  "@pushLocalOnlyApple": {
+    "description": "Footer line of the Push Notifications group, shown when Apple's on-device or Private Cloud Compute model is on: it has no push, so its replies notify only while the app is running."
   },
   "pushUnavailableBuild": "Not available in this build",
   "@pushUnavailableBuild": {
@@ -12101,6 +12125,14 @@
   "@notificationScheduledDescription": {
     "description": "Toggle description for scheduled task notifications."
   },
+  "notificationOpenWebUiScheduledTitle": "This Account's Scheduled Tasks",
+  "@notificationOpenWebUiScheduledTitle": {
+    "description": "Toggle title for notifications of the active Open WebUI account's own scheduled tasks. Each account has its own choice, off until turned on."
+  },
+  "notificationOpenWebUiScheduledDescription": "Notify when one of this account's scheduled tasks runs successfully.",
+  "@notificationOpenWebUiScheduledDescription": {
+    "description": "Toggle description for the Open WebUI account's scheduled task notifications. Only a successful run notifies."
+  },
   "hermesJobNotifyTitle": "Notify Me",
   "@hermesJobNotifyTitle": {
     "description": "Switch in the Hermes job editor that sends a push notification when the job delivers."
@@ -12215,9 +12247,9 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "Remind me of calendar events, even when the app is closed.",
+  "notificationCalendarDescription": "Remind me of this account's calendar events, even when the app is closed.",
   "@notificationCalendarDescription": {
-    "description": "Toggle description for calendar event reminders."
+    "description": "Toggle description for calendar event reminders. The switch is the active Open WebUI account's own."
   },
   "notificationChannelCalendarName": "Calendar reminders",
   "@notificationChannelCalendarName": {
@@ -12815,5 +12847,37 @@
   "chatContextNotTaken": "This model can't use notes, knowledge or web pages. Remove them to send.",
   "@chatContextNotTaken": {
     "description": "Shown when a message is not sent because notes, knowledge or web pages are attached (with #, the + menu, Share or Shortcuts) and the model it goes to cannot use them: a LibreChat model, a Hermes agent, or a Direct or Apple model on the device. The draft and its attachments stay. Not tied to one screen: any send that is refused for this reason shows it."
+  },
+  "visualizationFallbackTitle": "Visualization",
+  "@visualizationFallbackTitle": {
+    "description": "Names a chart or diagram the model drew inline in an answer (Open WebUI's render_visualization tool) while its title has not arrived; also its accessible name then."
+  },
+  "visualizationDrawingPreview": "Drawing preview…",
+  "@visualizationDrawingPreview": {
+    "description": "Under a chart or diagram in an answer while the model is still writing it: what has arrived is shown, without running it yet."
+  },
+  "visualizationPreparing": "Preparing visualization…",
+  "@visualizationPreparing": {
+    "description": "Under a chart or diagram in an answer once the server accepted it, while it starts."
+  },
+  "visualizationIncomplete": "Visualization incomplete.",
+  "@visualizationIncomplete": {
+    "description": "Under a chart or diagram in an answer whose call ended without the server accepting it: only the part that arrived is shown."
+  },
+  "visualizationInvalidArguments": "Visualization arguments are incomplete or invalid.",
+  "@visualizationInvalidArguments": {
+    "description": "Under a chart or diagram in an answer whose content from the model cannot be read."
+  },
+  "visualizationCouldNotStart": "Visualization could not start.",
+  "@visualizationCouldNotStart": {
+    "description": "Under a chart or diagram in an answer whose frame did not start within a few seconds."
+  },
+  "visualizationLibrariesUnavailable": "Couldn't load the chart libraries, so this visualization can't be drawn.",
+  "@visualizationLibrariesUnavailable": {
+    "description": "In place of a chart or diagram in an answer when the scripts it is drawn with could not be loaded from the user's Open WebUI server: the connection failed, or the server does not serve them. The tool call row stays above it. They are tried again when the chart comes back on screen."
+  },
+  "visualizationSendMessageTitle": "Send this message from the visualization?",
+  "@visualizationSendMessageTitle": {
+    "description": "Title of the confirmation shown when a chart or diagram in an answer asks to send a message for the user; the message's text is shown below it, and the button sends it as the user's next message in the chat."
   }
 }

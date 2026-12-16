@@ -5298,9 +5298,11 @@
   "notificationSoundDescription": "Prehrať zvuk pri príchode upozornenia.",
   "notificationSoundTitle": "Zvuk",
   "notificationSystemDescription": "Zobraziť upozornenia mimo aplikácie, keď je na pozadí.",
+  "notificationNoAppBadge": "Conduit nepoužíva odznak na ikone aplikácie.",
   "notificationSystemTitle": "Systémové upozornenia",
   "notificationViewAction": "Zobraziť",
   "notificationReplyFailedBody": "Odpoveď sa nepodarilo dokončiť.",
+  "notificationWaitingBody": "Čaká na vašu odpoveď",
   "notificationTargetUnavailable": "Účet alebo pripojenie tohto oznámenia už v tomto zariadení nie je.",
   "notificationsEnabledDescription": "Dostávať upozornenia, keď je aplikácia na pozadí a v aplikácii.",
   "notificationsEnabledTitle": "Zapnúť upozornenia",
@@ -7219,9 +7221,13 @@
   "pushCronTitle": "Naplánovaná úloha",
   "pushTestTitle": "Push upozornenia fungujú",
   "pushTestBody": "Toto testovacie upozornenie prišlo z vášho servera.",
+  "pushWaitingTitle": "Chat čaká",
   "pushSectionTitle": "Push upozornenia",
   "pushEnabledTitle": "Push upozornenia",
   "pushEnabledDescription": "Upozorní vás, aj keď je Conduit zatvorený. Koncovo šifrované.",
+  "pushLocalOnlyLibreChat": "Chaty LibreChat nedostávajú push upozornenia. Na ich odpovede ťa upozorníme, len keď Conduit beží.",
+  "pushLocalOnlyDirect": "Chaty Direct nedostávajú push upozornenia. Na ich odpovede ťa upozorníme, len keď Conduit beží.",
+  "pushLocalOnlyApple": "Chaty Apple nedostávajú push upozornenia. Na ich odpovede ťa upozorníme, len keď Conduit beží.",
   "pushUnavailableBuild": "V tejto zostave nie je k dispozícii",
   "pushUnavailableAndroid": "V tejto zostave nie je k dispozícii bez distribútora UnifiedPush",
   "pushGetDistributor": "Získať distribútora UnifiedPush",
@@ -7327,6 +7333,8 @@
   "pushAttentionChip": "Push vyžaduje pozornosť",
   "notificationScheduledTitle": "Naplánované úlohy",
   "notificationScheduledDescription": "Upozorniť, keď naplánovaná úloha Hermes doručí výsledok.",
+  "notificationOpenWebUiScheduledTitle": "Naplánované úlohy tohto účtu",
+  "notificationOpenWebUiScheduledDescription": "Upozorniť, keď naplánovaná úloha tohto účtu úspešne prebehne.",
   "hermesJobNotifyTitle": "Upozorniť ma",
   "hermesJobNotifyDescription": "Poslať push upozornenie, keď táto úloha doručí výsledok.",
   "pushAskAdminMessage": "Mohol by si na našom serveri Open WebUI nastaviť Conduit Push? Conduit potom môže posielať koncovo šifrované push upozornenia. V Paneli správcu → Funkcie importuj {url} a nastav ID funkcie na {functionId}. Návod: {guide}",
@@ -7380,7 +7388,7 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "Pripomínať udalosti v kalendári, aj keď je aplikácia zatvorená.",
+  "notificationCalendarDescription": "Pripomínať udalosti v kalendári tohto účtu, aj keď je aplikácia zatvorená.",
   "@notificationCalendarDescription": {
     "description": "Toggle description for calendar event reminders."
   },
@@ -7703,5 +7711,13 @@
   "chatShareUnavailableTemporary": "Dočasný chat sa neukladá, takže nemá odkaz na zdieľanie.",
   "chatShareUnavailableHermes": "Chaty Hermes nemajú odkazy na zdieľanie.",
   "chatShareUnavailableReadOnly": "Tento chat patrí niekomu inému, takže ho nemôžete zdieľať.",
-  "chatContextNotTaken": "Tento model nemôže používať poznámky, znalosti ani webové stránky. Pred odoslaním ich odstráňte."
+  "chatContextNotTaken": "Tento model nemôže používať poznámky, znalosti ani webové stránky. Pred odoslaním ich odstráňte.",
+  "visualizationFallbackTitle": "Vizualizácia",
+  "visualizationDrawingPreview": "Kreslí sa ukážka…",
+  "visualizationPreparing": "Pripravuje sa vizualizácia…",
+  "visualizationIncomplete": "Vizualizácia je neúplná.",
+  "visualizationInvalidArguments": "Argumenty vizualizácie sú neúplné alebo neplatné.",
+  "visualizationCouldNotStart": "Vizualizáciu sa nepodarilo spustiť.",
+  "visualizationLibrariesUnavailable": "Knižnice grafov sa nepodarilo načítať, takže túto vizualizáciu nemožno vykresliť.",
+  "visualizationSendMessageTitle": "Odoslať túto správu z vizualizácie?"
 }

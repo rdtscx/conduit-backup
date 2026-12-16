@@ -20,7 +20,9 @@ It sends a notification when:
 |---|---|
 | A reply finishes | The user who sent the message. By default only for replies requested from Conduit (the request's `User-Agent` is `Conduit` or starts with `Conduit/`). Each device can switch to "All my chats". |
 | A reply fails | The same user, under the same rule. The preview is empty. |
-| Someone posts a top-level message in a channel | Every other channel member: in standard channels, members who still have read access; in group channels and DMs, the members. Thread replies and model replies don't notify. Messages posted through a channel webhook notify every member. |
+| Someone posts a top-level message in a channel | Every other channel member: in standard channels, members who still have read access; in group channels and DMs, the members. Model replies don't notify. Messages posted through a channel webhook notify every member. |
+| Someone replies in a channel thread | As in Open WebUI's own notifications: the author of the message the reply quotes, or else of the message the thread is under, and anyone it mentions. Only members, and in standard channels only those who still have read access. Model replies don't notify. Version 1.1.0 or newer of the function. |
+| A scheduled task finishes | The task's owner, on devices where they turned on that account's scheduled tasks (off until they do), whoever ran it. A failed run doesn't notify yet. Version 1.2.0 or newer of the function. |
 
 The server always sends. The device decides whether to show a notification: it
 stays quiet while Conduit is open on that chat, and it never shows the same
@@ -50,8 +52,8 @@ away.
 - **What it logs.** Only error categories and counts. It never logs endpoints,
   keys, titles, previews or message text.
 - **No new dependencies.** It uses what Open WebUI already ships (`aiohttp`,
-  `cryptography`, `pydantic`) and has no `requirements:` line, so installing it
-  never runs `pip`.
+  `cryptography`, `pydantic`, `sqlalchemy`) and has no `requirements:` line, so
+  installing it never runs `pip`.
 
 ## Requirements
 
@@ -135,14 +137,25 @@ WebUI's chat view. They are managed by Conduit; users shouldn't edit them there.
 
 ## Troubleshooting
 
-Conduit shows the status this function recorded for each device. The values
-are:
+Conduit shows the status this function recorded for each device. The function
+records it, and removes subscriptions that are dead, under a short lock on the
+user's database row. If your Open WebUI doesn't allow that lock, the function
+logs one warning, `conduit push: delivery status is not being saved: this Open
+WebUI did not allow the locked write of user valves (<error type>)`, and
+records nothing. It never writes without the lock, so Conduit shows no reason
+for a failed test, and a subscription answered with 404 or 410 isn't removed:
+the function keeps sending to it until 30 days after that device last checked
+in. A test push may also be sent a second time within its hour. Update Open
+WebUI, or report the warning with the error type it names. A warning that `a
+delivery status write failed` is a database error, such as a busy timeout. It
+is logged once for each kind of error, and again if it comes back after writes
+recover. The values are:
 
 | Status | Meaning |
 |---|---|
 | `blocked` | The endpoint is on a private address, its host doesn't resolve, or Open WebUI's URL check rejected it. See `allow_private_endpoints` and `extra_allowed_hosts`. |
-| `invalid` | The stored subscription is malformed. The function removed it; Conduit registers the device again. |
-| `gone` | The endpoint answered 404 or 410: the app was uninstalled or its push token changed. The function removed it. |
+| `invalid` | The stored subscription is malformed. The function removes it, when it can take its lock (see above); Conduit registers the device again. |
+| `gone` | The endpoint answered 404 or 410: the app was uninstalled or its push token changed. The function removes it, when it can take its lock (see above). |
 | `timeout`, `network` | The endpoint couldn't be reached in `timeout_s` seconds. Check outbound HTTPS and proxies. |
 | `rate_limited`, `server_error`, `too_large`, `rejected` | The endpoint answered 429, 5xx, 413 or another 4xx. Notifications are best effort and aren't retried. |
 

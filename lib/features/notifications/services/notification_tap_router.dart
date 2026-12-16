@@ -175,6 +175,30 @@ class AppNotificationTapNavigator implements NotificationTapNavigator {
       _ref.read(hermesApiServiceProvider)?.config.connectionId == connectionId;
 
   @override
+  void openOpenWebUiScheduledTask(String taskId) => unawaited(
+    NavigationService.router.pushNamed<void>(
+      RouteNames.scheduledTaskDetail,
+      pathParameters: {'id': taskId},
+    ),
+  );
+
+  @override
+  void openCalendarEvent(
+    String eventId, {
+    required int startAtNs,
+    required String accountId,
+  }) => unawaited(
+    NavigationService.router.pushNamed<void>(
+      RouteNames.calendar,
+      queryParameters: {
+        'event': eventId,
+        'start': '$startAtNs',
+        'account': accountId,
+      },
+    ),
+  );
+
+  @override
   void openHermesJobs() => unawaited(
     NavigationService.router.pushNamed<void>(RouteNames.hermesJobs),
   );
@@ -212,6 +236,41 @@ class AppNotificationTapNavigator implements NotificationTapNavigator {
         alreadyOpen:
             _ref.read(activeConversationProvider)?.id == conversationId,
       ),
+    );
+  }
+
+  @override
+  Future<PrimarySwitchResult> useLibreChatForChats(
+    String accountId, {
+    required bool force,
+    bool Function()? stillFrom,
+  }) => _ref
+      .read(primaryAccountSwitcherProvider)
+      .useLibreChat(accountId, force: force, stillFrom: stillFrom);
+
+  @override
+  Future<void> openLibreChatConversation(
+    String conversationId, {
+    required String title,
+  }) async {
+    // As the chat list opens it: from this account's copy, or the server.
+    final now = DateTime.now();
+    final result = await _ref
+        .read(conversationSelectionProvider.notifier)
+        .select(
+          Conversation(
+            id: conversationId,
+            title: title,
+            createdAt: now,
+            updatedAt: now,
+            metadata: {
+              kChatStorageKindMetadataKey: ChatStorageKind.libreChat.name,
+            },
+          ),
+        );
+    if (!_ref.mounted) return;
+    await _finishSelection(
+      notificationSelectionAction(result.disposition, direct: false),
     );
   }
 }

@@ -3167,9 +3167,11 @@
   "notificationSoundDescription": "Reproducir un sonido cuando llega una notificación.",
   "notificationSoundTitle": "Sonido",
   "notificationSystemDescription": "Mostrar notificaciones fuera de la app cuando está en segundo plano.",
+  "notificationNoAppBadge": "Conduit no usa el globo del icono de la app.",
   "notificationSystemTitle": "Notificaciones del sistema",
   "notificationViewAction": "Ver",
   "notificationReplyFailedBody": "No se pudo completar la respuesta.",
+  "notificationWaitingBody": "Esperando tu respuesta",
   "notificationTargetUnavailable": "La cuenta o la conexión de esta notificación ya no está en este dispositivo.",
   "notificationsEnabledDescription": "Recibir alertas cuando la app está en segundo plano y dentro de la app.",
   "notificationsEnabledTitle": "Activar notificaciones",
@@ -5088,9 +5090,13 @@
   "pushCronTitle": "Tarea programada",
   "pushTestTitle": "Las notificaciones push funcionan",
   "pushTestBody": "Esta notificación de prueba llegó desde tu servidor.",
+  "pushWaitingTitle": "Una conversación está esperando",
   "pushSectionTitle": "Notificaciones push",
   "pushEnabledTitle": "Notificaciones push",
   "pushEnabledDescription": "Recibe avisos aunque Conduit esté cerrado. Con cifrado de extremo a extremo.",
+  "pushLocalOnlyLibreChat": "Los chats LibreChat no reciben notificaciones push. Sus respuestas solo te avisan mientras Conduit está en ejecución.",
+  "pushLocalOnlyDirect": "Los chats Direct no reciben notificaciones push. Sus respuestas solo te avisan mientras Conduit está en ejecución.",
+  "pushLocalOnlyApple": "Los chats Apple no reciben notificaciones push. Sus respuestas solo te avisan mientras Conduit está en ejecución.",
   "pushUnavailableBuild": "No disponible en esta versión",
   "pushUnavailableAndroid": "No disponible en esta versión sin un distribuidor de UnifiedPush",
   "pushGetDistributor": "Conseguir un distribuidor de UnifiedPush",
@@ -5196,6 +5202,8 @@
   "pushAttentionChip": "Push necesita atención",
   "notificationScheduledTitle": "Tareas programadas",
   "notificationScheduledDescription": "Avisar cuando una tarea programada de Hermes entregue su resultado.",
+  "notificationOpenWebUiScheduledTitle": "Tareas programadas de esta cuenta",
+  "notificationOpenWebUiScheduledDescription": "Avisar cuando una tarea programada de esta cuenta se ejecute correctamente.",
   "hermesJobNotifyTitle": "Avisarme",
   "hermesJobNotifyDescription": "Enviar una notificación push cuando esta tarea entregue un resultado.",
   "pushAskAdminMessage": "¿Podrías configurar Conduit Push en nuestro servidor de Open WebUI? Permite a Conduit enviar notificaciones push con cifrado de extremo a extremo. En Panel de administración → Funciones, importa {url} y pon {functionId} como ID de la función. Guía: {guide}",
@@ -5249,7 +5257,7 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "Recordarme los eventos del calendario, incluso con la app cerrada.",
+  "notificationCalendarDescription": "Recordarme los eventos del calendario de esta cuenta, incluso con la app cerrada.",
   "@notificationCalendarDescription": {
     "description": "Toggle description for calendar event reminders."
   },
@@ -5572,5 +5580,13 @@
   "chatShareUnavailableTemporary": "Un chat temporal no se guarda, así que no tiene un enlace para compartir.",
   "chatShareUnavailableHermes": "Los chats de Hermes no tienen enlaces para compartir.",
   "chatShareUnavailableReadOnly": "Este chat pertenece a otra persona, así que no puedes compartirlo.",
-  "chatContextNotTaken": "Este modelo no puede usar notas, conocimiento ni páginas web. Quítalos para enviar."
+  "chatContextNotTaken": "Este modelo no puede usar notas, conocimiento ni páginas web. Quítalos para enviar.",
+  "visualizationFallbackTitle": "Visualización",
+  "visualizationDrawingPreview": "Dibujando vista previa…",
+  "visualizationPreparing": "Preparando la visualización…",
+  "visualizationIncomplete": "Visualización incompleta.",
+  "visualizationInvalidArguments": "Los argumentos de la visualización están incompletos o no son válidos.",
+  "visualizationCouldNotStart": "No se pudo iniciar la visualización.",
+  "visualizationLibrariesUnavailable": "No se pudieron cargar las bibliotecas de gráficos, así que esta visualización no se puede dibujar.",
+  "visualizationSendMessageTitle": "¿Enviar este mensaje desde la visualización?"
 }

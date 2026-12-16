@@ -38,13 +38,24 @@ enum NotificationKind {
   @JsonValue('reply_failed')
   replyFailed,
 
-  /// A Hermes scheduled task (cron job) delivered its result.
+  /// A scheduled task finished: a Hermes cron job delivered its result, or an
+  /// Open WebUI automation run completed.
   @JsonValue('scheduled_task')
   scheduledTask,
 
   /// A test push that proves a subscription works. Never shown by the router.
   @JsonValue('push_test')
   pushTest,
+
+  /// A chat is waiting for the user's answer (an approval or a question).
+  /// It says only which chat: the device writes the line it shows.
+  @JsonValue('chat_waiting')
+  chatWaiting,
+
+  /// An Open WebUI calendar event's alert, which the app schedules itself
+  /// (`CalendarReminderScheduler`): only a tap on one is told by this kind.
+  @JsonValue('calendar_alert')
+  calendarAlert,
 }
 
 /// The names a [NotificationKind] travels under outside Dart: its JSON value,
@@ -56,6 +67,8 @@ extension NotificationKindWireName on NotificationKind {
     NotificationKind.replyFailed => 'reply_failed',
     NotificationKind.scheduledTask => 'scheduled_task',
     NotificationKind.pushTest => 'push_test',
+    NotificationKind.chatWaiting => 'chat_waiting',
+    NotificationKind.calendarAlert => 'calendar_alert',
   };
 
   /// The kind named [name], by wire name or Dart name; null for neither.
@@ -96,7 +109,7 @@ sealed class AppNotification with _$AppNotification {
 
     /// What this notification points at, within [scope]: the chat id for an
     /// Open WebUI or Direct reply, the channel id for a channel message, the
-    /// session id for a Hermes reply, the job id for a scheduled task. Used
+    /// session id for a Hermes reply, the task's id for a scheduled task. Used
     /// both for active-view suppression and to build the tap deep link.
     required String sourceId,
 

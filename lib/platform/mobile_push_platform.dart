@@ -21,7 +21,8 @@ import 'conduit_platform_apis.g.dart';
 /// arrive while nobody listens yet are held, at most [heldEventLimit] of
 /// them, and go to the first listener. The push notification listener
 /// subscribes at startup, before the push coordinator.
-class MobilePushPlatform implements PushPlatformPort, PushFlutterApi {
+class MobilePushPlatform
+    implements PushPlatformPort, DeliveredNotificationsPort, PushFlutterApi {
   MobilePushPlatform({PushHostApi? hostApi}) : _host = hostApi ?? PushHostApi();
 
   /// How many events wait for a listener; the oldest go first.
@@ -136,6 +137,11 @@ class MobilePushPlatform implements PushPlatformPort, PushFlutterApi {
         sound: config.sound,
         enabledKinds: List<String>.of(config.enabledKinds),
         disabledScopes: List<String>.of(config.disabledScopes),
+        scopeDisabledKinds: {
+          for (final MapEntry(:key, :value)
+              in config.scopeDisabledKinds.entries)
+            key: List<String>.of(value),
+        },
         scopeLabels: Map<String, String>.of(config.scopeLabels),
         showScopeLabel: config.showScopeLabel,
         strings: Map<String, String>.of(config.strings),
@@ -152,6 +158,11 @@ class MobilePushPlatform implements PushPlatformPort, PushFlutterApi {
   @override
   Future<void> cancelScope(String scope) =>
       _call(() => _host.cancelScope(scope));
+
+  /// Native `cancelScope` takes a thread (`<scope>|<group>`) like a scope.
+  @override
+  Future<void> cancelThreads(List<String> threads) =>
+      _call(() => Future.wait(threads.map(_host.cancelScope)));
 
   @override
   Future<PushTap?> takeLaunchTap() async {

@@ -111,9 +111,7 @@ final class PushBridge: NSObject, ConduitBridge, PushHostApi {
       onMain { self.flutterApi?.onTestReceived(sid: sid, nonce: nonce) { _ in } }
     }
     let present = PresentationOnce(completionHandler)
-    // A repeat replaces a notification the user already got: keep it in
-    // Notification Center, without asking Dart to alert again.
-    if content.userInfo[PushUserInfoKey.repeated] as? Bool == true {
+    if Self.listedOnly(content) {
       present([.list])
       return true
     }
@@ -156,7 +154,7 @@ final class PushBridge: NSObject, ConduitBridge, PushHostApi {
   func requestPermission(completion: @escaping (Result<Bool, Error>) -> Void) {
     // Asking again is harmless: iOS prompts once, and flutter_local_notifications
     // keeps working because the notification center delegate is untouched.
-    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) {
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) {
       granted, error in
       DispatchQueue.main.async {
         if let error {
@@ -219,6 +217,7 @@ final class PushBridge: NSObject, ConduitBridge, PushHostApi {
         sound: config.sound,
         enabledKinds: config.enabledKinds,
         disabledScopes: config.disabledScopes,
+        scopeDisabledKinds: config.scopeDisabledKinds,
         scopeLabels: config.scopeLabels,
         showScopeLabel: config.showScopeLabel,
         strings: config.strings
@@ -247,8 +246,12 @@ final class PushBridge: NSObject, ConduitBridge, PushHostApi {
   func cancelScope(scope: String) throws {
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { notifications in
+      // A thread's (`<scope>|<group>`) are listed under it.
       let identifiers = notifications
-        .filter { Self.notification($0.request.content.userInfo, belongsTo: scope) }
+        .filter {
+          $0.request.content.threadIdentifier == scope
+            || Self.notification($0.request.content.userInfo, belongsTo: scope)
+        }
         .map(\.request.identifier)
       guard !identifiers.isEmpty else { return }
       center.removeDeliveredNotifications(withIdentifiers: identifiers)
@@ -389,6 +392,15 @@ final class PushBridge: NSObject, ConduitBridge, PushHostApi {
   /// it: as a banner, with sound only if the extension left it one. It
   /// already applied the sound setting, and silenced a push that replaced
   /// the app's own notification.
+  /// Whether a foreground push is only listed, with no banner or sound and
+  /// without asking Dart, which would alert: a repeat, which replaces a
+  /// notification the user already got, or one the extension made quiet (a
+  /// waiting prompt too old to answer, PROTOCOL section 7).
+  static func listedOnly(_ content: UNNotificationContent) -> Bool {
+    content.userInfo[PushUserInfoKey.repeated] as? Bool == true
+      || content.interruptionLevel == .passive
+  }
+
   static func fallbackPresentation(
     for content: UNNotificationContent
   ) -> UNNotificationPresentationOptions {
@@ -445,9 +457,11 @@ final class PushBridge: NSObject, ConduitBridge, PushHostApi {
   }
 
   #if DEBUG
-    /// `debug_subscription` from push/test-vectors/cp1_vectors.json, so
-    /// `tool/push/make_apns.py` fixtures sent with `xcrun simctl push`
-    /// decrypt. Its key is public: Debug builds only.
+    /// `debug_subscription` from push/test-vectors/cp1_vectors.json, so the
+    /// `tool/push/make_apns.py` fixtures encrypted to it decrypt where the
+    /// notification service extension runs: a device, not the simulator,
+    /// which does not run it for `xcrun simctl push`. Its key is public:
+    /// Debug builds only.
     private enum DebugSubscription {
       static let sid = "Y29uZHVpdC1kZWJ1Zy12MQ"
       static let scope = "owui:debug"

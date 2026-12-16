@@ -3186,9 +3186,11 @@
   "notificationSoundDescription": "Воспроизводить звук при поступлении уведомления.",
   "notificationSoundTitle": "Звук",
   "notificationSystemDescription": "Показывать уведомления вне приложения, когда оно работает в фоне.",
+  "notificationNoAppBadge": "Conduit не использует наклейку на значке приложения.",
   "notificationSystemTitle": "Системные уведомления",
   "notificationViewAction": "Просмотреть",
   "notificationReplyFailedBody": "Не удалось завершить ответ.",
+  "notificationWaitingBody": "Ждёт вашего ответа",
   "notificationTargetUnavailable": "Аккаунта или подключения из этого уведомления больше нет на этом устройстве.",
   "notificationsEnabledDescription": "Получать уведомления, когда приложение работает в фоне и внутри приложения.",
   "notificationsEnabledTitle": "Включить уведомления",
@@ -5125,9 +5127,13 @@
   "pushCronTitle": "Запланированная задача",
   "pushTestTitle": "Push-уведомления работают",
   "pushTestBody": "Это тестовое уведомление пришло с вашего сервера.",
+  "pushWaitingTitle": "Чат ждёт",
   "pushSectionTitle": "Push-уведомления",
   "pushEnabledTitle": "Push-уведомления",
   "pushEnabledDescription": "Уведомления приходят, даже когда Conduit закрыт. Сквозное шифрование.",
+  "pushLocalOnlyLibreChat": "Чаты LibreChat не получают push-уведомления. Об их ответах вы узнаете, только пока Conduit запущен.",
+  "pushLocalOnlyDirect": "Чаты Direct не получают push-уведомления. Об их ответах вы узнаете, только пока Conduit запущен.",
+  "pushLocalOnlyApple": "Чаты Apple не получают push-уведомления. Об их ответах вы узнаете, только пока Conduit запущен.",
   "pushUnavailableBuild": "Недоступно в этой сборке",
   "pushUnavailableAndroid": "Недоступно в этой сборке без дистрибьютора UnifiedPush",
   "pushGetDistributor": "Установить дистрибьютор UnifiedPush",
@@ -5233,6 +5239,8 @@
   "pushAttentionChip": "Push требует внимания",
   "notificationScheduledTitle": "Запланированные задачи",
   "notificationScheduledDescription": "Уведомлять, когда запланированная задача Hermes присылает результат.",
+  "notificationOpenWebUiScheduledTitle": "Запланированные задачи этой учётной записи",
+  "notificationOpenWebUiScheduledDescription": "Уведомлять, когда запланированная задача этой учётной записи успешно выполнена.",
   "hermesJobNotifyTitle": "Уведомить меня",
   "hermesJobNotifyDescription": "Отправлять push-уведомление, когда эта задача присылает результат.",
   "pushAskAdminMessage": "Можешь настроить Conduit Push на нашем сервере Open WebUI? Это позволит Conduit отправлять push-уведомления со сквозным шифрованием. В разделе Панель администратора → Функции импортируй {url} и укажи ID функции {functionId}. Инструкция: {guide}",
@@ -5286,7 +5294,7 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "Напоминать о событиях календаря, даже когда приложение закрыто.",
+  "notificationCalendarDescription": "Напоминать о событиях календаря этой учётной записи, даже когда приложение закрыто.",
   "@notificationCalendarDescription": {
     "description": "Toggle description for calendar event reminders."
   },
@@ -5609,5 +5617,13 @@
   "chatShareUnavailableTemporary": "Временный чат не сохраняется, поэтому у него нет ссылки для общего доступа.",
   "chatShareUnavailableHermes": "У чатов Hermes нет ссылок для общего доступа.",
   "chatShareUnavailableReadOnly": "Этот чат принадлежит другому пользователю, поэтому вы не можете им поделиться.",
-  "chatContextNotTaken": "Эта модель не может использовать заметки, знания и веб-страницы. Удалите их, чтобы отправить."
+  "chatContextNotTaken": "Эта модель не может использовать заметки, знания и веб-страницы. Удалите их, чтобы отправить.",
+  "visualizationFallbackTitle": "Визуализация",
+  "visualizationDrawingPreview": "Рисуется предпросмотр…",
+  "visualizationPreparing": "Подготовка визуализации…",
+  "visualizationIncomplete": "Визуализация не завершена.",
+  "visualizationInvalidArguments": "Аргументы визуализации неполны или недействительны.",
+  "visualizationCouldNotStart": "Не удалось запустить визуализацию.",
+  "visualizationLibrariesUnavailable": "Не удалось загрузить библиотеки диаграмм, поэтому эту визуализацию нельзя нарисовать.",
+  "visualizationSendMessageTitle": "Отправить это сообщение из визуализации?"
 }

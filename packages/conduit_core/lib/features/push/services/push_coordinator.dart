@@ -8,7 +8,11 @@ import 'package:synchronized/synchronized.dart';
 
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
 import 'package:conduit_core/features/hermes/models/hermes_job.dart';
+import 'package:conduit_core/features/notifications/models/app_notification.dart'
+    show NotificationKind;
 import 'package:conduit_core/features/notifications/models/notification_scope.dart';
+import 'package:conduit_core/features/notifications/services/notification_policy.dart'
+    show notificationKindEnabled;
 import 'package:conduit_core/features/notifications/services/hermes_push_watches.dart';
 import 'package:conduit_core/features/push/models/push_status.dart';
 import 'package:conduit_core/features/push/models/push_subscription_record.dart';
@@ -124,7 +128,9 @@ class PushCoordinator extends _$PushCoordinator {
               previous.notificationChannelEnabled !=
                   next.notificationChannelEnabled ||
               previous.notificationScheduledEnabled !=
-                  next.notificationScheduledEnabled)) {
+                  next.notificationScheduledEnabled ||
+              previous.notificationOpenWebUiScheduledEnabled !=
+                  next.notificationOpenWebUiScheduledEnabled)) {
         _onEventsChanged();
       }
       _scheduleDisplayConfig();
@@ -2106,9 +2112,8 @@ class PushCoordinator extends _$PushCoordinator {
   /// What the platform shows pushes with, from the master toggle, the
   /// notification settings, the opted-out targets and their labels.
   ///
-  /// The notifications switch belongs to each Open WebUI account (it mirrors
-  /// that account's server setting), so an account that has it off is a
-  /// disabled scope rather than a reason to drop every push.
+  /// Each Open WebUI account has its own notifications switch (its server
+  /// setting): one that is off disables that scope, not every push.
   PushDisplayConfig displayConfig() {
     final app = ref.read(appSettingsProvider);
     final targets = _targets ?? const <PushTarget>[];
@@ -2125,14 +2130,18 @@ class PushCoordinator extends _$PushCoordinator {
       enabledKinds: [
         if (app.notificationChatEnabled) ...['reply', 'reply_failed'],
         if (app.notificationChannelEnabled) 'channel',
-        if (app.notificationScheduledEnabled) 'cron',
+        if (targets.any((t) => _eventsFor(t).contains('cron'))) 'cron',
         'test',
+        'waiting',
       ],
       disabledScopes: [
         for (final target in targets)
           if (_record(target.scope).optedOut || _notificationsOff(target))
             target.scope,
       ],
+      scopeDisabledKinds: pushScopeDisabledKinds({
+        for (final target in targets) target.scope: _eventsFor(target),
+      }),
       scopeLabels: {for (final target in targets) target.scope: target.label},
       showScopeLabel: on > 1,
       strings: Map<String, String>.of(ref.read(pushLocalizedStringsProvider)),
@@ -2146,8 +2155,11 @@ class PushCoordinator extends _$PushCoordinator {
       if (target.kind == PushTargetKind.openWebUi &&
           app.notificationChannelEnabled)
         'channel',
-      if (target.kind == PushTargetKind.hermes &&
-          app.notificationScheduledEnabled)
+      if (notificationKindEnabled(
+        NotificationKind.scheduledTask,
+        app,
+        scope: target.scope,
+      ))
         'cron',
     ];
   }
@@ -2496,39 +2508,24 @@ class PushCoordinator extends _$PushCoordinator {
 /// setting: [activeValue] (the app settings' value) for the active account,
 /// its stored copy for any other.
 ///
-/// Hermes and Direct belong to the device rather than to an account, so
+/// Hermes, Direct and LibreChat belong to the device, not an account, so
 /// they follow the device-level switch: the value stored without an
 /// account. It is what the Notifications page shows and edits while no Open
 /// WebUI account is active, and the page keeps it in step with the active
 /// account's switch otherwise ([SettingsService.setNotificationsEnabled]),
 /// so it is always the one the user set last. One never stored follows
-/// [activeValue].
+/// [activeValue], except for LibreChat, which only that choice turns on.
 bool notificationsEnabledForScope(String scope, {required bool activeValue}) {
   switch (NotificationScope.tryParse(scope)) {
     case OpenWebUiNotificationScope(:final accountId):
       if (accountId == currentPreferenceAccountId()) return activeValue;
       return openWebUiAccountNotificationsEnabled(accountId);
-    case HermesNotificationScope() || DirectNotificationScope():
-      return PreferencesStore.getBool(PreferenceKeys.notificationsEnabled) ??
-          activeValue;
     case null:
       return activeValue;
+    case final scope:
+      return PreferencesStore.getBool(PreferenceKeys.notificationsEnabled) ??
+          (scope is! LibreChatNotificationScope && activeValue);
   }
-}
-
-/// An Open WebUI account's own notifications switch, read from its stored
-/// copy of the server setting. One that never stored it follows the
-/// device-wide value until the per-account copy has run, as the settings do.
-bool openWebUiAccountNotificationsEnabled(String accountId) {
-  final stored = PreferencesStore.getBool(
-    accountScopedPreferenceKey(PreferenceKeys.notificationsEnabled, accountId),
-  );
-  if (stored != null) return stored;
-  final migrated =
-      PreferencesStore.getBool(PreferenceKeys.accountScopedSettingsMigrated) ==
-      true;
-  if (migrated) return false;
-  return PreferencesStore.getBool(PreferenceKeys.notificationsEnabled) ?? false;
 }
 
 /// A Hermes job's delivery targets could not be read, so "Notify me" is

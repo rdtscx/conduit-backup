@@ -17,6 +17,7 @@ import 'package:conduit_core/features/notifications/models/app_notification.dart
 import 'package:conduit_core/features/notifications/models/notification_scope.dart';
 
 import 'package:conduit_core/features/notifications/models/notification_tap.dart';
+import 'package:conduit_core/features/notifications/services/notification_threads.dart';
 import 'package:conduit_core/features/notifications/services/notification_router.dart';
 
 export 'package:conduit_core/features/notifications/models/notification_tap.dart';
@@ -145,7 +146,7 @@ class LocalNotificationService
     // The plugin singleton keeps this callback registered after dispose(), so a
     // late tap could otherwise add to a closed controller and throw.
     if (_taps.isClosed) return;
-    final tap = NotificationTap.tryDecode(response.payload);
+    final tap = _tapOf(response.payload);
     if (tap != null) {
       _taps.add(tap);
     }
@@ -157,8 +158,14 @@ class LocalNotificationService
     if (!Platform.isAndroid && !Platform.isIOS) return null;
     final details = await _plugin.getNotificationAppLaunchDetails();
     if (details?.didNotificationLaunchApp != true) return null;
-    return NotificationTap.tryDecode(details?.notificationResponse?.payload);
+    return _tapOf(details?.notificationResponse?.payload);
   }
+
+  /// What a tapped notification of this app opens: a message's target, or a
+  /// calendar reminder's event.
+  static NotificationTap? _tapOf(String? payload) =>
+      NotificationTap.tryDecode(payload) ??
+      ScheduledCalendarReminder.tryDecode(0, payload)?.tap;
 
   Future<bool> requestPermissions() async {
     if (Platform.isAndroid) {
@@ -173,11 +180,7 @@ class LocalNotificationService
           .resolvePlatformSpecificImplementation<
             IOSFlutterLocalNotificationsPlugin
           >();
-      return await ios?.requestPermissions(
-            alert: true,
-            badge: true,
-            sound: true,
-          ) ??
+      return await ios?.requestPermissions(alert: true, sound: true) ??
           false;
     }
     return false;
@@ -219,9 +222,7 @@ class LocalNotificationService
     if (!_initialized) await initialize();
 
     final l10n = currentAppLocalizations();
-    final title = notification.title.isNotEmpty
-        ? notification.title
-        : l10n.notificationDefaultTitle;
+    final title = notificationDisplayTitle(notification, l10n);
     final body = notificationDisplayBody(notification, l10n);
 
     final androidDetails = AndroidNotificationDetails(
@@ -233,12 +234,13 @@ class LocalNotificationService
       icon: '@mipmap/ic_launcher',
       playSound: playSound,
       tag: notification.dedupKey,
+      groupKey: notificationThreadOf(notification),
     );
     final iosDetails = DarwinNotificationDetails(
       presentAlert: true,
-      presentBadge: true,
+      presentBadge: false,
       presentSound: playSound,
-      threadIdentifier: notificationThreadIdentifier(notification),
+      threadIdentifier: notificationThreadOf(notification),
     );
 
     try {
@@ -344,6 +346,8 @@ class LocalNotificationService
         payload: ScheduledCalendarReminder.encode(
           key: reminder.key,
           scope: scope,
+          eventId: reminder.eventId,
+          startAtNs: reminder.startAtNs,
           fireAt: reminder.fireAt,
           fingerprint: calendarReminderFingerprint(
             reminder,
@@ -389,6 +393,8 @@ class LocalNotificationService
         payload: ScheduledCalendarReminder.encode(
           key: reminder.key,
           scope: scope,
+          eventId: reminder.eventId,
+          startAtNs: reminder.startAtNs,
           fireAt: reminder.fireAt,
           fingerprint: '',
         ),
@@ -427,7 +433,7 @@ class LocalNotificationService
       ),
       iOS: DarwinNotificationDetails(
         presentAlert: true,
-        presentBadge: true,
+        presentBadge: false,
         presentSound: playSound,
         threadIdentifier: '$scope|calendar',
       ),
@@ -527,26 +533,27 @@ LocalNotificationService localNotificationService(Ref ref) {
   return service;
 }
 
+/// The title a notification is shown with: its own, or when it has none, a
+/// waiting chat's line or the generic one, as the push receivers write them.
+String notificationDisplayTitle(
+  AppNotification notification,
+  AppLocalizations l10n,
+) => switch (notification.kind) {
+  _ when notification.title.isNotEmpty => notification.title,
+  NotificationKind.chatWaiting => l10n.pushWaitingTitle,
+  _ => l10n.notificationDefaultTitle,
+};
+
 /// The text a notification is shown with: its body, or for a failed reply
-/// without one, that the reply failed. The system notification and the
-/// in-app banner both say it.
+/// without one, that the reply failed; for a waiting chat, always the
+/// device's own line. The system notification and the in-app banner both
+/// say it.
 String notificationDisplayBody(
   AppNotification notification,
   AppLocalizations l10n,
-) =>
-    notification.body.isEmpty &&
-        notification.kind == NotificationKind.replyFailed
-    ? l10n.notificationReplyFailedBody
-    : notification.body;
-
-/// The iOS thread a notification is listed under: its group, scoped to the
-/// account that posted it, the same way the push extension builds it, so a
-/// local notification and a push for the same chat share one thread and two
-/// accounts never share one.
-@visibleForTesting
-String notificationThreadIdentifier(AppNotification notification) {
-  final group = notification.group;
-  return group == null || group.isEmpty
-      ? notification.scope
-      : '${notification.scope}|$group';
-}
+) => switch (notification.kind) {
+  NotificationKind.chatWaiting => l10n.notificationWaitingBody,
+  NotificationKind.replyFailed when notification.body.isEmpty =>
+    l10n.notificationReplyFailedBody,
+  _ => notification.body,
+};

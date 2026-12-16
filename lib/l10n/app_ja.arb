@@ -4992,9 +4992,11 @@
   "notificationSoundDescription": "通知が届いたときに音を再生します。",
   "notificationSoundTitle": "サウンド",
   "notificationSystemDescription": "アプリがバックグラウンドにあるとき、アプリ外に通知を表示します。",
+  "notificationNoAppBadge": "Conduit はアプリアイコンのバッジを使用しません。",
   "notificationSystemTitle": "システム通知",
   "notificationViewAction": "表示",
   "notificationReplyFailedBody": "返信を完了できませんでした。",
+  "notificationWaitingBody": "あなたの回答を待っています",
   "notificationTargetUnavailable": "この通知のアカウントまたは接続は、このデバイスにもうありません。",
   "notificationsEnabledDescription": "アプリがバックグラウンドにあるときやアプリ内で通知を受け取ります。",
   "notificationsEnabledTitle": "通知を有効にする",
@@ -6913,9 +6915,13 @@
   "pushCronTitle": "スケジュールされたタスク",
   "pushTestTitle": "プッシュ通知は正常に動作しています",
   "pushTestBody": "このテスト通知はあなたのサーバーから届きました。",
+  "pushWaitingTitle": "チャットが待っています",
   "pushSectionTitle": "プッシュ通知",
   "pushEnabledTitle": "プッシュ通知",
   "pushEnabledDescription": "Conduit を閉じていても通知を受け取れます。エンドツーエンドで暗号化されます。",
+  "pushLocalOnlyLibreChat": "LibreChat のチャットにはプッシュ通知がありません。応答の通知は Conduit の実行中にのみ届きます。",
+  "pushLocalOnlyDirect": "Direct のチャットにはプッシュ通知がありません。応答の通知は Conduit の実行中にのみ届きます。",
+  "pushLocalOnlyApple": "Apple のチャットにはプッシュ通知がありません。応答の通知は Conduit の実行中にのみ届きます。",
   "pushUnavailableBuild": "このビルドでは利用できません",
   "pushUnavailableAndroid": "このビルドでは UnifiedPush ディストリビューターが必要です",
   "pushGetDistributor": "UnifiedPush ディストリビューターを入手",
@@ -7021,6 +7027,8 @@
   "pushAttentionChip": "プッシュの確認が必要です",
   "notificationScheduledTitle": "スケジュールされたタスク",
   "notificationScheduledDescription": "Hermes のスケジュールされたタスクが結果を届けたときに通知します。",
+  "notificationOpenWebUiScheduledTitle": "このアカウントのスケジュールされたタスク",
+  "notificationOpenWebUiScheduledDescription": "このアカウントのスケジュールされたタスクが正常に実行されたときに通知します。",
   "hermesJobNotifyTitle": "通知する",
   "hermesJobNotifyDescription": "このジョブが結果を届けたときにプッシュ通知を送ります。",
   "pushAskAdminMessage": "うちの Open WebUI サーバーに Conduit Push を設定してもらえますか? これで Conduit がエンドツーエンドで暗号化されたプッシュ通知を送れるようになります。管理者パネル → 関数 で {url} をインポートし、関数 ID を {functionId} にしてください。設定ガイド: {guide}",
@@ -7074,7 +7082,7 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "アプリを閉じていてもカレンダーの予定を通知します。",
+  "notificationCalendarDescription": "アプリを閉じていても、このアカウントのカレンダーの予定を通知します。",
   "@notificationCalendarDescription": {
     "description": "Toggle description for calendar event reminders."
   },
@@ -7397,5 +7405,13 @@
   "chatShareUnavailableTemporary": "一時チャットは保存されないため、共有するリンクがありません。",
   "chatShareUnavailableHermes": "Hermes のチャットには共有するリンクがありません。",
   "chatShareUnavailableReadOnly": "このチャットは他のユーザーのものなので、共有できません。",
-  "chatContextNotTaken": "このモデルはメモ、ナレッジ、Webページを使えません。送信するには削除してください。"
+  "chatContextNotTaken": "このモデルはメモ、ナレッジ、Webページを使えません。送信するには削除してください。",
+  "visualizationFallbackTitle": "ビジュアライゼーション",
+  "visualizationDrawingPreview": "プレビューを描画中…",
+  "visualizationPreparing": "ビジュアライゼーションを準備中…",
+  "visualizationIncomplete": "ビジュアライゼーションが未完了です。",
+  "visualizationInvalidArguments": "ビジュアライゼーションの引数が不完全か無効です。",
+  "visualizationCouldNotStart": "ビジュアライゼーションを開始できませんでした。",
+  "visualizationLibrariesUnavailable": "グラフライブラリを読み込めなかったため、このビジュアライゼーションを描画できません。",
+  "visualizationSendMessageTitle": "ビジュアライゼーションからこのメッセージを送信しますか？"
 }

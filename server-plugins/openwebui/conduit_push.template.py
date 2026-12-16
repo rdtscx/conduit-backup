@@ -2,7 +2,7 @@
 title: Conduit Push
 author: cogwheel0
 author_url: https://github.com/cogwheel0/conduit
-version: 1.0.1
+version: 1.2.0
 required_open_webui_version: 0.11.0
 license: GPL-3.0
 description: End-to-end encrypted push notifications for the Conduit app. Each notification is encrypted on this server to a key that only exists on the user's device.
@@ -11,9 +11,11 @@ conduit_protocol: 1
 
 # Conduit Push for Open WebUI
 #
-# Sends Conduit push notifications when a reply finishes or fails, and when
-# someone posts in a channel. Every notification is encrypted here, on this
-# server, to the receiving device's own P-256 key (Web Push, RFC 8291). It is
+# Sends Conduit push notifications when a reply finishes or fails, when
+# someone posts in a channel, when a channel thread reply is addressed to
+# someone, and when a scheduled task finishes. Every notification is encrypted
+# here, on this server, to the receiving device's own P-256 key (Web Push,
+# RFC 8291). It is
 # then posted to that device's push endpoint: either the Conduit relay, which
 # forwards the ciphertext to Apple or Google, or the user's own UnifiedPush
 # distributor. Nothing between this server and the device can read it.
@@ -80,11 +82,17 @@ DEFAULT_EVENTS = ("reply", "reply_failed", "channel")
 # Open WebUI 0.14.0 renamed the reply events, and hands a function the new names.
 _REPLY_FINISHED = ("chat.finished", "chat.response_completed")
 _REPLY_FAILED = ("chat.failed", "chat.response_failed")
+# A scheduled task's run (an Open WebUI automation). A failed run doesn't
+# notify: a cron push can't say it failed, and its error stays here.
+_TASK_FINISHED = "automation.run_completed"
 STALE_AFTER_S = 30 * 24 * 3600
 TEST_MAX_AGE_S = 3600
 SEND_CONCURRENCY = 16
 MAX_PENDING_JOBS = 1000
 NONCE_MEMORY = 4096
+# Warn-once keys for a failed status write: one per kind of failure, cleared
+# when a write succeeds.
+_LOCKED_WRITE = "locked-write:"
 SSRF_CACHE_SIZE = 2048
 SSRF_OK_TTL_S = 600
 SSRF_BLOCKED_TTL_S = 60
@@ -593,6 +601,70 @@ async def _read_user_valves(function_id: str, user_id: str) -> Optional[Dict[str
     return dict(stored) if isinstance(stored, dict) else None
 
 
+class _LockedWriteUnsupported(Exception):
+    """Open WebUI's internals are not what the locked write needs."""
+
+
+async def _update_user_valves_locked(function_id: str, user_id: str, change: Any) -> bool:
+    """Changes one user's valves for this function under a lock on their row.
+
+    Open WebUI writes a user's settings back whole, from a read taken before,
+    with no version check, so a write built from an earlier read replaces a
+    save made since: the app removing a device, for example. Here the user's
+    row is locked first with a no-op UPDATE, as Open WebUI locks a function's
+    own row (models/functions.py, _lock_function): on Postgres that holds the
+    row until commit, and on SQLite it takes the database's write lock. The
+    settings are then read, `change` is applied to this function's valves, and
+    the settings go back exactly as read with only that key replaced, all in
+    one transaction. A save that commits first is read; one that comes later
+    waits for the lock and goes on top.
+
+    `change` returns the valves to write, or None to write nothing. Returns
+    whether it wrote. Raises _LockedWriteUnsupported when Open WebUI's
+    internals are not what this expects, and whatever the database raises
+    when the write fails; the caller then writes nothing.
+    """
+    try:
+        from open_webui.internal.db import get_async_db_context
+        from open_webui.models.users import User
+        from open_webui.utils.valves import decrypt_valves, encrypt_valves
+        from sqlalchemy import select, update
+
+        user_key, settings_column = User.id, User.settings
+    except (ImportError, AttributeError) as error:
+        raise _LockedWriteUnsupported(type(error).__name__) from error
+
+    async with get_async_db_context() as session:
+        await session.execute(
+            update(User)
+            .where(user_key == user_id)
+            .values(settings=settings_column)
+            .execution_options(synchronize_session=False)
+        )
+        row = (await session.execute(select(settings_column).where(user_key == user_id))).first()
+        if row is None:
+            await session.rollback()
+            return False
+        settings = dict(row[0]) if isinstance(row[0], dict) else {}
+        functions = dict(settings.get("functions") or {})
+        valves = dict(functions.get("valves") or {})
+        changed = change(dict(decrypt_valves(valves.get(function_id))))
+        if changed is None:
+            await session.rollback()
+            return False
+        valves[function_id] = encrypt_valves(changed)
+        functions["valves"] = valves
+        settings["functions"] = functions
+        await session.execute(
+            update(User)
+            .where(user_key == user_id)
+            .values(settings=settings)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        return True
+
+
 class Event:
     class Valves(BaseModel):
         allow_private_endpoints: bool = Field(
@@ -642,7 +714,7 @@ class Event:
         if not isinstance(event, dict):
             return
         name = name or event.get("event")
-        if name not in (*_REPLY_FINISHED, *_REPLY_FAILED, "message.created", "function.valves_updated"):
+        if name not in (*_REPLY_FINISHED, *_REPLY_FAILED, _TASK_FINISHED, "message.created", "function.valves_updated"):
             return
         function_id = function_id or (__name__[len("function_"):] if __name__.startswith("function_") else "conduit_push")
         data = event.get("data") if isinstance(event.get("data"), dict) else {}
@@ -653,6 +725,10 @@ class Event:
 
         if name in (*_REPLY_FINISHED, *_REPLY_FAILED):
             self._spawn("reply", self._on_chat(function_id, name, data, _from_conduit(request), valves))
+        elif name == _TASK_FINISHED:
+            run_id = _text(data.get("run_id")) or _text(event.get("id"))
+            if _text(subject.get("id")) and run_id:
+                self._spawn("task", self._on_task(function_id, data, subject["id"], run_id, valves))
         elif name == "message.created":
             if data.get("channel_id") and _text(subject.get("id")):
                 self._spawn("channel", self._on_channel(function_id, data, actor, subject["id"], valves))
@@ -740,6 +816,32 @@ class Event:
         )
         await self._deliver(function_id, {user_id: [(sub, note) for sub in targets]}, valves)
 
+    async def _on_task(
+        self, function_id: str, data: Dict[str, Any], automation_id: str, run_id: str, valves: Any
+    ) -> None:
+        from open_webui.models.automations import Automations
+
+        # The task's owner, whoever ran it (by hand, by webhook or on schedule).
+        automation = await Automations.get_by_id(automation_id)
+        user_id = _text(_attr(automation, "user_id"))
+        if not user_id:
+            return
+        stored = await _read_user_valves(function_id, user_id)
+        targets = [sub for sub in self._usable(stored, valves) if "cron" in sub.events]
+        if not targets:
+            return
+        note = cp.build(
+            "cron",
+            SOURCE,
+            ids={"job": automation_id, "run": run_id},
+            title=_text(data.get("name")) or _text(_attr(automation, "name")),
+            body="",
+            dedup_key="cron:" + automation_id + ":" + run_id,
+            group="cron:" + automation_id,
+            clean=False,
+        )
+        await self._deliver(function_id, {user_id: [(sub, note) for sub in targets]}, valves)
+
     async def _on_channel(
         self, function_id: str, data: Dict[str, Any], actor: Dict[str, Any], message_id: str, valves: Any
     ) -> None:
@@ -749,15 +851,21 @@ class Event:
         from open_webui.models.channels import Channels
         from open_webui.models.messages import Messages
 
+        async def read_message(id: str) -> Any:
+            try:
+                return await Messages.get_message_by_id(id, include_thread_replies=False)
+            except TypeError:
+                return await Messages.get_message_by_id(id)
+
         channel_id = _text(data.get("channel_id"))
-        try:
-            message = await Messages.get_message_by_id(message_id, include_thread_replies=False)
-        except TypeError:
-            message = await Messages.get_message_by_id(message_id)
+        message = await read_message(message_id)
         if message is None or _attr(message, "channel_id") != channel_id:
             return
-        if _attr(message, "parent_id"):
-            return  # Thread replies don't notify.
+        if _attr(_attr(message, "meta"), "model_id"):
+            # A model's reply: Open WebUI inserts it empty, as a message of
+            # whoever asked for it, and fills it in later. The message that
+            # asked has notified those it addressed already.
+            return
         channel = await Channels.get_channel_by_id(channel_id)
         if channel is None or _attr(channel, "deleted_at") or _attr(channel, "archived_at"):
             return
@@ -769,11 +877,21 @@ class Event:
         mentioned = {
             m.group(1) for m in _USER_MENTION.finditer(_text(_attr(message, "content")))
         }
+        addressed = None
+        thread = _text(_attr(message, "parent_id"))
+        if thread:
+            # A thread reply notifies whom Open WebUI's own channel.replied and
+            # channel.mentioned do: the author of the message it replies to, or
+            # else of the one the thread is under, and everyone it mentions.
+            addressed = set(mentioned)
+            target = await read_message(_text(_attr(message, "reply_to_id")) or thread)
+            if target is not None and _attr(target, "channel_id") == channel_id:
+                addressed.add(_text(_attr(target, "user_id")))
         recipients = list(
             dict.fromkeys(
                 uid
                 for uid, muted in ((_text(_attr(m, "user_id")), _attr(m, "is_channel_muted")) for m in members)
-                if not muted or uid in mentioned
+                if (addressed is None or uid in addressed) and (not muted or uid in mentioned)
             )
         )
         kind = _attr(channel, "type")
@@ -1000,23 +1118,23 @@ class Event:
     ) -> None:
         """Records delivery status and prunes dead or stale subscriptions.
 
-        Under a per-user lock it works the change out on one read of the
-        valves. If anything changes, it reads them again just before writing
-        and applies the change to that fresh copy, reusing the first pass's
-        parsing, so a device that subscribed meanwhile is kept and the gap
-        between the read that is written back and the write is as short as it
-        can be.
+        Under a per-user lock it works the change out on one plain read of
+        the valves, so nothing is locked when nothing changes. If anything
+        does, it applies the change again, reusing the first pass's parsing,
+        to the valves as they stand under a lock on the user's database row
+        (_update_user_valves_locked), and writes them in the same transaction.
+        A device that subscribed or unsubscribed meanwhile, from any worker or
+        from the app over REST, is kept as it is: this write never replaces a
+        save it did not read.
 
-        It can't close that gap. The lock only orders this worker's commits,
-        and Open WebUI has no compare-and-set, so a write that lands inside it
-        is overwritten: from another worker, or from the app saving the valves
-        over REST, for example a device subscribing.
+        When that locked write fails, nothing is written: a write without the
+        lock could bring back a device that was removed. It says so once for
+        each kind of failure (this Open WebUI not offering what the write
+        needs, or the write failing, by the error's type) until a write
+        succeeds again.
 
-        Writes go through the model method, which doesn't publish an event, so
-        nothing loops.
+        The write doesn't publish an event, so nothing loops.
         """
-        from open_webui.models.functions import Functions
-
         now = int(time.time())
         cap = valves.max_subscriptions_per_user
         parse = _ParseCache()
@@ -1024,7 +1142,23 @@ class Event:
             stored = await _read_user_valves(function_id, user_id)
             if stored is None or not _merge_commit(stored, now, cap, statuses, dead, parse):
                 return
-            fresh = await _read_user_valves(function_id, user_id)
-            if fresh is None or not _merge_commit(fresh, now, cap, statuses, dead, parse):
-                return
-            await Functions.update_user_valves_by_id_and_user_id(function_id, user_id, fresh)
+
+            def change(fresh: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                return fresh if _merge_commit(fresh, now, cap, statuses, dead, parse) else None
+
+            try:
+                await _update_user_valves_locked(function_id, user_id, change)
+            except _LockedWriteUnsupported as error:
+                self._warn_once(
+                    _LOCKED_WRITE + "unsupported",
+                    "conduit push: delivery status is not being saved: this Open WebUI did not "
+                    "allow the locked write of user valves (%s)" % error,
+                )
+            except Exception as error:
+                kind = type(error).__name__
+                self._warn_once(
+                    _LOCKED_WRITE + kind,
+                    "conduit push: a delivery status write failed, and nothing was written (%s)" % kind,
+                )
+            else:
+                self._warned = {key for key in self._warned if not key.startswith(_LOCKED_WRITE)}

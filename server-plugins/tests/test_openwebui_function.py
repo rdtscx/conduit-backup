@@ -15,10 +15,12 @@ import logging
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
 import types
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -94,6 +96,7 @@ class World:
         self.messages = {}
         self.access = {}
         self.titles = {}
+        self.automations = {}
         self.blocked_hosts = set()
         self.dns = {}  # host -> addresses; any other name resolves to a public address
         self.validated = []
@@ -227,6 +230,12 @@ def _install(monkeypatch, world, real_aiohttp=False):
             message = world.messages.get(id)
             return SimpleNamespace(**message) if message else None
 
+    class Automations:
+        async def get_by_id(self, id, db=None):
+            check("get_automation")
+            automation = world.automations.get(id)
+            return SimpleNamespace(**automation) if automation else None
+
     class Chats:
         async def get_chat_title_by_id(self, id):
             check("get_chat_title")
@@ -258,6 +267,7 @@ def _install(monkeypatch, world, real_aiohttp=False):
     module("open_webui.models.channels", Channels=Channels())
     module("open_webui.models.messages", Messages=Messages())
     module("open_webui.models.chats", Chats=Chats())
+    module("open_webui.models.automations", Automations=Automations())
     module("open_webui.routers.channels", get_channel_users_with_access=get_channel_users_with_access)
     # The function must not rely on Open WebUI's SSRF-safe session, so none is offered.
     module("open_webui.retrieval.web.utils", validate_url=validate_url)
@@ -310,7 +320,28 @@ def world(monkeypatch):
 
 @pytest.fixture
 def plugin(monkeypatch, world):
-    return load_function(monkeypatch)
+    module = load_function(monkeypatch)
+    world.locked_write = getattr(module, "_update_user_valves_locked", None)
+
+    async def locked_write(function_id, user_id, change):
+        # Open WebUI's row lock, faked: the change applies to what is stored
+        # now, with nothing landing between its read and its write.
+        check = world.calls.append
+        check("update_user_valves")
+        if "update_user_valves" in world.fail:
+            raise RuntimeError("database is down: update_user_valves")
+        assert function_id == FID
+        if user_id not in world.valves:
+            return False
+        changed = change(copy.deepcopy(world.valves[user_id]))
+        if changed is None:
+            return False
+        world.writes.append((user_id, copy.deepcopy(changed)))
+        world.valves[user_id] = copy.deepcopy(changed)
+        return True
+
+    monkeypatch.setattr(module, "_update_user_valves_locked", locked_write, raising=False)
+    return module
 
 
 @pytest.fixture
@@ -367,7 +398,7 @@ def assert_push(device, post, kind, dk, ttl):
     assert post.headers["Content-Encoding"] == "aes128gcm"
     assert post.headers["Content-Type"] == "application/octet-stream"
     assert post.headers["TTL"] == str(ttl)
-    assert post.headers["Urgency"] == "high"
+    assert post.headers["Urgency"] == ("normal" if kind == "cron" else "high")
     assert post.headers["Topic"] == wp.topic(device.auth, dk)
     assert post.allow_redirects is False
     payload = device.open(post)
@@ -404,7 +435,7 @@ def test_frontmatter_becomes_the_manifest():
         "license", "description", "conduit_protocol",
     }
     assert manifest["title"] == "Conduit Push"
-    assert manifest["version"] == "1.0.1"
+    assert manifest["version"] == "1.2.0"
     assert manifest["required_open_webui_version"] == "0.11.0"
     assert manifest["conduit_protocol"] == "1"
     assert manifest["license"] == "GPL-3.0"
@@ -539,6 +570,64 @@ def test_replies_for_users_without_subscriptions_send_nothing(world, fn):
     assert world.posts == [] and world.writes == []
 
 
+# Scheduled tasks (Open WebUI automations)
+
+
+def automation_world(world, *devices, owner="u1", events=("reply", "reply_failed", "channel", "cron")):
+    world.automations["auto1"] = {"id": "auto1", "user_id": owner, "name": "Morning digest"}
+    for device in devices:
+        device.entry["events"] = list(events)
+    world.subscribe(owner, *devices)
+
+
+def ran(name="automation.run_completed", automation="auto1", data=None, actor_id="u1"):
+    return dict(name=name, data=data if data is not None else {"name": "Morning digest", "chat_id": "c9"},
+                actor={"id": actor_id, "name": "U", "type": "user"}, subject={"type": "automation", "id": automation})
+
+
+def test_a_finished_scheduled_task_reaches_its_owners_devices_that_list_cron(world, fn):
+    phone, tablet = Device(), Device()
+    automation_world(world, phone)
+    tablet.entry["events"] = ["reply", "channel"]
+    world.subscribe("u1", phone, tablet)
+    dispatch(fn, **ran())
+    (post,) = world.posts
+    payload = assert_push(phone, post, "cron", "cron:auto1:evt", 259200)
+    assert payload["src"] == "owui"
+    assert payload["ids"] == {"job": "auto1", "run": "evt"}
+    assert payload["t"] == "Morning digest" and payload["b"] == ""
+    assert payload["g"] == "cron:auto1"
+
+
+def test_a_scheduled_task_notifies_its_owner_whoever_ran_it(world, fn):
+    owner, other = Device(), Device()
+    automation_world(world, other, owner="u2")
+    automation_world(world, owner, owner="u1")
+    # Run by hand by someone it was shared with, or through its webhook.
+    dispatch(fn, **ran(actor_id="u2"))
+    assert [post.url for post in world.posts] == [owner.endpoint]
+
+
+def test_a_scheduled_task_needs_cron_on_the_device_and_a_known_task(world, fn):
+    phone = Device()
+    automation_world(world, phone, events=("reply", "reply_failed", "channel"))
+    dispatch(fn, **ran())
+    assert world.posts == []
+
+    automation_world(world, phone)
+    dispatch(fn, **ran(automation="gone"))
+    assert world.posts == []
+
+
+def test_a_failed_scheduled_task_does_not_notify_yet(world, fn):
+    # A cron push cannot say it failed, and its error text stays on the server.
+    phone = Device()
+    automation_world(world, phone)
+    dispatch(fn, **ran(name="automation.run_failed", data={"name": "Morning digest", "error": "secret details",
+                                                            "user_id": "u1", "run_id": "r1"}))
+    assert world.posts == [] and "get_automation" not in world.calls
+
+
 # Channels
 
 
@@ -608,13 +697,110 @@ def test_dm_title_is_the_sender(world, fn):
     assert payload["t"] == "Alice" and payload["a"] == "Alice"
 
 
-def test_thread_replies_and_chat_messages_do_not_notify(world, fn):
-    channel_world(world)
-    world.messages["msg1"]["parent_id"] = "root"
+def thread_reply(world, parent_author="c", reply_to=None, content="Agreed"):
+    """msg1 becomes Alice's reply in the thread under Carol's (or another's) message."""
+    world.messages["root"] = {
+        "id": "root", "channel_id": "ch1", "user_id": parent_author, "parent_id": None,
+        "content": "Plan the picnic", "user": {"id": parent_author, "name": world.names[parent_author]},
+    }
+    world.messages["msg1"].update(parent_id="root", reply_to_id=reply_to, content=content)
+
+
+def test_a_thread_reply_reaches_the_author_it_replies_under_and_those_it_mentions(world, fn):
+    devices = channel_world(world, members=("a", "b", "c", "d"))
+    thread_reply(world, content="Count me in, <@U:b|Bob>")
+    dispatch(fn, **posted(world))
+    # Carol wrote the message the thread is under; Bob is mentioned; Dan is neither.
+    assert sorted(post.url for post in world.posts) == sorted([devices["b"].endpoint, devices["c"].endpoint])
+    payload = assert_push(devices["c"], world.posts_to(devices["c"])[0], "channel", "channel:ch1:msg1", 86400)
+    assert payload["ids"] == {"channel": "ch1", "msg": "msg1"}
+    assert payload["t"] == "#design" and payload["a"] == "Alice"
+    assert payload["b"] == "Count me in, @Bob"
+
+
+def test_a_thread_reply_that_quotes_a_message_reaches_its_author_instead(world, fn):
+    # As in Open WebUI: the message replied to, when there is one, else the thread's.
+    devices = channel_world(world, members=("a", "b", "c", "d"))
+    world.messages["quoted"] = {
+        "id": "quoted", "channel_id": "ch1", "user_id": "d", "parent_id": "root", "content": "Sandwiches?",
+        "user": {"id": "d", "name": "Dan"},
+    }
+    thread_reply(world, reply_to="quoted")
+    dispatch(fn, **posted(world))
+    assert [post.url for post in world.posts] == [devices["d"].endpoint]
+
+
+def test_a_thread_reply_keeps_the_channel_rules(world, fn):
+    # A muted author hears only when mentioned.
+    devices = channel_world(world, muted=("b", "c"), members=("a", "b", "c", "d"))
+    thread_reply(world, content="Count me in, <@U:b|Bob>")
+    dispatch(fn, **posted(world))
+    assert [post.url for post in world.posts] == [devices["b"].endpoint]
+
+    # Replying under one's own message tells nobody.
+    world.posts.clear()
+    devices = channel_world(world, members=("a", "b", "c"))
+    thread_reply(world, parent_author="a")
     dispatch(fn, **posted(world))
     assert world.posts == []
 
-    world.calls.clear()
+    # Standard channels: only members who can still read it.
+    devices = channel_world(world, kind=None, members=("a", "b", "c", "d"), access=("a", "b", "d"))
+    thread_reply(world, content="Count me in, <@U:b|Bob> and <@U:d|Dan>")
+    world.members["ch1"] = [m for m in world.members["ch1"] if m["user_id"] != "d"]
+    dispatch(fn, **posted(world))
+    # Carol lost access; Dan has access but never joined.
+    assert [post.url for post in world.posts] == [devices["b"].endpoint]
+
+
+def test_a_thread_replys_delivery_keeps_devices_added_or_removed_meanwhile(world, fn):
+    # Carol's devices change while the push to her is out: the app adds one,
+    # then removes another. Delivery status is written to what is stored then.
+    devices = channel_world(world, members=("a", "c"))
+    thread_reply(world)
+    old, newcomer = Device(), Device()
+    world.subscribe("c", devices["c"], old)
+    world.responses[old.endpoint] = 201
+
+    def app_subscribes_and_removes():
+        world.subscribe("c", devices["c"], newcomer)
+
+    # A channel finds its recipients in one batch read; the commit's first
+    # look is the first single read, and the app writes right after it.
+    world.after_read[1] = app_subscribes_and_removes
+    dispatch(fn, **posted(world))
+    assert sorted(post.url for post in world.posts) == sorted([devices["c"].endpoint, old.endpoint])
+    assert [entry["sid"] for entry in world.stored("c")] == [devices["c"].sid, newcomer.sid]
+
+
+def test_a_models_reply_notifies_no_one(world, fn):
+    # Alice asks a model while replying in the thread under Bob's message. Open
+    # WebUI inserts the model's reply as an empty thread message by Alice,
+    # marked with the model, and fills it in later.
+    devices = channel_world(world, members=("a", "b", "c"))
+    world.names["b"] = "Bob"
+    thread_reply(world, parent_author="b", content="")
+    world.messages["msg1"]["meta"] = {"model_id": "gpt", "model_name": "GPT"}
+    dispatch(fn, **posted(world))
+    assert world.posts == []
+
+    # In "channel" response mode the model's reply is a top-level message.
+    devices = channel_world(world, members=("a", "b", "c"))
+    world.messages["msg1"].update(content="", meta={"model_id": "gpt", "model_name": "GPT"})
+    dispatch(fn, **posted(world))
+    assert world.posts == []
+
+
+def test_a_thread_reply_under_another_channels_message_reaches_only_mentions(world, fn):
+    devices = channel_world(world, members=("a", "b", "c"))
+    thread_reply(world)
+    world.messages["root"]["channel_id"] = "elsewhere"
+    dispatch(fn, **posted(world))
+    assert world.posts == []
+
+
+def test_chat_messages_do_not_notify(world, fn):
+    channel_world(world)
     dispatch(fn, name="message.created", data={"chat_id": "c1", "role": "user", "content_preview": "hi"},
              actor={"id": "a", "type": "user"}, subject={"type": "message", "id": "m1"})
     assert world.posts == [] and world.calls == []
@@ -747,22 +933,280 @@ def test_commit_applies_its_change_to_a_fresh_read(world, fn, plugin, monkeypatc
         stored["subscriptions"] = json.dumps(world.stored("u1") + [newcomer.entry])
 
     # Read 1 finds the targets; read 2 is the commit's first look, and the app
-    # writes right after it.
+    # writes right after it. The commit's write reads under the lock.
     world.after_read[2] = app_subscribes_a_device
     dispatch(fn, **finished())
     assert [entry["sid"] for entry in world.stored("u1")] == [fine.sid, newcomer.sid]
     assert {sid: s["err"] for sid, s in world.status("u1").items()} == {gone.sid: "gone", fine.sid: None}
-    assert world.calls.count("get_user_valves") == 3 and len(world.writes) == 1
-    # The fresh read only parses what changed since the first look.
+    assert world.calls.count("get_user_valves") == 2 and len(world.writes) == 1
+    # The locked read only parses what changed since the first look.
     assert parsed_by_commit == [gone.sid, fine.sid, newcomer.sid]
 
-    # Nothing to change: one look, no second read and no write.
+    # Nothing to change: one look, no locked read and no write.
     delivered = {"code": 201, "at": int(time.time()), "err": None}
     world.subscribe("u1", fine, newcomer, status={fine.sid: delivered, newcomer.sid: delivered})
     world.calls.clear()
     writes = len(world.writes)
     dispatch(fn, **finished(msg="m2"))
     assert world.calls.count("get_user_valves") == 2 and len(world.writes) == writes
+
+
+# Open WebUI's database for real: its user table on a SQLite file, through
+# SQLAlchemy and aiosqlite at the versions Open WebUI pins, with its read and
+# write of user valves as Open WebUI's own code does them.
+
+
+def _sealed(valves):
+    return "enc:" + json.dumps(valves)
+
+
+def _opened(value):
+    if isinstance(value, dict):
+        return value
+    return json.loads(value[4:]) if isinstance(value, str) and value.startswith("enc:") else {}
+
+
+class Store:
+    def __init__(self, path, journal, busy_ms=5000):
+        from sqlalchemy import JSON, Column, String, event
+        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+        from sqlalchemy.orm import declarative_base
+        from sqlalchemy.pool import NullPool
+
+        self.path = str(path)
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute('CREATE TABLE "user" (id VARCHAR PRIMARY KEY, settings JSON)')
+            conn.commit()
+        # Each dispatch runs its own event loop: no connection outlives one.
+        self.engine = create_async_engine("sqlite+aiosqlite:///" + self.path, poolclass=NullPool)
+
+        @event.listens_for(self.engine.sync_engine, "connect")
+        def pragmas(connection, _record):
+            cursor = connection.cursor()
+            cursor.execute("PRAGMA journal_mode=" + journal)
+            cursor.execute("PRAGMA busy_timeout=%d" % busy_ms)
+            cursor.close()
+
+        class User(declarative_base()):
+            __tablename__ = "user"
+            id = Column(String, primary_key=True)
+            settings = Column(JSON, nullable=True)
+
+        self.User = User
+        self.sessions = async_sessionmaker(bind=self.engine, class_=AsyncSession, autocommit=False, autoflush=False)
+
+    def install(self, monkeypatch):
+        """Open WebUI's session, user model, valve encryption and user-valve methods, on this file."""
+        from sqlalchemy import select
+
+        store = self
+
+        @asynccontextmanager
+        async def get_async_db_context(db=None):
+            async with store.sessions() as session:
+                yield session
+
+        class Functions:
+            # As open_webui/models/functions.py at the pin: the read in one
+            # session, then the user read and written back whole in others.
+            async def get_user_valves_by_id_and_user_id(self, id, user_id, db=None):
+                async with get_async_db_context() as session:
+                    result = await session.execute(select(store.User.settings).filter_by(id=user_id))
+                    settings = result.scalar_one_or_none() or {}
+                return _opened(settings.get("functions", {}).get("valves", {}).get(id))
+
+            async def update_user_valves_by_id_and_user_id(self, id, user_id, valves, db=None):
+                async with get_async_db_context() as session:
+                    user = await session.get(store.User, user_id)
+                    settings = copy.deepcopy(user.settings or {})
+                settings.setdefault("functions", {}).setdefault("valves", {})[id] = _sealed(valves)
+                async with get_async_db_context() as session:
+                    user = await session.get(store.User, user_id)
+                    user.settings = settings
+                    await session.commit()
+                return valves
+
+        for name in ("open_webui.internal",):
+            monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+        monkeypatch.setitem(
+            sys.modules, "open_webui.internal.db",
+            types.SimpleNamespace(get_async_db_context=get_async_db_context, __name__="open_webui.internal.db"),
+        )
+        monkeypatch.setattr(sys.modules["open_webui.models.users"], "User", self.User, raising=False)
+        monkeypatch.setattr(sys.modules["open_webui.models.functions"], "Functions", Functions())
+        monkeypatch.setattr(sys.modules["open_webui.utils.valves"], "decrypt_valves", _opened)
+        monkeypatch.setattr(sys.modules["open_webui.utils.valves"], "encrypt_valves", _sealed, raising=False)
+
+    def settings(self, user_id):
+        with closing(sqlite3.connect(self.path)) as conn:
+            row = conn.execute('SELECT settings FROM "user" WHERE id = ?', (user_id,)).fetchone()
+        return json.loads(row[0]) if row and row[0] else None
+
+    def put(self, user_id, settings):
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute('INSERT OR REPLACE INTO "user" (id, settings) VALUES (?, ?)', (user_id, json.dumps(settings)))
+            conn.commit()
+
+    def valves(self, user_id):
+        return _opened(self.settings(user_id)["functions"]["valves"][FID])
+
+    def stored(self, user_id):
+        return json.loads(self.valves(user_id)["subscriptions"])
+
+    def app_saves(self, user_id, entries, read):
+        """The app saving the valves over REST, as Open WebUI writes them: the
+        whole settings it read, with this function's valves replaced. Waits
+        for no lock: a held one raises at once."""
+        settings = copy.deepcopy(read)
+        valves = _opened(settings["functions"]["valves"][FID])
+        valves["subscriptions"] = json.dumps(entries)
+        settings["functions"]["valves"][FID] = _sealed(valves)
+        with closing(sqlite3.connect(self.path, timeout=0, isolation_level=None)) as conn:
+            conn.execute('UPDATE "user" SET settings = ? WHERE id = ?', (json.dumps(settings), user_id))
+
+
+@pytest.fixture(params=["delete", "wal"])
+def store(request, world, monkeypatch, tmp_path):
+    store = Store(tmp_path / "webui.db", request.param)
+    store.install(monkeypatch)
+    return store
+
+
+def test_a_save_landing_while_the_function_writes_is_never_undone(store, monkeypatch):
+    plugin = load_function(monkeypatch)
+    fn = plugin.Event()
+    leaving, staying, joining = Device(origin="any"), Device(origin="any"), Device(origin="any")
+    others = {"ui": {"theme": "dark"}, "functions": {"valves": {"weather": _sealed({"city": "Oslo"})}}}
+    store.put("u1", copy.deepcopy(others))
+    settings = store.settings("u1")
+    settings["functions"]["valves"][FID] = _sealed(
+        {"subscriptions": json.dumps([leaving.entry, staying.entry]), "status": "{}"}
+    )
+    store.put("u1", settings)
+
+    merge, looks, read, refused = plugin._merge_commit, [], {}, []
+
+    def merge_then_app_saves(stored, *args):
+        changed = merge(stored, *args)
+        looks.append(changed)
+        if len(looks) == 2:
+            # The function has read what it writes back. The app saves now:
+            # one device unsubscribes and another subscribes.
+            read.update(store.settings("u1"))
+            try:
+                store.app_saves("u1", [staying.entry, joining.entry], read)
+            except sqlite3.OperationalError as error:
+                refused.append(str(error))
+        return changed
+
+    monkeypatch.setattr(plugin, "_merge_commit", merge_then_app_saves)
+    dispatch(fn, **finished())
+    # Held off by the function's lock, the save goes in once it is let go,
+    # as Open WebUI's would after waiting, from what it read before.
+    if refused:
+        store.app_saves("u1", [staying.entry, joining.entry], read)
+
+    assert looks == [True, True]
+    assert [entry["sid"] for entry in store.stored("u1")] == [staying.sid, joining.sid]
+    assert refused == ["database is locked"]
+    settings = store.settings("u1")
+    assert settings["ui"] == others["ui"]
+    assert settings["functions"]["valves"]["weather"] == others["functions"]["valves"]["weather"]
+
+
+def test_the_locked_write_changes_only_this_functions_valves(store, world, monkeypatch):
+    plugin = load_function(monkeypatch)
+    fn = plugin.Event()
+    gone, phone = Device(origin="any"), Device(origin="any")
+    store.put("u1", {
+        "ui": {"theme": "dark", "chatBubble": True},
+        "functions": {"valves": {
+            "weather": _sealed({"city": "Oslo"}),
+            FID: _sealed({"subscriptions": json.dumps([gone.entry, phone.entry]), "status": "{}"}),
+        }},
+    })
+    before = store.settings("u1")
+    world.responses[gone.endpoint] = 410
+    dispatch(fn, **finished())
+
+    after = store.settings("u1")
+    assert after["ui"] == before["ui"]
+    assert after["functions"]["valves"]["weather"] == before["functions"]["valves"]["weather"]
+    assert after["functions"]["valves"][FID].startswith("enc:")
+    assert [entry["sid"] for entry in store.stored("u1")] == [phone.sid]
+    status = json.loads(store.valves("u1")["status"])
+    assert {sid: entry["err"] for sid, entry in status.items()} == {gone.sid: "gone", phone.sid: None}
+
+
+def test_without_the_locked_write_nothing_is_written_and_it_says_so_once(world, monkeypatch, caplog):
+    # This harness offers no open_webui.internal.db: as a future Open WebUI
+    # that moved it would.
+    plugin = load_function(monkeypatch)
+    fn = plugin.Event()
+    gone, phone = Device(origin="any"), Device(origin="any")
+    world.subscribe("u1", gone, phone)
+    world.responses[gone.endpoint] = 410
+    caplog.set_level(logging.WARNING)
+    dispatch(fn, **finished())
+    dispatch(fn, **finished(msg="m2"))
+
+    assert world.writes == []
+    assert [entry["sid"] for entry in world.stored("u1")] == [gone.sid, phone.sid]
+    warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+    assert warnings == [
+        "conduit push: delivery status is not being saved: this Open WebUI did not "
+        "allow the locked write of user valves (ModuleNotFoundError)"
+    ]
+    for secret in (gone.sid, phone.sid, gone.endpoint, phone.endpoint, "u1", "c1", "Trip ideas"):
+        assert secret not in caplog.text
+
+
+def test_a_failed_status_write_says_so_by_kind_until_one_succeeds(world, monkeypatch, tmp_path, caplog):
+    # A database that answers "locked" at once: no wait in this test.
+    store = Store(tmp_path / "webui.db", "delete", busy_ms=0)
+    store.install(monkeypatch)
+    plugin = load_function(monkeypatch)
+    fn = plugin.Event()
+    phone = Device(origin="any")
+    store.put("u1", {"functions": {"valves": {FID: _sealed({"subscriptions": json.dumps([phone.entry])})}}})
+    caplog.set_level(logging.WARNING)
+
+    def warnings():
+        return [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+
+    def deliver_while_locked(msg):
+        # Another writer holds the database: the lock can't be taken.
+        with closing(sqlite3.connect(store.path, isolation_level=None)) as holder:
+            holder.execute("BEGIN IMMEDIATE")
+            dispatch(fn, **finished(msg=msg))
+            holder.execute("ROLLBACK")
+
+    failed = "conduit push: a delivery status write failed, and nothing was written (%s)"
+    deliver_while_locked("m1")
+    assert warnings() == [failed % "OperationalError"]
+    # The same kind again: said once.
+    deliver_while_locked("m2")
+    assert len(warnings()) == 1
+    # Another kind is still said.
+    locked = plugin._update_user_valves_locked
+
+    async def outage(*args):
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(plugin, "_update_user_valves_locked", outage)
+    dispatch(fn, **finished(msg="m3"))
+    assert warnings()[1:] == [failed % "ConnectionRefusedError"]
+    assert "status" not in store.valves("u1")
+
+    # A write that succeeds re-arms them.
+    monkeypatch.setattr(plugin, "_update_user_valves_locked", locked)
+    dispatch(fn, **finished(msg="m4"))
+    assert phone.sid in json.loads(store.valves("u1")["status"])
+    store.put("u1", {"functions": {"valves": {FID: _sealed({"subscriptions": json.dumps([phone.entry])})}}})
+    deliver_while_locked("m5")
+    assert warnings()[2:] == [failed % "OperationalError"]
+    for secret in (phone.sid, phone.endpoint, "u1", "c1", "Trip ideas", str(tmp_path)):
+        assert secret not in caplog.text
 
 
 def test_status_is_written_only_when_it_changes(world, fn):

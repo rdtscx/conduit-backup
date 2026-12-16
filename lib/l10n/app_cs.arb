@@ -5298,9 +5298,11 @@
   "notificationSoundDescription": "Přehrát zvuk při příchodu oznámení.",
   "notificationSoundTitle": "Zvuk",
   "notificationSystemDescription": "Zobrazit oznámení mimo aplikaci, když běží na pozadí.",
+  "notificationNoAppBadge": "Conduit nepoužívá odznak na ikoně aplikace.",
   "notificationSystemTitle": "Systémová oznámení",
   "notificationViewAction": "Zobrazit",
   "notificationReplyFailedBody": "Odpověď se nepodařilo dokončit.",
+  "notificationWaitingBody": "Čeká na vaši odpověď",
   "notificationTargetUnavailable": "Účet nebo připojení tohoto oznámení už v tomto zařízení není.",
   "notificationsEnabledDescription": "Dostávat upozornění, když je aplikace na pozadí i v aplikaci.",
   "notificationsEnabledTitle": "Zapnout oznámení",
@@ -7219,9 +7221,13 @@
   "pushCronTitle": "Naplánovaná úloha",
   "pushTestTitle": "Push oznámení fungují",
   "pushTestBody": "Toto testovací oznámení přišlo z vašeho serveru.",
+  "pushWaitingTitle": "Chat čeká",
   "pushSectionTitle": "Push oznámení",
   "pushEnabledTitle": "Push oznámení",
   "pushEnabledDescription": "Upozorní vás, i když je Conduit zavřený. Koncově šifrováno.",
+  "pushLocalOnlyLibreChat": "Chaty LibreChat nedostávají push oznámení. Na jejich odpovědi tě upozorníme, jen když Conduit běží.",
+  "pushLocalOnlyDirect": "Chaty Direct nedostávají push oznámení. Na jejich odpovědi tě upozorníme, jen když Conduit běží.",
+  "pushLocalOnlyApple": "Chaty Apple nedostávají push oznámení. Na jejich odpovědi tě upozorníme, jen když Conduit běží.",
   "pushUnavailableBuild": "V tomto sestavení není k dispozici",
   "pushUnavailableAndroid": "V tomto sestavení není k dispozici bez distributoru UnifiedPush",
   "pushGetDistributor": "Získat distributor UnifiedPush",
@@ -7327,6 +7333,8 @@
   "pushAttentionChip": "Push vyžaduje pozornost",
   "notificationScheduledTitle": "Naplánované úlohy",
   "notificationScheduledDescription": "Upozornit, když naplánovaná úloha Hermes doručí výsledek.",
+  "notificationOpenWebUiScheduledTitle": "Naplánované úlohy tohoto účtu",
+  "notificationOpenWebUiScheduledDescription": "Upozornit, když naplánovaná úloha tohoto účtu úspěšně proběhne.",
   "hermesJobNotifyTitle": "Upozornit mě",
   "hermesJobNotifyDescription": "Poslat push oznámení, když tato úloha doručí výsledek.",
   "pushAskAdminMessage": "Mohl bys na našem serveru Open WebUI nastavit Conduit Push? Conduit pak může posílat koncově šifrovaná push oznámení. V Panelu správce → Funkce importuj {url} a nastav ID funkce na {functionId}. Návod: {guide}",
@@ -7380,7 +7388,7 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "Připomínat události v kalendáři, i když je aplikace zavřená.",
+  "notificationCalendarDescription": "Připomínat události v kalendáři tohoto účtu, i když je aplikace zavřená.",
   "@notificationCalendarDescription": {
     "description": "Toggle description for calendar event reminders."
   },
@@ -7703,5 +7711,13 @@
   "chatShareUnavailableTemporary": "Dočasný chat se neukládá, takže nemá odkaz ke sdílení.",
   "chatShareUnavailableHermes": "Chaty Hermes nemají odkazy ke sdílení.",
   "chatShareUnavailableReadOnly": "Tento chat patří někomu jinému, takže ho nemůžete sdílet.",
-  "chatContextNotTaken": "Tento model nemůže používat poznámky, znalosti ani webové stránky. Před odesláním je odeberte."
+  "chatContextNotTaken": "Tento model nemůže používat poznámky, znalosti ani webové stránky. Před odesláním je odeberte.",
+  "visualizationFallbackTitle": "Vizualizace",
+  "visualizationDrawingPreview": "Kreslení náhledu…",
+  "visualizationPreparing": "Příprava vizualizace…",
+  "visualizationIncomplete": "Vizualizace je neúplná.",
+  "visualizationInvalidArguments": "Argumenty vizualizace jsou neúplné nebo neplatné.",
+  "visualizationCouldNotStart": "Vizualizaci se nepodařilo spustit.",
+  "visualizationLibrariesUnavailable": "Knihovny grafů se nepodařilo načíst, takže tuto vizualizaci nelze vykreslit.",
+  "visualizationSendMessageTitle": "Odeslat tuto zprávu z vizualizace?"
 }

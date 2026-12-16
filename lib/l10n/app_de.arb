@@ -3167,9 +3167,11 @@
   "notificationSoundDescription": "Einen Ton abspielen, wenn eine Benachrichtigung eintrifft.",
   "notificationSoundTitle": "Ton",
   "notificationSystemDescription": "Benachrichtigungen außerhalb der App anzeigen, wenn sie im Hintergrund läuft.",
+  "notificationNoAppBadge": "Conduit verwendet kein Kennzeichen auf dem App-Symbol.",
   "notificationSystemTitle": "Systembenachrichtigungen",
   "notificationViewAction": "Ansehen",
   "notificationReplyFailedBody": "Die Antwort konnte nicht abgeschlossen werden.",
+  "notificationWaitingBody": "Wartet auf deine Antwort",
   "notificationTargetUnavailable": "Das Konto oder die Verbindung dieser Benachrichtigung ist nicht mehr auf diesem Gerät.",
   "notificationsEnabledDescription": "Benachrichtigungen erhalten, wenn die App im Hintergrund läuft und in der App.",
   "notificationsEnabledTitle": "Benachrichtigungen aktivieren",
@@ -5088,9 +5090,13 @@
   "pushCronTitle": "Geplante Aufgabe",
   "pushTestTitle": "Push-Benachrichtigungen funktionieren",
   "pushTestBody": "Diese Testbenachrichtigung kam von deinem Server.",
+  "pushWaitingTitle": "Ein Chat wartet",
   "pushSectionTitle": "Push-Benachrichtigungen",
   "pushEnabledTitle": "Push-Benachrichtigungen",
   "pushEnabledDescription": "Benachrichtigt dich, auch wenn Conduit geschlossen ist. Ende-zu-Ende-verschlüsselt.",
+  "pushLocalOnlyLibreChat": "LibreChat-Chats erhalten keine Push-Benachrichtigungen. Über ihre Antworten wirst du nur benachrichtigt, solange Conduit läuft.",
+  "pushLocalOnlyDirect": "Direct-Chats erhalten keine Push-Benachrichtigungen. Über ihre Antworten wirst du nur benachrichtigt, solange Conduit läuft.",
+  "pushLocalOnlyApple": "Apple-Chats erhalten keine Push-Benachrichtigungen. Über ihre Antworten wirst du nur benachrichtigt, solange Conduit läuft.",
   "pushUnavailableBuild": "In dieser Version nicht verfügbar",
   "pushUnavailableAndroid": "In dieser Version nur mit einem UnifiedPush-Distributor verfügbar",
   "pushGetDistributor": "UnifiedPush-Distributor besorgen",
@@ -5196,6 +5202,8 @@
   "pushAttentionChip": "Push braucht Aufmerksamkeit",
   "notificationScheduledTitle": "Geplante Aufgaben",
   "notificationScheduledDescription": "Benachrichtigen, wenn eine geplante Hermes-Aufgabe ihr Ergebnis liefert.",
+  "notificationOpenWebUiScheduledTitle": "Geplante Aufgaben dieses Kontos",
+  "notificationOpenWebUiScheduledDescription": "Benachrichtigen, wenn eine geplante Aufgabe dieses Kontos erfolgreich ausgeführt wurde.",
   "hermesJobNotifyTitle": "Benachrichtige mich",
   "hermesJobNotifyDescription": "Eine Push-Benachrichtigung senden, wenn dieser Job ein Ergebnis liefert.",
   "pushAskAdminMessage": "Könntest du Conduit Push auf unserem Open-WebUI-Server einrichten? Damit kann Conduit Ende-zu-Ende-verschlüsselte Push-Benachrichtigungen senden. Importiere unter Admin-Bereich → Funktionen {url} und setze die Funktions-ID auf {functionId}. Anleitung: {guide}",
@@ -5249,7 +5257,7 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "An Kalendertermine erinnern, auch wenn die App geschlossen ist.",
+  "notificationCalendarDescription": "An Kalendertermine dieses Kontos erinnern, auch wenn die App geschlossen ist.",
   "@notificationCalendarDescription": {
     "description": "Toggle description for calendar event reminders."
   },
@@ -5572,5 +5580,13 @@
   "chatShareUnavailableTemporary": "Ein temporärer Chat wird nicht gespeichert und hat daher keinen Link zum Teilen.",
   "chatShareUnavailableHermes": "Hermes-Chats haben keine Links zum Teilen.",
   "chatShareUnavailableReadOnly": "Dieser Chat gehört jemand anderem, daher kannst du ihn nicht teilen.",
-  "chatContextNotTaken": "Dieses Modell kann keine Notizen, kein Wissen und keine Webseiten verwenden. Entferne sie, um zu senden."
+  "chatContextNotTaken": "Dieses Modell kann keine Notizen, kein Wissen und keine Webseiten verwenden. Entferne sie, um zu senden.",
+  "visualizationFallbackTitle": "Visualisierung",
+  "visualizationDrawingPreview": "Vorschau wird gezeichnet …",
+  "visualizationPreparing": "Visualisierung wird vorbereitet …",
+  "visualizationIncomplete": "Visualisierung unvollständig.",
+  "visualizationInvalidArguments": "Die Argumente der Visualisierung sind unvollständig oder ungültig.",
+  "visualizationCouldNotStart": "Die Visualisierung konnte nicht starten.",
+  "visualizationLibrariesUnavailable": "Die Diagrammbibliotheken konnten nicht geladen werden, daher kann diese Visualisierung nicht gezeichnet werden.",
+  "visualizationSendMessageTitle": "Diese Nachricht aus der Visualisierung senden?"
 }

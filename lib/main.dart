@@ -251,7 +251,9 @@ void main() {
   if (!kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.android)) {
-    PushPlatformPort.hostDefault = MobilePushPlatform();
+    final push = MobilePushPlatform();
+    PushPlatformPort.hostDefault = push;
+    DeliveredNotificationsPort.hostDefault = push;
   }
   // The preference store is a host capability too; installed
   // before bootstrap awaits its first synchronous read.
@@ -492,6 +494,29 @@ void main() {
                     error: error,
                     stackTrace: stackTrace,
                   );
+                }),
+              );
+            };
+          }),
+          // A LibreChat account signed out of takes its notifications with
+          // it, posted or still being routed.
+          hostNotificationScopeEndedProvider.overrideWith((ref) {
+            return (scope) {
+              if (ref.read(notificationRouterProvider.exists)) {
+                ref.read(notificationRouterProvider).signedOut(scope);
+              }
+              unawaited(
+                Future.wait([
+                  ref.read(localNotificationServiceProvider).cancelScope(scope),
+                  ref.read(pushPlatformPortProvider).cancelScope(scope),
+                ]).catchError((Object error, StackTrace stackTrace) {
+                  DebugLogger.error(
+                    'scope-ended-notification-clear-failed',
+                    scope: 'notifications/system',
+                    error: error,
+                    stackTrace: stackTrace,
+                  );
+                  return const <void>[];
                 }),
               );
             };

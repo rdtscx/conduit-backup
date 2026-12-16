@@ -4,13 +4,24 @@ import 'package:riverpod/riverpod.dart';
 import 'package:conduit_core/auth/auth_state_manager.dart' show AuthStatus;
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart'
     show authStatusProvider;
+import 'package:conduit_core/features/calendar/calendar_reminders.dart'
+    show calendarAlertOf;
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
+import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
+    show
+        LibreChatNeedsSignIn,
+        activeLibreChatAccountProvider,
+        libreChatDatabaseProvider,
+        libreChatSessionProvider;
 import 'package:conduit_core/features/notifications/models/app_notification.dart';
 import 'package:conduit_core/features/notifications/models/notification_scope.dart';
 import 'package:conduit_core/features/notifications/services/cp1_notification_mapper.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/backend_mode_providers.dart';
 import 'package:conduit_core/providers/openwebui_accounts_controller.dart';
+import 'package:conduit_core/providers/account_change_superseded.dart';
+import 'package:conduit_core/providers/primary_account_providers.dart'
+    show primaryAccountProvider;
 import 'package:conduit_core/providers/primary_account_switcher.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 
@@ -54,26 +65,43 @@ NotificationAdmission notificationAdmission(
   };
 }
 
-enum NotificationDestination { chat, channel, session, jobs, direct }
+enum NotificationDestination {
+  chat,
+  channel,
+  task,
+  calendarEvent,
+  session,
+  jobs,
+  direct,
+  libreChat,
+}
 
 /// Validate the kind before switching account. Only legacy taps omit scope.
 ({NotificationScope? scope, NotificationDestination destination})?
 notificationDestination(NotificationKind kind, String? rawScope) {
   final scope = NotificationScope.tryParse(rawScope);
   if (rawScope != null && scope == null) return null;
+  // A waiting prompt opens its chat, where its card is.
   final reply =
       kind == NotificationKind.chatCompletion ||
-      kind == NotificationKind.replyFailed;
+      kind == NotificationKind.replyFailed ||
+      kind == NotificationKind.chatWaiting;
   final destination = switch (scope) {
     OpenWebUiNotificationScope() ||
     null when reply => NotificationDestination.chat,
     OpenWebUiNotificationScope() || null
         when kind == NotificationKind.channelMessage =>
       NotificationDestination.channel,
+    OpenWebUiNotificationScope() when kind == NotificationKind.scheduledTask =>
+      NotificationDestination.task,
+    OpenWebUiNotificationScope() when kind == NotificationKind.calendarAlert =>
+      NotificationDestination.calendarEvent,
     HermesNotificationScope() when reply => NotificationDestination.session,
     HermesNotificationScope() when kind == NotificationKind.scheduledTask =>
       NotificationDestination.jobs,
     DirectNotificationScope() when reply => NotificationDestination.direct,
+    LibreChatNotificationScope() when reply =>
+      NotificationDestination.libreChat,
     _ => null,
   };
   return destination == null ? null : (scope: scope, destination: destination);
@@ -114,6 +142,18 @@ abstract interface class NotificationTapNavigator {
   /// Opens channel [channelId] of the active Open WebUI account.
   void openChannel(String channelId);
 
+  /// Opens scheduled task [taskId] of the active Open WebUI account.
+  void openOpenWebUiScheduledTask(String taskId);
+
+  /// Opens the occurrence of calendar event [eventId] starting at
+  /// [startAtNs] in Open WebUI account [accountId], which was just made the
+  /// active one; the calendar refuses it once another account is.
+  void openCalendarEvent(
+    String eventId, {
+    required int startAtNs,
+    required String accountId,
+  });
+
   /// Opens session [sessionId] of the Hermes connection [connectionId], which
   /// was just put in use; nothing, when another connection took its place
   /// meanwhile. [title] is the notification's, for when the session list
@@ -129,6 +169,22 @@ abstract interface class NotificationTapNavigator {
 
   /// Opens the on-device conversation [conversationId], or says it is gone.
   Future<void> openDirectConversation(
+    String conversationId, {
+    required String title,
+  });
+
+  /// Gives the Chats tab to LibreChat with [accountId] in use, as the
+  /// Accounts page does. [force] stops a reply still being written.
+  /// [stillFrom] is asked at the switch's turn, as
+  /// [PrimaryAccountSwitcher.useLibreChat] asks it.
+  Future<PrimarySwitchResult> useLibreChatForChats(
+    String accountId, {
+    required bool force,
+    bool Function()? stillFrom,
+  });
+
+  /// Opens chat [conversationId] of the LibreChat account in use.
+  Future<void> openLibreChatConversation(
     String conversationId, {
     required String title,
   });
@@ -198,6 +254,8 @@ class NotificationTapRouter {
           }
         case HermesNotificationScope(:final connectionId):
           if (!await _enterHermesConnection(connectionId)) return;
+        case LibreChatNotificationScope(:final accountId):
+          if (!await _enterLibreChatAccount(accountId)) return;
         case DirectNotificationScope() || null:
           break;
       }
@@ -205,6 +263,20 @@ class NotificationTapRouter {
       switch (target.destination) {
         case NotificationDestination.channel:
           _navigator.openChannel(sourceId);
+        case NotificationDestination.task:
+          _navigator.openOpenWebUiScheduledTask(sourceId);
+        case NotificationDestination.calendarEvent:
+          final alert = calendarAlertOf(sourceId);
+          final accountId = switch (target.scope) {
+            OpenWebUiNotificationScope(:final accountId) => accountId,
+            _ => null,
+          };
+          if (alert == null || accountId == null) return;
+          _navigator.openCalendarEvent(
+            alert.eventId,
+            startAtNs: alert.startAtNs,
+            accountId: accountId,
+          );
         case NotificationDestination.chat:
           await _navigator.openOpenWebUiChat(sourceId);
         case NotificationDestination.jobs:
@@ -226,6 +298,8 @@ class NotificationTapRouter {
           );
         case NotificationDestination.direct:
           await _navigator.openDirectConversation(sourceId, title: title);
+        case NotificationDestination.libreChat:
+          await _navigator.openLibreChatConversation(sourceId, title: title);
       }
     } catch (e, st) {
       DebugLogger.error(
@@ -381,6 +455,76 @@ class NotificationTapRouter {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     return true;
+  }
+
+  bool _libreChatInUse(String accountId) =>
+      _ref.mounted &&
+      _ref.read(primaryAccountKindProvider) == PrimaryAccountKind.libreChat &&
+      _ref.read(activeLibreChatAccountProvider)?.id == accountId;
+
+  /// Gives the Chats tab to LibreChat with [accountId] in use, asking first
+  /// when that stops a reply, as the Accounts page does. Returns whether
+  /// that account is in use with its chats ready to open.
+  Future<bool> _enterLibreChatAccount(String accountId) async {
+    if (_libreChatInUse(accountId)) return _awaitLibreChatChats(accountId);
+    PrimarySwitchResult result;
+    try {
+      final from = _ref.read(primaryAccountProvider);
+      result = await _navigator.useLibreChatForChats(accountId, force: false);
+      if (result == PrimarySwitchResult.blockedByActiveReply) {
+        if (!await _navigator.confirmSwitchStopsReply()) return false;
+        // The answer was about the reply of the account then in charge:
+        // another tap or switch meanwhile makes it no answer for this one.
+        if (!_ref.mounted || _ref.read(primaryAccountProvider) != from) {
+          return false;
+        }
+        // Asked again at the switch's turn: one queued or running ahead of
+        // it may still change the account in charge.
+        result = await _navigator.useLibreChatForChats(
+          accountId,
+          force: true,
+          stillFrom: () => _ref.read(primaryAccountProvider) == from,
+        );
+      }
+    } on AccountChangeSuperseded {
+      return false;
+    } catch (error, stackTrace) {
+      DebugLogger.error(
+        'primary-switch-failed',
+        scope: 'notifications/center',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _navigator.showError();
+      return false;
+    }
+    switch (result) {
+      case PrimarySwitchResult.unknownAccount:
+        _navigator.showTargetUnavailable();
+        return false;
+      case PrimarySwitchResult.blockedByActiveReply:
+        return false;
+      case PrimarySwitchResult.done:
+        return _awaitLibreChatChats(accountId);
+    }
+  }
+
+  /// Waits for [accountId]'s session to load and its chats' database to
+  /// open, which a switch or a cold launch leaves under way. False when it
+  /// needs a sign-in (the app asks for one itself), another account takes
+  /// over, or nothing settles in time.
+  Future<bool> _awaitLibreChatChats(String accountId) async {
+    final deadline = clock.now().add(_settleTimeout);
+    while (true) {
+      if (!_libreChatInUse(accountId)) return false;
+      if (_ref.read(libreChatDatabaseProvider) != null) return true;
+      if (_ref.read(libreChatSessionProvider).asData?.value
+          is LibreChatNeedsSignIn) {
+        return false;
+      }
+      if (clock.now().isAfter(deadline)) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
   }
 
   /// Makes [connectionId] the Hermes connection in use, with Hermes on.

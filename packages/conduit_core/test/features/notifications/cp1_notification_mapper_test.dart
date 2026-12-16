@@ -128,10 +128,40 @@ void main() {
       check(n.group).equals('hermes:20261010_101500_ab12cd');
     });
 
+    // The prompt stays on the server: the device writes the line it shows.
+    test('a Hermes waiting prompt opens its session, and keeps no text', () {
+      final n = mapCase('hermes_waiting');
+      check(n.kind).equals(NotificationKind.chatWaiting);
+      check(n.sourceId).equals('20261010_101500_ab12cd');
+      check(n.title).equals('Refactor plan');
+      check(n.group).equals('hermes:20261010_101500_ab12cd');
+      final withText = appNotificationFromCp1({
+        ...(cases.singleWhere((c) => c['name'] == 'hermes_waiting')['payload']
+            as Map<String, dynamic>),
+        'b': 'rm -rf ~/work',
+      }, scope: 'hermes:h')!;
+      check(withText.body).equals('');
+    });
+
     test('a Hermes cron result opens its job', () {
       final n = mapCase('hermes_cron');
       check(n.kind).equals(NotificationKind.scheduledTask);
       check(n.sourceId).equals('a1b2c3d4e5f6');
+    });
+
+    test('an Open WebUI scheduled task opens that task', () {
+      final n = appNotificationFromCp1({
+        ..._reply(ids: const {'job': 'auto-1', 'run': 'r-1'}),
+        'k': 'cron',
+        't': 'Morning digest',
+        'b': '',
+        'dk': 'cron:auto-1:r-1',
+        'g': 'cron:auto-1',
+      }, scope: 'owui:acct-1')!;
+      check(n.kind).equals(NotificationKind.scheduledTask);
+      check(n.sourceId).equals('auto-1');
+      check(n.title).equals('Morning digest');
+      check(n.dedupKey).equals('owui:acct-1|cron:auto-1:r-1');
     });
 
     test('a Hermes delivery from no job is kept, under its dedup key', () {
@@ -204,7 +234,8 @@ void main() {
       ).isNull();
     });
 
-    test('a channel message from Hermes and a cron result from Open WebUI', () {
+    test('a channel message from Hermes, and an Open WebUI task without '
+        'its id', () {
       check(
         appNotificationFromCp1({
           ..._reply(src: 'hermes', ids: const {'channel': 'x'}),
@@ -213,7 +244,7 @@ void main() {
       ).isNull();
       check(
         appNotificationFromCp1({
-          ..._reply(ids: const {'job': 'j'}),
+          ..._reply(ids: const {'run': 'r'}),
           'k': 'cron',
         }, scope: 'owui:acct-1'),
       ).isNull();

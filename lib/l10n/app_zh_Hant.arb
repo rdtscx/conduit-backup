@@ -3167,9 +3167,11 @@
   "notificationSoundDescription": "收到通知時播放提示音。",
   "notificationSoundTitle": "聲音",
   "notificationSystemDescription": "當應用程式在背景時於應用程式外顯示通知。",
+  "notificationNoAppBadge": "Conduit 不使用 App 圖像標記。",
   "notificationSystemTitle": "系統通知",
   "notificationViewAction": "檢視",
   "notificationReplyFailedBody": "回覆未能完成。",
+  "notificationWaitingBody": "正在等待你的回答",
   "notificationTargetUnavailable": "此通知所屬的帳號或連線已不在此裝置上。",
   "notificationsEnabledDescription": "當應用程式在背景時以及在應用程式內接收提醒。",
   "notificationsEnabledTitle": "啟用通知",
@@ -5088,9 +5090,13 @@
   "pushCronTitle": "排程工作",
   "pushTestTitle": "推播通知已可使用",
   "pushTestBody": "這則測試通知來自你的伺服器。",
+  "pushWaitingTitle": "有對話在等待",
   "pushSectionTitle": "推播通知",
   "pushEnabledTitle": "推播通知",
   "pushEnabledDescription": "即使 Conduit 已關閉也能收到通知。端對端加密。",
+  "pushLocalOnlyLibreChat": "LibreChat 聊天沒有推播通知。只有在 Conduit 執行時，才會收到其回覆的通知。",
+  "pushLocalOnlyDirect": "Direct 聊天沒有推播通知。只有在 Conduit 執行時，才會收到其回覆的通知。",
+  "pushLocalOnlyApple": "Apple 聊天沒有推播通知。只有在 Conduit 執行時，才會收到其回覆的通知。",
   "pushUnavailableBuild": "此版本無法使用",
   "pushUnavailableAndroid": "此版本需要 UnifiedPush 分發器才能使用",
   "pushGetDistributor": "取得 UnifiedPush 分發器",
@@ -5196,6 +5202,8 @@
   "pushAttentionChip": "推播需要處理",
   "notificationScheduledTitle": "排程工作",
   "notificationScheduledDescription": "Hermes 排程工作交付結果時通知。",
+  "notificationOpenWebUiScheduledTitle": "此帳戶的排程工作",
+  "notificationOpenWebUiScheduledDescription": "此帳戶的排程工作成功執行時通知。",
   "hermesJobNotifyTitle": "通知我",
   "hermesJobNotifyDescription": "此工作交付結果時傳送推播通知。",
   "pushAskAdminMessage": "可以在我們的 Open WebUI 伺服器上設定 Conduit Push 嗎？這樣 Conduit 就能傳送端對端加密的推播通知。請在「管理員面板 → 函式」中匯入 {url}，並把函式 ID 設為 {functionId}。設定指南：{guide}",
@@ -5249,7 +5257,7 @@
   "@notificationCalendarTitle": {
     "description": "Toggle title for reminders of Open WebUI calendar events."
   },
-  "notificationCalendarDescription": "即使 App 已關閉，也提醒我行事曆活動。",
+  "notificationCalendarDescription": "即使 App 已關閉，也提醒我此帳號的行事曆活動。",
   "@notificationCalendarDescription": {
     "description": "Toggle description for calendar event reminders."
   },
@@ -5572,5 +5580,13 @@
   "chatShareUnavailableTemporary": "臨時聊天不會被儲存，因此沒有可分享的連結。",
   "chatShareUnavailableHermes": "Hermes 聊天沒有可分享的連結。",
   "chatShareUnavailableReadOnly": "此聊天屬於其他人，因此你無法分享。",
-  "chatContextNotTaken": "此模型無法使用筆記、知識或網頁。請將其移除後再傳送。"
+  "chatContextNotTaken": "此模型無法使用筆記、知識或網頁。請將其移除後再傳送。",
+  "visualizationFallbackTitle": "視覺化",
+  "visualizationDrawingPreview": "正在繪製預覽…",
+  "visualizationPreparing": "正在準備視覺化…",
+  "visualizationIncomplete": "視覺化未完成。",
+  "visualizationInvalidArguments": "視覺化參數不完整或無效。",
+  "visualizationCouldNotStart": "視覺化無法啟動。",
+  "visualizationLibrariesUnavailable": "無法載入圖表程式庫，因此無法繪製此視覺化。",
+  "visualizationSendMessageTitle": "要從視覺化傳送這則訊息嗎？"
 }
