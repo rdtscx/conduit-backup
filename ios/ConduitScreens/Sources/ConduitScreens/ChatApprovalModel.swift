@@ -2,9 +2,11 @@ import ConduitProtocol
 import Foundation
 
 /// The Hermes approval, or else the Hermes question, waiting in the chat the
-/// page shows: the services put the app's open chat's approvals and its
+/// page shows, or a Direct MCP approval, or a LibreChat run's tool call or
+/// question: the services put the app's open chat's approvals and its
 /// question (a clarify form, a sudo password, a secret, an MCP set-up) to
-/// the page as `ui.request`s naming the chat in `detail.chatId`, each until
+/// the page as `ui.request`s naming the chat in `detail.chatId` (a
+/// LibreChat one in `messageArgs.chatId`), each until
 /// it is answered here or on Flutter's card, or the app no longer holds it
 /// (`ui.settled`). A window that subscribes is sent the ones still waiting.
 /// When several wait, the newest shows, an approval before a question, as
@@ -70,6 +72,9 @@ public final class ChatApprovalModel {
     /// What Hermes says with it; empty when it said nothing.
     public var prompt: String
     public var kind: Kind
+    /// A LibreChat run's question (one, answered by its choices' places or
+    /// the words typed, [answerLibreChat]); nil for Hermes's.
+    public var libreChat: LibreChatAsk? = nil
 
     /// Answered with a value typed into a secure field.
     public var sensitive: Bool { kind == .sudo || kind == .secret }
@@ -103,14 +108,46 @@ public final class ChatApprovalModel {
     public var recommended: Bool
   }
 
+  /// A Direct connection's MCP tool waiting to run, as the request puts it
+  /// (`mcpApproval`): answered `allow`, `allowSession`, `allowAlways` (only
+  /// once confirmed, [askAlways]) or `deny`.
+  public struct McpApproval: Equatable, Sendable {
+    public var requestId: String
+    public var chatId: String
+    public var serverName: String
+    public var toolName: String
+    /// The tool's arguments, as the model wrote them: untrusted text.
+    public var arguments: String
+    /// Asked again because an Always Allow for it could not be remembered,
+    /// as the services say (`detail.askedAgain: saveFailed`); asked again
+    /// for any other reason, it is simply shown again.
+    public var saveFailed = false
+
+    /// The most of the arguments the card shows.
+    public static let argumentsLimit = 4_000
+
+    /// The arguments as the card shows them: text only, cut past
+    /// [argumentsLimit] characters.
+    public var shownArguments: String {
+      arguments.count > Self.argumentsLimit ? String(arguments.prefix(Self.argumentsLimit)) + "…" : arguments
+    }
+
+    /// What its buttons send straight away; Always Allow is confirmed first.
+    static let pressed: Set<String> = ["allow", "allowSession", "deny"]
+  }
+
   /// What is waiting: an approval or a question.
   public enum Shown: Equatable, Sendable {
     case approval(Approval)
+    case mcp(McpApproval)
+    case libreChatTool(LibreChatTool)
     case question(Question)
 
     public var requestId: String {
       switch self {
       case .approval(let approval): approval.requestId
+      case .mcp(let mcp): mcp.requestId
+      case .libreChatTool(let tool): tool.requestId
       case .question(let question): question.requestId
       }
     }
@@ -118,6 +155,8 @@ public final class ChatApprovalModel {
     public var chatId: String {
       switch self {
       case .approval(let approval): approval.chatId
+      case .mcp(let mcp): mcp.chatId
+      case .libreChatTool(let tool): tool.chatId
       case .question(let question): question.chatId
       }
     }
@@ -189,6 +228,26 @@ public final class ChatApprovalModel {
   private var failedFor: Owned?
   /// The request the page last announced, while it is shown.
   private var arrived: Owned?
+  /// Which LibreChat card each waiting request puts: its kind, title and
+  /// place, and what it asks (a call's arguments as offered; a question's
+  /// text and options). One put again (after a failed send, or to a new
+  /// session) is the same card; another call or question never is. No id
+  /// that outlives a re-ask reaches the page, so what it asks is the id.
+  private var cards: [String: String] = [:]
+  /// The last answer the page sent to a LibreChat card, to put back if the
+  /// services put that card again after a failed send.
+  private var lastSent: (chatId: String, accounts: Int, card: String, again: LibreChatAgain)?
+  /// LibreChat answers that did not reach the services, by card (its chat,
+  /// account, kind, title and place): put back when that card comes again.
+  /// A session that ends takes the page's requests with it, and the
+  /// services put the same card again, under a new id, to the next one.
+  /// Kept until the card is answered or settles, or another account takes
+  /// charge.
+  private var tried: [String: LibreChatAgain] = [:]
+
+  private func triedKey(_ chatId: String, _ card: String, accounts: Int? = nil) -> String {
+    "\(accounts ?? self.accounts)\u{0}\(chatId)\u{0}\(card)"
+  }
   /// Something shown changed.
   public var onChange: (() -> Void)?
 
@@ -207,9 +266,31 @@ public final class ChatApprovalModel {
     return nil
   }
 
-  /// The newest question waiting in the chat shown, while no approval does.
-  public var question: Question? {
+  /// The newest Direct MCP approval waiting in the chat shown, while no
+  /// Hermes approval does (a chat is a Direct one or a Hermes session).
+  public var mcp: McpApproval? {
     guard approval == nil else { return nil }
+    for case (.mcp(let mcp), let asked) in waiting.reversed() where asked == accounts && mcp.chatId == current() {
+      return mcp
+    }
+    return nil
+  }
+
+  /// The newest LibreChat tool call waiting in the chat shown, while no
+  /// approval of another backend does.
+  public var libreChatTool: LibreChatTool? {
+    guard approval == nil, mcp == nil else { return nil }
+    for case (.libreChatTool(let tool), let asked) in waiting.reversed()
+    where asked == accounts && tool.chatId == current() {
+      return tool
+    }
+    return nil
+  }
+
+  /// The newest question waiting in the chat shown, Hermes's or a LibreChat
+  /// run's, while no approval does.
+  public var question: Question? {
+    guard approval == nil, mcp == nil, libreChatTool == nil else { return nil }
     for case (.question(let question), let asked) in waiting.reversed()
     where asked == accounts && question.chatId == current() {
       return question
@@ -217,8 +298,20 @@ public final class ChatApprovalModel {
     return nil
   }
 
-  /// What the card shows: the approval, or else the question.
-  public var shown: Shown? { approval.map(Shown.approval) ?? question.map(Shown.question) }
+  /// What the card shows: an approval, or else the question.
+  public var shown: Shown? {
+    approval.map(Shown.approval) ?? mcp.map(Shown.mcp) ?? libreChatTool.map(Shown.libreChatTool)
+      ?? question.map(Shown.question)
+  }
+
+  /// The Direct MCP approval whose Always Allow the page is asking about,
+  /// while it is still the one shown: the question goes with it (settled,
+  /// another chat, another account).
+  public var confirming: String? {
+    guard case .mcp(let mcp) = shown, mcp.requestId == alwaysAsked else { return nil }
+    return alwaysAsked
+  }
+  private var alwaysAsked: String?
 
   private var owned: Owned? {
     guard let shown else { return nil }
@@ -238,6 +331,10 @@ public final class ChatApprovalModel {
     return owned.requestId
   }
 
+  /// A choice or an answer is out, for whichever request: nothing shown can
+  /// be answered until it is back, so the card's controls wait.
+  public var busy: Bool { !out.isEmpty }
+
   /// The last choice on the approval shown failed.
   public var failed: Bool { failedFor != nil && failedFor == owned }
 
@@ -256,10 +353,87 @@ public final class ChatApprovalModel {
   /// once the services took it.
   @discardableResult
   public func choose(_ requestId: String, _ choice: String) async -> Bool {
-    guard let owned, owned.requestId == requestId, approval?.answers.contains(choice) == true,
-      out.insert(owned).inserted
+    let offered =
+      switch shown {
+      case .approval(let approval): approval.answers.contains(choice)
+      case .mcp: McpApproval.pressed.contains(choice)
+      default: false
+      }
+    guard offered else { return false }
+    return await respond(requestId, choice)
+  }
+
+  /// The Direct MCP approval `requestId` shown, to ask whether to always
+  /// allow its tool; nil when it may not be asked now (another request
+  /// shown, or an answer out). Nothing is sent until [confirmAlways].
+  public func askAlways(_ requestId: String) -> McpApproval? {
+    guard case .mcp(let mcp) = shown, mcp.requestId == requestId, !busy else { return nil }
+    alwaysAsked = requestId
+    return mcp
+  }
+
+  /// The person did not confirm Always Allow.
+  public func cancelAlways() { alwaysAsked = nil }
+
+  /// Sends Always Allow for `requestId`, once confirmed: true once the
+  /// services took it.
+  @discardableResult
+  public func confirmAlways(_ requestId: String) async -> Bool {
+    guard confirming == requestId else { return false }
+    alwaysAsked = nil
+    guard case .mcp(let mcp) = shown, mcp.requestId == requestId else { return false }
+    return await respond(requestId, "allowAlways")
+  }
+
+  /// Decides the LibreChat tool call `requestId` shown with `decision`, one
+  /// it allows: an edit with `text` as its arguments, only a JSON object; a
+  /// response with `text` trimmed, never empty. True once the services took
+  /// it.
+  @discardableResult
+  public func decide(_ requestId: String, _ decision: String, text: String? = nil) async -> Bool {
+    guard case .libreChatTool(let tool) = shown, tool.requestId == requestId, tool.decisions.contains(decision)
     else { return false }
+    var sent: String?
+    switch decision {
+    case "edit":
+      guard let text, LibreChatEditedArguments.isObject(text) else { return false }
+      sent = text
+    case "respond":
+      let words = (text ?? "").trimmingCharacters(in: HermesClarifyDraft.whitespace)
+      guard !words.isEmpty else { return false }
+      sent = words
+    default: break
+    }
+    return await respond(requestId, decision, text: sent)
+  }
+
+  /// Answers the LibreChat question `requestId` shown: by the `places` of
+  /// the choices picked (one, or several when it allows), else by the
+  /// `words` typed, trimmed. True once the services took it.
+  @discardableResult
+  public func answerLibreChat(_ requestId: String, places: [Int], words: String) async -> Bool {
+    guard case .question(let question) = shown, question.requestId == requestId, question.libreChat != nil,
+      case .clarify(let questions) = question.kind, let asked = questions.first
+    else { return false }
+    let picked = Array(Set(places)).sorted()
+    if !picked.isEmpty {
+      guard picked.allSatisfy({ $0 >= 0 && $0 < asked.choices.count }), asked.multiSelect || picked.count == 1
+      else { return false }
+      let list = "[" + picked.map(String.init).joined(separator: ",") + "]"
+      return await respond(requestId, "options", text: list)
+    }
+    let typed = words.trimmingCharacters(in: HermesClarifyDraft.whitespace)
+    guard !typed.isEmpty else { return false }
+    return await respond(requestId, "answer", text: typed)
+  }
+
+  /// Sends `choice` for the request shown, once: one answer is out at a
+  /// time, whichever request it is for.
+  private func respond(_ requestId: String, _ choice: String, text: String? = nil) async -> Bool {
+    guard let owned, owned.requestId == requestId, !busy, out.insert(owned).inserted else { return false }
     if failedFor == owned { failedFor = nil }
+    // Read now: the request's ui.settled may come before its answer's result.
+    let card = cards[requestId]
     onChange?()
     defer {
       out.remove(owned)
@@ -267,15 +441,45 @@ public final class ChatApprovalModel {
     }
     do {
       let result = try await client.call(
-        Methods.UiRespond.self, UiResponse(requestId: requestId, choice: choice))
+        Methods.UiRespond.self, UiResponse(requestId: requestId, choice: choice, text: text))
       // Answered already (on Flutter's card, or by another window): it goes.
       if !result.accepted { drop(requestId) }
+      if result.accepted, let card { tried[triedKey(owned.chatId, card)] = nil }
+      if result.accepted, let card {
+        lastSent = (owned.chatId, owned.accounts, card, LibreChatAgain(choice: choice, text: text ?? ""))
+      }
       // Its ui.settled comes before the answer is taken, so the request may
       // be gone already.
       return result.accepted && accounts == owned.accounts && current() == owned.chatId
     } catch {
       if self.owned == owned { failedFor = owned }
+      keepTried(owned, card: card, LibreChatAgain(choice: choice, text: text ?? ""))
       return false
+    }
+  }
+
+  /// A LibreChat answer that did not reach the services (the host's session
+  /// down): kept on its card, which stays, so what was typed (an edit's
+  /// JSON, a response, a question's words or picks) is there to send again.
+  /// Kept for its card even when its request is gone: a new session can
+  /// clear the cards before the failed call returns, and its card may be
+  /// shown again already, under a new id.
+  private func keepTried(_ owned: Owned, card: String?, _ tried: LibreChatAgain) {
+    guard !tried.text.isEmpty, let card else { return }
+    self.tried[triedKey(owned.chatId, card, accounts: owned.accounts)] = tried
+    for place in waiting.indices
+    where waiting[place].accounts == owned.accounts && waiting[place].request.chatId == owned.chatId
+      && cards[waiting[place].request.requestId] == card
+    {
+      switch waiting[place].request {
+      case .libreChatTool(var tool):
+        tool.again = tried
+        waiting[place].request = .libreChatTool(tool)
+      case .question(var question) where question.libreChat != nil:
+        question.libreChat?.again = tried
+        waiting[place].request = .question(question)
+      default: break
+      }
     }
   }
 
@@ -287,14 +491,15 @@ public final class ChatApprovalModel {
   public func answer(
     _ requestId: String, answers: [HermesClarifyAnswer] = [], value: String? = nil
   ) async -> Answered {
-    guard let owned, owned.requestId == requestId, case .question(let question) = shown else { return .ignored }
+    guard let owned, owned.requestId == requestId, case .question(let question) = shown, question.libreChat == nil
+    else { return .ignored }
     let fits =
       switch question.kind {
       case .clarify: value == nil && !answers.isEmpty
       case .sudo, .secret: value != nil && answers.isEmpty
       case .mcpSetup: answers.isEmpty && (value == "decline" || (value == "approve" && question.canApprove))
       }
-    guard fits, !sentFor.contains(owned), out.insert(owned).inserted else { return .ignored }
+    guard fits, !sentFor.contains(owned), !busy, out.insert(owned).inserted else { return .ignored }
     if failedFor == owned { failedFor = nil }
     onChange?()
     defer {
@@ -328,9 +533,16 @@ public final class ChatApprovalModel {
   }
 
   private func drop(_ requestId: String) {
+    let gone = waiting.first { $0.request.requestId == requestId }
     let before = waiting.count
     waiting.removeAll { $0.request.requestId == requestId }
     sentFor = sentFor.filter { $0.requestId != requestId }
+    // Settled (Stop, answered elsewhere, the chat left): what was tried for
+    // its card goes with it. A session that ends sends no ui.settled.
+    if let card = cards[requestId], let gone, gone.accounts == accounts {
+      tried[triedKey(gone.request.chatId, card)] = nil
+    }
+    cards[requestId] = nil
     if waiting.count != before { onChange?() }
   }
 
@@ -338,7 +550,8 @@ public final class ChatApprovalModel {
     switch event {
     case .connected:
       // A new session sends the requests still waiting when the page
-      // subscribes.
+      // subscribes (a LibreChat card under a new id): what did not reach the
+      // services (`tried`) stays for them.
       waiting = []
       sentFor = []
       onChange?()
@@ -355,18 +568,83 @@ public final class ChatApprovalModel {
       waiting = []
       sentFor = []
       failedFor = nil
+      tried = [:]
       onChange?()
     case .event(_, .success(.uiRequest(let request))):
-      guard let shown = Self.approval(request).map(Shown.approval) ?? Self.question(request).map(Shown.question)
+      guard
+        let shown = Self.approval(request).map(Shown.approval) ?? Self.mcp(request).map(Shown.mcp)
+          ?? Self.libreChatTool(request).map(Shown.libreChatTool) ?? Self.libreChatQuestion(request).map(Shown.question)
+          ?? Self.question(request).map(Shown.question)
       else { return }
       waiting.removeAll { $0.request.requestId == shown.requestId }
-      waiting.append((shown, accounts))
+      waiting.append((againAfterFailing(shown, request), accounts))
       onChange?()
     case .event(_, .success(.uiSettled(let settled))):
       drop(settled.requestId)
     default:
       break
     }
+  }
+
+  /// A LibreChat card as it arrives, with the answer the page last sent it
+  /// when the services put it again after a failed send (they send what was
+  /// typed only with a refusal).
+  private func againAfterFailing(_ shown: Shown, _ request: UiRequest) -> Shown {
+    guard request.kind == .libreChatToolCall || request.kind == .libreChatQuestion else { return shown }
+    func text(_ key: String) -> String {
+      if case .string(let value) = request.detail[key] { return value }
+      return ""
+    }
+    var asks = [text("editableArguments"), text("arguments"), text("question"), text("description")]
+    if case .array(let options) = request.detail["options"] {
+      for case .object(let option) in options {
+        for key in ["label", "value"] {
+          if case .string(let value) = option[key] { asks.append(value) } else { asks.append("") }
+        }
+      }
+    }
+    if case .bool(let several) = request.detail["multiSelect"] { asks.append(several ? "several" : "one") }
+    let card = ([String(describing: request.kind), request.messageArgs["title"] ?? "", request.messageArgs["progress"] ?? ""] + asks)
+      .joined(separator: "\u{0}")
+    cards[request.requestId] = card
+    let again: LibreChatAgain
+    if let kept = tried[triedKey(shown.chatId, card)] {
+      // The same card again (a new session): what did not reach the
+      // services comes back with it.
+      again = kept
+    } else if request.detail["failed"] == .bool(true), let last = lastSent, last.chatId == shown.chatId,
+      last.accounts == accounts, last.card == card
+    {
+      again = last.again
+    } else {
+      // A card of this chat that is not put again after a failed send: the
+      // pause that was answered moved on (the services put its card again
+      // at once when its send fails), so what was sent to it goes.
+      if request.detail["failed"] != .bool(true), lastSent?.chatId == shown.chatId { lastSent = nil }
+      return shown
+    }
+    switch shown {
+    case .libreChatTool(var tool) where tool.again == nil:
+      tool.again = again
+      return .libreChatTool(tool)
+    case .question(var question) where question.libreChat != nil && question.libreChat?.again == nil:
+      question.libreChat?.again = again
+      return .question(question)
+    default: return shown
+    }
+  }
+
+  /// A Direct MCP approval for the app's open chat, as the request puts it.
+  static func mcp(_ request: UiRequest) -> McpApproval? {
+    guard request.kind == .mcpApproval, case .string(let chatId) = request.detail["chatId"],
+      let server = request.messageArgs["serverName"], !server.isEmpty,
+      let tool = request.messageArgs["toolName"], !tool.isEmpty
+    else { return nil }
+    var arguments = ""
+    if case .string(let text) = request.detail["arguments"] { arguments = text }
+    return McpApproval(
+      requestId: request.requestId, chatId: chatId, serverName: server, toolName: tool, arguments: arguments,
+      saveFailed: request.detail["askedAgain"] == .string("saveFailed"))
   }
 
   /// A Hermes approval for the app's open chat, as the request puts it.

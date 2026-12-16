@@ -87,8 +87,8 @@ struct PromptAnswers: Equatable {
 /// How a prompt card's buttons fill their width: in order, as many to a
 /// row as fit, a new row when the next does not. One row at the usual text
 /// sizes; at the largest, two short rows rather than one button a row, so
-/// the options above keep room. A title is one line: never wrapped or
-/// broken.
+/// the options above keep room. A title is one line, unless it is wider
+/// than a whole row even at the smallest shrink: then it wraps, never cut.
 enum PromptButtonRows {
   /// How far a title wider than a whole row may shrink.
   static let minimumScale = 0.6
@@ -136,7 +136,8 @@ enum PromptButtonRows {
 
   /// A prompt card's buttons, at the trailing edge, on as few rows as the
   /// width takes (`PromptButtonRows`), each title on one line at the text
-  /// size's own font: only a title wider than a whole row shrinks.
+  /// size's own font: only a title wider than a whole row shrinks, and one
+  /// still wider at the smallest shrink wraps.
   final class PromptButtons: UIView {
     /// Each button's own room around its title: the measure adds it.
     static let insets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
@@ -145,12 +146,14 @@ enum PromptButtonRows {
     private var packed: [[Int]] = []
     private var measured: (width: CGFloat, titles: [String], size: UIContentSizeCategory)?
     private var scales: [ObjectIdentifier: Double] = [:]
+    /// Each button at least its title's one-line width (or the row's, when
+    /// wider), so a row never squeezes a title that fits it.
+    private var floors: [ObjectIdentifier: NSLayoutConstraint] = [:]
 
     init(_ buttons: [UIButton]) {
       self.buttons = buttons
       super.init(frame: .zero)
       for button in buttons {
-        button.configuration?.titleLineBreakMode = .byTruncatingTail
         button.configuration?.contentInsets = Self.insets
         button.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
           [weak self, weak button] in
@@ -219,10 +222,36 @@ enum PromptButtonRows {
       let layout = PromptButtonRows.layout(
         textWidths: titles.map { Double(($0 as NSString).size(withAttributes: [.font: font]).width) },
         width: Double(bounds.width), insets: insets, spacing: 8)
+      let room = Double(bounds.width) - insets
       for (place, index) in shown.enumerated() {
+        // The system font's tracking changes with its size, so a title
+        // shrunk by its width at full size can still be a point too wide:
+        // measured again, smaller, until it fits.
+        var scale = layout.scales[place]
+        while scale < 1, scale > PromptButtonRows.minimumScale,
+          Double((titles[place] as NSString).size(withAttributes: [.font: Self.titleFont(scale: scale)]).width)
+            .rounded(.up) > room
+        {
+          scale = max(PromptButtonRows.minimumScale, scale - 0.01)
+        }
         let id = ObjectIdentifier(buttons[index])
-        scales[id] = layout.scales[place]
+        scales[id] = scale
         buttons[index].setNeedsUpdateConfiguration()
+        let oneLine = Double((titles[place] as NSString).size(withAttributes: [.font: Self.titleFont(scale: scale)]).width)
+          .rounded(.up) + insets
+        // Only a title wider than a whole row, even shrunk, wraps: a wrapping
+        // title's own width follows its button's, so a row it fits could
+        // squeeze it and break a word.
+        let wraps = oneLine > Double(bounds.width)
+        let mode: NSLineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        if buttons[index].configuration?.titleLineBreakMode != mode {
+          buttons[index].configuration?.titleLineBreakMode = mode
+        }
+        let floor = floors[id] ?? buttons[index].widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        floor.priority = UILayoutPriority(999)
+        floor.constant = CGFloat(min(oneLine, Double(bounds.width)))
+        floor.isActive = true
+        floors[id] = floor
       }
       let packing = layout.rows.map { $0.map { shown[$0] } }
       guard packing != packed else { return }

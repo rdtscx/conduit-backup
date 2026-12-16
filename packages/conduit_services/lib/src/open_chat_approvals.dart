@@ -49,6 +49,7 @@ extension OpenChatApprovals on TurnsService {
   void _releaseAppApprovals(_ChatSession session) {
     final asked = session.appApprovals.values.toList();
     session.appApprovals.clear();
+    session.appApprovalsSaveFailed.clear();
     for (final until in asked) {
       if (!until.isCompleted) until.complete();
     }
@@ -131,6 +132,33 @@ extension OpenChatApprovals on TurnsService {
     }
   }
 
+  /// Puts the pause the LibreChat run writing [answer] waits on to the
+  /// windows ([_answerLibreChatAction]), once per pause, for [session]'s
+  /// turn: a window's turn's, or the app's own in its open chat, which the
+  /// app's card shows while the run is live in the app. Its card goes when
+  /// the pause is answered elsewhere, gives way to another, or is stopped.
+  void _hostLibreChatPause(_ChatSession session, ChatMessage answer) {
+    final libreChat = session.scope.isDisposed
+        ? null
+        : libreChatPendingActionFor(session.scope.container, answer.id);
+    final actionId = libreChat?.actionId;
+    // The pause a card waits on was answered elsewhere (a resumed stream no
+    // longer has it) or gave way to another: its card is settled here, in
+    // this step, before the next is put.
+    final waiting = session.libreChatPause;
+    if (waiting != null &&
+        waiting.messageId == answer.id &&
+        waiting.actionId != actionId) {
+      session.libreChatPause = null;
+      waiting.withdraw();
+    }
+    if (libreChat != null &&
+        actionId != null &&
+        session.asked.add('librechat:$actionId')) {
+      unawaited(_answerLibreChatAction(session, answer.id, libreChat));
+    }
+  }
+
   /// Whether the app's card shows [approval]: a restored one only for the
   /// gateway binding that asked it, a live one only where the server takes
   /// an answer.
@@ -200,16 +228,20 @@ extension OpenChatApprovals on TurnsService {
     required String argumentsJson,
   }) async {
     final account = AccountScope.capture(_container);
+    final key = '$chatId mcp:$id';
     final choice = await ask.askAppMcpApproval(
       chatId: chatId,
       serverName: serverName,
       toolName: toolName,
       argumentsJson: argumentsJson,
+      saveFailed: session.appApprovalsSaveFailed.remove(key),
       until: until,
     );
     if (choice == null || !_appHolds(session, account)) return;
     try {
-      await _decideMcpApproval(id, choice);
+      // Refused (another Always for it still saving): asked again, so the
+      // window can answer if that save then fails.
+      if (!await _decideMcpApproval(id, choice)) _askAgain(session, key, until);
     } on Object catch (error, stackTrace) {
       // As the app's card: a remembered approval that could not be saved
       // leaves the approval waiting.
@@ -219,7 +251,7 @@ extension OpenChatApprovals on TurnsService {
         error: error,
         stackTrace: stackTrace,
       );
-      _askAgain(session, '$chatId mcp:$id', until);
+      _askAgain(session, key, until, saveFailed: true);
     }
   }
 
@@ -229,37 +261,49 @@ extension OpenChatApprovals on TurnsService {
   /// own request: one put meanwhile (another account in charge) already
   /// asks it. A new request waits for a person's answer, so an answer
   /// refused every time is tried only as often as someone answers.
-  void _askAgain(_ChatSession session, String key, Future<void> until) {
+  /// [saveFailed]: a window's Always could not be saved, which the new
+  /// request says (`detail.askedAgain`), as the app's card says it.
+  void _askAgain(
+    _ChatSession session,
+    String key,
+    Future<void> until, {
+    bool saveFailed = false,
+  }) {
     if (!identical(session.appApprovals[key]?.future, until)) return;
+    if (saveFailed) session.appApprovalsSaveFailed.add(key);
     session.appApprovals.remove(key)!.complete();
     _hostAppApprovals(session);
   }
 
   /// Answers Direct MCP approval [id] with [choice] as the app's card does:
   /// `allow`, `allowSession`, `allowAlways` (remembered on the server's
-  /// settings), anything else denies.
-  Future<void> _decideMcpApproval(String id, String choice) async {
+  /// settings), anything else denies. False when the registry did not take
+  /// the answer.
+  Future<bool> _decideMcpApproval(String id, String choice) async {
     final registry = _container.read(directRunRegistryProvider);
     switch (choice) {
       case 'allow':
-        registry.resolveMcpApprovalById(
+        return registry.resolveMcpApprovalById(
           id,
           DirectToolApprovalDecision.allowOnce,
         );
       case 'allowSession':
-        registry.resolveMcpApprovalById(
+        return registry.resolveMcpApprovalById(
           id,
           DirectToolApprovalDecision.allowSession,
         );
       case 'allowAlways':
         final servers = _container.read(directMcpServersProvider.notifier);
-        await registry.resolveMcpApprovalAlwaysById(
+        return registry.resolveMcpApprovalAlwaysById(
           id,
           servers.rememberApproval,
           servers.revokeRememberedApproval,
         );
       default:
-        registry.resolveMcpApprovalById(id, DirectToolApprovalDecision.deny);
+        return registry.resolveMcpApprovalById(
+          id,
+          DirectToolApprovalDecision.deny,
+        );
     }
   }
 

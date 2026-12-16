@@ -176,19 +176,26 @@ final class UiRequestsService implements UiRequestPort {
   /// Asks, for the app's own open chat [chatId], whether an MCP tool may
   /// run: [askMcpApproval]'s card, with the chat in `detail.chatId`. A
   /// window's answer, or null once [until] completes first (the app no
-  /// longer holds the approval): never a default.
+  /// longer holds the approval): never a default. [saveFailed]: asked again
+  /// because a window's Always could not be saved, which the card says
+  /// (`detail.askedAgain: saveFailed`); asked again for any other reason, it
+  /// says nothing.
   Future<String?> askAppMcpApproval({
     required String chatId,
     required String serverName,
     required String toolName,
     required String argumentsJson,
+    bool saveFailed = false,
     required Future<void> until,
   }) => _askForAppChat(
     UiRequestKind.mcpApproval,
     chatId: chatId,
     messageCode: 'mcp.approval',
     args: <String, String>{'serverName': serverName, 'toolName': toolName},
-    detail: <String, dynamic>{'arguments': argumentsJson},
+    detail: <String, dynamic>{
+      'arguments': argumentsJson,
+      if (saveFailed) 'askedAgain': 'saveFailed',
+    },
     until: until,
   );
 
@@ -253,6 +260,7 @@ final class UiRequestsService implements UiRequestPort {
           'allowedDecisions': [
             for (final decision in card.allowed) decision.name,
           ],
+          'chatId': chatId,
           ...marks,
         },
         defaultChoice: 'none',
@@ -274,6 +282,7 @@ final class UiRequestsService implements UiRequestPort {
               <String, String>{'label': choice.label, 'value': choice.value},
           ],
           'multiSelect': card.multiSelect,
+          'chatId': chatId,
           ...marks,
         },
         defaultChoice: 'none',

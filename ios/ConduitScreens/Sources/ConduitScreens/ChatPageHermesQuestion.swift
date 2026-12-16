@@ -17,9 +17,16 @@
   /// read for the one answer that sends it: the field is emptied once the
   /// answer is taken, on Skip, and whenever the card shows another request
   /// or goes ([forget]).
+  ///
+  /// A LibreChat run's question comes as a form of one question, titled by
+  /// it, with its place among the run's questions ("Question 1 of 2") and
+  /// what it adds below, and no Skip: answered by the places of the choices
+  /// picked or by the words typed, one or the other.
   final class ChatHermesQuestionView: UIView, UITextFieldDelegate {
     /// The request, a form's answers, and a value: what to send.
     var onAnswer: ((String, [HermesClarifyAnswer], String?) -> Void)?
+    /// A LibreChat question's request, the places picked, and the words.
+    var onLibreChatAnswer: ((String, [Int], String) -> Void)?
     /// A field took the keyboard (true) or let it go (false): the page gives
     /// the card the message box's room meanwhile.
     var onTyping: ((Bool) -> Void)?
@@ -58,6 +65,9 @@
     private var windowAtLeast: NSLayoutConstraint!
 
     private var shown: (question: ChatApprovalModel.Question, deciding: Bool, failed: Bool, sent: Bool)?
+    /// The request last answered here, whose button shows it working while
+    /// an answer is out (one out for another request only holds this one).
+    private var pressed: String?
     private var strings: ConduitStrings?
     /// The rows picked in each question, in the order picked: what the
     /// drafts' choices are the values of.
@@ -177,6 +187,7 @@
         picked = [:]
         builtFor = nil
         scrollWindow.contentOffset = .zero
+        refill(question)
       }
       // Taken: nothing typed for it stays.
       if sent { secure.text = "" }
@@ -184,6 +195,7 @@
       self.strings = strings
       let heading =
         switch question.kind {
+        case .clarify where question.libreChat != nil: question.libreChat?.title ?? ""
         case .clarify: strings.hermesClarificationTitle
         case .sudo: strings.hermesSudoTitle
         case .secret: strings.hermesSecretTitle
@@ -203,14 +215,20 @@
       }
       // A form says it all in its questions (a plain reply's prompt is its
       // one question's text), as Flutter's form card has it.
-      if case .clarify = question.kind { words = "" }
+      if case .clarify = question.kind, question.libreChat == nil { words = "" }
       prompt.text = words
       prompt.isHidden = words.isEmpty
+      // A LibreChat answer the services refused (a picked choice that gives
+      // no answer) says so, apart from one that could not be sent; the
+      // choice stays picked, to change.
+      let refused = question.libreChat?.refusal != nil && shown?.failed != true && question.libreChat?.failed != true
       problem.text = {
+        if refused { return strings.validationMissingRequired }
+        if question.libreChat != nil { return strings.libreChatAnswerFailed }
         if case .clarify = question.kind { return strings.hermesClarifySendFailed }
         return strings.errorMessage
       }()
-      problem.isHidden = shown?.failed != true
+      problem.isHidden = shown?.failed != true && question.libreChat?.failed != true && !refused
       sentLine.text = strings.hermesResponseSent
       sentLine.isHidden = !sent
       secure.placeholder = strings.hermesSensitiveResponse
@@ -222,6 +240,25 @@
       build()
       update()
       refreshButtons()
+    }
+
+    /// A LibreChat question put again with the answer last sent to it: its
+    /// picks or its words, back where they were.
+    private func refill(_ question: ChatApprovalModel.Question) {
+      guard let again = question.libreChat?.again, case .clarify(let questions) = question.kind,
+        let asked = questions.first
+      else { return }
+      var draft = HermesClarifyDraft()
+      if again.choice == "options", let data = again.text.data(using: .utf8),
+        let places = try? JSONDecoder().decode([Int].self, from: data)
+      {
+        let rows = asked.choices.indices.filter { places.contains(Int(asked.choices[$0].value) ?? -1) }
+        picked[asked.id] = rows
+        draft.choices = rows.map { asked.choices[$0].value }
+      } else if again.choice == "answer" {
+        draft.text = again.text
+      }
+      drafts[asked.id] = draft
     }
 
     /// Empties the secure field and lets the keyboard go: the card shows
@@ -300,6 +337,8 @@
       text.adjustsFontForContentSizeCategory = true
       text.numberOfLines = 0
       text.text = question.text
+      // A LibreChat question is the card's title already.
+      text.isHidden = shown?.question.libreChat != nil
       stack.addArrangedSubview(text)
       if question.locked {
         let answer = UILabel()
@@ -332,6 +371,7 @@
       skipQuestion.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
       skipQuestion.addAction(
         UIAction { [weak self] _ in self?.toggleSkip(question.id) }, for: .primaryActionTriggered)
+      skipQuestion.isHidden = shown?.question.libreChat != nil
       stack.addArrangedSubview(skipQuestion)
       controls[question.id] = Controls(
         choices: choices, field: field, skip: skipQuestion, multiSelect: question.multiSelect)
@@ -411,6 +451,12 @@
         progress.isHidden = open.count < 2
         hint.text = strings.hermesClarifyAnswerOrSkip
         hint.isHidden = ready || busy || open.isEmpty
+        if let place = shown.question.libreChat?.progress {
+          progress.text = strings.libreChatQuestionProgress(current: place.current, total: place.total)
+          progress.isHidden = false
+        }
+        // No Skip on a LibreChat question: nothing to say about it.
+        if shown.question.libreChat != nil { hint.isHidden = true }
       case .sudo, .secret:
         ready = !(secure.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         progress.isHidden = true
@@ -426,8 +472,9 @@
       setUp.isHidden = !kind.isSetUp || !shown.question.canApprove
       for button in [skip, notNow, setUp] { button.isEnabled = !busy }
       send.isEnabled = ready && !busy
-      send.configuration?.showsActivityIndicator = shown.deciding && !kind.isSetUp
-      setUp.configuration?.showsActivityIndicator = shown.deciding && kind.isSetUp
+      let working = shown.deciding && pressed == shown.question.requestId
+      send.configuration?.showsActivityIndicator = working && !kind.isSetUp
+      setUp.configuration?.showsActivityIndicator = working && kind.isSetUp
       buttons.refresh()
       setNeedsLayout()
     }
@@ -440,8 +487,9 @@
       let rows = HermesClarifyDraft.picking(picked[questionId] ?? [], row, multiSelect: multiSelect)
       picked[questionId] = rows
       draft.choices = rows.map { values[$0] }
-      if !multiSelect {
-        // One choice or own words, never both.
+      if !multiSelect || shown?.question.libreChat != nil {
+        // One choice or own words, never both (a LibreChat question takes
+        // one or the other, even with several choices).
         draft.text = ""
         if controls[questionId]?.field === editing { endTyping() }
       }
@@ -456,8 +504,10 @@
         if case .clarify(let questions) = shown?.question.kind {
           questions.first { $0.id == questionId }?.multiSelect ?? false
         } else { false }
-      // Typing replaces a single-select question's choice.
-      if HermesClarifyDraft.typingReplacesChoice(text, multiSelect: multi) {
+      // Typing replaces a single-select question's choice, and a LibreChat
+      // question's choices.
+      let libreChat = shown?.question.libreChat != nil
+      if HermesClarifyDraft.typingReplacesChoice(text, multiSelect: multi && !libreChat) {
         draft.choices = []
         picked[questionId] = []
       }
@@ -482,11 +532,18 @@
       case .clarify(let questions):
         guard HermesClarifyDraft.ready(questions, drafts) else { return }
         endTyping()
+        pressed = shown.question.requestId
+        if shown.question.libreChat != nil, let asked = questions.first {
+          let draft = drafts[asked.id] ?? HermesClarifyDraft()
+          onLibreChatAnswer?(shown.question.requestId, draft.choices.compactMap { Int($0) }, draft.text)
+          return
+        }
         onAnswer?(shown.question.requestId, HermesClarifyDraft.answers(questions, drafts), nil)
       case .sudo, .secret:
         let value = secure.text ?? ""
         guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         endTyping()
+        pressed = shown.question.requestId
         onAnswer?(shown.question.requestId, [], value)
       case .mcpSetup:
         break
@@ -497,11 +554,13 @@
     private func skipped() {
       guard let shown, shown.question.sensitive, !shown.deciding, !shown.sent else { return }
       forget()
+      pressed = shown.question.requestId
       onAnswer?(shown.question.requestId, [], "")
     }
 
     private func setUp(_ approved: Bool) {
       guard let shown, shown.question.kind.isSetUp, !shown.deciding, !shown.sent else { return }
+      pressed = shown.question.requestId
       onAnswer?(shown.question.requestId, [], approved ? "approve" : "decline")
     }
 
@@ -592,8 +651,10 @@
         return
       }
       // The window starts with the first part whole, from its top when even
-      // it does not fit; set when the window's height, the tier or the
-      // request changes, so a person's own scrolling otherwise stays.
+      // it does not fit, but never below the title's first line when the
+      // title is in it: a card that arrives says what it is. Set when the
+      // window's height, the tier or the request changes, so a person's own
+      // scrolling otherwise stays.
       guard let requestId = shown?.question.requestId else { return }
       let now = (inWindow: inWindow, height: window, requestId: requestId)
       guard
@@ -601,7 +662,8 @@
           ?? true
       else { return }
       startedFor = now
-      let start = must.maxY > window ? min(must.minY, must.maxY - window) : 0
+      var start = must.maxY > window ? min(must.minY, must.maxY - window) : 0
+      if inWindow { start = min(start, headerRow.convert(headerRow.bounds, to: body).minY) }
       scrollWindow.contentOffset.y = min(max(0, start), max(0, fits - window))
     }
 

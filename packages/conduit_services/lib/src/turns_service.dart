@@ -3826,7 +3826,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
       turn.blocksDirty = true;
     }
     // The app asks the approvals of its own open chat.
-    if (!session.root) _hostApprovals(session, answer);
+    if (session.root) {
+      _hostLibreChatPause(session, answer);
+    } else {
+      _hostApprovals(session, answer);
+    }
     // An Open WebUI answer is finished once the send that started it has
     // settled too; before that its placeholder can still be swapped for
     // the stored row while the request goes out.
@@ -5013,25 +5017,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
         answer,
       );
     }
-    final libreChat = session.scope.isDisposed
-        ? null
-        : libreChatPendingActionFor(session.scope.container, answer.id);
-    final actionId = libreChat?.actionId;
-    // The pause a card waits on was answered elsewhere (a resumed stream no
-    // longer has it) or gave way to another: its card is settled here, in
-    // this step, before the next is put.
-    final waiting = session.libreChatPause;
-    if (waiting != null &&
-        waiting.messageId == answer.id &&
-        waiting.actionId != actionId) {
-      session.libreChatPause = null;
-      waiting.withdraw();
-    }
-    if (libreChat != null &&
-        actionId != null &&
-        session.asked.add('librechat:$actionId')) {
-      unawaited(_answerLibreChatAction(session, answer.id, libreChat));
-    }
+    _hostLibreChatPause(session, answer);
   }
 
   /// Takes back, now, the card of the LibreChat pause [session]'s turn
@@ -6866,6 +6852,10 @@ final class _ChatSession {
   /// The app's open chat's approvals put to the windows, each with what
   /// takes its request back ([OpenChatApprovals]).
   final Map<String, Completer<void>> appApprovals = <String, Completer<void>>{};
+
+  /// Those of [appApprovals]' keys asked again because a window's Always
+  /// could not be saved: the next request says so ([OpenChatApprovals]).
+  final Set<String> appApprovalsSaveFailed = <String>{};
 
   /// The LibreChat pause a card waits on: the answer it paused, and how to
   /// take its card back, at once, once that answer no longer waits on it.
