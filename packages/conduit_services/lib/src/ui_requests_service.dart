@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
 import 'package:conduit_core/features/librechat/services/librechat_pause_controller.dart';
 import 'package:conduit_core/ports/ui_request_port.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
@@ -230,9 +231,13 @@ final class UiRequestsService implements UiRequestPort {
   /// [typed]. [until] completing (the turn ended, another account in charge)
   /// takes the card back. [answered] says whether a window answered, rather
   /// than the card being settled with its default, which decides nothing.
+  /// [actionId] is the pause's own (`detail.actionId`): the same for every
+  /// card of one pause and each time one is put again, another for another
+  /// run's pause, so a window keeps what was typed for a card only with it.
   Future<({String choice, String? text, bool answered})> askLibreChatPause({
     required String chatId,
     required LibreChatPauseCard card,
+    String? actionId,
     bool failed = false,
     LibreChatPauseStep? refusal,
     String? typed,
@@ -240,6 +245,7 @@ final class UiRequestsService implements UiRequestPort {
   }) async {
     final progress = card.count > 1 ? '${card.index + 1}/${card.count}' : null;
     final marks = <String, dynamic>{
+      'actionId': ?actionId,
       if (failed) 'failed': true,
       'refusal': ?refusal?.name,
       'typed': ?typed,
@@ -331,18 +337,29 @@ final class UiRequestsService implements UiRequestPort {
   /// run a command, write a file. [choices] are the agent's own -- `once`,
   /// `session`, `always`, `deny` -- and unanswered it is denied. A paid
   /// tool's [cost] (`{price, approximate, note, spent, limit, server,
-  /// overLimit}`) shows as chips on the card.
+  /// overLimit}`) shows as chips on the card. A folder or a site Hermes
+  /// asks to reach comes with its [approvalKind] (`access`, `network`) and,
+  /// for a folder, its [access] (`read`, `read_write`), as the core
+  /// validated them, so the card words it as one: its [summary] is the
+  /// folder or site.
   Future<String> askHermesApproval({
     required String summary,
     required List<String> choices,
     Map<String, dynamic>? cost,
+    String? approvalKind,
+    String? access,
     Duration? timeout,
   }) async {
     final response = await _ask(
       UiRequestKind.hermesDecision,
       messageCode: 'hermes.approval',
       args: <String, String>{'summary': summary},
-      detail: <String, dynamic>{'choices': choices, 'cost': ?cost},
+      detail: <String, dynamic>{
+        'choices': choices,
+        'cost': ?cost,
+        'approvalKind': ?approvalKind,
+        'access': ?access,
+      },
       timeout: timeout,
     );
     return choices.contains(response.choice) ? response.choice : 'deny';
@@ -359,6 +376,8 @@ final class UiRequestsService implements UiRequestPort {
     required String summary,
     required List<String> choices,
     Map<String, dynamic>? cost,
+    String? approvalKind,
+    String? access,
     required Future<void> until,
   }) async {
     final choice = await _askForAppChat(
@@ -366,7 +385,12 @@ final class UiRequestsService implements UiRequestPort {
       chatId: chatId,
       messageCode: 'hermes.approval',
       args: <String, String>{'summary': summary},
-      detail: <String, dynamic>{'choices': choices, 'cost': ?cost},
+      detail: <String, dynamic>{
+        'choices': choices,
+        'cost': ?cost,
+        'approvalKind': ?approvalKind,
+        'access': ?access,
+      },
       until: until,
     );
     if (choice == null) return null;
@@ -610,6 +634,21 @@ final class UiRequestsService implements UiRequestPort {
       request: entry.request.copyWith(timeoutMs: timeout.inMilliseconds),
       answer: entry.answer,
     );
+    return true;
+  }
+
+  /// Puts [requestId] to the windows again with [detail], as the same
+  /// request: its answer, deadline and hold stay. Nothing is sent when its
+  /// detail is unchanged, or nothing waits for it.
+  bool refresh(String requestId, Map<String, dynamic> detail) {
+    final entry = _pending[requestId];
+    if (entry == null ||
+        const DeepCollectionEquality().equals(entry.request.detail, detail)) {
+      return false;
+    }
+    final request = entry.request.copyWith(detail: detail);
+    _pending[requestId] = (request: request, answer: entry.answer);
+    _events.emit(ConduitEventSpecs.uiRequest, request);
     return true;
   }
 
