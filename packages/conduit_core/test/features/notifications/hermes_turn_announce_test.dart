@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:checks/checks.dart';
 import 'package:conduit_core/conduit_core.dart';
@@ -7,6 +8,7 @@ import 'package:conduit_core/database/chat_database_repository.dart'
     show ChatStorageKind;
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
+import 'package:conduit_core/features/chat/voice_mode/chat_voice_mode_controller.dart';
 import 'package:conduit_core/features/hermes/models/hermes_bot.dart'
     show kHermesBotTitleMetadataKey;
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
@@ -20,7 +22,15 @@ import 'package:conduit_core/features/hermes/services/hermes_session_provenance.
 import 'package:conduit_core/features/notifications/models/app_notification.dart';
 import 'package:conduit_core/features/notifications/services/hermes_push_watches.dart';
 import 'package:conduit_core/features/notifications/services/local_reply_notifications.dart';
+import 'package:conduit_core/features/push/models/push_status.dart';
+import 'package:conduit_core/features/push/models/push_target.dart';
 import 'package:conduit_core/features/push/providers/push_providers.dart';
+import 'package:conduit_core/features/push/services/hermes_push_backend.dart';
+import 'package:conduit_core/features/push/services/push_backend.dart';
+import 'package:conduit_core/features/push/services/push_backend_factory.dart';
+import 'package:conduit_core/features/hermes/models/hermes_connection_profile.dart';
+import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart'
+    show HermesDashboardResponse;
 import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
@@ -29,6 +39,7 @@ import 'package:conduit_core/providers/app_providers.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:riverpod/misc.dart' show Override;
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
@@ -158,17 +169,28 @@ final class _DesktopTurns
 ProviderContainer _container(
   HermesBackendService service, {
   List<String>? watched,
+  List<String>? unwatched,
   PushHermesSessionWatch? watch,
   HermesPushWatches? watches,
+  PushState? push,
+  List<Override> host = const [],
+  bool callLive = false,
 }) => ProviderContainer(
   overrides: [
+    ...host,
+    if (callLive) chatVoiceModeControllerProvider.overrideWith(_LiveCall.new),
     if (watches != null) hermesPushWatchesProvider.overrideWithValue(watches),
+    if (push != null) pushStateIfUsedProvider.overrideWithValue(push),
     if (watched != null)
       pushHermesSessionWatchProvider.overrideWithValue(
         (connectionId, sessionId) => watched.add('$connectionId $sessionId'),
       )
     else if (watch != null)
       pushHermesSessionWatchProvider.overrideWithValue(watch),
+    if (unwatched != null)
+      pushHermesSessionUnwatchProvider.overrideWithValue(
+        (connectionId, sessionId) => unwatched.add('$connectionId $sessionId'),
+      ),
     openWebUiDatabaseAccessProvider.overrideWith(_OpenDatabaseAccess.new),
     appDatabaseProvider.overrideWith((ref) {
       final database = AppDatabase(NativeDatabase.memory());
@@ -189,6 +211,7 @@ Future<List<HermesTurnCompletion>> _runTurn(
   Future<void> Function(HermesRunRegistry registry)? whileRunning,
   bool inOpenWebUiChat = false,
   Map<String, Object> metadata = const <String, Object>{},
+  bool voiceCall = false,
 }) async {
   final registry = container.read(hermesRunRegistryProvider);
   final announced = <HermesTurnCompletion>[];
@@ -237,6 +260,7 @@ Future<List<HermesTurnCompletion>> _runTurn(
     assistantSeed: placeholder,
     input: 'go',
     existingMessages: const <ChatMessage>[],
+    voiceCall: voiceCall,
   );
   await whileRunning?.call(registry);
   await dispatch;
@@ -493,7 +517,377 @@ void main() {
 
       check(watched).deepEquals(['conn-1 s-1']);
     });
+
+    // A spoken reply mid-call is heard: it does not also notify, by a push
+    // or by the app's own alert when the call runs in the background.
+    test('a voice call\'s turn in a native Hermes chat ends its watch, and '
+        'is not announced '
+        '(${desktop ? 'Desktop Gateway' : 'API server'})', () async {
+      final watched = <String>[];
+      final unwatched = <String>[];
+      final container = _container(
+        desktop
+            ? _DesktopTurns()
+            : _ScriptedHermesApi(const <HermesRunEvent>[HermesRunDone()]),
+        watched: watched,
+        unwatched: unwatched,
+        callLive: true,
+      );
+      addTearDown(container.dispose);
+      container.read(chatVoiceModeControllerProvider);
+
+      final announced = await _runTurn(container, voiceCall: true);
+
+      check(watched).isEmpty();
+      check(unwatched).deepEquals(['conn-1 s-1']);
+      check(announced).isEmpty();
+      // The Desktop Gateway fake runs no turn; the API server's ends well.
+      if (!desktop) _checkFinished(container);
+    });
   }
+
+  // Hanging up leaves a reply running: once its own call has ended it is an
+  // ordinary answer, told by the app's own alert like a typed one, even when
+  // a newer call is live by then.
+  for (final newerCall in [false, true]) {
+    test('a call\'s reply that finishes after hang-up is announced'
+        '${newerCall ? ', with a newer call live' : ''}', () async {
+      final service = _ScriptedHermesApi(null);
+      final container = _container(
+        service,
+        unwatched: <String>[],
+        callLive: true,
+      );
+      addTearDown(container.dispose);
+      container.read(chatVoiceModeControllerProvider);
+
+      final announced = await _runTurn(
+        container,
+        voiceCall: true,
+        whileRunning: (_) async {
+          final run = await service.streaming.future;
+          _call(container).end();
+          if (newerCall) _call(container).callAgain();
+          run
+            ..add(const HermesTokenDelta('Low tide is at noon.'))
+            ..add(const HermesRunDone());
+        },
+      );
+
+      _checkFinished(container);
+      check(announced).length.equals(1);
+      check(announced.single.message.content).contains('Low tide is at noon.');
+    });
+  }
+
+  // The Mac holds no push subscription: its turns are watched for whichever
+  // devices are subscribed on the profile, by the phone's own watch code.
+  group('a host without push (the Mac)', () {
+    for (final desktop in [false, true]) {
+      final kind = desktop ? 'Desktop Gateway' : 'API server';
+      late _PluginEndpoint endpoint;
+      late _PluginDashboard dashboard;
+
+      ProviderContainer mac() {
+        endpoint = _PluginEndpoint();
+        dashboard = _PluginDashboard();
+        final container = _container(
+          desktop
+              ? _DesktopTurns()
+              : _ScriptedHermesApi(const <HermesRunEvent>[HermesRunDone()]),
+          host: _macHost(endpoint, dashboard, desktop: desktop),
+        );
+        addTearDown(container.dispose);
+        return container;
+      }
+
+      List<Object?> sent() => desktop ? dashboard.bodies : endpoint.bodies;
+
+      test('a turn it starts is watched ($kind)', () async {
+        final container = mac();
+        await _runTurn(container);
+        await pumpEventQueue();
+        check(sent()).deepEquals([
+          {'op': 'watch', 'session_id': 's-1', 'ttl': 21600},
+        ]);
+        if (!desktop) {
+          check(
+            endpoint.paths,
+          ).deepEquals(['https://hermes.example/api/platforms/conduit/events']);
+        }
+      });
+
+      const unwatch = {'op': 'unwatch', 'session_id': 's-1'};
+      const watch = {'op': 'watch', 'session_id': 's-1', 'ttl': 21600};
+
+      // Only the plugin knows whether another device watched the chat since:
+      // no earlier answer stands for a later turn.
+      test('every turn of a voice call ends the watch, and the next typed '
+          'turn watches again ($kind)', () async {
+        final container = mac();
+        await _runTurn(container, voiceCall: true);
+        await _runTurn(container, voiceCall: true);
+        await pumpEventQueue();
+        check(sent()).deepEquals([unwatch, unwatch]);
+        await _runTurn(container);
+        await _runTurn(container, voiceCall: true);
+        await pumpEventQueue();
+        check(sent()).deepEquals([unwatch, unwatch, watch, unwatch]);
+      });
+
+      test('a plugin too old to end a watch lets the call go on, and is left '
+          'alone for an hour ($kind)', () async {
+        var now = DateTime.utc(2026, 12, 17, 9);
+        endpoint = _PluginEndpoint()..unknownOp = true;
+        dashboard = _PluginDashboard()..unknownOp = true;
+        // A turn that runs to its end on either kind: the plugin's answer
+        // still comes through the kind's own route.
+        final container = _container(
+          _ScriptedHermesApi(const <HermesRunEvent>[HermesRunDone()]),
+          watches: HermesPushWatches(now: () => now),
+          host: _macHost(endpoint, dashboard, desktop: desktop),
+        );
+        addTearDown(container.dispose);
+        await _runTurn(container, voiceCall: true);
+        _checkFinished(container);
+        await _runTurn(container, voiceCall: true);
+        await pumpEventQueue();
+        check(sent()).deepEquals([unwatch]);
+        now = now.add(HermesPushWatches.unwatchRetryAfter);
+        await _runTurn(container, voiceCall: true);
+        await pumpEventQueue();
+        check(sent()).deepEquals([unwatch, unwatch]);
+      });
+
+      test('a refused watch leaves the turn to finish ($kind)', () async {
+        final container = mac();
+        endpoint.refuse = true;
+        dashboard.refuse = true;
+        final announced = await _runTurn(container);
+        await pumpEventQueue();
+        check(announced).length.equals(1);
+        check(sent()).length.equals(1);
+      });
+    }
+  });
+
+  // The daemon keeps a connection's id across an edit: an answer its old
+  // server sends late must not count for the new one.
+  test('a late answer from an edited Mac connection\'s old server leaves the '
+      'new one alone', () async {
+    final held = Completer<void>();
+    final dashboard = _PluginDashboard()
+      ..unknownOp = true
+      ..holding = held.future;
+    final container = _editableMac(
+      _PluginFactory(_PluginEndpoint(), dashboard),
+    );
+    addTearDown(container.dispose);
+    final unwatch = container.read(pushHermesSessionUnwatchProvider);
+    final answered = unwatch('conn-1', 's-1');
+    await pumpEventQueue();
+    check(dashboard.bodies).length.equals(1);
+    container
+        .read(_dashboardAddress.notifier)
+        .moveTo('https://hermes-new.example/v1');
+    await pumpEventQueue();
+    held.complete();
+    await answered;
+    dashboard
+      ..unknownOp = false
+      ..holding = null;
+    check(unwatch('conn-1', 's-1')).isNotNull();
+  });
+
+  // A request still queued behind the session's previous one when the
+  // connection moves belongs to the old server: it is dropped, with no
+  // request and no client opened for it.
+  test('a request queued when a Mac connection moves is dropped', () async {
+    final held = Completer<void>();
+    final dashboard = _PluginDashboard()
+      ..unknownOp = true
+      ..holding = held.future;
+    final factory = _PluginFactory(_PluginEndpoint(), dashboard);
+    final container = _editableMac(factory);
+    addTearDown(container.dispose);
+    final unwatch = container.read(pushHermesSessionUnwatchProvider);
+    final first = unwatch('conn-1', 's-1');
+    final queued = unwatch('conn-1', 's-1');
+    await pumpEventQueue();
+    check(dashboard.bodies).length.equals(1);
+    container
+        .read(_dashboardAddress.notifier)
+        .moveTo('https://hermes-new.example/v1');
+    await pumpEventQueue();
+    held.complete();
+    await first;
+    await queued;
+    await pumpEventQueue();
+    check(dashboard.bodies).length.equals(1);
+    check(factory.opens).equals(1);
+    dashboard.unknownOp = false;
+    check(unwatch('conn-1', 's-1')).isNotNull();
+  });
+
+  test('a watch the old server answers after a Mac connection moved '
+      'records nothing', () async {
+    final held = Completer<void>();
+    final dashboard = _PluginDashboard()..holding = held.future;
+    final watches = HermesPushWatches();
+    final container = _editableMac(
+      _PluginFactory(_PluginEndpoint(), dashboard),
+      watches: watches,
+    );
+    addTearDown(container.dispose);
+    container.read(pushHermesSessionWatchProvider)('conn-1', 's-1');
+    await pumpEventQueue();
+    check(dashboard.bodies).length.equals(1);
+    container
+        .read(_dashboardAddress.notifier)
+        .moveTo('https://hermes-new.example/v1');
+    await pumpEventQueue();
+    held.complete();
+    await pumpEventQueue();
+    check(watches.isWatched('conn-1', 's-1')).isFalse();
+  });
+
+  // A session's watch and unwatch reach the plugin in the order the turns
+  // sent them, each once the one before has answered: an unwatch landing
+  // late would otherwise end a newer turn's watch.
+  group('a call turn and a typed turn whose requests overlap (Mac)', () {
+    _Overlap run({required bool callFirst}) {
+      late _Overlap result;
+      fakeAsync((async) {
+        final held = Completer<void>();
+        final dashboard = _PluginDashboard()..holding = held.future;
+        final watches = HermesPushWatches();
+        final container = _container(
+          _ScriptedHermesApi(const <HermesRunEvent>[HermesRunDone()]),
+          watches: watches,
+          host: _macHost(_PluginEndpoint(), dashboard, desktop: true),
+        );
+        // Each turn's run starts at the wait's cap, its request unanswered.
+        unawaited(_runTurn(container, voiceCall: callFirst));
+        async.elapse(const Duration(seconds: 5));
+        unawaited(_runTurn(container, voiceCall: !callFirst));
+        async.elapse(const Duration(seconds: 5));
+        final whileHeld = [...dashboard.bodies];
+        held.complete();
+        async.elapse(const Duration(seconds: 1));
+        result = (
+          whileHeld: whileHeld,
+          sent: [...dashboard.bodies],
+          watched: watches.isWatched('conn-1', 's-1'),
+        );
+        container.dispose();
+        async.flushTimers();
+      });
+      return result;
+    }
+
+    const unwatch = {'op': 'unwatch', 'session_id': 's-1'};
+    const watch = {'op': 'watch', 'session_id': 's-1', 'ttl': 21600};
+
+    // The plugin may already have ended the watch: a typed turn starting
+    // while the call's unwatch is unanswered can't count on it, so it waits
+    // for its own watch and alerts itself if that comes too late.
+    test('a typed turn while a call\'s unwatch is unanswered counts as '
+        'unwatched', () {
+      fakeAsync((async) {
+        final held = Completer<void>();
+        final dashboard = _PluginDashboard();
+        final watches = HermesPushWatches();
+        final container = _container(
+          _ScriptedHermesApi(const <HermesRunEvent>[HermesRunDone()]),
+          watches: watches,
+          host: _macHost(_PluginEndpoint(), dashboard, desktop: true),
+        );
+        unawaited(_runTurn(container));
+        async.elapse(const Duration(seconds: 5));
+        check(watches.isWatched('conn-1', 's-1')).isTrue();
+        dashboard.holding = held.future;
+        unawaited(_runTurn(container, voiceCall: true));
+        async.elapse(const Duration(seconds: 5));
+        unawaited(_runTurn(container));
+        async.elapse(const Duration(seconds: 5));
+        check(watches.watchedForTurn('conn-1', 's-1')).isFalse();
+        held.complete();
+        async.elapse(const Duration(seconds: 1));
+        check(watches.isWatched('conn-1', 's-1')).isTrue();
+        container.dispose();
+        async.flushTimers();
+      });
+    });
+
+    test('a typed turn\'s watch waits for a call\'s late unwatch', () {
+      final (:whileHeld, :sent, :watched) = run(callFirst: true);
+      check(whileHeld).deepEquals([unwatch]);
+      check(sent).deepEquals([unwatch, watch]);
+      check(watched).isTrue();
+    });
+
+    test('a call\'s unwatch waits for a typed turn\'s late watch', () {
+      final (:whileHeld, :sent, :watched) = run(callFirst: false);
+      check(whileHeld).deepEquals([watch]);
+      check(sent).deepEquals([watch, unwatch]);
+      check(watched).isFalse();
+    });
+  });
+
+  // Its plugin version unread, a dashboard's first watch is still waited
+  // for: a short reply could otherwise end before the plugin holds it.
+  group('a Mac turn on a dashboard and its first watch', () {
+    Duration? runStartsAt(
+      Future<void> Function() answered, {
+      bool voiceCall = false,
+    }) {
+      Duration? startedAt;
+      fakeAsync((async) {
+        final dashboard = _PluginDashboard()..holding = answered();
+        final service = _ScriptedHermesApi(const <HermesRunEvent>[
+          HermesRunDone(),
+        ]);
+        final container = _container(
+          service,
+          host: _macHost(_PluginEndpoint(), dashboard, desktop: true),
+        );
+        unawaited(
+          service.started.future.then((_) => startedAt ??= async.elapsed),
+        );
+        unawaited(_runTurn(container, voiceCall: voiceCall));
+        async.elapse(const Duration(seconds: 5));
+        container.dispose();
+        async.flushTimers();
+      });
+      return startedAt;
+    }
+
+    test('a call\'s turn starts once the dashboard ends the watch', () {
+      check(
+        runStartsAt(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          voiceCall: true,
+        ),
+      ).equals(const Duration(milliseconds: 50));
+      check(
+        runStartsAt(() => Completer<void>().future, voiceCall: true),
+      ).equals(kHermesFirstWatchWait);
+    });
+
+    test('starts once the dashboard takes the watch', () {
+      check(
+        runStartsAt(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        ),
+      ).equals(const Duration(milliseconds: 50));
+    });
+
+    test('starts at the cap when the watch never answers', () {
+      check(
+        runStartsAt(() => Completer<void>().future),
+      ).equals(kHermesFirstWatchWait);
+    });
+  });
 
   // The plugin decides a reply (or a prompt) against the watches it holds
   // then: a first turn's run starts once its watch is acknowledged, or after
@@ -635,6 +1029,38 @@ void main() {
       ).isFalse();
     });
 
+    // The plugin queues a prompt's push only for devices asking for
+    // `waiting` as it opens.
+    test('a turn notes whether waiting was subscribed as its run '
+        'started', () async {
+      for (final subscribed in [true, false]) {
+        final watches = HermesPushWatches();
+        final container = _container(
+          _ScriptedHermesApi(const <HermesRunEvent>[HermesRunDone()]),
+          watched: <String>[],
+          watches: watches,
+          push: PushState(
+            enabled: true,
+            targets: {
+              PushTarget.hermesScope('conn-1'): PushTargetState(
+                target: const HermesPushTarget(
+                  connectionId: 'conn-1',
+                  label: 'Home Hermes',
+                  baseUrl: 'https://hermes.example',
+                  mode: HermesBackendMode.responsesApi,
+                ),
+                status: PushStatus.on,
+                events: ['reply', if (subscribed) 'waiting'],
+              ),
+            },
+          ),
+        );
+        addTearDown(container.dispose);
+        await _runTurn(container);
+        check(watches.waitingPushedForTurn('conn-1', 's-1')).equals(subscribed);
+      }
+    });
+
     test('a Stop during the wait starts no run', () {
       check(
         runStartsAt(
@@ -709,4 +1135,202 @@ void main() {
 
     check(announced).isEmpty();
   });
+}
+
+/// What the plugin was sent while the first request was held, everything
+/// it was sent, and whether the session counts as watched after.
+typedef _Overlap = ({
+  List<Object?> whileHeld,
+  List<Object?> sent,
+  bool watched,
+});
+
+_LiveCall _call(ProviderContainer container) =>
+    container.read(chatVoiceModeControllerProvider.notifier) as _LiveCall;
+
+/// Where the edited dashboard connection `conn-1` points.
+final _dashboardAddress = NotifierProvider<_Address, String>(_Address.new);
+
+final class _Address extends Notifier<String> {
+  @override
+  String build() => 'https://hermes.example/v1';
+
+  void moveTo(String baseUrl) => state = baseUrl;
+}
+
+/// The daemon's host with one dashboard connection, `conn-1`, that the test
+/// can edit ([_dashboardAddress]).
+ProviderContainer _editableMac(
+  _PluginFactory factory, {
+  HermesPushWatches? watches,
+}) => ProviderContainer(
+  overrides: [
+    ...hermesSessionWatchWithoutPush(),
+    if (watches != null) hermesPushWatchesProvider.overrideWithValue(watches),
+    pushBackendFactoryProvider.overrideWithValue(factory),
+    hermesConnectionsProvider.overrideWith(
+      (ref) => [_dashboardAt(ref.watch(_dashboardAddress))],
+    ),
+  ],
+);
+
+HermesConnectionProfile _dashboardAt(String baseUrl) => HermesConnectionProfile(
+  id: 'conn-1',
+  name: 'Workshop',
+  documentTrustPrincipalId: 'principal-1',
+  baseUrl: baseUrl,
+  mode: HermesBackendMode.desktopGateway,
+);
+
+/// A call live in the test's host until [end] hangs it up.
+final class _LiveCall extends ChatVoiceModeController {
+  @override
+  ChatVoiceModeSnapshot build() => ChatVoiceModeSnapshot(
+    phase: ChatVoiceModePhase.listening,
+    startedAt: DateTime.utc(2026, 12, 17, 9),
+  );
+
+  void end() =>
+      state = const ChatVoiceModeSnapshot(phase: ChatVoiceModePhase.ended);
+
+  /// A new call, started after the one before ended.
+  void callAgain() => state = ChatVoiceModeSnapshot(
+    phase: ChatVoiceModePhase.listening,
+    startedAt: DateTime.utc(2026, 12, 17, 9, 5),
+  );
+}
+
+/// The turn's reply finished, and not as a failure.
+void _checkFinished(ProviderContainer container) {
+  final reply = container.read(chatMessagesProvider).single;
+  check(reply.isStreaming).isFalse();
+  check(reply.error).isNull();
+}
+
+/// The Conduit plugin on a gateway's API server: what each request was
+/// sent to and with, answered as the plugin does, or as a Hermes without it.
+final class _PluginEndpoint implements HttpClientAdapter {
+  final paths = <String>[];
+  final bodies = <Object?>[];
+  bool refuse = false;
+
+  /// Answers as a plugin older than 1.2.0 does to `unwatch`.
+  bool unknownOp = false;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    paths.add(options.uri.toString());
+    final body = jsonDecode(options.data as String);
+    bodies.add(body);
+    final unknown = unknownOp && body is Map && body['op'] == 'unwatch';
+    return ResponseBody.fromString(
+      refuse
+          ? '{"error":{"code":"platform_unavailable"}}'
+          : unknown
+          ? '{"ok":false,"error":"unknown_op"}'
+          : '{"ok":true}',
+      refuse ? 503 : 200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// The Conduit plugin behind a dashboard's sign-in. While [holding], a
+/// request is answered only once it completes.
+final class _PluginDashboard implements HermesDashboardClient {
+  final bodies = <Object?>[];
+  bool refuse = false;
+  bool unknownOp = false;
+  Future<void>? holding;
+
+  @override
+  Future<HermesDashboardResponse> request(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, dynamic>? query,
+  }) async {
+    if (path != '/api/plugins/conduit/v1/events') {
+      return const HermesDashboardResponse(404, '{}');
+    }
+    bodies.add(body);
+    await holding;
+    if (unknownOp && body is Map && body['op'] == 'unwatch') {
+      return const HermesDashboardResponse(
+        200,
+        '{"ok":false,"error":"unknown_op"}',
+      );
+    }
+    return refuse
+        ? const HermesDashboardResponse(503, '{}')
+        : const HermesDashboardResponse(200, '{"ok":true}');
+  }
+
+  @override
+  Future<bool> gatewayRunning() async => true;
+
+  @override
+  void close() {}
+}
+
+/// The daemon's host: no push subscription of its own, and one saved
+/// Hermes connection, `conn-1`.
+List<Override> _macHost(
+  _PluginEndpoint endpoint,
+  _PluginDashboard dashboard, {
+  required bool desktop,
+}) => [
+  ...hermesSessionWatchWithoutPush(),
+  pushBackendFactoryProvider.overrideWithValue(
+    _PluginFactory(endpoint, dashboard),
+  ),
+  hermesConnectionsProvider.overrideWithValue([
+    HermesConnectionProfile(
+      id: 'conn-1',
+      name: 'Workshop',
+      documentTrustPrincipalId: 'principal-1',
+      baseUrl: 'https://hermes.example/v1',
+      mode: desktop
+          ? HermesBackendMode.desktopGateway
+          : HermesBackendMode.responsesApi,
+    ),
+  ]),
+];
+
+final class _PluginFactory implements PushBackendFactory {
+  _PluginFactory(this._endpoint, this._dashboard);
+
+  final _PluginEndpoint _endpoint;
+  final _PluginDashboard _dashboard;
+
+  /// How many clients were opened.
+  int opens = 0;
+
+  @override
+  Future<PushBackend> open(PushTarget target) async {
+    opens++;
+    return switch (target) {
+      HermesPushTarget(mode: HermesBackendMode.desktopGateway) =>
+        HermesDashboardPushBackend(client: _dashboard, profile: 'default'),
+      _ => HermesApiPushBackend(
+        root: HermesApiPushBackend.rootOf(
+          target is HermesPushTarget ? target.baseUrl : '',
+        ),
+        dio: Dio()..httpClientAdapter = _endpoint,
+      ),
+    };
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('${invocation.memberName}');
 }

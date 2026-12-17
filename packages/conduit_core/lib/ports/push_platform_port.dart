@@ -116,7 +116,8 @@ class PushDisplayConfig {
   final bool enabled;
   final bool sound;
 
-  /// `cp/1` kinds to show: `reply`, `reply_failed`, `channel`, `cron`, `test`.
+  /// `cp/1` kinds to show: `reply`, `reply_failed`, `channel`, `cron`,
+  /// `cron_failed`, `test`, `waiting`.
   final List<String> enabledKinds;
 
   /// Scopes the user opted out of on this device.
@@ -133,7 +134,7 @@ class PushDisplayConfig {
 
   /// Localized strings keyed `fallbackTitle`, `fallbackBody`, `replyTitle`,
   /// `replyFailedTitle`, `replyFailedBody`, `channelTitle`, `cronTitle`,
-  /// `testTitle`, `testBody`.
+  /// `cronFailedBody`, `testTitle`, `testBody`, `waitingTitle`, `waitingBody`.
   final Map<String, String> strings;
 
   @override
@@ -270,10 +271,21 @@ abstract interface class PushPlatformPort {
   Future<void> setConfig(PushDisplayConfig config);
 
   /// Records [dedupKey] as shown. False when a push or a local notification
-  /// already claimed it.
+  /// already claimed it. With [alertsAt], it is claimed for a reminder
+  /// scheduled under [localNotificationId] that alerts then: a push before
+  /// that alerts instead and takes the reminder back, and the next claim
+  /// answers false. The reminder's own claim may be asked for again.
   Future<bool> claimNotification(
     String dedupKey, {
     String? localNotificationId,
+    DateTime? alertsAt,
+  });
+
+  /// Gives back the app's claim under [localNotificationId], for a reminder
+  /// that was not handed over, or taken back before it alerted.
+  Future<void> releaseNotification(
+    String dedupKey, {
+    required String localNotificationId,
   });
 
   /// Removes delivered notifications that belong to [scope].
@@ -349,7 +361,14 @@ class UnsupportedPushPlatform implements PushPlatformPort {
   Future<bool> claimNotification(
     String dedupKey, {
     String? localNotificationId,
+    DateTime? alertsAt,
   }) async => true;
+
+  @override
+  Future<void> releaseNotification(
+    String dedupKey, {
+    required String localNotificationId,
+  }) async {}
 
   @override
   Future<void> cancelScope(String scope) async {}

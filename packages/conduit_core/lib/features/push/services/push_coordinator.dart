@@ -8,11 +8,7 @@ import 'package:synchronized/synchronized.dart';
 
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
 import 'package:conduit_core/features/hermes/models/hermes_job.dart';
-import 'package:conduit_core/features/notifications/models/app_notification.dart'
-    show NotificationKind;
 import 'package:conduit_core/features/notifications/models/notification_scope.dart';
-import 'package:conduit_core/features/notifications/services/notification_policy.dart'
-    show notificationKindEnabled;
 import 'package:conduit_core/features/notifications/services/hermes_push_watches.dart';
 import 'package:conduit_core/features/push/models/push_status.dart';
 import 'package:conduit_core/features/push/models/push_subscription_record.dart';
@@ -21,6 +17,7 @@ import 'package:conduit_core/features/push/providers/push_providers.dart';
 import 'package:conduit_core/features/push/services/hermes_push_backend.dart';
 import 'package:conduit_core/features/push/services/push_backend.dart';
 import 'package:conduit_core/features/push/services/push_backend_factory.dart';
+import 'package:conduit_core/features/push/services/push_events.dart';
 import 'package:conduit_core/features/push/services/hermes_watch_clients.dart';
 import 'package:conduit_core/features/push/services/push_relay_client.dart';
 import 'package:conduit_core/features/push/services/push_settings_store.dart';
@@ -133,7 +130,11 @@ class PushCoordinator extends _$PushCoordinator {
               previous.notificationScheduledEnabled !=
                   next.notificationScheduledEnabled ||
               previous.notificationOpenWebUiScheduledEnabled !=
-                  next.notificationOpenWebUiScheduledEnabled)) {
+                  next.notificationOpenWebUiScheduledEnabled ||
+              previous.notificationCalendarEnabled !=
+                  next.notificationCalendarEnabled ||
+              previous.notificationWaitingEnabled !=
+                  next.notificationWaitingEnabled)) {
         _onEventsChanged();
       }
       _scheduleDisplayConfig();
@@ -676,10 +677,8 @@ class PushCoordinator extends _$PushCoordinator {
     }
     _hasTransports = transports.isNotEmpty;
     _update(
-      (s) => s.copyWith(
-        availableTransports: transports,
-        transportsChecked: true,
-      ),
+      (s) =>
+          s.copyWith(availableTransports: transports, transportsChecked: true),
     );
   }
 
@@ -1115,7 +1114,7 @@ class PushCoordinator extends _$PushCoordinator {
       if (!probe.isReady) {
         throw _Stop(probe.status, failure: probe.failure, probe: probe);
       }
-      final events = _eventsFor(target);
+      final events = _eventsFor(target, probe: probe);
       final needTest = forceTest || record.verifiedAt == null;
       final needSubscribe =
           needTest ||
@@ -1480,10 +1479,8 @@ class PushCoordinator extends _$PushCoordinator {
     _hasTransports = transports.isNotEmpty;
     final relay = _relay;
     _update(
-      (s) => s.copyWith(
-        availableTransports: transports,
-        transportsChecked: true,
-      ),
+      (s) =>
+          s.copyWith(availableTransports: transports, transportsChecked: true),
     );
     if (transports.isEmpty) {
       return _blockedEnvironment(
@@ -1983,16 +1980,15 @@ class PushCoordinator extends _$PushCoordinator {
     }
   }
 
-  Future<void> _addTombstone(
-    String sid,
-    String scope, {
-    String? server,
-  }) => _tombstoneLock.synchronized(() async {
-    final tombstones = _settings.tombstones()
-      ..removeWhere((t) => t.sid == sid)
-      ..add(PushTombstone(sid: sid, scope: scope, at: _now(), server: server));
-    await _settings.saveTombstones(tombstones);
-  });
+  Future<void> _addTombstone(String sid, String scope, {String? server}) =>
+      _tombstoneLock.synchronized(() async {
+        final tombstones = _settings.tombstones()
+          ..removeWhere((t) => t.sid == sid)
+          ..add(
+            PushTombstone(sid: sid, scope: scope, at: _now(), server: server),
+          );
+        await _settings.saveTombstones(tombstones);
+      });
 
   Future<void> _removeTombstones(Set<String> sids) async {
     if (sids.isEmpty) return;
@@ -2129,7 +2125,8 @@ class PushCoordinator extends _$PushCoordinator {
       enabledKinds: [
         if (app.notificationChatEnabled) ...['reply', 'reply_failed'],
         if (app.notificationChannelEnabled) 'channel',
-        if (targets.any((t) => _eventsFor(t).contains('cron'))) 'cron',
+        for (final kind in ['cron', 'cron_failed', 'calendar'])
+          if (targets.any((t) => _eventsFor(t).contains(kind))) kind,
         'test',
         if (app.notificationWaitingEnabled) 'waiting',
       ],
@@ -2147,20 +2144,20 @@ class PushCoordinator extends _$PushCoordinator {
     );
   }
 
-  List<String> _eventsFor(PushTarget target) {
-    final app = ref.read(appSettingsProvider);
-    return [
-      if (app.notificationChatEnabled) ...['reply', 'reply_failed'],
-      if (target.kind == PushTargetKind.openWebUi &&
-          app.notificationChannelEnabled)
-        'channel',
-      if (notificationKindEnabled(
-        NotificationKind.scheduledTask,
-        app,
-        scope: target.scope,
-      ))
-        'cron',
-    ];
+  /// [target]'s kinds: from [probe]'s versions alone when given, else from
+  /// those known, and with one not known (not checked since a restart)
+  /// `waiting` as its subscription last asked.
+  List<String> _eventsFor(PushTarget target, {PushProbe? probe}) {
+    final known = state.targets[target.scope];
+    return pushSubscriptionEvents(
+      target,
+      ref.read(appSettingsProvider),
+      pluginVersion: probe == null ? known?.pluginVersion : probe.pluginVersion,
+      serverVersion: probe == null ? known?.serverVersion : probe.serverVersion,
+      waitingIfUnknown:
+          probe == null &&
+          (_record(target.scope).events?.contains('waiting') ?? false),
+    );
   }
 
   /// Whether [target]'s notifications switch is off: an Open WebUI
@@ -2339,8 +2336,9 @@ class PushCoordinator extends _$PushCoordinator {
         notificationsOff: t.notificationsOff,
         verifiedAt: record.verifiedAt,
         transport: record.transport,
-        serverVersion: probe?.serverVersion ?? t.serverVersion,
-        pluginVersion: probe?.pluginVersion ?? t.pluginVersion,
+        events: record.events ?? const <String>[],
+        serverVersion: _version(probe, probe?.serverVersion, t.serverVersion),
+        pluginVersion: _version(probe, probe?.pluginVersion, t.pluginVersion),
         bundledVersion: probe?.bundledVersion ?? t.bundledVersion,
       ),
     );
@@ -2392,6 +2390,7 @@ class PushCoordinator extends _$PushCoordinator {
       optedOut: record.optedOut,
       verifiedAt: record.verifiedAt,
       transport: record.transport,
+      events: record.events ?? const <String>[],
     );
   }
 

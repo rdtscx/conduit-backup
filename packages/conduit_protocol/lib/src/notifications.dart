@@ -28,6 +28,9 @@ abstract class NotificationSettingsDto with _$NotificationSettingsDto {
     /// With [channels], only mentions and direct messages alert.
     @Default(false) bool mentionsOnly,
 
+    /// A chat waits for the user's approval or answer (Waiting for You).
+    @Default(true) bool waiting,
+
     /// The first three are mirrored to an Open WebUI account.
     @Default(false) bool synced,
   }) = _NotificationSettingsDto;
@@ -48,6 +51,7 @@ abstract class NotificationSettingsPatch with _$NotificationSettingsPatch {
     bool? answers,
     bool? channels,
     bool? mentionsOnly,
+    bool? waiting,
   }) = _NotificationSettingsPatch;
 
   factory NotificationSettingsPatch.fromJson(Map<String, dynamic> json) =>
@@ -61,6 +65,9 @@ enum NotifyKind {
 
   /// Someone else posted in a channel or a direct message.
   channelMessage,
+
+  /// A chat waits for the user's approval or answer.
+  waiting,
 }
 
 /// Where a notification goes.
@@ -113,6 +120,26 @@ abstract class AnswerNotice with _$AnswerNotice {
 
   factory AnswerNotice.fromJson(Map<String, dynamic> json) =>
       _$AnswerNoticeFromJson(json);
+}
+
+/// `notifications.waiting`: an Open WebUI chat began or stopped waiting on
+/// the user (a tool call to approve, a question or form the server asked),
+/// as the core's announcer tells it. The window alerts for it as for a
+/// `ui.request` that waits (`notifications.route`, a waiting chat), and
+/// takes the alert back when it closes. Each opening has a [key] of its own.
+@freezed
+abstract class WaitingNotice with _$WaitingNotice {
+  const factory WaitingNotice({
+    required String key,
+    required String chatId,
+
+    /// True as it opens, false as it closes (answered anywhere, withdrawn,
+    /// timed out, or another account in charge).
+    required bool open,
+  }) = _WaitingNotice;
+
+  factory WaitingNotice.fromJson(Map<String, dynamic> json) =>
+      _$WaitingNoticeFromJson(json);
 }
 
 /// Reply to `notifications.route`: the core's decision.

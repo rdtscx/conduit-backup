@@ -20,7 +20,7 @@ use crate::{EventSpec, MethodSpec};
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-pub const PROTOCOL_VERSION: &str = "wire-4e9c140f6b55";
+pub const PROTOCOL_VERSION: &str = "wire-11d89fdec700";
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -14574,6 +14574,9 @@ pub struct NotificationSettingsDto {
     /// With `channels`, only mentions and direct messages alert.
     #[serde(default)]
     pub mentions_only: bool,
+    /// A chat waits for the user's approval or answer (Waiting for You).
+    #[serde(default = "default_notification_settings_dto_waiting")]
+    pub waiting: bool,
     /// The first three are mirrored to an Open WebUI account.
     #[serde(default)]
     pub synced: bool,
@@ -14590,6 +14593,7 @@ impl Default for NotificationSettingsDto {
             answers: default_notification_settings_dto_answers(),
             channels: default_notification_settings_dto_channels(),
             mentions_only: Default::default(),
+            waiting: default_notification_settings_dto_waiting(),
             synced: Default::default(),
         }
     }
@@ -14615,6 +14619,10 @@ fn default_notification_settings_dto_channels() -> bool {
     true
 }
 
+fn default_notification_settings_dto_waiting() -> bool {
+    true
+}
+
 /// Params for `notifications.set`: only the fields given change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -14635,6 +14643,8 @@ pub struct NotificationSettingsPatch {
     pub channels: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mentions_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<bool>,
 }
 
 /// What a notification is about.
@@ -14646,6 +14656,9 @@ pub enum NotifyKind {
     /// Someone else posted in a channel or a direct message.
     #[serde(rename = "channelMessage")]
     ChannelMessage,
+    /// A chat waits for the user's approval or answer.
+    #[serde(rename = "waiting")]
+    Waiting,
     /// A value this build does not know, from a newer daemon. It decodes
     /// only: it encodes as `"unknown"`, which the daemon refuses.
     #[serde(other, rename = "unknown")]
@@ -14712,6 +14725,21 @@ pub struct AnswerNotice {
     /// The chat's title as the server sent it; may be empty.
     #[serde(default)]
     pub title: String,
+}
+
+/// `notifications.waiting`: an Open WebUI chat began or stopped waiting on
+/// the user (a tool call to approve, a question or form the server asked),
+/// as the core's announcer tells it. The window alerts for it as for a
+/// `ui.request` that waits (`notifications.route`, a waiting chat), and
+/// takes the alert back when it closes. Each opening has a `key` of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingNotice {
+    pub key: String,
+    pub chat_id: String,
+    /// True as it opens, false as it closes (answered anywhere, withdrawn,
+    /// timed out, or another account in charge).
+    pub open: bool,
 }
 
 /// Reply to `notifications.route`: the core's decision.
@@ -29696,6 +29724,10 @@ pub mod events {
     /// An Open WebUI answer this Mac did not run finished (another device, a
     /// scheduled task): the window notifies as for its own (`AnswerNotice`).
     pub const NOTIFICATIONS_ANSWERED: &str = "notifications.answered";
+    /// An Open WebUI chat began or stopped waiting on the user
+    /// (`WaitingNotice`). Those still open are sent again to a window that
+    /// subscribes.
+    pub const NOTIFICATIONS_WAITING: &str = "notifications.waiting";
     /// A chat's queued messages changed. Payload `QueueState`, scoped to the
     /// chat.
     pub const QUEUE_CHANGED: &str = "queue.changed";
@@ -29941,6 +29973,11 @@ pub const EVENTS: &[EventSpec] = &[
     EventSpec {
         name: "notifications.answered",
         payload: Some("AnswerNotice"),
+        scoped: false,
+    },
+    EventSpec {
+        name: "notifications.waiting",
+        payload: Some("WaitingNotice"),
         scoped: false,
     },
     EventSpec {
@@ -30220,6 +30257,12 @@ pub enum Event {
     ///
     /// `notifications.answered`.
     NotificationsAnswered(AnswerNotice),
+    /// An Open WebUI chat began or stopped waiting on the user
+    /// (`WaitingNotice`). Those still open are sent again to a window that
+    /// subscribes.
+    ///
+    /// `notifications.waiting`.
+    NotificationsWaiting(WaitingNotice),
     /// A chat's queued messages changed. Payload `QueueState`, scoped to the
     /// chat.
     ///
@@ -30384,6 +30427,9 @@ impl Event {
             events::NOTIFICATIONS_ANSWERED => {
                 Self::NotificationsAnswered(serde_json::from_value(payload)?)
             }
+            events::NOTIFICATIONS_WAITING => {
+                Self::NotificationsWaiting(serde_json::from_value(payload)?)
+            }
             events::QUEUE_CHANGED => Self::QueueChanged(serde_json::from_value(payload)?),
             events::MESSAGES_MERGE => Self::MessagesMerge(serde_json::from_value(payload)?),
             events::HANDOFF_REQUESTED => Self::HandoffRequested(serde_json::from_value(payload)?),
@@ -30464,6 +30510,7 @@ impl Event {
             Self::SettingsInterfaceChanged => events::SETTINGS_INTERFACE_CHANGED,
             Self::NotificationsChanged => events::NOTIFICATIONS_CHANGED,
             Self::NotificationsAnswered(_) => events::NOTIFICATIONS_ANSWERED,
+            Self::NotificationsWaiting(_) => events::NOTIFICATIONS_WAITING,
             Self::QueueChanged(_) => events::QUEUE_CHANGED,
             Self::MessagesMerge(_) => events::MESSAGES_MERGE,
             Self::HandoffRequested(_) => events::HANDOFF_REQUESTED,
@@ -30519,6 +30566,7 @@ impl Event {
             Self::TerminalDisplayFile(payload) => serde_json::to_value(payload),
             Self::TerminalChanged(payload) => serde_json::to_value(payload),
             Self::NotificationsAnswered(payload) => serde_json::to_value(payload),
+            Self::NotificationsWaiting(payload) => serde_json::to_value(payload),
             Self::QueueChanged(payload) => serde_json::to_value(payload),
             Self::MessagesMerge(payload) => serde_json::to_value(payload),
             Self::HandoffRequested(payload) => serde_json::to_value(payload),
@@ -31346,6 +31394,7 @@ pub mod conformance {
         "VoiceSpeech",
         "VoiceTranscript",
         "VoiceVoices",
+        "WaitingNotice",
         "WebSearchEngineDto",
         "WebSearchRegionDto",
         "WebSearchSettings",
@@ -32210,6 +32259,7 @@ pub mod conformance {
             "VoiceSpeech" => roundtrip::<super::VoiceSpeech>(json),
             "VoiceTranscript" => roundtrip::<super::VoiceTranscript>(json),
             "VoiceVoices" => roundtrip::<super::VoiceVoices>(json),
+            "WaitingNotice" => roundtrip::<super::WaitingNotice>(json),
             "WebSearchEngineDto" => roundtrip::<super::WebSearchEngineDto>(json),
             "WebSearchRegionDto" => roundtrip::<super::WebSearchRegionDto>(json),
             "WebSearchSettings" => roundtrip::<super::WebSearchSettings>(json),

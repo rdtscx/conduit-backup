@@ -1238,6 +1238,7 @@ Future<void> _dispatchHermesRunFromChat(
   CancelToken? preRegisteredCancelToken,
   Duration lateSessionCleanupDeadline = _hermesLateSessionCleanupDeadline,
   String? voiceContext,
+  bool voiceCall = false,
 
   /// Runs once the turn passed its preflight (a new session made, its
   /// history read) and goes to its run.
@@ -1312,6 +1313,7 @@ Future<void> _dispatchHermesRunFromChat(
         allowCapturedDatabasePersistence: allowCapturedDatabasePersistence,
         lateSessionCleanupDeadline: lateSessionCleanupDeadline,
         voiceContext: voiceContext,
+        voiceCall: voiceCall,
         onRunStarting: onRunStarting,
         truncateBeforeRowId: truncateBeforeRowId,
         truncateSeenThroughRowId: truncateSeenThroughRowId,
@@ -1349,6 +1351,7 @@ Future<void> _dispatchOwnedHermesRunFromChat(
   required bool allowCapturedDatabasePersistence,
   required Duration lateSessionCleanupDeadline,
   required String? voiceContext,
+  required bool voiceCall,
   required void Function()? onRunStarting,
   required int? truncateBeforeRowId,
   required int? truncateSeenThroughRowId,
@@ -1580,6 +1583,7 @@ Future<void> _dispatchOwnedHermesRunFromChat(
       trackLatePersistence: latePersistence.add,
       lateSessionCleanupDeadline: lateSessionCleanupDeadline,
       voiceContext: voiceContext,
+      voiceCall: voiceCall,
       onRunStarting: onRunStarting,
       truncateBeforeRowId: truncateBeforeRowId,
       truncateSeenThroughRowId: truncateSeenThroughRowId,
@@ -1763,6 +1767,7 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
   required void Function(Future<void> persistence) trackLatePersistence,
   required Duration lateSessionCleanupDeadline,
   required String? voiceContext,
+  required bool voiceCall,
   required void Function()? onRunStarting,
   required int? truncateBeforeRowId,
   required int? truncateSeenThroughRowId,
@@ -1923,6 +1928,7 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
   var announcedFinish = false;
   // Its own id: a regeneration runs into the same assistant message.
   final turnRunId = const Uuid().v4();
+  final callStillLive = _voiceCallStillLive(ref, voiceCall);
   // The titles known for this connection's sessions; set once the turn has
   // its service.
   void announceFinished() {
@@ -1931,8 +1937,11 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
     // Hermes titles a chat during its turn; a gateway that announces no
     // title lists it by now.
     ref.invalidate(hermesSessionsProvider);
-    // A stop finishes the stream too; there is no reply to tell about.
-    if (registry.wasStopped(cancelToken)) return;
+    // A stop finishes the stream too; there is no reply to tell about. A
+    // call's reply is heard while its call lasts (`_voiceCallStillLive`).
+    if (registry.wasStopped(cancelToken) || callStillLive()) {
+      return;
+    }
     final connectionId = runConnectionId;
     if (connectionId == null || connectionId.isEmpty) return;
     try {
@@ -2209,6 +2218,7 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
       service,
       sessionId,
       usesOpenWebUiBackend: owner.usesOpenWebUiBackend,
+      voiceCall: voiceCall,
       cancelToken: cancelToken,
     );
     if (cancelled()) return;
@@ -2397,15 +2407,19 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
         );
         if (responseCreatedSession) {
           ref.invalidate(hermesSessionsProvider);
-          // Its session comes from the run itself: nothing to wait for.
-          unawaited(
-            _watchHermesSessionForPush(
-              ref,
-              service,
-              establishedSessionId,
-              usesOpenWebUiBackend: owner.usesOpenWebUiBackend,
-            ),
-          );
+          // Its session comes from the run itself: nothing to wait for, and
+          // a call's has no watch to end.
+          if (!voiceCall) {
+            unawaited(
+              _watchHermesSessionForPush(
+                ref,
+                service,
+                establishedSessionId,
+                usesOpenWebUiBackend: owner.usesOpenWebUiBackend,
+                voiceCall: false,
+              ),
+            );
+          }
           noteRunStart(establishedSessionId);
         }
       },
@@ -2768,6 +2782,8 @@ Future<void> dispatchHermesRunFromChatForTest(
   String? localDocumentPromptText,
   List<String> localDocumentEnvelopes = const <String>[],
   Duration lateSessionCleanupDeadline = _hermesLateSessionCleanupDeadline,
+  String? voiceContext,
+  bool voiceCall = false,
 }) {
   // This seam deliberately snapshots before invoking the async dispatcher so
   // tests exercise the same ownership boundary as production callers.
@@ -2798,6 +2814,8 @@ Future<void> dispatchHermesRunFromChatForTest(
     localDocumentEnvelopes: localDocumentEnvelopes,
     reasoningEffort: ref.read(configuredReasoningEffortProvider),
     lateSessionCleanupDeadline: lateSessionCleanupDeadline,
+    voiceContext: voiceContext,
+    voiceCall: voiceCall,
   );
 }
 

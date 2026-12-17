@@ -8751,6 +8751,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "answers": true,
   "channels": true,
   "mentionsOnly": true,
+  "waiting": true,
   "synced": true
 }''',
 
@@ -8782,6 +8783,13 @@ const Map<String, String> protocolGoldens = <String, String>{
   "chatId": "tide-tables",
   "messageId": "reply-7",
   "title": "Tide tables"
+}''',
+
+  'waitingNotice': r'''
+{
+  "key": "owui:harbour-desk:tide-tables:3",
+  "chatId": "tide-tables",
+  "open": true
 }''',
 
   'webhookDto': r'''

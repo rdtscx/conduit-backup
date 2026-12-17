@@ -398,7 +398,7 @@ def assert_push(device, post, kind, dk, ttl):
     assert post.headers["Content-Encoding"] == "aes128gcm"
     assert post.headers["Content-Type"] == "application/octet-stream"
     assert post.headers["TTL"] == str(ttl)
-    assert post.headers["Urgency"] == ("normal" if kind == "cron" else "high")
+    assert post.headers["Urgency"] == ("normal" if kind in ("cron", "cron_failed") else "high")
     assert post.headers["Topic"] == wp.topic(device.auth, dk)
     assert post.allow_redirects is False
     payload = device.open(post)
@@ -435,7 +435,7 @@ def test_frontmatter_becomes_the_manifest():
         "license", "description", "conduit_protocol",
     }
     assert manifest["title"] == "Conduit Push"
-    assert manifest["version"] == "1.3.0"
+    assert manifest["version"] == "1.5.0"
     assert manifest["required_open_webui_version"] == "0.11.0"
     assert manifest["conduit_protocol"] == "1"
     assert manifest["license"] == "GPL-3.0"
@@ -573,7 +573,8 @@ def test_replies_for_users_without_subscriptions_send_nothing(world, fn):
 # Scheduled tasks (Open WebUI automations)
 
 
-def automation_world(world, *devices, owner="u1", events=("reply", "reply_failed", "channel", "cron")):
+def automation_world(world, *devices, owner="u1",
+                     events=("reply", "reply_failed", "channel", "cron", "cron_failed")):
     world.automations["auto1"] = {"id": "auto1", "user_id": owner, "name": "Morning digest"}
     for device in devices:
         device.entry["events"] = list(events)
@@ -619,13 +620,75 @@ def test_a_scheduled_task_needs_cron_on_the_device_and_a_known_task(world, fn):
     assert world.posts == []
 
 
-def test_a_failed_scheduled_task_does_not_notify_yet(world, fn):
-    # A cron push cannot say it failed, and its error text stays on the server.
+def task_failed(automation="auto1", run_id="r1", actor_id="u2"):
+    return ran(name="automation.run_failed", automation=automation, actor_id=actor_id,
+               data={"name": "Morning digest", "error": "Upstream said 500 with secret details",
+                     "user_id": "u1", "run_id": run_id, "message": "Morning digest: secret details"})
+
+
+def test_a_failed_scheduled_task_reaches_its_owners_devices_that_list_cron_failed(world, fn):
+    phone, tablet = Device(), Device()
+    automation_world(world, phone)
+    tablet.entry["events"] = ["reply", "cron"]
+    world.subscribe("u1", phone, tablet)
+    # Whoever ran it, the owner hears of it.
+    dispatch(fn, **task_failed())
+    (post,) = world.posts
+    payload = assert_push(phone, post, "cron_failed", "cron:auto1:r1", 259200)
+    assert payload["ids"] == {"job": "auto1", "run": "r1"}
+    assert payload["g"] == "cron:auto1"
+    # The task's name, and nothing of its error.
+    assert payload["t"] == "Morning digest" and payload["b"] == ""
+    assert "secret" not in json.dumps(payload)
+
+
+def test_a_failed_scheduled_task_needs_a_known_task(world, fn):
     phone = Device()
     automation_world(world, phone)
-    dispatch(fn, **ran(name="automation.run_failed", data={"name": "Morning digest", "error": "secret details",
-                                                            "user_id": "u1", "run_id": "r1"}))
-    assert world.posts == [] and "get_automation" not in world.calls
+    dispatch(fn, **task_failed(automation="gone"))
+    assert world.posts == []
+
+
+# Calendar alerts
+
+
+def alerted(name="calendar.alert_triggered", owner="u1", start=1791320967123456789):
+    return dict(name=name, actor={"id": "system", "type": "system"},
+                subject={"type": "calendar.event", "id": "ev1"},
+                data={"event_id": "ev1", "title": "Design review", "description": "Bring the Q3 numbers",
+                      "start_at": start, "minutes_until": 10, "calendar_id": "cal1", "location": "Room 4",
+                      "user_id": owner, "starts_in": "in 10 min", "message": "Design review: starting in 10 min"})
+
+
+def test_a_calendar_alert_reaches_its_owners_devices_that_list_calendar(world, fn):
+    phone, tablet, other = Device(), Device(), Device()
+    phone.entry["events"] = ["reply", "calendar"]
+    tablet.entry["events"] = ["reply", "cron"]
+    other.entry["events"] = ["calendar"]
+    world.subscribe("u1", phone, tablet)
+    world.subscribe("u2", other)
+    # 0.14 names the event calendar.alert_triggered; 0.11 to 0.13 calendar.alert.
+    for name, start in (("calendar.alert_triggered", 1791320967123456789), ("calendar.alert", 1791407367000000000)):
+        world.posts.clear()
+        dispatch(fn, **alerted(name=name, start=start))
+        (post,) = world.posts
+        payload = assert_push(phone, post, "calendar", f"calendar:ev1:{start}", 3600)
+        assert payload["ids"] == {"event": "ev1", "start": str(start)}
+        assert payload["g"] == "calendar:ev1"
+        # The title, and nothing of the description or the place.
+        assert payload["t"] == "Design review" and payload["b"] == ""
+        assert "Q3" not in json.dumps(payload) and "Room" not in json.dumps(payload)
+
+
+def test_a_calendar_alert_needs_its_event_start_and_owner(world, fn):
+    phone = Device()
+    phone.entry["events"] = ["calendar"]
+    world.subscribe("u1", phone)
+    for broken in ({"event_id": ""}, {"start_at": None}, {"start_at": "soon"}, {"user_id": ""}):
+        event = alerted()
+        event["data"].update(broken)
+        dispatch(fn, **event)
+    assert world.posts == []
 
 
 # Channels

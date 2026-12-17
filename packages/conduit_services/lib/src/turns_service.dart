@@ -2531,6 +2531,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
             debugMessage: 'no such message in that conversation',
           );
         case ChatMessageDeleteOutcome.persistFailed:
+          // The server may have taken the deletes before the one it refused:
+          // the windows read back what it still has.
+          if (!session.scope.isDisposed && account.isCurrent) {
+            _forgetDeletedEnd(session);
+            await _pull(chatId());
+            if (account.isCurrent) _announce(chatId());
+          }
           throw const RpcError(
             code: ConduitErrorCodes.serverError,
             debugMessage: 'the server kept the message',
@@ -2541,14 +2548,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       // Deleted on the server; the chat was closed meanwhile (an account
       // change closes it), so nothing of it is left to update.
       if (session.scope.isDisposed) return count;
-      // The turn that ended here last is replayed to a window that opens
-      // the chat now ([catchUp]); an answer that is gone must not come back.
-      // A held turn's answers are gone already, and it is replayed as held.
-      final answer = session.ended?.blocks?.messageId;
-      if (answer != null &&
-          !session.scope.messages.any((m) => m.id == answer)) {
-        session.ended = null;
-      }
+      _forgetDeletedEnd(session);
       if (temporary.contains(chatId())) {
         temporary.replace(chatId(), session.scope.messages);
         _announce(chatId());
@@ -2562,6 +2562,16 @@ final class TurnsService implements ChatTurns, AddressReplies {
       if (reserved) session.deleting = false;
       claim?.end();
       _release(session);
+    }
+  }
+
+  /// The turn that ended here last is replayed to a window that opens the
+  /// chat now ([catchUp]); an answer that is gone must not come back. A held
+  /// turn's answers are gone already, and it is replayed as held.
+  void _forgetDeletedEnd(_ChatSession session) {
+    final answer = session.ended?.blocks?.messageId;
+    if (answer != null && !session.scope.messages.any((m) => m.id == answer)) {
+      session.ended = null;
     }
   }
 
@@ -3834,7 +3844,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     if (session.root) {
       _hostLibreChatPause(session, answer);
     } else {
-      _hostApprovals(session, answer);
+      _hostApprovals(session, turn, answer);
     }
     // An Open WebUI answer is finished once the send that started it has
     // settled too; before that its placeholder can still be swapped for
@@ -4975,7 +4985,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
   // Approvals the screen would show
   // ---------------------------------------------------------------------------
 
-  void _hostApprovals(_ChatSession session, ChatMessage answer) {
+  void _hostApprovals(_ChatSession session, _Turn turn, ChatMessage answer) {
     final mcp = answer.metadata?[kDirectMcpApprovalMetadataKey];
     if (mcp is Map && mcp['state'] == 'pending') {
       final id = mcp['id']?.toString() ?? '';
@@ -4985,6 +4995,8 @@ final class TurnsService implements ChatTurns, AddressReplies {
         unawaited(
           _answerMcpApproval(
             id: id,
+            until: _mcpApprovalEnds(id, turn),
+            chatId: session.chatId,
             serverName: mcp['serverName']?.toString() ?? '',
             toolName: mcp['toolName']?.toString() ?? '',
             argumentsJson: mcp['arguments']?.toString() ?? '{}',
@@ -5008,7 +5020,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     if (hermes != null &&
         session.scope.conversation != null &&
         session.asked.add('hermes:${hermes.approvalId}')) {
-      unawaited(_answerHermesApproval(session, hermes));
+      unawaited(_answerHermesApproval(session, turn, hermes));
     }
     // A clarify form, a sudo password, a secret or an MCP set-up the agent
     // waits on, docked above the composer until answered (or gone).
@@ -5109,8 +5121,21 @@ final class TurnsService implements ChatTurns, AddressReplies {
     }
   }
 
+  /// When the Direct MCP approval [id] is over without a window's answer:
+  /// [turn] ended (stopped, failed), or the registry no longer holds it.
+  Future<void> _mcpApprovalEnds(String id, _Turn turn) {
+    final registry = _container.read(directRunRegistryProvider);
+    final released = registry.mcpApprovalRevisions
+        .firstWhere((_) => !registry.hasLiveMcpApproval(id))
+        // The registry closed: the approval went with it.
+        .then<void>((_) {}, onError: (_) {});
+    return Future.any(<Future<void>>[turn.ended.future, released]);
+  }
+
   Future<void> _answerMcpApproval({
     required String id,
+    required Future<void> until,
+    required String? chatId,
     required String serverName,
     required String toolName,
     required String argumentsJson,
@@ -5123,7 +5148,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
             serverName: serverName,
             toolName: toolName,
             argumentsJson: argumentsJson,
+            chatId: chatId,
             timeout: kDirectToolApprovalTimeout,
+            until: until,
           );
     try {
       await _decideMcpApproval(id, choice);
@@ -5296,6 +5323,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
 
   Future<void> _answerHermesApproval(
     _ChatSession session,
+    _Turn turn,
     HermesPendingApproval approval,
   ) async {
     final ask = _uiRequests;
@@ -5303,12 +5331,15 @@ final class TurnsService implements ChatTurns, AddressReplies {
         ? 'deny'
         : await ask.askHermesApproval(
             summary: approval.summary ?? '',
+            chatId: session.chatId,
             choices: OpenChatApprovals._hermesApprovalChoices(approval),
             cost: OpenChatApprovals._hermesApprovalCost(approval),
             approvalKind: approval.kind,
             access: approval.access,
+            // Its run is over: nothing waits on the answer.
+            until: turn.ended.future,
           );
-    if (session.scope.isDisposed) return;
+    if (session.scope.isDisposed || turn.finished) return;
     final answered = await resolveHermesApproval(
       session.scope.container,
       approval,

@@ -87,7 +87,10 @@ bool notificationKindEnabled(
   NotificationKind.chatCompletion ||
   NotificationKind.replyFailed => settings.notificationChatEnabled,
   NotificationKind.channelMessage => settings.notificationChannelEnabled,
-  NotificationKind.scheduledTask => switch (NotificationScope.tryParse(scope)) {
+  NotificationKind.scheduledTask ||
+  NotificationKind.scheduledTaskFailed => switch (NotificationScope.tryParse(
+    scope,
+  )) {
     OpenWebUiNotificationScope(:final accountId) =>
       openWebUiAccountScheduledTasksEnabled(accountId),
     _ => settings.notificationScheduledEnabled,
@@ -110,6 +113,10 @@ bool notificationAlertsEnabled(
 }) =>
     (scopeEnabled ?? settings.notificationsEnabled) &&
     notificationKindEnabled(kind, settings, scope: scope);
+
+/// How long a prompt a run waits on the person for waits before it alerts.
+/// The Hermes plugin waits as long before it pushes.
+const Duration kWaitingAlertGrace = Duration(seconds: 10);
 
 NotificationSurface notificationSurface(
   AppSettings settings, {

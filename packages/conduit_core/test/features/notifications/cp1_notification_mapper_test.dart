@@ -164,6 +164,57 @@ void main() {
       check(n.sourceId).equals('a1b2c3d4e5f6');
     });
 
+    test('a calendar alert opens its occurrence, with none of the server\'s '
+        'text', () {
+      final n = mapCase('owui_calendar');
+      check(n.kind).equals(NotificationKind.calendarAlert);
+      check(n.sourceId).equals('calendar:e5a9c1d0:1760003600000000000');
+      check(n.title).equals('Design review');
+      check(n.body).equals('');
+      // Only Open WebUI has calendars, and an alert names its start.
+      Map<String, dynamic> alert(String src, Map<String, dynamic> ids) => {
+        ..._reply(src: src, ids: ids),
+        'k': 'calendar',
+        'b': 'Room 4',
+        'dk': 'calendar:e:1',
+      };
+      // A body a server sent anyway is not shown: the device writes the line.
+      check(
+        appNotificationFromCp1(alert('owui', const {'event': 'e', 'start': '1'}),
+            scope: 'owui:a'),
+      ).isNotNull().has((n) => n.body, 'body').equals('');
+      check(
+        appNotificationFromCp1(alert('hermes', const {'event': 'e', 'start': '1'}),
+            scope: 'hermes:h'),
+      ).isNull();
+      check(
+        appNotificationFromCp1(alert('owui', const {'event': 'e'}),
+            scope: 'owui:a'),
+      ).isNull();
+      check(
+        appNotificationFromCp1(alert('owui', const {'event': 'e', 'start': 'soon'}),
+            scope: 'owui:a'),
+      ).isNull();
+    });
+
+    test('a failed scheduled task opens that task, with none of its text', () {
+      final n = mapCase('owui_cron_failed');
+      check(n.kind).equals(NotificationKind.scheduledTaskFailed);
+      check(n.sourceId).equals('7c4e2b9a');
+      check(n.title).equals('Weekly report');
+      check(n.dedupKey).equals('owui:acct-1|cron:7c4e2b9a:d1f0a3b6');
+      final hermes = appNotificationFromCp1({
+        ..._reply(src: 'hermes', ids: const {'job': 'j-1', 'run': 'r-1'}),
+        'k': 'cron_failed',
+        't': 'Backup',
+        'b': 'Upstream said 500',
+        'dk': 'cron:j-1:r-1',
+      }, scope: 'hermes:h')!;
+      check(hermes.kind).equals(NotificationKind.scheduledTaskFailed);
+      check(hermes.sourceId).equals('j-1');
+      check(hermes.body).equals('');
+    });
+
     test('an Open WebUI scheduled task opens that task', () {
       final n = appNotificationFromCp1({
         ..._reply(ids: const {'job': 'auto-1', 'run': 'r-1'}),

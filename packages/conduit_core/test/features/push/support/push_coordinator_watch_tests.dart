@@ -26,6 +26,66 @@ void _hermesWatchClientTests() {
       });
     }
 
+    test('a voice call ends a watch through the same client, on every '
+        'turn', () async {
+      const target = HermesPushTarget(
+        connectionId: 'conn-1',
+        label: 'Home',
+        baseUrl: 'https://hermes.test',
+        mode: HermesBackendMode.responsesApi,
+        credentialsRevision: 'r',
+      );
+      final h = await _Harness.start(targets: [target], realHermes: true);
+      await h.coordinator.setEnabled(true);
+      final watches = h.container.read(hermesPushWatchesProvider);
+      await h.container.read(pushHermesSessionWatchProvider)('conn-1', 's-1');
+      check(watches.isWatched('conn-1', 's-1')).isTrue();
+      final opened = h.factory.opens;
+      final unwatch = h.container.read(pushHermesSessionUnwatchProvider);
+      await unwatch('conn-1', 's-1');
+      check(watches.isWatched('conn-1', 's-1')).isFalse();
+      check(h.factory.gateway.bodies.last).deepEquals({
+        'op': 'unwatch',
+        'session_id': 's-1',
+      });
+      check(h.factory.opens).equals(opened);
+      await unwatch('conn-1', 's-1');
+      check(
+        h.factory.gateway.ops.where((op) => op == 'unwatch'),
+      ).length.equals(2);
+    });
+
+    // The connection moved to another server while its old one answered.
+    test('a late unwatch answer from a moved connection leaves the new '
+        'server alone', () async {
+      final h = await _Harness.start(targets: [_hermes], realHermes: true);
+      await h.coordinator.setEnabled(true);
+      final held = Completer<void>();
+      h.factory.gateway
+        ..unwatchError = 'unknown_op'
+        ..unwatchHeld = held.future;
+      final unwatch = h.container.read(pushHermesSessionUnwatchProvider);
+      final arrived = h.factory.gateway.next('unwatch');
+      final answered = unwatch('conn-1', 's-1');
+      await arrived;
+      const moved = HermesPushTarget(
+        connectionId: 'conn-1',
+        label: 'Home Hermes',
+        baseUrl: 'https://hermes-new.test',
+        mode: HermesBackendMode.responsesApi,
+        credentialsRevision: 'rev-1',
+      );
+      h.setTargets([moved]);
+      await _stateWhere(h, (s) {
+        final now = s.targets[_hermes.scope]!;
+        return now.target == moved && now.status == PushStatus.on;
+      });
+      held.complete();
+      await answered;
+      h.factory.gateway.unwatchError = null;
+      check(unwatch('conn-1', 's-1')).isNotNull();
+    });
+
     test('reads the plugin version again from a turn, every ten minutes '
         'at most', () async {
       var now = DateTime(2026, 12, 17, 9);
@@ -43,10 +103,16 @@ void _hermesWatchClientTests() {
       }
 
       check(version()).equals('1.0.0');
-      // Upgraded, and Hermes restarted: the next turn reads it.
+      // Upgraded, and Hermes restarted: the next turn reads it, and the
+      // subscription asks the new plugin for `waiting`.
       h.gateway.pluginVersion = '1.1.1';
+      final subscribed = h.gateway.next('subscribe');
       await turn('session-1');
       await _stateWhere(h, (_) => version() == '1.1.1');
+      await subscribed;
+      check(
+        jsonEncode(h.gateway.bodies.lastWhere((b) => b['op'] == 'subscribe')),
+      ).contains('"waiting"');
       // Rolled back: not read again within ten minutes, then read.
       h.gateway.pluginVersion = '1.1.0';
       now = now.add(const Duration(minutes: 9));

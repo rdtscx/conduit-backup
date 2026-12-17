@@ -68,6 +68,41 @@ final class PushPresentationTests: XCTestCase {
     XCTAssertEqual(shown.threadIdentifier, "hermes:x|cron:a1b2c3d4e5f6")
   }
 
+  func testACalendarAlertShowsItsTitleAndWhenItStarts() throws {
+    var config = PushConfig.default
+    config.strings = [PushStrings.calendarStartsAt: "Commence à {time}"]
+    let shown = PushPresentation.make(
+      payload: try payload("owui_calendar"), scope: "owui:acct-1", config: config,
+      timeZone: TimeZone(identifier: "UTC")!, locale: Locale(identifier: "en_GB"))
+
+    XCTAssertEqual(shown.title, "Design review")
+    XCTAssertEqual(shown.body, "Commence à 09:53")
+    XCTAssertEqual(shown.threadIdentifier, "owui:acct-1|calendar:e5a9c1d0")
+
+    // Never the server's text; an untitled event, and one without a start.
+    let bare = try payload(json: #"{"v":1,"k":"calendar","dk":"c","b":"Room 4"}"#)
+    let plain = PushPresentation.make(payload: bare, scope: "s", config: .default)
+    XCTAssertEqual(plain.title, "Untitled Event")
+    XCTAssertEqual(plain.body, "")
+  }
+
+  func testAFailedScheduledTaskNamesItAndSaysItFailed() throws {
+    var config = PushConfig.default
+    config.strings = [PushStrings.cronFailedBody: "Tâche échouée"]
+    let shown = PushPresentation.make(
+      payload: try payload("owui_cron_failed"), scope: "owui:acct-1", config: config)
+
+    XCTAssertEqual(shown.title, "Weekly report")
+    XCTAssertEqual(shown.body, "Tâche échouée")
+    XCTAssertEqual(shown.threadIdentifier, "owui:acct-1|cron:7c4e2b9a")
+
+    // Never a server's text, and an unnamed task titled as a finished one is.
+    let unnamed = try payload(json: #"{"v":1,"k":"cron_failed","dk":"c","b":"secret"}"#)
+    let plain = PushPresentation.make(payload: unnamed, scope: "s", config: .default)
+    XCTAssertEqual(plain.title, "Scheduled task")
+    XCTAssertEqual(plain.body, "The scheduled task failed.")
+  }
+
   func testThreadsAreKeptApartPerAccount() throws {
     let reply = try payload("owui_reply")
 
@@ -104,7 +139,8 @@ final class PushPresentationTests: XCTestCase {
       ("reply_failed", "Antwort fehlgeschlagen", "Fehler."),
       ("channel", "Neue Nachricht", ""),
       // Blank translations fall back to English.
-      ("cron", "Scheduled task finished", ""),
+      ("cron", "Scheduled task", ""),
+      ("cron_failed", "Scheduled task", "The scheduled task failed."),
     ]
     for (kind, title, body) in expected {
       let shown = PushPresentation.make(

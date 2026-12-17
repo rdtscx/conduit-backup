@@ -32,8 +32,12 @@ Map<String, String> pushDisplayStrings(AppLocalizations l10n) => {
   'replyFailedBody': l10n.pushReplyFailedBody,
   'channelTitle': l10n.pushChannelTitle,
   'cronTitle': l10n.pushCronTitle,
+  'cronFailedBody': l10n.pushCronFailedBody,
   'testTitle': l10n.pushTestTitle,
   'testBody': l10n.pushTestBody,
   'waitingTitle': l10n.pushWaitingTitle,
   'waitingBody': l10n.notificationWaitingBody,
+  'calendarTitle': l10n.calendarUntitledEvent,
+  // The device fills in the start, in its own clock.
+  'calendarStartsAt': l10n.calendarReminderStartsAt('{time}'),
 };

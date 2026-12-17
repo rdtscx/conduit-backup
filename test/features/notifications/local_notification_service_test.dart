@@ -1,10 +1,14 @@
 import 'package:checks/checks.dart';
 import 'package:conduit/features/notifications/services/local_notification_service.dart';
 import 'package:conduit/l10n/app_localizations.dart';
+import 'package:conduit_core/features/calendar/calendar_reminders.dart'
+    show calendarAlertDedupKey;
 import 'package:conduit_core/features/notifications/models/app_notification.dart';
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 ActiveNotification _posted(int? id, String? payload, {String? tag}) =>
     ActiveNotification(id: id, payload: payload, tag: tag);
@@ -93,6 +97,13 @@ void main() {
           l10n,
         ),
       ).equals(l10n.notificationDefaultTitle);
+      // An unnamed failed task is still a scheduled task, not a message.
+      check(
+        notificationDisplayTitle(
+          untitled(NotificationKind.scheduledTaskFailed),
+          l10n,
+        ),
+      ).equals(l10n.pushCronTitle);
     });
   });
 
@@ -116,6 +127,38 @@ void main() {
           l10n,
         ),
       ).equals(l10n.notificationReplyFailedBody);
+    });
+
+    test('a pushed calendar alert says when it starts, never the server\'s '
+        'text', () async {
+      await initializeDateFormatting('en');
+      final alert = AppNotification(
+        kind: NotificationKind.calendarAlert,
+        scope: 'owui:a',
+        title: '',
+        body: 'Room 4',
+        sourceId: calendarAlertDedupKey('ev1', 1760003600000000000),
+        dedupKey: 'owui:a|calendar:ev1:1760003600000000000',
+      );
+      final start = DateTime.fromMicrosecondsSinceEpoch(
+        1760003600000000,
+        isUtc: true,
+      ).toLocal();
+      check(notificationDisplayBody(alert, l10n)).equals(
+        l10n.calendarReminderStartsAt(DateFormat.jm('en').format(start)),
+      );
+      check(
+        notificationDisplayTitle(alert, l10n),
+      ).equals(l10n.calendarUntitledEvent);
+    });
+
+    test('a failed scheduled task says only that it failed', () {
+      check(
+        notificationDisplayBody(
+          notification(NotificationKind.scheduledTaskFailed, 'Upstream 500'),
+          l10n,
+        ),
+      ).equals(l10n.pushCronFailedBody);
     });
 
     test('a waiting chat says only that it waits, whatever its body', () {
