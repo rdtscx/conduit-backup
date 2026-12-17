@@ -1710,53 +1710,6 @@ Future<void> _deleteLateHermesSessionWithinDeadline(
       );
 }
 
-/// What a finished turn's notification calls the chat of [sessionId]: a Bot
-/// Chat its bot, as its header does; otherwise the title Hermes has given the
-/// session by now, as the open chat has it, else the latest title known for
-/// the session ([remembered], from [hermesKnownSessionTitles]), else the
-/// title the chat had as the turn began ([began]). Only what is in memory:
-/// the session list is not read, as reading it fetches it again after an
-/// invalidation. A title Hermes gives a moment later does not reach this
-/// notification.
-String? _hermesChatTitleAtFinish(
-  dynamic ref,
-  Conversation? began,
-  String sessionId,
-  String? remembered,
-) {
-  final bot = chatHermesBotPresentation(began);
-  if (bot != null) return bot.title;
-  final active = ref.read(activeConversationProvider) as Conversation?;
-  if (isNativeHermesConversation(active) &&
-      active!.metadata['hermesSessionId'] == sessionId) {
-    return active.title;
-  }
-  return remembered ?? began?.title;
-}
-
-/// Tells the Hermes push plugin that Conduit started a reply in [sessionId],
-/// so it pushes when the reply finishes. Only an API server connection needs
-/// this: the plugin pushes Hermes dashboard (`mobile`) sessions on its own.
-/// A Hermes turn inside an Open WebUI chat is never watched: it belongs to
-/// that chat, which Open WebUI notifies about, and is not announced here
-/// either. Fire and forget; it never affects the turn.
-void _watchHermesSessionForPush(
-  dynamic ref,
-  HermesBackendService service,
-  String sessionId, {
-  required bool usesOpenWebUiBackend,
-}) {
-  if (usesOpenWebUiBackend || service is! HermesApiService) return;
-  final connectionId = service.config.connectionId;
-  if (connectionId == null || connectionId.isEmpty) return;
-  try {
-    final watch = ref.read(pushHermesSessionWatchProvider);
-    if (watch is PushHermesSessionWatch) watch(connectionId, sessionId);
-  } catch (_) {
-    // Push is best effort.
-  }
-}
-
 void _deleteLateHermesSessionBestEffort(
   HermesBackendService service,
   String sessionId, {
@@ -1820,6 +1773,22 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
   // The connection this turn runs on. A switch cancels the run before it
   // changes, so a turn that ends unstopped ended here.
   final runConnectionId = ref.read(hermesActiveConnectionIdProvider) as String?;
+  Map<String, String>? knownTitles;
+  if (!owner.usesOpenWebUiBackend &&
+      runConnectionId != null &&
+      runConnectionId.isNotEmpty) {
+    projection.prompts = HermesPromptWatch(
+      ref,
+      connectionId: runConnectionId,
+      fallbackSessionId: capturedSessionId,
+      title: (sessionId) => _hermesChatTitleAtFinish(
+        ref,
+        owner._conversationSnapshot,
+        sessionId,
+        knownTitles?[sessionId],
+      ),
+    );
+  }
   HermesRunKey currentRunKey() => owner.runKey(assistantMessageId);
   bool ownsRun() => registry.owns(currentRunKey(), cancelToken: cancelToken);
   bool cancelled() =>
@@ -1956,7 +1925,6 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
   final turnRunId = const Uuid().v4();
   // The titles known for this connection's sessions; set once the turn has
   // its service.
-  Map<String, String>? knownTitles;
   void announceFinished() {
     if (announcedFinish || owner.usesOpenWebUiBackend) return;
     announcedFinish = true;
@@ -2215,6 +2183,12 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
     }
   }
 
+  void noteRunStart(String? id) => _noteHermesRunStart(
+    ref,
+    service,
+    id,
+    usesOpenWebUiBackend: owner.usesOpenWebUiBackend,
+  );
   if (sessionId != null && sessionId.isNotEmpty) {
     _bindHermesSessionToConversation(
       ref,
@@ -2230,12 +2204,14 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
       ownerMessages: ownerMessages,
       sendHandle: sendHandle,
     );
-    _watchHermesSessionForPush(
+    await _watchHermesSessionForPush(
       ref,
       service,
       sessionId,
       usesOpenWebUiBackend: owner.usesOpenWebUiBackend,
+      cancelToken: cancelToken,
     );
+    if (cancelled()) return;
   }
 
   // Hermes v0.22.1+ refuses API turns into a session another Hermes surface
@@ -2294,6 +2270,7 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
     }
     if (cancelled()) return;
     // Past its preflight, the turn goes to its run.
+    noteRunStart(sessionId);
     onRunStarting?.call();
     await dispatchHermesTurn(
       startTurn: (turnCancelToken) => switch (service) {
@@ -2420,12 +2397,16 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
         );
         if (responseCreatedSession) {
           ref.invalidate(hermesSessionsProvider);
-          _watchHermesSessionForPush(
-            ref,
-            service,
-            establishedSessionId,
-            usesOpenWebUiBackend: owner.usesOpenWebUiBackend,
+          // Its session comes from the run itself: nothing to wait for.
+          unawaited(
+            _watchHermesSessionForPush(
+              ref,
+              service,
+              establishedSessionId,
+              usesOpenWebUiBackend: owner.usesOpenWebUiBackend,
+            ),
           );
+          noteRunStart(establishedSessionId);
         }
       },
       onSessionRefused: markSessionRefused,
@@ -2598,6 +2579,7 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
   }
 
   // Past its preflight, the turn goes to its run.
+  noteRunStart(sessionId);
   onRunStarting?.call();
   await dispatchHermesRun(
     service: service,

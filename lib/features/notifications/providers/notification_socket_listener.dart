@@ -20,9 +20,9 @@ import 'package:conduit_core/features/channels/providers/channel_socket_handler.
 import 'package:conduit_core/models/channel.dart';
 import 'package:conduit_core/features/notifications/models/app_notification.dart';
 import 'package:conduit_core/features/notifications/models/notification_scope.dart';
-import 'package:conduit_core/features/hermes/models/hermes_config.dart'
-    show HermesBackendMode;
 import 'package:conduit_core/features/notifications/services/active_view_tracker.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_providers.dart'
+    show hermesApiServiceProvider;
 import 'package:conduit_core/features/notifications/services/hermes_push_watches.dart';
 import 'package:conduit_core/features/push/models/push_status.dart';
 import 'package:conduit_core/features/push/models/push_target.dart';
@@ -72,16 +72,24 @@ NotificationRouter notificationRouter(Ref ref) {
       ref.read(pushStateIfUsedProvider),
       notification,
       watches: ref.read(hermesPushWatchesProvider),
+      sessionAuthority: (connectionId) => ref
+          .read(hermesPushWatchesProvider)
+          .sessionAuthority(
+            connectionId,
+            live: hermesDashboardSessionAuthority(
+              ref.read(hermesApiServiceProvider),
+              connectionId,
+            ),
+          ),
     ),
   );
 }
 
 /// Whether a push will report [notification]'s event: push is on for its
 /// scope (turned on, not opted out, and a test push decrypted on this
-/// device), and for a Hermes reply, the plugin pushes its session's turns.
-/// It does for a Hermes dashboard (desktop) session on its own, and for an
-/// API server session only while a watch this app registered lasts
-/// ([watches]). An Open WebUI reply pushes only when the account notifies
+/// device), and for a Hermes reply, the plugin pushes its session's turns
+/// ([hermesPushCovers]: the watch and the plugin's version as the turn
+/// started, and on a dashboard its wire, from [sessionAuthority]). An Open WebUI reply pushes only when the account notifies
 /// for all chats: with [PushOrigin.conduit] the server pushes a reply only
 /// to a request Conduit sent, which the app cannot tell from the event.
 @visibleForTesting
@@ -89,8 +97,13 @@ bool pushCoversNotification(
   PushState? push,
   AppNotification notification, {
   required HermesPushWatches watches,
+  bool? Function(String connectionId)? sessionAuthority,
 }) {
   if (push == null || !push.enabled) return false;
+  // No server pushes that a chat waits yet: the app subscribes Hermes to it
+  // once the plugin can send it (#1798, stage 4), and Open WebUI has no
+  // event for it.
+  if (notification.kind == NotificationKind.chatWaiting) return false;
   final target = push.targets[notification.scope];
   if (target == null ||
       target.optedOut ||
@@ -99,9 +112,16 @@ bool pushCoversNotification(
     return false;
   }
   return switch (target.target) {
-    HermesPushTarget(:final connectionId, :final mode) =>
-      mode == HermesBackendMode.desktopGateway ||
-          watches.isWatched(connectionId, notification.sourceId),
+    HermesPushTarget(:final connectionId, :final mode) => hermesPushCovers(
+      mode: mode,
+      watched: watches.watchedForTurn(connectionId, notification.sourceId),
+      versionSettled: watches.versionSettledForTurn(
+        connectionId,
+        notification.sourceId,
+      ),
+      pluginVersion: target.pluginVersion,
+      sessionAuthority: sessionAuthority?.call(connectionId),
+    ),
     OpenWebUiPushTarget() =>
       notification.kind == NotificationKind.channelMessage ||
           target.origin == PushOrigin.any,

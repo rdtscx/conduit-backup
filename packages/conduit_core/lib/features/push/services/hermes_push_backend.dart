@@ -35,9 +35,9 @@ const String kConduitHermesPluginRepo = 'cogwheel0/conduit-hermes-push';
 /// the user's server. The copyable command is offered instead, and says that
 /// it installs the latest published version.
 ///
-/// This one is the plugin as of #1806.
+/// This one is plugin 1.1.2, as of #1834.
 const String kConduitHermesPluginRef =
-    '622a032b3745f762df8aad6ea3fc515a5770dc83';
+    'b5dfe94904f7d020507d745ae52a0191c153d721';
 
 /// Whether [ref] pins one mirror commit: exactly 40 lowercase hex
 /// characters.
@@ -197,8 +197,8 @@ sealed class HermesPushBackend implements PushBackend {
   @override
   Future<PushServerDiagnostics?> diagnose(String sid) async => null;
 
-  /// Marks [sessionId] as Conduit's, so the plugin pushes its reply even
-  /// though the session runs on the API server.
+  /// Marks [sessionId] as Conduit's, so the plugin pushes its reply whatever
+  /// platform the session runs as (an API server or a `local` one).
   Future<void> watch(
     String sessionId, {
     int ttl = kConduitHermesWatchTtlSeconds,
