@@ -284,6 +284,110 @@ void main() {
       check(server.modelIds).deepEquals(['nova-new', 'nova-new']);
     });
 
+    test('a port preview of a machine is refused where the server has no '
+        'port proxy (Open WebUI 0.14.2)', () async {
+      server.moreTerminals.add(_perModel);
+      final proxied = ProviderContainer(
+        parent: container,
+        overrides: [systemTerminalPortProxyProvider.overrideWithValue(false)],
+      );
+      addTearDown(proxied.dispose);
+      final terminals = TerminalsService(
+        proxied,
+        modelFor: (chatId) async => 'nova-chat',
+      );
+      addTearDown(terminals.dispose);
+      final attached = await terminals.attach(
+        const TerminalAttach(serverId: 'per-model', scopeId: 'chat-lighthouse'),
+      );
+      server.modelIds.clear();
+
+      await check(
+        terminals.previewPort(
+          TerminalPortRef(handle: attached.handle, port: 5173),
+        ),
+      ).throws<RpcError>(
+        (e) =>
+            e.has((e) => e.code, 'code').equals(ConduitErrorCodes.unsupported),
+      );
+      // Nothing was asked of the server: it answers 403 to every proxy path.
+      check(server.modelIds).isEmpty();
+    });
+
+    test('a preview opened before the server lost its port proxy is refused '
+        'when asked for again', () async {
+      server.moreTerminals.add(_perModel);
+      var hasProxy = true;
+      final proxied = ProviderContainer(
+        parent: container,
+        overrides: [
+          systemTerminalPortProxyProvider.overrideWith((ref) => hasProxy),
+        ],
+      );
+      addTearDown(proxied.dispose);
+      final terminals = TerminalsService(
+        proxied,
+        modelFor: (chatId) async => 'nova-chat',
+      );
+      addTearDown(terminals.dispose);
+      final attached = await terminals.attach(
+        const TerminalAttach(serverId: 'per-model', scopeId: 'chat-lighthouse'),
+      );
+      final port = TerminalPortRef(handle: attached.handle, port: 5173);
+      await terminals.previewPort(port);
+
+      // The version arrives, or the server is upgraded, while it is open.
+      hasProxy = false;
+      proxied.invalidate(systemTerminalPortProxyProvider);
+
+      await check(terminals.previewPort(port)).throws<RpcError>(
+        (e) =>
+            e.has((e) => e.code, 'code').equals(ConduitErrorCodes.unsupported),
+      );
+    });
+
+    test('a port preview names its model and chat on every request', () async {
+      server.moreTerminals.add(_perModel);
+      final terminals = TerminalsService(
+        container,
+        modelFor: (chatId) async => 'nova-chat',
+      );
+      addTearDown(terminals.dispose);
+      final attached = await terminals.attach(
+        const TerminalAttach(serverId: 'per-model', scopeId: 'chat-lighthouse'),
+      );
+      server.modelIds.clear();
+      server.sessionIds.clear();
+
+      final preview = await terminals.previewPort(
+        TerminalPortRef(handle: attached.handle, port: 5173),
+      );
+      final browser = HttpClient();
+      addTearDown(() => browser.close(force: true));
+      final entry =
+          await (await browser.getUrl(Uri.parse(preview.url))
+                ..followRedirects = false)
+              .close();
+      await entry.drain<void>();
+      final page =
+          await (await browser.getUrl(
+                  Uri.parse(preview.url).replace(path: '/app.js', query: ''),
+                )
+                ..followRedirects = false
+                ..headers.set(
+                  HttpHeaders.cookieHeader,
+                  entry.cookies.map((c) => '${c.name}=${c.value}').join('; '),
+                ))
+              .close();
+      await page.drain<void>();
+
+      // Open WebUI 0.14.1 answers 409 for a machine made per model without
+      // its model, and reads the chat from the same request.
+      check(page.statusCode).equals(HttpStatus.ok);
+      check(server.modelIds).deepEquals(['nova-chat']);
+      check(server.sessionIds).deepEquals(['chat-lighthouse']);
+    });
+
     test(
       'an attach still out when the service stops leaves no handle',
       () async {
@@ -533,6 +637,43 @@ void main() {
       check(server.writes).isEmpty();
     });
 
+    test('a token renewed for the session keeps the view; another session '
+        'closes it', () async {
+      final first = _sessionToken('session-a', 1);
+      api.updateAuthToken(first);
+      final tokens = NotifierProvider<_Token, String>(() => _Token(first));
+      final renewing = ProviderContainer(
+        overrides: [
+          apiServiceProvider.overrideWith((ref) => api),
+          primaryAccountKindProvider.overrideWith(
+            (ref) => PrimaryAccountKind.openWebUi,
+          ),
+          isAuthenticatedProvider2.overrideWithValue(true),
+          authTokenProvider3.overrideWith((ref) => ref.watch(tokens)),
+          currentUserProvider2.overrideWith((ref) => null),
+          computerEnabledProvider.overrideWithValue(true),
+          selectedTerminalIdProvider.overrideWith(_Box.new),
+        ],
+      );
+      addTearDown(renewing.dispose);
+      final computer = ComputerRpcService(renewing);
+      addTearDown(computer.dispose);
+      final view = await computer.open(
+        const ComputerOpen(chatId: chat, surface: ComputerSurfaceKind.desktop),
+      );
+      final shortcut = ComputerShortcut(handle: view.handle!, key: 'Ctrl+S');
+
+      renewing.read(tokens.notifier).set(_sessionToken('session-a', 2));
+      await pumpEventQueue();
+      await computer.shortcut(shortcut);
+      check(server.shortcuts).length.equals(1);
+
+      renewing.read(tokens.notifier).set(_sessionToken('session-b', 2));
+      await pumpEventQueue();
+      await check(computer.shortcut(shortcut)).throws<RpcError>();
+      check(server.shortcuts).length.equals(1);
+    });
+
     test('nothing opens once the service is shut down', () async {
       final computer = ComputerRpcService(container);
       final hold = Completer<void>();
@@ -563,6 +704,26 @@ const _perModel = <String, dynamic>{
   'template_id': 'bench-model',
   'scope': 'model',
 };
+
+final class _Token extends Notifier<String> {
+  _Token(this.initial);
+
+  final String initial;
+
+  @override
+  String build() => initial;
+
+  void set(String token) => state = token;
+}
+
+/// An Open WebUI 0.14.2 access token for [session], unsigned.
+String _sessionToken(String session, int exp) {
+  String segment(Object json) =>
+      base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+  return '${segment({'alg': 'HS256'})}.'
+      '${segment({'id': 'user-1', 'sid': session, 'typ': 'session', 'exp': exp})}'
+      '.signature';
+}
 
 final class _Box extends SelectedTerminalId {
   @override
@@ -600,8 +761,11 @@ final class _GatedServer {
   final List<Map<String, dynamic>> moreTerminals = <Map<String, dynamic>>[];
 
   /// The model each call to the per-model terminal named
-  /// (`X-Terminal-Model-Id`), in order.
+  /// (`X-Machine-Model-Id`, as Open WebUI 0.14.1 reads it), in order.
   final List<String?> modelIds = <String?>[];
+
+  /// The chat scope each of those calls named (`X-Session-Id`), in order.
+  final List<String?> sessionIds = <String?>[];
 
   String get url => 'http://127.0.0.1:${_server.port}';
 
@@ -656,7 +820,8 @@ final class _GatedServer {
     }
     const perModel = '/api/v1/terminals/per-model/';
     if (path.startsWith(perModel)) {
-      modelIds.add(request.headers.value('x-terminal-model-id'));
+      modelIds.add(request.headers.value('x-machine-model-id'));
+      sessionIds.add(request.headers.value('x-session-id'));
       if (path.endsWith('/api/config')) {
         if (!perModelConfigAsked.isCompleted) perModelConfigAsked.complete();
         await perModelConfigHold?.future;

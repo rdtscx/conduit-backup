@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:conduit_core/auth/openwebui_session_key.dart';
 import 'package:conduit_core/features/terminal/controllers/terminal_events_watcher.dart';
 import 'package:conduit_core/features/terminal/models/terminal_models.dart';
 import 'package:conduit_core/features/terminal/providers/terminal_providers.dart';
@@ -23,6 +24,7 @@ import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'event_bus.dart';
+import 'settled.dart';
 import 'terminal_model_scope.dart';
 
 /// The chat scope the terminal page uses when no chat is open, as mobile's
@@ -58,7 +60,19 @@ final class _Handle {
   /// (`terminal.watch`): files first, then ports. Empty until watched.
   final List<TerminalEventsWatcher> watchers = <TerminalEventsWatcher>[];
 
+  /// What others opened through this handle and end with it
+  /// ([TerminalsService.whileAttached]): a Computer view's relay.
+  final List<Future<void> Function()> releases = <Future<void> Function()>[];
+
   Future<void> close() async {
+    for (final release in releases) {
+      try {
+        await release();
+      } on Object {
+        // The rest still go.
+      }
+    }
+    releases.clear();
     for (final watcher in watchers) {
       watcher.stop();
     }
@@ -237,6 +251,7 @@ final class TerminalsService {
     }
     final service = _service();
     final features = await service.getFeatures(server, sessionScopeId: scope);
+    final portProxy = !server.isSystem || await _systemPortProxy();
     final supported = features.terminal;
     final cwd = supported
         ? await _guard(() => service.getCwd(server, sessionScopeId: scope))
@@ -252,11 +267,35 @@ final class TerminalsService {
     }
     final handle = _newKey();
     _handles[handle] = _Handle(server, scope, features);
+    final opening = terminalPortOpening(
+      isDirect: server.isDirect,
+      portProxy: portProxy,
+      browserFeature: features.browser,
+    );
     return TerminalAttached(
       handle: handle,
       cwd: ensureTerminalDirectoryPath(cwd ?? '/'),
       supported: supported,
+      portsOpenIn: switch (opening) {
+        TerminalPortOpening.preview => TerminalPortsOpen.preview,
+        TerminalPortOpening.computer => TerminalPortsOpen.computer,
+        TerminalPortOpening.listed => TerminalPortsOpen.listed,
+      },
     );
+  }
+
+  /// Whether the server's machines still have its port proxy, from the
+  /// server's version read now: the saved config can be older than the
+  /// server (a fresh sign-in has none, and an upgrade changes it), and a
+  /// wrong answer opens a port where 0.14.2 refuses it.
+  Future<bool> _systemPortProxy() async {
+    try {
+      await readSettled(_container, backendConfigProvider.future);
+      await _container.read(backendConfigProvider.notifier).refresh();
+    } on Object {
+      // Unknown, then: the proxy answers for itself.
+    }
+    return _container.read(systemTerminalPortProxyProvider);
   }
 
   _Handle _handle(String handle) =>
@@ -265,6 +304,23 @@ final class TerminalsService {
         code: ConduitErrorCodes.notFound,
         debugMessage: 'no such terminal handle',
       ));
+
+  /// Ends [release] with [handle]: when it is detached, its account
+  /// changes or the service stops. False, keeping nothing, when the handle
+  /// is gone already.
+  bool whileAttached(String handle, Future<void> Function() release) {
+    final h = _handles[handle.trim()];
+    if (h == null) return false;
+    h.releases.add(release);
+    return true;
+  }
+
+  /// The server and scope [handle] names, for the Computer view of its
+  /// machine (`computer.*` with a terminal handle).
+  ({TerminalServerInfo server, String scopeId}) computerTarget(String handle) {
+    final h = _handle(handle.trim());
+    return (server: h.server, scopeId: h.scopeId);
+  }
 
   /// One directory, folders first. The shell's working directory follows,
   /// as mobile's does, so the next `ls` in a new shell is there too.
@@ -397,9 +453,10 @@ final class TerminalsService {
     final link = _link(h.server);
     final token = _token(h.server);
     if (token == null && h.server.isSystem) return const TerminalWatching();
-    final auth = buildTerminalWebSocketAuthPayload(
+    // Read at each connection: a reconnect after a renewal signs in with it.
+    Map<String, dynamic> auth() => buildTerminalWebSocketAuthPayload(
       h.server,
-      token: token ?? '',
+      token: latestOfSession(token, _token(h.server)) ?? '',
       sessionScopeId: h.scopeId,
     );
     final uri = link.service.buildEventsWebSocketUri(h.server);
@@ -545,7 +602,7 @@ final class TerminalsService {
     // The credentials are the account's in use now, read before any await
     // with the service that gives the address: after a switch they are
     // another account's, for another server.
-    final token = _token(h.server);
+    final opened = _token(h.server);
     WebSocketChannel? upstream;
     try {
       final link = _link(h.server);
@@ -557,6 +614,8 @@ final class TerminalsService {
       upstream = _connect(h.server, uri, link);
       await upstream.ready;
       _requireSession(link.account);
+      // A renewal of that session may have landed during the waits.
+      final token = latestOfSession(opened, _token(h.server));
       if (token == null || token.isEmpty) {
         throw StateError('no credential for this terminal');
       }
@@ -649,6 +708,15 @@ final class TerminalsService {
     final session = _session();
     final h = _handle(request.handle);
     const scripts = <String>[terminalPreviewNavigationScript];
+    // Before a preview already open: one opened while the server's version
+    // was unknown, or before its upgrade, would show the refusal as a page.
+    if (h.server.isSystem &&
+        !_container.read(systemTerminalPortProxyProvider)) {
+      throw const RpcError(
+        code: ConduitErrorCodes.unsupported,
+        debugMessage: 'the server opens a machine\'s ports only in its browser',
+      );
+    }
     final existing = h.previews[request.port];
     if (existing != null) {
       return TerminalPreview(url: existing.entryUrl, scripts: scripts);
@@ -658,12 +726,20 @@ final class TerminalsService {
       terminalBaseUri: h.server.baseUrl,
     ).pageUri(Uri(scheme: 'http', host: 'localhost', port: request.port));
     final service = _service();
+    final opened = _token(h.server);
     final preview = await PortPreview.start(
       upstream: base,
-      token: _token(h.server),
+      token: () => latestOfSession(opened, _token(h.server)),
       key: _newKey(),
       cookies: service.proxyCookiesForServer(h.server),
-      headers: service.computerProxyHeadersForServer(h.server),
+      // Every page, script and socket of the preview names the instance, as
+      // the terminal's other calls do: a machine made per model or per chat
+      // answers 409 without it.
+      headers: {
+        ...service.computerProxyHeadersForServer(h.server),
+        if (h.server.isSystem)
+          ...service.machineContextHeaders(h.server, sessionScopeId: h.scopeId),
+      },
       client: h.server.isSystem
           ? ServerTlsHttpClientFactory.createHttpClient(
               service.api.serverConfig,
@@ -771,7 +847,9 @@ final class PortPreview {
   final HttpServer _server;
   final String _key;
   final Uri _upstream;
-  final String? _token;
+
+  /// Read for each request: the session's token as it is then.
+  final String? Function() _token;
 
   /// A sign-in proxy's cookies (by name) and headers, for Open WebUI's own
   /// terminals behind one; empty otherwise.
@@ -788,7 +866,7 @@ final class PortPreview {
 
   static Future<PortPreview> start({
     required Uri upstream,
-    required String? token,
+    required String? Function() token,
     required String key,
     Map<String, String> cookies = const <String, String>{},
     Map<String, String> headers = const <String, String>{},
@@ -885,7 +963,7 @@ final class PortPreview {
           [for (final e in _cookies.entries) '${e.key}=${e.value}'].join('; '),
         );
       }
-      final token = _token;
+      final token = _token();
       if (token != null && token.isNotEmpty) {
         forward.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
@@ -944,7 +1022,7 @@ final class PortPreview {
         for (final e in _cookies.entries) '${e.key}=${e.value}',
       ].join('; ');
     }
-    final token = _token;
+    final token = _token();
     if (token != null && token.isNotEmpty) {
       headers[HttpHeaders.authorizationHeader] = 'Bearer $token';
     }

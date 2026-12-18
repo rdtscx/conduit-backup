@@ -20,7 +20,7 @@ import Foundation
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-public let protocolVersion = "wire-35aea424a6a2"
+public let protocolVersion = "wire-b2856f7faae3"
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -13620,6 +13620,11 @@ public struct ChatMessageDto: Codable, Equatable, Sendable {
   /// is this one), or where the bubble was while it has none. Hosts offer
   /// no action on such a message. Empty for every other message.
   public var serverRows: [ServerWrittenRowDto]
+  /// The kind of a message Open WebUI's server wrote, whether or not its
+  /// text reads as [serverRows]: hosts never draw it as the user's turn or
+  /// offer it an action, and it stays inside the answer it sits in. Null
+  /// for every other message.
+  public var serverWritten: ServerWrittenKind?
   /// The transcript draws no row of its own for this message, as the
   /// core's row rule decides: an answer a Regenerate is replacing, and a
   /// restored Hermes decision, whose card shows over the composer. It
@@ -13662,6 +13667,7 @@ public struct ChatMessageDto: Codable, Equatable, Sendable {
     held: Bool = false,
     contextSummary: String? = nil,
     serverRows: [ServerWrittenRowDto] = [],
+    serverWritten: ServerWrittenKind? = nil,
     hidden: Bool = false,
     answerParts: [String]? = nil
   ) {
@@ -13693,6 +13699,7 @@ public struct ChatMessageDto: Codable, Equatable, Sendable {
     self.held = held
     self.contextSummary = contextSummary
     self.serverRows = serverRows
+    self.serverWritten = serverWritten
     self.hidden = hidden
     self.answerParts = answerParts
   }
@@ -13726,6 +13733,7 @@ public struct ChatMessageDto: Codable, Equatable, Sendable {
     case held
     case contextSummary
     case serverRows
+    case serverWritten
     case hidden
     case answerParts
   }
@@ -13760,6 +13768,7 @@ public struct ChatMessageDto: Codable, Equatable, Sendable {
     self.held = try container.decodeIfPresent(Bool.self, forKey: .held) ?? false
     self.contextSummary = try container.decodeIfPresent(String.self, forKey: .contextSummary)
     self.serverRows = try container.decodeIfPresent([ServerWrittenRowDto].self, forKey: .serverRows) ?? []
+    self.serverWritten = try container.decodeIfPresent(ServerWrittenKind.self, forKey: .serverWritten)
     self.hidden = try container.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
     self.answerParts = try container.decodeIfPresent([String].self, forKey: .answerParts)
   }
@@ -13794,6 +13803,7 @@ public struct ChatMessageDto: Codable, Equatable, Sendable {
     try container.encode(self.held, forKey: .held)
     try container.encodeIfPresent(self.contextSummary, forKey: .contextSummary)
     try container.encode(self.serverRows, forKey: .serverRows)
+    try container.encodeIfPresent(self.serverWritten, forKey: .serverWritten)
     try container.encode(self.hidden, forKey: .hidden)
     try container.encodeIfPresent(self.answerParts, forKey: .answerParts)
   }
@@ -14656,6 +14666,9 @@ public struct ChatTreeNode: Codable, Equatable, Sendable {
   /// A message Open WebUI's server wrote ([ChatMessageDto.serverRows]):
   /// hosts name it by its rows, not as the user's.
   public var serverRows: [ServerWrittenRowDto]
+  /// As [ChatMessageDto.serverWritten]: the kind of a message Open WebUI's
+  /// server wrote, rows or none; never the user's. Null for every other.
+  public var serverWritten: ServerWrittenKind?
 
   public init(
     id: String,
@@ -14664,7 +14677,8 @@ public struct ChatTreeNode: Codable, Equatable, Sendable {
     preview: String,
     timestampMs: Int,
     model: String? = nil,
-    serverRows: [ServerWrittenRowDto] = []
+    serverRows: [ServerWrittenRowDto] = [],
+    serverWritten: ServerWrittenKind? = nil
   ) {
     self.id = id
     self.parentId = parentId
@@ -14673,6 +14687,7 @@ public struct ChatTreeNode: Codable, Equatable, Sendable {
     self.timestampMs = timestampMs
     self.model = model
     self.serverRows = serverRows
+    self.serverWritten = serverWritten
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -14683,6 +14698,7 @@ public struct ChatTreeNode: Codable, Equatable, Sendable {
     case timestampMs
     case model
     case serverRows
+    case serverWritten
   }
 
   public init(from decoder: Decoder) throws {
@@ -14694,6 +14710,7 @@ public struct ChatTreeNode: Codable, Equatable, Sendable {
     self.timestampMs = try container.decode(Int.self, forKey: .timestampMs)
     self.model = try container.decodeIfPresent(String.self, forKey: .model)
     self.serverRows = try container.decodeIfPresent([ServerWrittenRowDto].self, forKey: .serverRows) ?? []
+    self.serverWritten = try container.decodeIfPresent(ServerWrittenKind.self, forKey: .serverWritten)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -14705,6 +14722,7 @@ public struct ChatTreeNode: Codable, Equatable, Sendable {
     try container.encode(self.timestampMs, forKey: .timestampMs)
     try container.encodeIfPresent(self.model, forKey: .model)
     try container.encode(self.serverRows, forKey: .serverRows)
+    try container.encodeIfPresent(self.serverWritten, forKey: .serverWritten)
   }
 }
 
@@ -14753,11 +14771,14 @@ public enum ServerWrittenKind: Codable, Hashable, Sendable {
 }
 
 /// How a sub-agent's run ended, by its report: hosts say "Sub-agent
-/// finished", "Sub-agent stopped" or "Sub-agent failed".
+/// finished", "Sub-agent stopped" or "Sub-agent failed". A command's
+/// finished or failed by its exit code, or was lost: its stream ended with
+/// none ("Command lost").
 public enum SubAgentOutcome: Codable, Hashable, Sendable {
   case finished
   case stopped
   case failed
+  case lost
   /// A value this build does not know, from a newer core, kept as it came.
   case unknown(String)
 
@@ -14766,6 +14787,7 @@ public enum SubAgentOutcome: Codable, Hashable, Sendable {
     case "finished": self = .finished
     case "stopped": self = .stopped
     case "failed": self = .failed
+    case "lost": self = .lost
     default: self = .unknown(rawValue)
     }
   }
@@ -14776,6 +14798,7 @@ public enum SubAgentOutcome: Codable, Hashable, Sendable {
     case .finished: return "finished"
     case .stopped: return "stopped"
     case .failed: return "failed"
+    case .lost: return "lost"
     case .unknown(let raw): return raw
     }
   }
@@ -14794,31 +14817,40 @@ public enum SubAgentOutcome: Codable, Hashable, Sendable {
 /// message (a message the server merged from several holds a row each).
 public struct ServerWrittenRowDto: Codable, Equatable, Sendable {
   public var kind: ServerWrittenKind
-  /// `subagent`, `process`: how its run ended (none: a command was lost).
+  /// `subagent`, `process`: how its run ended.
   public var outcome: SubAgentOutcome?
   /// `subagent`: its title, else its task. `message`: its chat's title.
   /// `process`: the command. Empty for a timer. Plain text.
   public var title: String
-  /// `subagent`: how long it ran (`12.3s`). `process`: a failed exit code.
+  /// `subagent`: how long it ran (`12.3s`).
   public var duration: String
   /// What opens under the row: `subagent`, `message`: markdown, drawn as
   /// the web client draws it (`allowHtml={false}`): raw HTML as text, its
   /// images as any answer's; `timer`, `process`: its prompt or output, as
   /// plain text (a command's in a fixed width, else "No output").
   public var body: String
+  /// `process`: a failed command's exit code, when the server read one.
+  public var exitCode: Int?
+  /// `subagent`: its own chat, as its report and the message's `meta` both
+  /// name it: what the row's Thread opens, read-only.
+  public var chatId: String?
 
   public init(
     kind: ServerWrittenKind,
     outcome: SubAgentOutcome? = nil,
     title: String = "",
     duration: String = "",
-    body: String = ""
+    body: String = "",
+    exitCode: Int? = nil,
+    chatId: String? = nil
   ) {
     self.kind = kind
     self.outcome = outcome
     self.title = title
     self.duration = duration
     self.body = body
+    self.exitCode = exitCode
+    self.chatId = chatId
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -14827,6 +14859,8 @@ public struct ServerWrittenRowDto: Codable, Equatable, Sendable {
     case title
     case duration
     case body
+    case exitCode
+    case chatId
   }
 
   public init(from decoder: Decoder) throws {
@@ -14836,6 +14870,8 @@ public struct ServerWrittenRowDto: Codable, Equatable, Sendable {
     self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
     self.duration = try container.decodeIfPresent(String.self, forKey: .duration) ?? ""
     self.body = try container.decodeIfPresent(String.self, forKey: .body) ?? ""
+    self.exitCode = try container.decodeIfPresent(Int.self, forKey: .exitCode)
+    self.chatId = try container.decodeIfPresent(String.self, forKey: .chatId)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -14845,6 +14881,8 @@ public struct ServerWrittenRowDto: Codable, Equatable, Sendable {
     try container.encode(self.title, forKey: .title)
     try container.encode(self.duration, forKey: .duration)
     try container.encode(self.body, forKey: .body)
+    try container.encodeIfPresent(self.exitCode, forKey: .exitCode)
+    try container.encodeIfPresent(self.chatId, forKey: .chatId)
   }
 }
 
@@ -18621,29 +18659,36 @@ public enum ComputerViewState: Codable, Hashable, Sendable {
   }
 }
 
-/// Params naming the chat whose terminal is meant: `computer.status`,
-/// `computer.tabs`.
+/// Params naming the terminal meant: a chat's ([chatId]), or a terminal
+/// handle's ([terminalHandle], from `terminal.attach`), never both:
+/// `computer.status`, `computer.tabs`.
 public struct ComputerScope: Codable, Equatable, Sendable {
   public var chatId: String
+  public var terminalHandle: String?
 
   public init(
-    chatId: String
+    chatId: String = "",
+    terminalHandle: String? = nil
   ) {
     self.chatId = chatId
+    self.terminalHandle = terminalHandle
   }
 
   private enum CodingKeys: String, CodingKey {
     case chatId
+    case terminalHandle
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.chatId = try container.decode(String.self, forKey: .chatId)
+    self.chatId = try container.decodeIfPresent(String.self, forKey: .chatId) ?? ""
+    self.terminalHandle = try container.decodeIfPresent(String.self, forKey: .terminalHandle)
   }
 
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(self.chatId, forKey: .chatId)
+    try container.encodeIfPresent(self.terminalHandle, forKey: .terminalHandle)
   }
 }
 
@@ -18687,49 +18732,65 @@ public struct ComputerStatus: Codable, Equatable, Sendable {
   }
 }
 
-/// Params for `computer.open`. Opening never makes anything on its own: a
-/// browser tab is selected only with [tabId], and made only with [newTab].
+/// Params for `computer.open`, naming the terminal as [ComputerScope] does.
+/// Opening never makes anything on its own: a browser tab is selected only
+/// with [tabId], and made only with [newTab] or [port].
 public struct ComputerOpen: Codable, Equatable, Sendable {
   public var chatId: String
+  public var terminalHandle: String?
   public var surface: ComputerSurfaceKind
   /// A browser tab to select and watch (which takes it over).
   public var tabId: String?
   /// Opens a new browser tab and watches it.
   public var newTab: Bool
+  /// A listening port of the terminal's machine: watches the browser tab
+  /// at `http://localhost:{port}/`, made if no tab is there. The daemon
+  /// makes the address; only 1-65535, with no [tabId] or [newTab].
+  public var port: Int?
 
   public init(
-    chatId: String,
+    chatId: String = "",
+    terminalHandle: String? = nil,
     surface: ComputerSurfaceKind,
     tabId: String? = nil,
-    newTab: Bool = false
+    newTab: Bool = false,
+    port: Int? = nil
   ) {
     self.chatId = chatId
+    self.terminalHandle = terminalHandle
     self.surface = surface
     self.tabId = tabId
     self.newTab = newTab
+    self.port = port
   }
 
   private enum CodingKeys: String, CodingKey {
     case chatId
+    case terminalHandle
     case surface
     case tabId
     case newTab
+    case port
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.chatId = try container.decode(String.self, forKey: .chatId)
+    self.chatId = try container.decodeIfPresent(String.self, forKey: .chatId) ?? ""
+    self.terminalHandle = try container.decodeIfPresent(String.self, forKey: .terminalHandle)
     self.surface = try container.decode(ComputerSurfaceKind.self, forKey: .surface)
     self.tabId = try container.decodeIfPresent(String.self, forKey: .tabId)
     self.newTab = try container.decodeIfPresent(Bool.self, forKey: .newTab) ?? false
+    self.port = try container.decodeIfPresent(Int.self, forKey: .port)
   }
 
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(self.chatId, forKey: .chatId)
+    try container.encodeIfPresent(self.terminalHandle, forKey: .terminalHandle)
     try container.encode(self.surface, forKey: .surface)
     try container.encodeIfPresent(self.tabId, forKey: .tabId)
     try container.encode(self.newTab, forKey: .newTab)
+    try container.encodeIfPresent(self.port, forKey: .port)
   }
 }
 
@@ -18881,33 +18942,40 @@ public struct ComputerTabs: Codable, Equatable, Sendable {
   }
 }
 
-/// Params for `computer.closeTab`.
+/// Params for `computer.closeTab`, naming the terminal as [ComputerScope]
+/// does.
 public struct ComputerTabRef: Codable, Equatable, Sendable {
   public var chatId: String
+  public var terminalHandle: String?
   public var tabId: String
 
   public init(
-    chatId: String,
+    chatId: String = "",
+    terminalHandle: String? = nil,
     tabId: String
   ) {
     self.chatId = chatId
+    self.terminalHandle = terminalHandle
     self.tabId = tabId
   }
 
   private enum CodingKeys: String, CodingKey {
     case chatId
+    case terminalHandle
     case tabId
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.chatId = try container.decode(String.self, forKey: .chatId)
+    self.chatId = try container.decodeIfPresent(String.self, forKey: .chatId) ?? ""
+    self.terminalHandle = try container.decodeIfPresent(String.self, forKey: .terminalHandle)
     self.tabId = try container.decode(String.self, forKey: .tabId)
   }
 
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(self.chatId, forKey: .chatId)
+    try container.encodeIfPresent(self.terminalHandle, forKey: .terminalHandle)
     try container.encode(self.tabId, forKey: .tabId)
   }
 }
@@ -43267,6 +43335,48 @@ public struct TerminalAttach: Codable, Equatable, Sendable {
   }
 }
 
+/// What a terminal's listening port opens in.
+public enum TerminalPortsOpen: Codable, Hashable, Sendable {
+  /// A preview of the page (`terminal.previewPort`).
+  case preview
+  /// The Computer viewer, on a tab of the machine's own browser at the port
+  /// (`computer.open` with the handle and the port).
+  case computer
+  /// Nothing: the port is listed only. The server shows a machine's ports
+  /// only in its own browser, which this machine does not have.
+  case listed
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "preview": self = .preview
+    case "computer": self = .computer
+    case "listed": self = .listed
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .preview: return "preview"
+    case .computer: return "computer"
+    case .listed: return "listed"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
 /// Reply to `terminal.attach`: a handle for the server in that scope.
 /// The shell is `WS /terminal/{handle}`, each connection a new session;
 /// files, ports and uploads name the handle too. The daemon holds the
@@ -43277,21 +43387,26 @@ public struct TerminalAttached: Codable, Equatable, Sendable {
   public var cwd: String
   /// Whether the server says it has a terminal at all.
   public var supported: Bool
+  /// What the terminal's listening ports open in.
+  public var portsOpenIn: TerminalPortsOpen
 
   public init(
     handle: String,
     cwd: String = "/",
-    supported: Bool = true
+    supported: Bool = true,
+    portsOpenIn: TerminalPortsOpen = .preview
   ) {
     self.handle = handle
     self.cwd = cwd
     self.supported = supported
+    self.portsOpenIn = portsOpenIn
   }
 
   private enum CodingKeys: String, CodingKey {
     case handle
     case cwd
     case supported
+    case portsOpenIn
   }
 
   public init(from decoder: Decoder) throws {
@@ -43299,6 +43414,7 @@ public struct TerminalAttached: Codable, Equatable, Sendable {
     self.handle = try container.decode(String.self, forKey: .handle)
     self.cwd = try container.decodeIfPresent(String.self, forKey: .cwd) ?? "/"
     self.supported = try container.decodeIfPresent(Bool.self, forKey: .supported) ?? true
+    self.portsOpenIn = try container.decodeIfPresent(TerminalPortsOpen.self, forKey: .portsOpenIn) ?? .preview
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -43306,6 +43422,7 @@ public struct TerminalAttached: Codable, Equatable, Sendable {
     try container.encode(self.handle, forKey: .handle)
     try container.encode(self.cwd, forKey: .cwd)
     try container.encode(self.supported, forKey: .supported)
+    try container.encode(self.portsOpenIn, forKey: .portsOpenIn)
   }
 }
 
@@ -48914,6 +49031,13 @@ public enum ErrorCode: Codable, Hashable, Sendable, CustomStringConvertible {
   case serverError
   /// `net.serverRedirect`
   case serverRedirect
+  /// The server must go through inbuilt Tailscale (set to Always, or a
+  /// tailnet address while inbuilt Tailscale is on) and the node is not
+  /// ready, so the request was not sent. `args.reason` says why: starting,
+  /// needsLogin, error, off or notInBuild.
+  ///
+  /// `net.tailscaleNotConnected`
+  case tailscaleNotConnected
   /// `auth.unauthenticated`
   case unauthenticated
   /// `auth.invalidCredentials`
@@ -48974,6 +49098,7 @@ public enum ErrorCode: Codable, Hashable, Sendable, CustomStringConvertible {
     case "net.tlsUntrusted": self = .tlsUntrusted
     case "net.serverError": self = .serverError
     case "net.serverRedirect": self = .serverRedirect
+    case "net.tailscaleNotConnected": self = .tailscaleNotConnected
     case "auth.unauthenticated": self = .unauthenticated
     case "auth.invalidCredentials": self = .invalidCredentials
     case "auth.sessionExpired": self = .sessionExpired
@@ -49014,6 +49139,7 @@ public enum ErrorCode: Codable, Hashable, Sendable, CustomStringConvertible {
     case .tlsUntrusted: return "net.tlsUntrusted"
     case .serverError: return "net.serverError"
     case .serverRedirect: return "net.serverRedirect"
+    case .tailscaleNotConnected: return "net.tailscaleNotConnected"
     case .unauthenticated: return "auth.unauthenticated"
     case .invalidCredentials: return "auth.invalidCredentials"
     case .sessionExpired: return "auth.sessionExpired"
@@ -53585,7 +53711,8 @@ public enum Methods {
     public typealias Result = ConduitProtocol.OkResult
   }
 
-  /// Whether a chat's header offers Computer, and which surfaces.
+  /// Whether a chat's header offers Computer, and which surfaces (for a
+  /// terminal handle: which surfaces its terminal has).
   ///
   /// `computer.status`: ComputerScope -> ComputerStatus.
   public enum ComputerStatus: ConduitMethod {
@@ -53594,7 +53721,7 @@ public enum Methods {
     public typealias Result = ConduitProtocol.ComputerStatus
   }
 
-  /// A view of a chat terminal's desktop or browser.
+  /// A view of a terminal's desktop or browser: a chat's, or a handle's.
   ///
   /// `computer.open`: ComputerOpen -> ComputerView.
   public enum ComputerOpen: ConduitMethod {
