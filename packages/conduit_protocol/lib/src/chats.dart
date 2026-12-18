@@ -3,6 +3,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'answer_presentation.dart';
 import 'blocks.dart';
 import 'hermes.dart';
+import 'shared_links.dart';
 
 part 'chats.freezed.dart';
 part 'chats.g.dart';
@@ -302,6 +303,9 @@ abstract class ChatMessageDto with _$ChatMessageDto {
     /// gives up; on a Direct connection the new answer takes over its id as
     /// it starts. False for the user's messages.
     @Default(false) bool hidden,
+
+    /// On the part owning its answer's action row: every part it acts on.
+    List<String>? answerParts,
   }) = _ChatMessageDto;
 
   factory ChatMessageDto.fromJson(Map<String, dynamic> json) =>
@@ -703,12 +707,12 @@ abstract class ChatTreeNode with _$ChatTreeNode {
 enum ServerWrittenKind {
   /// A background sub-agent's report.
   subagent,
-
   /// A timer that fired: its prompt.
   timer,
-
   /// A message another chat sent.
   message,
+  /// A command that outlived its tool call (Open WebUI 0.14): its result.
+  process,
 }
 
 /// How a sub-agent's run ended, by its report: hosts say "Sub-agent
@@ -722,19 +726,20 @@ abstract class ServerWrittenRowDto with _$ServerWrittenRowDto {
   const factory ServerWrittenRowDto({
     required ServerWrittenKind kind,
 
-    /// `subagent`: how its run ended.
+    /// `subagent`, `process`: how its run ended (none: a command was lost).
     SubAgentOutcome? outcome,
 
-    /// `subagent`: its title, else its task. `message`: the title of the
-    /// chat it came from. Empty for a timer. Plain text.
+    /// `subagent`: its title, else its task. `message`: its chat's title.
+    /// `process`: the command. Empty for a timer. Plain text.
     @Default('') String title,
 
-    /// `subagent`: how long it ran, as the report writes it (`12.3s`).
+    /// `subagent`: how long it ran (`12.3s`). `process`: a failed exit code.
     @Default('') String duration,
 
     /// What opens under the row: `subagent`, `message`: markdown, drawn as
     /// the web client draws it (`allowHtml={false}`): raw HTML as text, its
-    /// images as any answer's; `timer`: its prompt, plain text.
+    /// images as any answer's; `timer`, `process`: its prompt or output, as
+    /// plain text (a command's in a fixed width, else "No output").
     @Default('') String body,
   }) = _ServerWrittenRowDto;
 
@@ -1171,69 +1176,6 @@ abstract class ChatRef with _$ChatRef {
 
   factory ChatRef.fromJson(Map<String, dynamic> json) =>
       _$ChatRefFromJson(json);
-}
-
-/// Params for `chats.openShared`: a link as the user pasted or clicked it.
-@freezed
-abstract class SharedLinkRef with _$SharedLinkRef {
-  const factory SharedLinkRef({required String url}) = _SharedLinkRef;
-
-  factory SharedLinkRef.fromJson(Map<String, dynamic> json) =>
-      _$SharedLinkRefFromJson(json);
-}
-
-/// What `chats.openShared` found for a link.
-enum SharedLinkOutcome {
-  /// The shared chat, read-only, under [SharedLinkOpened.chatId].
-  opened,
-
-  /// The link is to a chat of the account's own that it may write in (its
-  /// share continues the chat): [SharedLinkOpened.chatId] opens as any chat.
-  ownChat,
-
-  /// The server is one another of the user's accounts is on
-  /// ([SharedLinkOpened.accountId]); nothing was fetched.
-  otherAccount,
-
-  /// No account of the user's is on that server; nothing was fetched. The
-  /// link opens in the browser if the user asks.
-  noAccount,
-}
-
-/// Reply to `chats.openShared`.
-@freezed
-abstract class SharedLinkOpened with _$SharedLinkOpened {
-  const factory SharedLinkOpened({
-    required SharedLinkOutcome outcome,
-
-    /// The chat to open: a `shared:` id, or the account's own chat.
-    String? chatId,
-
-    /// The account on the link's server ([SharedLinkOutcome.otherAccount]).
-    String? accountId,
-
-    /// That server's address as the user knows it (its host), for the
-    /// message.
-    String? server,
-  }) = _SharedLinkOpened;
-
-  factory SharedLinkOpened.fromJson(Map<String, dynamic> json) =>
-      _$SharedLinkOpenedFromJson(json);
-}
-
-/// A shared chat opened from its link ([ChatDetail.sharedLink]).
-@freezed
-abstract class SharedLinkChatDto with _$SharedLinkChatDto {
-  const factory SharedLinkChatDto({
-    /// The link it was opened from.
-    required String url,
-
-    /// Clone Chat is offered: the account may import chats.
-    @Default(false) bool canClone,
-  }) = _SharedLinkChatDto;
-
-  factory SharedLinkChatDto.fromJson(Map<String, dynamic> json) =>
-      _$SharedLinkChatDtoFromJson(json);
 }
 
 /// Params for `chats.search`.
