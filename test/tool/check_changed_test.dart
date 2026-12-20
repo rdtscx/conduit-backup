@@ -216,6 +216,12 @@ void main() {
       'Desktop workflow (cargo tests, builds and the generated code)',
     ]);
 
+    // The viewer's tests read the surface's injected scripts from its
+    // source, so the job runs for it too.
+    check(
+      _plan(['lib/features/terminal/widgets/computer_surface.dart']).leftToCi,
+    ).contains('Computer viewer (npm test, build and the shipped bundle)');
+
     final palette = _plan(['packages/conduit_theme/lib/src/registry.dart']);
     check(_names(palette)).contains('Theme Swift tokens');
     check(palette.leftToCi).contains('Theme Swift (swift test)');
@@ -265,6 +271,17 @@ void main() {
     check(
       _plan(['packages/conduit_core/lib/src/x.dart']).leftToCi,
     ).contains('Desktop workflow (cargo tests, builds and the generated code)');
+
+    // Editing the build-runner-cache action reaches Dart suites, Android,
+    // Desktop daemon, and Desktop workflow jobs in CI.
+    final cacheAction = _plan(['.github/actions/build-runner-cache/action.yml']);
+    check(cacheAction.leftToCi).deepEquals([
+      'the full Dart test suites',
+      'Android native tests and the foss build',
+      'Desktop daemon (macOS build and smoke test)',
+      'Desktop daemon (Windows and Linux build and smoke test)',
+      'Desktop workflow (cargo tests, builds and the generated code)',
+    ]);
   });
 
   test('host-agnostic Swift is checked against the package boundaries', () {

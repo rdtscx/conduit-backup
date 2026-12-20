@@ -5,11 +5,33 @@ import 'package:conduit_core/features/terminal/controllers/computer_viewer.dart'
 
 import 'package:conduit_core/features/terminal/models/computer_models.dart';
 import 'package:conduit_core/features/terminal/services/computer_socket_relay.dart';
+import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+/// Starts the viewer page with its configuration once the bundled viewer
+/// is ready, with the page's latest visibility rather than the one the start
+/// was sent with: a hide that came before the viewer was ready must keep it
+/// from connecting. The app runs it as `(script)(json)`;
+/// `tool/computer_viewer/surface_bridge.test.js` runs this exact text.
+@visibleForTesting
+const computerViewerStartScript = r'''(config) => {
+  const start = () => window.computer.start(
+    {...config, visible: window.conduitComputerVisible ?? config.visible});
+  if (window.computer) start();
+  else window.addEventListener('computerReady', start, {once: true});
+}''';
+
+/// Keeps the page's latest visibility, which a start still waiting for the
+/// viewer reads, and hands it to the viewer once it is ready.
+@visibleForTesting
+const computerViewerVisibilityScript = r'''(visible) => {
+  window.conduitComputerVisible = visible;
+  window.computer?.visibility(visible);
+}''';
 
 /// Commands are scoped to one mounted viewer; no credentials or pixels persist.
 class ComputerSurfaceController {
@@ -49,9 +71,13 @@ class ComputerSurfaceController {
 
   /// Retains visibility for startup, even before a WebView is mounted.
   /// Hiding closes streaming connections; showing reconnects in Watch.
-  Future<void> visibility(bool visible) {
+  Future<void> visibility(bool visible) async {
     _visible = visible;
-    return _call('visibility', visible);
+    final web = _web;
+    if (web == null) return;
+    await web.evaluateJavascript(
+      source: '($computerViewerVisibilityScript)(${jsonEncode(visible)})',
+    );
   }
 
   Future<void> reconnect() => _call('reconnect', null);
@@ -125,6 +151,34 @@ html,body{margin:0;width:100%;height:100%;background:transparent;overflow:auto;o
       );
     }
     super.dispose();
+  }
+
+  /// The viewer's steps, for a stream that never shows: names and states
+  /// only, never an address, a ticket or what the page shows.
+  void _log(String step, [Map<String, Object?>? data]) => DebugLogger.log(
+    step,
+    scope: 'computer/surface',
+    data: {'surface': widget.connection.surface.name, ...?data},
+  );
+
+  /// What the viewer page reports of its stream, by the statuses it has:
+  /// page states (titles and addresses), pointer and audio reports, and
+  /// anything else the page might send, are left out.
+  void _logStatus(Map<String, dynamic> message) {
+    final status = message['status'];
+    if (!const {
+      'connecting',
+      'live',
+      'reconnecting',
+      'lost',
+      'unavailable',
+    }.contains(status)) {
+      return;
+    }
+    _log('viewer-$status', {
+      if (message['code'] is int) 'code': message['code'],
+      if (message['attempt'] is int) 'attempt': message['attempt'],
+    });
   }
 
   void _sendViewport(Size size) {
@@ -206,6 +260,7 @@ html,body{margin:0;width:100%;height:100%;background:transparent;overflow:auto;o
                   final message = Map<String, dynamic>.from(
                     data.args.first as Map,
                   );
+                  _logStatus(message);
                   if (message['status'] == 'lost') {
                     final code = message['code'];
                     final attempt = message['attempt'];
@@ -222,8 +277,13 @@ html,body{margin:0;width:100%;height:100%;background:transparent;overflow:auto;o
                 },
               );
             },
-            onLoadStop: (web, _) async {
-              if (_started || !mounted) return;
+            // The view is the one [onWebViewCreated] gave: on iOS each
+            // callback is handed its own wrapper of it, so the one given
+            // here never matches the controller's by identity.
+            onLoadStop: (_, _) async {
+              _log('viewer-loaded', {'started': _started, 'mounted': mounted});
+              final web = _web;
+              if (_started || !mounted || web == null) return;
               _started = true;
               try {
                 final relay = await ComputerSocketRelay.start(
@@ -232,9 +292,14 @@ html,body{margin:0;width:100%;height:100%;background:transparent;overflow:auto;o
                 if (!mounted ||
                     !context.mounted ||
                     !identical(web, widget.controller._web)) {
+                  _log('relay-unused', {
+                    'mounted': mounted,
+                    'current': identical(web, widget.controller._web),
+                  });
                   await relay.close();
                   return;
                 }
+                _log('relay-started');
                 _relay = relay;
                 final size = context.size;
                 final config = widget.connection.toViewerConfig()
@@ -254,10 +319,13 @@ html,body{margin:0;width:100%;height:100%;background:transparent;overflow:auto;o
                 }
                 config['viewport'] = widget.controller._resolvedViewport();
                 await web.evaluateJavascript(
-                  source:
-                      '(() => { const start = () => window.computer.start(${jsonEncode(config)}); if (window.computer) start(); else window.addEventListener("computerReady", start, {once:true}); })()',
+                  source: '($computerViewerStartScript)(${jsonEncode(config)})',
                 );
-              } catch (_) {
+                _log('viewer-start-sent', {'visible': config['visible']});
+              } catch (error) {
+                _log('viewer-start-failed', {
+                  'errorType': error.runtimeType.toString(),
+                });
                 if (mounted) widget.onState({'status': 'unavailable'});
               }
             },

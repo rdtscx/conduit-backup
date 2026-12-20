@@ -1856,7 +1856,8 @@ const Map<String, String> protocolGoldens = <String, String>{
 
   'tailscaleWebViewProxyRequest': r'''
 {
-  "targetUrl": "https://homelab.tailnet.ts.net"
+  "targetUrl": "https://homelab.tailnet.ts.net",
+  "routing": "always"
 }''',
 
   'tailscaleWebViewProxyDto': r'''
@@ -8065,7 +8066,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   },
   "reachability": "unknown",
   "isVersionSupported": true,
-  "maxSupportedVersion": "0.11.3"
+  "maxSupportedVersion": "0.11.3",
+  "errorArgs": {}
 }''',
 
   'serverStatusReachable': r'''
@@ -8112,7 +8114,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "reachability": "reachable",
   "version": "0.11.3",
   "isVersionSupported": true,
-  "maxSupportedVersion": "0.11.3"
+  "maxSupportedVersion": "0.11.3",
+  "errorArgs": {}
 }''',
 
   'serverStatusUnreachable': r'''
@@ -8159,7 +8162,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "reachability": "unreachable",
   "isVersionSupported": true,
   "maxSupportedVersion": "0.11.3",
-  "errorCode": "net.connectionFailed"
+  "errorCode": "net.connectionFailed",
+  "errorArgs": {}
 }''',
 
   'serverStatusTooNew': r'''
@@ -8206,7 +8210,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "reachability": "reachable",
   "version": "0.99.0",
   "isVersionSupported": false,
-  "maxSupportedVersion": "0.11.3"
+  "maxSupportedVersion": "0.11.3",
+  "errorArgs": {}
 }''',
 
   'appPreferencesDefault': r'''

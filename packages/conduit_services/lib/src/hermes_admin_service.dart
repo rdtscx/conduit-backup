@@ -40,6 +40,8 @@ import 'package:conduit_core/features/hermes/utils/hermes_schedule_format.dart'
     as core_cadence
     show HermesCadenceKind;
 import 'package:conduit_core/features/hermes/utils/hermes_schedule_validation.dart';
+import 'package:conduit_core/features/tailscale/services/tailscale_route_refused.dart'
+    show alwaysRefusalIn, refusingAlways;
 import 'package:conduit_core/providers/backend_mode_providers.dart';
 import 'package:conduit_core/providers/host_ports.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
@@ -495,10 +497,12 @@ final class HermesAdminService {
     var ok = false;
     String? reason;
     try {
-      ok = await gateway.probe(config);
+      // A server set to Always says why: the call fails as the refusal.
+      ok = await refusingAlways(() => gateway.probe(config));
     } on DioException catch (error) {
       reason = _refusal(error);
-    } on Object {
+    } on Object catch (error) {
+      if (alwaysRefusalIn(error) case final refused?) throw refused;
       ok = false;
     }
     if (!ok && reason == null) reason = await _classify(config);
@@ -1098,6 +1102,11 @@ final class HermesAdminService {
   Future<HermesJobs> jobs() => _bound(null, (scope) async {
     final service = _container.read(hermesApiServiceProvider);
     if (service == null) return const HermesJobs();
+    // A failed read is asked again, once, so a refusal is this call's to say.
+    final read = _container.read(hermesJobsProvider);
+    if (read.hasError && !read.hasValue && !read.isLoading) {
+      _container.invalidate(hermesJobsProvider);
+    }
     final current = _container.read(hermesJobsProvider).value;
     final quiet = current == null ? null : await _jobs.refreshQuietly();
     final List<HermesJob> list =

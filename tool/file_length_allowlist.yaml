@@ -19,7 +19,7 @@ files:
   desktop/crates/app/src/stores/composer.rs: 11159
   desktop/crates/app/src/stores/connection.rs: 1902
   desktop/crates/app/src/stores/hermes_admin.rs: 3021
-  desktop/crates/app/src/stores/session.rs: 1750
+  desktop/crates/app/src/stores/session.rs: 1745
   desktop/crates/app/src/views/admin/groups.rs: 3298
   desktop/crates/app/src/views/admin/groups_view.rs: 1968
   desktop/crates/app/src/views/admin/mod.rs: 3773
@@ -101,7 +101,6 @@ files:
   lib/shared/widgets/markdown/renderer/block_renderer.dart: 1815
   lib/shared/widgets/markdown/renderer/pdf_inline_view.dart: 1501
   packages/conduit_core/lib/auth/auth_state_manager.dart: 6341
-  packages/conduit_core/lib/auth/openwebui_server_address.dart: 1607
   packages/conduit_core/lib/database/daos/chats_dao.dart: 4147
   packages/conduit_core/lib/features/chat/providers/chat_comparison_controller.dart: 1996
   packages/conduit_core/lib/features/chat/providers/chat_direct_turns.dart: 2021
@@ -122,7 +121,7 @@ files:
   packages/conduit_core/lib/features/hermes/services/hermes_desktop_turn_runtime.dart: 2063
   packages/conduit_core/lib/features/hermes/services/hermes_run_transport.dart: 2543
   packages/conduit_core/lib/features/push/services/push_coordinator.dart: 2624
-  packages/conduit_core/lib/services/api_service_base.dart: 2797
+  packages/conduit_core/lib/services/api_service_base.dart: 2714
   packages/conduit_core/lib/services/conversation_parsing.dart: 1891
   packages/conduit_core/lib/services/optimized_storage_service.dart: 6387
   packages/conduit_core/lib/services/settings_service.dart: 2017

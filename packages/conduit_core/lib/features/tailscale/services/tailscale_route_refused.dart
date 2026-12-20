@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:conduit_core/error/api_error.dart';
 import 'package:conduit_core/features/tailscale/models/tailscale_models.dart'
     show ServerTailscaleRouting;
+import 'package:conduit_core/features/tailscale/services/tailscale_host_key.dart';
 
 /// Why a request that must go through inbuilt Tailscale was not sent.
 enum TailscaleRefusalReason {
@@ -58,8 +59,29 @@ final class TailscaleRouteRefused implements IOException {
 /// one, keyed [tailscaleRefusalWitnessKey], so a failure a service made of a
 /// refusal (a lost connection, say) is still told as one.
 final class TailscaleRefusalWitness {
-  TailscaleRouteRefused? refusal;
+  TailscaleRefusalWitness({this.outer});
+
+  /// The witness of the call this one runs in, if any: a request let
+  /// through here was let through there too.
+  final TailscaleRefusalWitness? outer;
+
+  /// The final refusals no later request to the same address took back, by
+  /// address, oldest first. One call's requests can be under way together:
+  /// one going out to an address is no answer about another's refusal.
+  final Map<String, TailscaleRouteRefused> _standing = {};
+
+  /// The refusal the call reports: a standing refusal of a server set to
+  /// Always, so the call says why, else the oldest still standing.
+  TailscaleRouteRefused? get refusal =>
+      _standing.values.where((refusal) => refusal.always).firstOrNull ??
+      _standing.values.firstOrNull;
 }
+
+/// The address a refusal or a request is held under: its origin as routing
+/// compares it, or nothing when it names none.
+String _addressOf(Uri? uri) => uri == null
+    ? ''
+    : '${uri.scheme.toLowerCase()}://${tailscaleHostKey(uri.host)}:${uri.port}';
 
 /// The zone key a [TailscaleRefusalWitness] is found under.
 final Object tailscaleRefusalWitnessKey = Object();
@@ -70,7 +92,11 @@ final Object tailscaleRefusalWitnessKey = Object();
 TailscaleRouteRefused witnessed(TailscaleRouteRefused refusal) {
   final witness = Zone.current[tailscaleRefusalWitnessKey];
   if (!refusal.pending && witness is TailscaleRefusalWitness) {
-    witness.refusal ??= refusal;
+    final address = _addressOf(refusal.uri);
+    final held = witness._standing[address];
+    if (held == null || (refusal.always && !held.always)) {
+      witness._standing[address] = refusal;
+    }
   }
   return refusal;
 }
@@ -82,11 +108,20 @@ TailscaleRouteRefused? witnessedRefusal() {
   return witness is TailscaleRefusalWitness ? witness.refusal : null;
 }
 
-/// Notes for the zone's witness that a request went out: a failure after it
-/// is that request's, not an earlier refusal's.
-void witnessedThrough() {
-  final witness = Zone.current[tailscaleRefusalWitnessKey];
-  if (witness is TailscaleRefusalWitness) witness.refusal = null;
+/// Notes for the zone's witness, and those of the calls it runs in, that a
+/// request to [uri] went out: a failure after it is that request's, not an
+/// earlier refusal of the same address. With no [uri], every refusal is
+/// taken back.
+void witnessedThrough([Uri? uri]) {
+  var witness = Zone.current[tailscaleRefusalWitnessKey];
+  while (witness is TailscaleRefusalWitness) {
+    if (uri == null) {
+      witness._standing.clear();
+    } else {
+      witness._standing.remove(_addressOf(uri));
+    }
+    witness = witness.outer;
+  }
 }
 
 /// An error that keeps the one it was made from, so what looks for a
@@ -115,4 +150,54 @@ TailscaleRouteRefused? tailscaleRefusalIn(Object? error) {
     }
   }
   return null;
+}
+
+/// The refusal [error] carries when it is final and its server is set to
+/// Always use Tailscale: what a check says instead of "couldn't connect".
+/// Null for anything else, a tailnet address set to Automatic included.
+TailscaleRouteRefused? alwaysRefusalIn(Object? error) =>
+    switch (tailscaleRefusalIn(error)) {
+      final refusal? when refusal.always && !refusal.pending => refusal,
+      _ => null,
+    };
+
+/// [notConnected], or [notInBuild] for a build without the Tailscale
+/// library, when [error] carries a final refusal of a server set to Always:
+/// how a check picks its words. Null for anything else.
+T? whenAlwaysRefused<T>(
+  Object? error, {
+  required T notConnected,
+  required T notInBuild,
+}) => switch (alwaysRefusalIn(error)?.reason) {
+  null => null,
+  TailscaleRefusalReason.notInBuild => notInBuild,
+  _ => notConnected,
+};
+
+/// Runs [check], which tells its own failures in its answer (reachable or
+/// not), so that a final refusal of a server set to Always that no later
+/// request to its address took back fails it with that refusal instead, for
+/// whoever runs it to say
+/// why. An outer witness hears of it as of any refusal.
+Future<T> refusingAlways<T>(Future<T> Function() check) async {
+  final outer = Zone.current[tailscaleRefusalWitnessKey];
+  final witness = TailscaleRefusalWitness(
+    outer: outer is TailscaleRefusalWitness ? outer : null,
+  );
+  TailscaleRouteRefused? always() => switch (witness.refusal) {
+    final refusal? when refusal.always => witnessed(refusal),
+    _ => null,
+  };
+  final T answer;
+  try {
+    answer = await runZoned(
+      check,
+      zoneValues: {tailscaleRefusalWitnessKey: witness},
+    );
+  } catch (_) {
+    if (always() case final refusal?) throw refusal;
+    rethrow;
+  }
+  if (always() case final refusal?) throw refusal;
+  return answer;
 }

@@ -30,6 +30,7 @@ final class _NotShown implements Exception {
 final class _View {
   _View(
     this.account,
+    this.terminal,
     this.service,
     this.connection,
     this.relay, {
@@ -37,19 +38,23 @@ final class _View {
   });
 
   final Object account;
+
+  /// The terminal handle it was opened through; empty for a chat's.
+  final String terminal;
   final ComputerService service;
   final ComputerConnection connection;
   final ComputerSocketRelay relay;
 
-  /// Opened through a terminal handle for more than a port's own tab (the
-  /// desktop, another tab): it needs the Computer setting, and ends when the
-  /// setting is turned off.
+  /// A chat's view, or one opened through a terminal handle for more than
+  /// a port's own tab (the desktop, another tab): it needs the Computer
+  /// setting, and ends when the setting is turned off.
   final bool needsSetting;
   Timer? heartbeat;
 
   Future<void> close() async {
     heartbeat?.cancel();
-    await relay.close();
+    // Its window may still be loading its page: told the view ended.
+    await relay.close(answerLate: true);
   }
 }
 
@@ -121,6 +126,20 @@ final class ComputerRpcService {
         code: ConduitErrorCodes.sessionExpired,
         debugMessage: 'the account changed',
       );
+    }
+  }
+
+  /// The grant work begun under [account] through [terminal] (a pane's
+  /// handle, or none for a chat) holds, asked before each request to the
+  /// machine after the first and of what it returns or publishes: the
+  /// account in use and, for a chat, the Computer setting; for a pane, its
+  /// handle still attached (a pane's setting rule is its ports').
+  void _requireGrant(Object account, String terminal) {
+    _requireSession(account);
+    if (terminal.isEmpty) {
+      if (!_enabled) throw _noChat;
+    } else {
+      _terminals?.computerTarget(terminal);
     }
   }
 
@@ -201,14 +220,24 @@ final class ComputerRpcService {
   }
 
   Future<ComputerStatus> status(String chatId, {String? terminalHandle}) async {
-    final byHandle = terminalHandle?.trim().isNotEmpty ?? false;
+    final account = _session();
+    final handle = terminalHandle?.trim() ?? '';
+    final byHandle = handle.isNotEmpty;
     if (!_enabled && !byHandle) return const ComputerStatus();
     try {
       final service = byHandle
           ? await _require(chatId, terminalHandle)
           : await _service(chatId);
-      if (service == null) return const ComputerStatus(enabled: true);
+      // None found: the setting as it is now, which may have gone off
+      // meanwhile.
+      if (service == null) return ComputerStatus(enabled: _enabled);
+      // The grant, asked once the terminal is found: nothing is asked of
+      // the machine once a chat's Computer is off.
+      if (!byHandle && !_enabled) return const ComputerStatus();
+      _requireGrant(account, handle);
       final capabilities = await service.capabilities();
+      if (!byHandle && !_enabled) return const ComputerStatus();
+      _requireGrant(account, handle);
       return ComputerStatus(
         enabled: _enabled,
         // A pane's window offers the desktop only with the setting on.
@@ -258,14 +287,15 @@ final class ComputerRpcService {
     final account = _session();
     _requireSession(account);
     _checkPort(request);
+    final terminal = request.terminalHandle?.trim() ?? '';
     final service = await _require(request.chatId, request.terminalHandle);
-    // Nothing is asked of the last account's terminal (a new tab, say) once
-    // another account is in use.
-    _requireSession(account);
+    // Nothing is asked of the machine once the grant has ended while its
+    // terminal was found: another account in use, a chat's Computer turned
+    // off, a pane's handle gone.
+    _requireGrant(account, terminal);
     final surface = request.surface == ComputerSurfaceKind.desktop
         ? ComputerSurface.desktop
         : ComputerSurface.browser;
-    final terminal = request.terminalHandle?.trim() ?? '';
     if (terminal.isNotEmpty) {
       if (!_ports.allowsSurface(surface, newTab: request.newTab)) {
         throw _portOnly;
@@ -298,10 +328,7 @@ final class ComputerRpcService {
     // nothing goes to it once another account is in use, the service has
     // stopped, or the pane has gone. What an open made is closed again only
     // while its account is the one in use and the service runs.
-    void proceed() {
-      _requireSession(account);
-      if (terminal.isNotEmpty) _terminals?.computerTarget(terminal);
-    }
+    void proceed() => _requireGrant(account, terminal);
 
     bool mayCleanUp() => !_disposed && identical(account, _session());
     // A port's tab, or one New Tab made: settled once its view is published
@@ -420,7 +447,7 @@ final class ComputerRpcService {
     String terminal,
     ComputerConnection? connection,
   ) async {
-    _requireSession(account);
+    _requireGrant(account, terminal);
     if (connection == null) {
       return ComputerView(
         surface: request.surface,
@@ -430,13 +457,13 @@ final class ComputerRpcService {
     final session = connection.browserSession;
     // A port's own view never needs the setting. Its tab is committed only
     // once the view is published, so the request says it is a port's.
-    final needsSetting =
+    bool needsSetting() =>
         terminal.isNotEmpty &&
         _ports.needsSetting(terminal, surface, session?.id) &&
         !(request.port != null && session != null);
     if (connection.requiresBrowserActivation) {
       // Nothing of a tab the pane may no longer show.
-      if (needsSetting && !_enabled) {
+      if (needsSetting() && !_enabled) {
         return ComputerView(
           surface: request.surface,
           state: ComputerViewState.empty,
@@ -452,10 +479,13 @@ final class ComputerRpcService {
     }
     final live = connection;
     final relay = await ComputerSocketRelay.start(live);
+    // Worked out again once the relay is up: the setting may have been
+    // turned off, or a port's tab closed (and so no longer the pane's),
+    // while it started.
+    final needsSettingNow = needsSetting();
     try {
-      _requireSession(account);
-      // Decided when published too: the setting may have been turned off.
-      if (needsSetting && !_enabled) throw _portOnly;
+      _requireGrant(account, terminal);
+      if (needsSettingNow && !_enabled) throw _portOnly;
     } on RpcError {
       await relay.close();
       rethrow;
@@ -463,10 +493,13 @@ final class ComputerRpcService {
     final handle = _newKey();
     final view = _View(
       account,
+      terminal,
       service,
       live,
       relay,
-      needsSetting: needsSetting,
+      // A chat's view is the Computer setting's (the maintainer's,
+      // 2026-12-20): it ends when the setting is turned off, as on phones.
+      needsSetting: terminal.isEmpty || needsSettingNow,
     );
     // A view opened through a terminal handle belongs to it: it ends when the
     // handle goes, and is not published once the handle has gone.
@@ -478,14 +511,29 @@ final class ComputerRpcService {
         debugMessage: 'no such terminal handle',
       );
     }
+    // Asked before each renewal and its second request: the grant (a chat's
+    // Computer setting, a pane's handle; a port's view needs no setting) and
+    // this view still open.
+    void renewing() {
+      _requireGrant(account, terminal);
+      if (!identical(_views[handle], view)) {
+        throw StateError('Computer view closed');
+      }
+    }
+
     view.heartbeat = Timer.periodic(heartbeat, (_) {
+      try {
+        renewing();
+      } on Object {
+        return;
+      }
       unawaited(
         // A pane's view renews the tab it named, which needs no listing.
-        service.keepAlive(live, byId: terminal.isNotEmpty).catchError((
-          Object _,
-        ) {
-          // The stream reports connectivity.
-        }),
+        service
+            .keepAlive(live, byId: terminal.isNotEmpty, proceed: renewing)
+            .catchError((Object _) {
+              // The stream reports connectivity.
+            }),
       );
     });
     _views[handle] = view;
@@ -503,12 +551,19 @@ final class ComputerRpcService {
 
   Future<ComputerTabs> tabs(String chatId, {String? terminalHandle}) async {
     final account = _session();
+    final handle = terminalHandle?.trim() ?? '';
     final service = await _require(chatId, terminalHandle);
-    if ((terminalHandle?.trim().isNotEmpty ?? false) && !_ports.allowsListing) {
-      throw _portOnly;
+    // The grant, and a pane's listing needs the setting: asked first,
+    // before a second request (Open Terminal 0.19.3's view) and of the
+    // answer.
+    void mayList() {
+      _requireGrant(account, handle);
+      if (handle.isNotEmpty && !_ports.allowsListing) throw _portOnly;
     }
-    final tabs = await _guard(service.browserTabs);
-    _requireSession(account);
+
+    mayList();
+    final tabs = await _guard(() => service.browserTabs(proceed: mayList));
+    mayList();
     return ComputerTabs(
       tabs: <ComputerTab>[
         for (final tab in tabs)
@@ -529,7 +584,8 @@ final class ComputerRpcService {
     if (terminal.isNotEmpty && !_ports.allowsClose(terminal, request.tabId)) {
       throw _portOnly;
     }
-    _requireSession(account);
+    // The grant, asked once the terminal is found.
+    _requireGrant(account, terminal);
     // Gone from the browser for every terminal in it, a chat's included;
     // unless the account changed meanwhile.
     final closed = _ports.closing(service, request.tabId);
@@ -544,9 +600,10 @@ final class ComputerRpcService {
           code: ConduitErrorCodes.notFound,
           debugMessage: 'no such Computer view',
         ));
-    // A view of another session is closing, or closed: its credential is
-    // that account's.
-    _requireSession(view.account);
+    // A view of another session is closing, or closed (its credential is
+    // that account's), and a chat's view sends nothing once its Computer is
+    // off.
+    _requireGrant(view.account, view.terminal);
     try {
       await _guard(
         () => view.service.sendShortcut(view.connection, request.key),
@@ -570,8 +627,8 @@ final class ComputerRpcService {
     await _closeViews();
   }
 
-  /// The setting was turned off: a pane's views of more than its ports'
-  /// tabs end.
+  /// The setting was turned off: chats' views, and a pane's views of more
+  /// than its ports' tabs, end.
   Future<void> _closeNeedingSetting() async {
     final ending = [
       for (final entry in _views.entries)
