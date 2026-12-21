@@ -103,6 +103,7 @@ final class SignOutDevice {
   final _processes = <ProviderContainer>[];
   late OptimizedStorageService storage = _newStorage();
   HeldGate? _renewalGate;
+  String? _renewalGateOf;
 
   /// [inMemory] keeps every box in memory, so the device runs on fake time:
   /// nothing it does then waits on a file.
@@ -142,6 +143,10 @@ final class SignOutDevice {
   /// and storage rolls it back.
   var commitFailsAfterShown = false;
 
+  /// Run once, right after the next capture of a server's ownership
+  /// returns, before its caller goes on: a change landing between two reads.
+  Future<void> Function()? afterNextOwnershipCapture;
+
   /// When set, the next hold of browser renewals fails.
   var renewalHoldFails = false;
 
@@ -161,7 +166,11 @@ final class SignOutDevice {
 
   /// The next hold of browser renewals waits until released: a renewal
   /// running when the sign-out began.
-  HeldGate holdNextRenewalHold() => _renewalGate = HeldGate();
+  /// With [of], the next hold that holds that account's renewals.
+  HeldGate holdNextRenewalHold({String? of}) {
+    _renewalGateOf = of;
+    return _renewalGate = HeldGate();
+  }
 
   Future<void> _signIn(ServerConfig server, String token) async {
     await storage.setActiveServerId(server.id);
@@ -543,6 +552,21 @@ final class _Storage extends OptimizedStorageService {
   final SignOutDevice _device;
 
   @override
+  Future<ServerSessionOwnershipSnapshot?> captureServerSessionOwnership({
+    required ServerConfig validatedConfig,
+    required bool requireActive,
+  }) async {
+    final snapshot = await super.captureServerSessionOwnership(
+      validatedConfig: validatedConfig,
+      requireActive: requireActive,
+    );
+    final after = _device.afterNextOwnershipCapture;
+    _device.afterNextOwnershipCapture = null;
+    await after?.call();
+    return snapshot;
+  }
+
+  @override
   Future<bool> commitExistingServerSession({
     required ServerSessionOwnershipSnapshot ownership,
     required String token,
@@ -622,31 +646,45 @@ final class _Renewals extends BrowserSignInService {
 
   final SignOutDevice _device;
 
-  final _held = <String, Future<void>>{};
+  final _held = <String, Set<Future<void>>>{};
 
-  // As the real service: a hold waits for the holds of the same accounts
-  // taken before it to be let go.
+  // As the real service: a hold waits for every hold of the same accounts
+  // taken before it to be let go, and each counts until it is.
   @override
-  Future<void Function()> holdRenewalsOf(Iterable<String> accountIds) async {
+  Future<void Function()> holdRenewalsOf(
+    Iterable<String> accountIds, {
+    Duration? waitLimit,
+  }) async {
     if (_device.renewalHoldFails) {
       _device.renewalHoldFails = false;
       throw StateError('renewals could not be held');
     }
     final ids = accountIds.toSet();
-    final before = [for (final id in ids) ?_held[id]];
+    final before = [for (final id in ids) ...?_held[id]];
     final released = Completer<void>();
     for (final id in ids) {
-      _held[id] = released.future;
+      (_held[id] ??= {}).add(released.future);
     }
     final gate = _device._renewalGate;
-    _device._renewalGate = null;
-    if (gate != null) {
+    final of = _device._renewalGateOf;
+    if (gate != null && (of == null || ids.contains(of))) {
+      _device._renewalGate = null;
       gate.reached.complete();
-      await gate.release.future;
+      // A renewal running until the gate opens, waited for as the service
+      // waits for one.
+      await (waitLimit == null
+          ? gate.release.future
+          : gate.release.future.timeout(waitLimit, onTimeout: () {}));
     }
-    await Future.wait(before);
+    final waiting = Future.wait(before);
+    await (waitLimit == null
+        ? waiting
+        : waiting.timeout(waitLimit, onTimeout: () => const []));
     return () {
       if (!released.isCompleted) released.complete();
+      for (final id in ids) {
+        _held[id]?.remove(released.future);
+      }
     };
   }
 }

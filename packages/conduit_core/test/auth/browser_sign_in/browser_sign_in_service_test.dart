@@ -1070,6 +1070,37 @@ void main() {
       check((await renewal).token).equals(_owuiToken);
     });
 
+    test('two holds overlapping, the later one bounded and let go first: a '
+        'renewal still waits for the earlier one', () async {
+      final first = await service.holdRenewalsOf(['account-a']);
+      final second = await service.holdRenewalsOf(
+        ['account-a'],
+        waitLimit: Duration.zero,
+      );
+      second();
+      final renewal = renew();
+      await pumpEventQueue();
+      check(idp.tokenRequests).isEmpty();
+
+      first();
+      check((await renewal).token).equals(_owuiToken);
+    });
+
+    test('a renewal queued behind one hold waits for a hold taken meanwhile '
+        'too, and that hold does not wait for it', () async {
+      final first = await service.holdRenewalsOf(['account-a']);
+      final renewal = renew();
+      await pumpEventQueue();
+      final taking = service.holdRenewalsOf(['account-a']);
+      first();
+      final second = await taking;
+      await pumpEventQueue();
+      check(idp.tokenRequests).isEmpty();
+
+      second();
+      check((await renewal).token).equals(_owuiToken);
+    });
+
     test('holds of other accounts are no wait', () async {
       final holding = Completer<void>();
       final hold = service.holdRenewals(['account-b'], () => holding.future);

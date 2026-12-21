@@ -20,7 +20,7 @@ use crate::{EventSpec, MethodSpec};
 /// the method and event tables, and the names and routes. A test compares it
 /// with the source, so neither side of a merge conflict on it is right: take
 /// either and run them again.
-pub const PROTOCOL_VERSION: &str = "wire-53d9f00b5ffd";
+pub const PROTOCOL_VERSION: &str = "wire-64c829384e44";
 
 /// A resource whose access grants the everyday UI edits. Generic on
 /// purpose: chats, folders and notes, and the workspace's models,
@@ -2354,6 +2354,54 @@ pub struct ExternalAuthCompletion {
     /// `needsSignIn`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+}
+
+/// Params for `auth.beginWebSignIn`: which account signs in, the one in
+/// use when absent, and the identity provider to sign in with at once,
+/// when the server offers several and the user chose one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WebSignInStart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+}
+
+/// Reply to `auth.beginWebSignIn`: the server's page to show in the sign-in
+/// window, and the address whose navigation the window catches and hands to
+/// `auth.completeWebSignIn` instead of loading it. The daemon keeps the
+/// request's secrets; the window never sees them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebSignInStarted {
+    pub approval_url: String,
+    /// `http://127.0.0.1:<port>`: a navigation to it, with or without a
+    /// trailing slash, is the callback.
+    pub callback_prefix: String,
+}
+
+/// Params for `auth.completeWebSignIn`: the navigation the sign-in window
+/// caught, exactly as it was. Its code and state are secret: no description
+/// of it prints them.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebSignInCallback {
+    pub callback_url: String,
+}
+
+impl std::fmt::Debug for WebSignInCallback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WebSignInCallback(<redacted>)")
+    }
+}
+
+/// Params for `auth.cancelWebSignIn`: the sign-in `auth.beginWebSignIn`
+/// began, named by its `callbackPrefix`, which no other request shares.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebSignInCancel {
+    pub callback_prefix: String,
 }
 
 /// Reply to `auth.hasSavedCredentials`.
@@ -6076,6 +6124,11 @@ pub struct ChatFileDto {
     pub content_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_url: Option<String>,
+    /// An Open WebUI library item (`canvas`, `artifact`, `chat` or
+    /// `collection`, the core's `LibraryAttachmentKind`) rather than a
+    /// file: its `name` alone, with no `id` and nothing to open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_kind: Option<String>,
 }
 
 /// How an answer was produced, in the figures people read.
@@ -15836,6 +15889,11 @@ pub struct ServerStatus {
     /// The newest server version this build is known to work with, so the
     /// warning can name it rather than saying "too new".
     pub max_supported_version: String,
+    /// Whether the server signs in with a pasted session token. Open WebUI
+    /// 0.14.2 and later take none from an app (one lasts 15 minutes, with
+    /// nothing to renew); true while the version is unknown.
+    #[serde(default = "default_server_status_takes_pasted_token")]
+    pub takes_pasted_token: bool,
     /// Set when `reachability` is not `reachable`; localized in the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
@@ -15851,6 +15909,10 @@ fn default_server_status_reachability() -> ServerReachability {
 }
 
 fn default_server_status_is_version_supported() -> bool {
+    true
+}
+
+fn default_server_status_takes_pasted_token() -> bool {
     true
 }
 
@@ -20580,6 +20642,16 @@ pub enum ErrorCode {
     SessionExpired,
     /// `auth.signInFailed`
     SignInFailed,
+    /// Open WebUI lets no app keep a session (`ENABLE_BEARER_SESSIONS=false`,
+    /// 0.14.2 and later): no sign-in from an app can work.
+    ///
+    /// `auth.signInDisabled`
+    SignInDisabled,
+    /// Open WebUI wants a sign-in from the last few minutes for this (a new
+    /// session, an API key), and the one it has is older: sign in again.
+    ///
+    /// `auth.signInTooOld`
+    SignInTooOld,
     /// `auth.pendingApproval`
     PendingApproval,
     /// `auth.apiKeyNotSupported`
@@ -20639,6 +20711,8 @@ impl ErrorCode {
             Self::InvalidCredentials => "auth.invalidCredentials",
             Self::SessionExpired => "auth.sessionExpired",
             Self::SignInFailed => "auth.signInFailed",
+            Self::SignInDisabled => "auth.signInDisabled",
+            Self::SignInTooOld => "auth.signInTooOld",
             Self::PendingApproval => "auth.pendingApproval",
             Self::ApiKeyNotSupported => "auth.apiKeyNotSupported",
             Self::ApiKeyNoLongerSupported => "auth.apiKeyNoLongerSupported",
@@ -20680,6 +20754,8 @@ impl ErrorCode {
             "auth.invalidCredentials" => Self::InvalidCredentials,
             "auth.sessionExpired" => Self::SessionExpired,
             "auth.signInFailed" => Self::SignInFailed,
+            "auth.signInDisabled" => Self::SignInDisabled,
+            "auth.signInTooOld" => Self::SignInTooOld,
             "auth.pendingApproval" => Self::PendingApproval,
             "auth.apiKeyNotSupported" => Self::ApiKeyNotSupported,
             "auth.apiKeyNoLongerSupported" => Self::ApiKeyNoLongerSupported,
@@ -21072,6 +21148,49 @@ pub mod methods {
         const NAME: &'static str = "auth.completeExternal";
         type Params = super::ExternalAuthCompletion;
         type Result = super::AuthSnapshot;
+    }
+
+    /// Begins a sign-in through a web window (SSO, a trusted header, a sign-in
+    /// proxy) on Open WebUI 0.14.2 and later: the page to show, and the
+    /// callback to catch. Refused with `auth.signInDisabled` when the server
+    /// lets no app keep a session.
+    ///
+    /// `auth.beginWebSignIn`: WebSignInStart -> WebSignInStarted.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct AuthBeginWebSignIn;
+
+    impl RpcMethod for AuthBeginWebSignIn {
+        const NAME: &'static str = "auth.beginWebSignIn";
+        type Params = super::WebSignInStart;
+        type Result = super::WebSignInStarted;
+    }
+
+    /// Finishes the sign-in `auth.beginWebSignIn` began, with the callback the
+    /// window caught: the daemon checks it and trades its code for a session.
+    ///
+    /// `auth.completeWebSignIn`: WebSignInCallback -> AuthSnapshot.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct AuthCompleteWebSignIn;
+
+    impl RpcMethod for AuthCompleteWebSignIn {
+        const NAME: &'static str = "auth.completeWebSignIn";
+        type Params = super::WebSignInCallback;
+        type Result = super::AuthSnapshot;
+    }
+
+    /// Ends the sign-in `auth.beginWebSignIn` began, its window closed: a
+    /// callback after it is refused, and a code being exchanged signs nobody
+    /// in (the session the server issued for it is ended). `cancelled` is
+    /// false when that sign-in had already ended.
+    ///
+    /// `auth.cancelWebSignIn`: WebSignInCancel -> CancelledResult.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct AuthCancelWebSignIn;
+
+    impl RpcMethod for AuthCancelWebSignIn {
+        const NAME: &'static str = "auth.cancelWebSignIn";
+        type Params = super::WebSignInCancel;
+        type Result = super::CancelledResult;
     }
 
     /// Whether stored credentials exist, so the UI can show "signing in"
@@ -27254,6 +27373,21 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("AuthSnapshot"),
     },
     MethodSpec {
+        name: "auth.beginWebSignIn",
+        params: Some("WebSignInStart"),
+        result: Some("WebSignInStarted"),
+    },
+    MethodSpec {
+        name: "auth.completeWebSignIn",
+        params: Some("WebSignInCallback"),
+        result: Some("AuthSnapshot"),
+    },
+    MethodSpec {
+        name: "auth.cancelWebSignIn",
+        params: Some("WebSignInCancel"),
+        result: Some("CancelledResult"),
+    },
+    MethodSpec {
         name: "auth.hasSavedCredentials",
         params: None,
         result: Some("SavedCredentialsResult"),
@@ -31509,6 +31643,10 @@ pub mod conformance {
         "WebSearchRegionDto",
         "WebSearchSettings",
         "WebSearchSettingsPatch",
+        "WebSignInCallback",
+        "WebSignInCancel",
+        "WebSignInStart",
+        "WebSignInStarted",
         "WebhookCreate",
         "WebhookDto",
         "WebhookEventDto",
@@ -32374,6 +32512,10 @@ pub mod conformance {
             "WebSearchRegionDto" => roundtrip::<super::WebSearchRegionDto>(json),
             "WebSearchSettings" => roundtrip::<super::WebSearchSettings>(json),
             "WebSearchSettingsPatch" => roundtrip::<super::WebSearchSettingsPatch>(json),
+            "WebSignInCallback" => roundtrip::<super::WebSignInCallback>(json),
+            "WebSignInCancel" => roundtrip::<super::WebSignInCancel>(json),
+            "WebSignInStart" => roundtrip::<super::WebSignInStart>(json),
+            "WebSignInStarted" => roundtrip::<super::WebSignInStarted>(json),
             "WebhookCreate" => roundtrip::<super::WebhookCreate>(json),
             "WebhookDto" => roundtrip::<super::WebhookDto>(json),
             "WebhookEventDto" => roundtrip::<super::WebhookEventDto>(json),

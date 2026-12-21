@@ -1,5 +1,5 @@
 {
-  "protocolVersion": "wire-53d9f00b5ffd",
+  "protocolVersion": "wire-64c829384e44",
   "appOrigin": "app://conduit",
   "subprotocol": "conduit.v1",
   "subprotocolsExample": {
@@ -156,6 +156,21 @@
       "name": "auth.completeExternal",
       "params": "ExternalAuthCompletion",
       "result": "AuthSnapshot"
+    },
+    {
+      "name": "auth.beginWebSignIn",
+      "params": "WebSignInStart",
+      "result": "WebSignInStarted"
+    },
+    {
+      "name": "auth.completeWebSignIn",
+      "params": "WebSignInCallback",
+      "result": "AuthSnapshot"
+    },
+    {
+      "name": "auth.cancelWebSignIn",
+      "params": "WebSignInCancel",
+      "result": "CancelledResult"
     },
     {
       "name": "auth.hasSavedCredentials",

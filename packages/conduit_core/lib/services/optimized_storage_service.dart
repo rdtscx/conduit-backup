@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:collection/collection.dart' show ListEquality, MapEquality;
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:synchronized/synchronized.dart';
 import 'package:conduit_core/conduit_core.dart';
 import 'package:conduit_core/auth/openwebui_session_key.dart';
@@ -36,6 +37,8 @@ import 'package:conduit_core/services/worker_manager.dart';
 
 export 'optimized_storage_exceptions.dart';
 
+part 'optimized_storage_account_facts.dart';
+part 'optimized_storage_route_cookies.dart';
 part 'optimized_storage_sign_out.dart';
 
 typedef OptimizedStorageDatabaseResolver =
@@ -154,11 +157,6 @@ typedef StoredBrowserSignInSession = ({
   String accountId,
   BrowserSignInSession session,
 });
-
-/// What [OptimizedStorageService.signOutSession] did: whether the session
-/// it cleared was the one in use (the live slots), its token (for the server
-/// to end), and the first step that failed, if any did.
-typedef SignOutSessionResult = ({bool inUse, String? token, Object? error});
 
 /// One operation-scoped database reference for structured cache access.
 ///
@@ -3501,22 +3499,18 @@ class OptimizedStorageService {
       );
 
   /// Records that [accountId] is [userId]'s account, once a sign-in to it
-  /// has been proved. Not an ownership change; see [_saveRegistryUnlocked].
-  Future<void> bindAccountUser(String accountId, String userId) {
-    final normalized = userId.trim();
-    if (normalized.isEmpty) return Future<void>.value();
-    // Its read can run the migration too.
-    return _synchronizedServerConfigsRead(() async {
-      final registry = await _registryForWriteUnlocked();
-      final account = registry.account(accountId);
-      if (account == null || account.userId == normalized) return;
-      await _saveRegistryUnlocked(
-        registry.withAccount(account.copyWith(userId: normalized)),
-        authorizeReads: !_serverConfigsReadSuppressed,
-        ownershipChanged: false,
-      );
-    });
-  }
+  /// has been proved; its pasted-token fact goes with it ([_AccountFacts]).
+  Future<void> bindAccountUser(String accountId, String userId) =>
+      _bindAccountUser(accountId, userId);
+
+  /// Records that [accountId]'s last sign-in was a pasted token whose saved
+  /// sign-in the core is clearing after a refusal ([_AccountFacts]).
+  Future<void> notePastedTokenSignInCleared(String accountId) =>
+      _notePastedTokenSignInCleared(accountId);
+
+  /// Whether [notePastedTokenSignInCleared] holds for [accountId].
+  Future<bool> lastSignedInWithPastedToken(String accountId) =>
+      _lastSignedInWithPastedToken(accountId);
 
   /// [accountId]'s config and saved token, read in one hold of the auth
   /// lock: the live token when it is the account in use, otherwise its
@@ -3625,26 +3619,9 @@ class OptimizedStorageService {
     Set<String>? accountIds,
   }) {
     return _authStateLock.synchronized(
-      () => _serverConfigsLock.synchronized(() async {
-        final registry = await _retrySecureStorageRead(
-          _getRegistryStrictUnlocked,
-          scope: 'storage/optimized/registry',
-        );
-        final sessions = <({ServerConfig config, String token})>[];
-        for (final account in registry.accounts) {
-          if (accountIds != null && !accountIds.contains(account.id)) continue;
-          final config = registry.project(account.id);
-          if (config == null) continue;
-          final token = await _retrySecureStorageRead(
-            () => _secureCredentialStorage.getServerToken(account.id),
-            scope: 'storage/optimized/token-vault-read',
-          );
-          if (token != null && token.isNotEmpty) {
-            sessions.add((config: config, token: token));
-          }
-        }
-        return sessions;
-      }),
+      () => _serverConfigsLock.synchronized(
+        () => _vaultedSessionsUnlocked(accountIds: accountIds),
+      ),
     );
   }
 

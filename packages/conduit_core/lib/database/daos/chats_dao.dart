@@ -6,6 +6,7 @@ import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:meta/meta.dart';
 
+import 'package:conduit_core/database/daos/outbox_completion_answers.dart';
 import 'package:conduit_core/models/chat_comparison.dart';
 import 'package:conduit_core/features/tether/tether_relay_failure.dart'
     show withStoredTetherRecord;
@@ -3626,8 +3627,10 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   /// still on its way) is left as it is, and a hold that changed since
   /// (newer text held while the server was asked) is neither ended nor read
   /// through. Each chat read counts as a read made now, so a list asked
-  /// before never brings its mark back ([localReadStateClock]).
-  Future<void> markAllRead(AllReadBoundary boundary) async {
+  /// before never brings its mark back ([localReadStateClock]). Returns
+  /// the ids of the chats it read, under their server ids once remapped.
+  Future<Set<String>> markAllRead(AllReadBoundary boundary) async {
+    final read = <String>{};
     await transaction(() async {
       for (final MapEntry(key: seenAs, value: seen) in boundary.chats.entries) {
         // A chat made here that reached the server meanwhile is read under
@@ -3646,6 +3649,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
         // Not a press: a later bulk read pressed before this settled still
         // reads through its own date.
         _touchReadState(id, pressed: false);
+        read.add(id);
         // `IS` compares NULL as a value: the hold as it was seen.
         const same = 'held_unread = ?3 AND held_text_at IS ?4';
         await customUpdate(
@@ -3665,6 +3669,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
       }
     });
     _readStateStored();
+    return read;
   }
 
   /// A change of chat [chatId] made by this device dated it [at], adding
@@ -3891,24 +3896,8 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   /// answer and, for a comparison, each sibling slot. A damaged comparison
   /// snapshot still yields the slots that can be read, so cancelling it never
   /// leaves those placeholders orphaned.
-  static Set<String> _requestCompletionAssistantIds(String rawPayload) {
-    final ids = <String>{};
-    try {
-      final decoded = jsonDecode(rawPayload);
-      if (decoded is! Map) return ids;
-      final primary = decoded['assistantMessageId'];
-      if (primary is String && primary.isNotEmpty) ids.add(primary);
-      final comparison = decoded.containsKey('comparison')
-          ? ComparisonGroupSnapshot.fromJson(decoded['comparison'])
-          : null;
-      if (comparison != null) {
-        for (final slot in comparison.slots) {
-          ids.add(slot.assistantMessageId);
-        }
-      }
-    } catch (_) {}
-    return ids;
-  }
+  static Set<String> _requestCompletionAssistantIds(String rawPayload) =>
+      requestCompletionAnswerIds(rawPayload);
 
   Future<void> _removeAssistantChildLink({
     required String chatId,

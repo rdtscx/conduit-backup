@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:conduit_core/auth/auth_state_manager.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/models/backend_config.dart';
@@ -14,6 +16,7 @@ import 'package:conduit_core/services/api_service.dart';
 import 'package:conduit_core/services/optimized_storage_service.dart';
 import 'package:conduit/features/auth/views/authentication_page.dart';
 import 'package:conduit/features/auth/views/backend_chooser_page.dart';
+import 'package:conduit/features/auth/views/proxy_auth_page.dart';
 import 'package:conduit/features/auth/views/server_connection_page.dart';
 import 'package:conduit/features/direct_connections/views/direct_connection_editor_page.dart';
 import 'package:conduit_core/features/direct_connections/controllers/direct_connection_editor_draft.dart';
@@ -47,6 +50,9 @@ class AdaptiveAuthHarness {
     this.accountlessBackendUsable = false,
     this.authActions,
     this.savedUsername,
+    this.savedAuthType,
+    this.lastSignedInWithPastedToken = false,
+    this.serverSays,
     this.addingAccountFrom,
     this.abandonablePendingSignIn = false,
     this.accountsController,
@@ -57,9 +63,19 @@ class AdaptiveAuthHarness {
     this.chosenBrowserSignIn,
     this.authState,
   }) {
-    when(() => _storage.getSavedCredentials()).thenAnswer(
-      (_) async => savedUsername == null ? null : {'username': savedUsername!},
-    );
+    when(() => _storage.getSavedCredentials()).thenAnswer((_) async {
+      await savedSignInHeld?.future;
+      return savedUsername == null
+          ? null
+          : {
+              'username': savedUsername!,
+              'serverId': server.id,
+              'authType': ?savedAuthType,
+            };
+    });
+    when(
+      () => _storage.lastSignedInWithPastedToken(server.id),
+    ).thenAnswer((_) async => lastSignedInWithPastedToken);
     when(() => _storage.getAuthTokenStrict()).thenAnswer((_) async => '');
     when(() => _storage.getSavedCredentialsStrict())
         .thenAnswer((_) async => null);
@@ -117,6 +133,26 @@ class AdaptiveAuthHarness {
 
   /// The username of the sign-in saved on the device, if any.
   final String? savedUsername;
+
+  /// How that saved sign-in was made (`AuthTypes`), when it says.
+  final String? savedAuthType;
+
+  /// Whether the account keeps that its last sign-in was a pasted token
+  /// whose saved sign-in the core cleared after the server refused it.
+  final bool lastSignedInWithPastedToken;
+
+  /// What the server's `/api/config` answers a page opened without it;
+  /// null when it cannot be reached. A test may change it between asks.
+  BackendConfig? serverSays;
+
+  /// When set, the server's answer waits for it.
+  Completer<void>? serverAnswerHeld;
+
+  /// When set, reading the saved sign-in waits for it.
+  Completer<void>? savedSignInHeld;
+
+  /// What `/health` answers when `/api/config` gives nothing to read.
+  HealthCheckResult serverHealth = HealthCheckResult.unreachable;
 
   /// The account another one is being added from, if one is.
   final String? addingAccountFrom;
@@ -184,6 +220,22 @@ class AdaptiveAuthHarness {
                   ),
           ),
         ),
+        // A stand-in for the in-app SSO page: what matters is leaving it.
+        GoRoute(
+          path: Routes.ssoAuth,
+          name: RouteNames.ssoAuth,
+          builder: (_, _) => const Center(child: Text('SSO page')),
+        ),
+        // A stand-in for the sign-in proxy's page, as the SSO page's.
+        GoRoute(
+          path: Routes.proxyAuth,
+          name: RouteNames.proxyAuth,
+          builder: (_, state) => ProxyPageStandIn(
+            config: state.extra is ProxyAuthConfig
+                ? state.extra as ProxyAuthConfig
+                : null,
+          ),
+        ),
         GoRoute(
           path: Routes.serverConnection,
           name: RouteNames.serverConnection,
@@ -228,6 +280,9 @@ class AdaptiveAuthHarness {
           // server.
           apiServiceProvider.overrideWithValue(_selectedServerApi()),
         ],
+        // A page opened without what the server offers asks it.
+        if (authActions == null && backendConfig == null)
+          apiServiceProvider.overrideWithValue(_selectedServerApi()),
         accountlessPrimaryBackendUsableProvider.overrideWithValue(
           accountlessBackendUsable,
         ),
@@ -289,6 +344,13 @@ class AdaptiveAuthHarness {
     final api = _MockApiService();
     when(() => api.authToken).thenReturn(null);
     when(() => api.serverConfig).thenReturn(server);
+    when(api.verifyAndGetConfig).thenAnswer((_) async {
+      await serverAnswerHeld?.future;
+      return serverSays;
+    });
+    when(
+      api.checkHealthWithProxyDetection,
+    ).thenAnswer((_) async => serverHealth);
     return api;
   }
 
@@ -306,6 +368,47 @@ class AdaptiveAuthHarness {
     ErrorWidget.builder = _previousErrorWidgetBuilder;
     FlutterError.onError = _previousFlutterOnError;
   }
+}
+
+/// A stand-in for the sign-in proxy's page, answering through its config as
+/// the page does: Cancel answers nothing, Sign in the proxy's cookie. It
+/// keeps the config it opened with when the router builds it again without.
+class ProxyPageStandIn extends StatefulWidget {
+  const ProxyPageStandIn({super.key, this.config});
+
+  final ProxyAuthConfig? config;
+
+  @override
+  State<ProxyPageStandIn> createState() => _ProxyPageStandInState();
+}
+
+class _ProxyPageStandInState extends State<ProxyPageStandIn> {
+  ProxyAuthConfig? _config;
+
+  @override
+  void initState() {
+    super.initState();
+    _config = widget.config;
+  }
+
+  void _leave(ProxyAuthResult? result) {
+    _config?.onFinished?.call(result);
+    context.pop(result);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const Text('Proxy page'),
+      AdaptiveButton(label: 'Cancel', onPressed: () => _leave(null)),
+      AdaptiveButton(
+        label: 'Sign in',
+        onPressed: () => _leave(
+          const ProxyAuthResult.success(cookies: {'proxy_session': 'signed'}),
+        ),
+      ),
+    ],
+  );
 }
 
 /// A system browser that is there, and never asked: the sign-in actions are
