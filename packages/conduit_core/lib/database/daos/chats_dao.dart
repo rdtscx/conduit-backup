@@ -31,7 +31,7 @@ part 'chats_dao.g.dart';
 
 const _chatListColumns =
     'id, title, created_at, updated_at, pinned, archived, folder_id, '
-    'last_read_at, held_unread, held_text_at';
+    'last_read_at, held_unread, held_text_at, share_id';
 
 const _archivedChatCountSql = '''
 SELECT COUNT(id) AS archived_count
@@ -106,6 +106,7 @@ class ChatListEntry {
     this.lastReadAt,
     this.heldTextUnstored = false,
     this.readStatesStored = 0,
+    this.shareId,
   });
 
   final String id;
@@ -128,6 +129,9 @@ class ChatListEntry {
   /// [ChatsDao.readStatesStored] when this row was read: it shows that many
   /// of this device's reads and unreads.
   final int readStatesStored;
+
+  /// The chat's share link, as stored here: null for none known.
+  final String? shareId;
 }
 
 /// Minimal local envelope used by full-list server reconciliation.
@@ -288,6 +292,55 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   /// This device stored a turn of chat [chatId] from its own copy.
   void noteLocalTurn(String chatId) {
     _localTurnVersions[chatId] = localTurnVersion(chatId) + 1;
+  }
+
+  int _observationClock = 0;
+  final _latestShareLinks = <String, ({int at, String? link})>{};
+
+  /// Starts a read of a chat on the server, and says when, for
+  /// [mergeServerChat] to order it by. Open WebUI keeps the chat's date when
+  /// its share link or folder changes, so nothing in the copies tells which
+  /// is newer.
+  int beginServerRead() => ++_observationClock;
+
+  /// The link to store for chat [chatId] from a copy read at [readAt] with
+  /// [read] in it: the latest one known, whether this device wrote it or a
+  /// pull read it. Known only for a chat whose link this device has changed
+  /// ([updateEnvelope]); any other takes [read]. A copy that does not say
+  /// when it was read is older than what is known. Called in the chat's lock.
+  String? _latestShareLink(String chatId, int? readAt, String? read) {
+    final known = _latestShareLinks[chatId];
+    return known == null || (readAt != null && readAt >= known.at)
+        ? read
+        : known.link;
+  }
+
+  /// A copy of chat [chatId] read at [readAt] was stored with [link]: the
+  /// latest one known, unless a later one is. Called once the write has
+  /// committed, still in the chat's lock: a copy the merge refused says
+  /// nothing of the link.
+  void _noteShareLinkRead(String chatId, int? readAt, String? link) {
+    final known = _latestShareLinks[chatId];
+    if (known == null || readAt == null || readAt < known.at) return;
+    _latestShareLinks[chatId] = (at: readAt, link: link);
+  }
+
+  final _foldersSetHere = <String, ({int at, String? folderId})>{};
+
+  /// This device put chat [chatId] in [folderId] on the server, by moving it
+  /// or by deleting its folder (null): a copy read before says nothing of
+  /// the chat's folder. Called in the chat's lock, once the server took it.
+  void noteFolderSetHere(String chatId, String? folderId) =>
+      _foldersSetHere[chatId] = (at: ++_observationClock, folderId: folderId);
+
+  /// [server], read at [readAt], in the folder to store: its own, or, when it
+  /// was read before this device last set it or does not say when, the one
+  /// stored.
+  Future<ChatRows> _inFolderKept(ChatRows server, int? readAt) async {
+    final set = _foldersSetHere[server.chat.id];
+    if (set == null || (readAt != null && readAt >= set.at)) return server;
+    final stored = await getChat(server.chat.id);
+    return server.inFolder(stored == null ? set.folderId : stored.folderId);
   }
 
   int _titleClock = 0;
@@ -705,8 +758,14 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   /// leaves the outbox, and its question's words are kept for the chat's
   /// draft ([_settleDroppedTurns]), so nothing waits behind a request no row
   /// shows.
+  ///
+  /// [readAt] is what [beginServerRead] gave before [server] was asked for;
+  /// without it, [shareId] is stored only for a chat whose link this device
+  /// has not changed, and the copy's folder only for one whose
+  /// folder it has not set.
   Future<ChatMergeWriteResult> mergeServerChat({
     required ChatRows server,
+    int? readAt,
     String? shareId,
     String? userId,
     Map<String, dynamic>? meta,
@@ -714,21 +773,27 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
     int? readStateSince,
     bool refreshWhenClean = false,
     bool readBeforeLocalWrite = false,
-  }) => transaction(() async {
-    final queued = await _queuedTurnWords(server.chat.id);
-    final result = await _mergeServerChatRows(
-      server: server,
-      shareId: shareId,
-      userId: userId,
-      meta: meta,
-      listLastReadAt: listLastReadAt,
-      readStateSince: readStateSince,
-      refreshWhenClean: refreshWhenClean,
-      readBeforeLocalWrite: readBeforeLocalWrite,
-    );
-    await _settleDroppedTurns(server.chat.id, queued);
+  }) async {
+    String? link;
+    final result = await transaction(() async {
+      link = _latestShareLink(server.chat.id, readAt, shareId);
+      final queued = await _queuedTurnWords(server.chat.id);
+      final merged = await _mergeServerChatRows(
+        server: await _inFolderKept(server, readAt),
+        shareId: link,
+        userId: userId,
+        meta: meta,
+        listLastReadAt: listLastReadAt,
+        readStateSince: readStateSince,
+        refreshWhenClean: refreshWhenClean,
+        readBeforeLocalWrite: readBeforeLocalWrite,
+      );
+      await _settleDroppedTurns(server.chat.id, queued);
+      return merged;
+    });
+    if (!result.staleRead) _noteShareLinkRead(server.chat.id, readAt, link);
     return result;
-  });
+  }
 
   Future<ChatMergeWriteResult> _mergeServerChatRows({
     required ChatRows server,
@@ -1191,13 +1256,17 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
               (t) =>
                   t.chatId.equals(chatId) &
                   t.kind.equals(OutboxKind.requestCompletion.name) &
-                  t.status.equals(OutboxStatus.inFlight),
+                  t.status.equals(OutboxStatus.failed).not(),
             ))
             .get();
     final have = {for (final m in server.messages) m.id};
     final kept = <MessageRow>[];
     for (final op in ops) {
       if (_decodeJsonObject(op.payload)['held'] == true) continue;
+      if (op.status == OutboxStatus.pending &&
+          !requestCompletionSubmitted(op.payload)) {
+        continue;
+      }
       for (final answerId in _requestCompletionAssistantIds(op.payload)) {
         if (unsentDeletes.contains(answerId)) continue;
         final answer = await attachedDatabase.messagesDao.getMessage(
@@ -1268,7 +1337,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   );
 
   /// Each response request of chat [chatId] queued here (not held, not
-  /// being sent): its answers, and its question's words.
+  /// being sent or accepted): its answers, and its question's words.
   Future<Map<int, ({List<String> answers, String words})>> _queuedTurnWords(
     String chatId,
   ) async {
@@ -1283,6 +1352,10 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
     final queued = <int, ({List<String> answers, String words})>{};
     for (final op in ops) {
       if (_decodeJsonObject(op.payload)['held'] == true) continue;
+      if (op.status == OutboxStatus.pending &&
+          requestCompletionSubmitted(op.payload)) {
+        continue;
+      }
       final answers = _requestCompletionAssistantIds(op.payload).toList();
       String? words;
       for (final answerId in answers) {
@@ -1347,14 +1420,18 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   Future<void> refreshServerEnvelope(
     String chatId, {
     required Map<String, dynamic> meta,
+    int? readAt,
     String? shareId,
-  }) {
-    return transaction(() async {
+  }) async {
+    String? link;
+    final stored = await transaction(() async {
       final existing = await getChat(chatId);
-      if (existing != null) {
-        await _refreshEnvelopeIfChanged(existing, meta, shareId);
-      }
+      if (existing == null) return false;
+      link = _latestShareLink(chatId, readAt, shareId);
+      await _refreshEnvelopeIfChanged(existing, meta, link);
+      return true;
     });
+    if (stored) _noteShareLinkRead(chatId, readAt, link);
   }
 
   static Map<String, dynamic> _decodeMeta(String stored) {
@@ -1821,9 +1898,16 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
     Value<bool> pinned = const Value.absent(),
     Value<bool> archived = const Value.absent(),
     Value<int> updatedAt = const Value.absent(),
+    Value<String?> shareId = const Value.absent(),
     bool keepTitleWrittenHere = false,
   }) async {
     noteEnvelopeChanged(chatId);
+    if (shareId.present) {
+      _latestShareLinks[chatId] = (
+        at: ++_observationClock,
+        link: shareId.value,
+      );
+    }
     var keptTitle = title;
     if (keepTitleWrittenHere && title.present) {
       final stored = await getChat(chatId);
@@ -1839,6 +1923,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
         pinned: pinned,
         archived: archived,
         updatedAt: updatedAt,
+        shareId: shareId,
       ),
     );
   }
@@ -2729,6 +2814,10 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   /// After the server removed every share link of [accountId]: clears the
   /// stored `share_id` of each reached row. Returns the rows changed.
   Future<int> clearServerWideShareLinks(String accountId) {
+    // The latest known of each, so an older read landing after one that found
+    // a link made elsewhere since does not undo it.
+    final at = ++_observationClock;
+    _latestShareLinks.updateAll((_, _) => (at: at, link: null));
     return customUpdate(
       'UPDATE chats SET share_id = NULL '
       'WHERE share_id IS NOT NULL AND $_serverWideReach',
@@ -2987,22 +3076,32 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   /// [chatId] so a turn the user stopped is not re-driven by the next drain.
   /// It also removes the matching empty assistant placeholder before the
   /// co-enqueued `updateChat` drains, so the update reconstructs a blob without
-  /// a permanent empty assistant bubble. An `inFlight` requestCompletion is
-  /// kept but marked stopped ([RequestCompletionPayload.stopped]): its attempt
-  /// may still be preparing, may fail and come back, or may be resumed after a
-  /// restart, and every attempt reads the mark and never sends. Caller holds
-  /// the chat lock. Returns the number of requestCompletion ops removed.
+  /// a permanent empty assistant bubble. An `inFlight` requestCompletion, or
+  /// one the server has accepted and still answers, is kept but marked
+  /// stopped ([RequestCompletionPayload.stopped]): its attempt may still be
+  /// preparing, may fail and come back, or may be resumed after a restart,
+  /// and every attempt reads the mark and never sends. Caller holds the chat
+  /// lock. Returns the number of requestCompletion ops removed.
   Future<int> cancelPendingCompletion(String chatId) {
     return transaction(() async {
-      final inFlight =
+      final live =
           await (select(_outboxDao.outboxOps)..where(
                 (t) =>
                     t.chatId.equals(chatId) &
                     t.kind.equals(OutboxKind.requestCompletion.name) &
-                    t.status.equals(OutboxStatus.inFlight),
+                    t.status.isIn(const [
+                      OutboxStatus.inFlight,
+                      OutboxStatus.pending,
+                    ]),
               ))
               .get();
-      for (final op in inFlight) {
+      final pending = <OutboxOp>[];
+      for (final op in live) {
+        if (op.status == OutboxStatus.pending &&
+            !requestCompletionSubmitted(op.payload)) {
+          pending.add(op);
+          continue;
+        }
         final payload = jsonDecode(op.payload);
         if (payload is! Map<String, dynamic> || payload['stopped'] == true) {
           continue;
@@ -3015,14 +3114,6 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
           ),
         );
       }
-      final pending =
-          await (select(_outboxDao.outboxOps)..where(
-                (t) =>
-                    t.chatId.equals(chatId) &
-                    t.kind.equals(OutboxKind.requestCompletion.name) &
-                    t.status.equals(OutboxStatus.pending),
-              ))
-              .get();
       if (pending.isEmpty) return 0;
 
       final assistantIds = <String>{};
@@ -3041,12 +3132,8 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
                 .get();
 
       final removedOps =
-          await (delete(_outboxDao.outboxOps)..where(
-                (t) =>
-                    t.chatId.equals(chatId) &
-                    t.kind.equals(OutboxKind.requestCompletion.name) &
-                    t.status.equals(OutboxStatus.pending),
-              ))
+          await (delete(_outboxDao.outboxOps)
+                ..where((t) => t.seq.isIn([for (final op in pending) op.seq])))
               .go();
 
       if (placeholders.isNotEmpty) {
@@ -3482,10 +3569,14 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
 
       // A comparison is one turn: dismissing any of its answers dismisses the
       // op that owns them all, and with it every sibling placeholder.
+      // One the server has accepted waits only for its answer: there is
+      // nothing left to take back.
       final matchingOps = [
         for (final op in queued)
           if (_requestCompletionAssistantIds(op.payload)
-              .contains(assistantMessageId))
+                  .contains(assistantMessageId) &&
+              (op.status == OutboxStatus.failed ||
+                  !requestCompletionSubmitted(op.payload)))
             op,
       ];
       if (matchingOps.isEmpty) return 0;
@@ -3994,6 +4085,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
       chats.lastReadAt,
       chats.heldUnread,
       chats.heldTextAt,
+      chats.shareId,
     ]);
   }
 
@@ -4017,6 +4109,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
       heldTextUnstored:
           row.read(chats.heldUnread)! && row.read(chats.heldTextAt) != null,
       readStatesStored: readStatesStored,
+      shareId: row.read(chats.shareId),
     );
   }
 
@@ -4038,6 +4131,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
           row.read<bool>('held_unread') &&
           row.readNullable<int>('held_text_at') != null,
       readStatesStored: readStatesStored,
+      shareId: row.readNullable<String>('share_id'),
     );
   }
 }

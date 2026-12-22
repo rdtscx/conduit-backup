@@ -380,6 +380,9 @@ Stream<Map<String, QueuedCompletionInfo>> queuedCompletionInfoByMessage(
 /// [blockedBy] is an earlier op of the same chat that is stuck the same way
 /// (see [queuedCompletionDisplaysOf]): a pending op behind it shows too, as
 /// waiting for what holds it up.
+///
+/// A pending op the server has accepted never shows: its answer is being
+/// written there, and Retry and Cancel are for one still to go out.
 QueuedCompletionDisplay? queuedCompletionDisplayOf(
   OutboxOp op, {
   required bool isOnline,
@@ -391,8 +394,8 @@ QueuedCompletionDisplay? queuedCompletionDisplayOf(
       ? QueuedCompletionPhase.failed
       : QueuedCompletionPhase.pending;
   if (phase == QueuedCompletionPhase.pending &&
-      !_queuedOpIsStuck(op, isOnline: isOnline) &&
-      blockedBy == null) {
+      ((!_queuedOpIsStuck(op, isOnline: isOnline) && blockedBy == null) ||
+          requestCompletionSubmitted(op.payload))) {
     return null;
   }
   final frozen = phase == QueuedCompletionPhase.failed
@@ -435,6 +438,25 @@ Map<String, QueuedCompletionDisplay> queuedCompletionDisplaysOf(
     displays.putIfAbsent(shown.assistantMessageId, () => shown);
   }
   return displays;
+}
+
+/// The answers in [ops], by chat, that show as queued
+/// ([queuedCompletionDisplaysOf]), every column of a comparison among them:
+/// Cancel takes them back, and there is nothing to stop.
+Map<String, Set<String>> queuedAnswerIds(
+  Iterable<OutboxOp> ops, {
+  required bool isOnline,
+}) {
+  final queued = <String, Set<String>>{};
+  for (final (:op, shown: _, blocker: _) in _queuedCompletionDisplayEntries(
+    ops,
+    isOnline: isOnline,
+  )) {
+    if (op.chatId case final chatId?) {
+      (queued[chatId] ??= {}).addAll(requestCompletionAnswerIds(op.payload));
+    }
+  }
+  return queued;
 }
 
 /// Each request-completion in [ops] that shows, with what it shows and the

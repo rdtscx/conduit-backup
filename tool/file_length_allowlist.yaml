@@ -44,7 +44,7 @@ files:
   desktop/crates/app/src/views/main_window.rs: 4033
   desktop/crates/app/src/views/quick_ask.rs: 1883
   desktop/crates/app/src/views/settings.rs: 4934
-  desktop/crates/app/src/views/settings/account_security.rs: 3189
+  desktop/crates/app/src/views/settings/account_security.rs: 1816
   desktop/crates/app/src/views/settings/connection_editor.rs: 1989
   desktop/crates/app/src/views/settings/hermes_agent.rs: 1774
   desktop/crates/app/src/views/settings/server_sheet.rs: 2075
@@ -101,11 +101,11 @@ files:
   lib/shared/widgets/markdown/renderer/pdf_inline_view.dart: 1501
   packages/conduit_core/lib/auth/auth_state_manager.dart: 5853
   packages/conduit_core/lib/database/daos/chats_dao.dart: 4147
-  packages/conduit_core/lib/features/chat/providers/chat_comparison_controller.dart: 1996
+  packages/conduit_core/lib/features/chat/providers/chat_comparison_controller.dart: 1926
   packages/conduit_core/lib/features/chat/providers/chat_direct_turns.dart: 2021
   packages/conduit_core/lib/features/chat/providers/chat_hermes_turns.dart: 3172
   packages/conduit_core/lib/features/chat/providers/chat_librechat_turns.dart: 1611
-  packages/conduit_core/lib/features/chat/providers/chat_messages_notifier.dart: 7081
+  packages/conduit_core/lib/features/chat/providers/chat_messages_notifier.dart: 4739
   packages/conduit_core/lib/features/chat/providers/chat_regeneration.dart: 2090
   packages/conduit_core/lib/features/chat/providers/chat_send_message.dart: 1967
   packages/conduit_core/lib/features/chat/read_aloud/tts_manager.dart: 2231
@@ -133,7 +133,7 @@ files:
   packages/conduit_core/test/features/chat/providers/chat_conversation_mutations_test.dart: 2780
   packages/conduit_core/test/features/chat/providers/chat_messages_notifier_error_sync_test.dart: 2514
   packages/conduit_core/test/features/chat/providers/chat_mutation_ownership_test.dart: 1529
-  packages/conduit_core/test/features/chat/providers/chat_openwebui_transport_ownership_test.dart: 16311
+  packages/conduit_core/test/features/chat/providers/chat_openwebui_transport_ownership_test.dart: 16298
   packages/conduit_core/test/features/chat/providers/chat_transport_parity_test.dart: 1713
   packages/conduit_core/test/features/chat/services/chat_draft_queue_test.dart: 2559
   packages/conduit_core/test/features/chat/voice_mode/chat_voice_mode_controller_test.dart: 4655
@@ -183,7 +183,7 @@ files:
   test/core/services/socket_service_test.dart: 1947
   test/core/services/streaming_helper_transport_test.dart: 6793
   test/core/sync/sync_engine_test.dart: 1811
-  test/features/auth/views/adaptive_auth_flow_test.dart: 1594
+  test/features/auth/views/adaptive_auth_flow_test.dart: 1536
   test/features/channels/views/channel_page_test.dart: 1811
   test/features/chat/providers/chat_messages_notifier_remote_sync_test.dart: 2713
   test/features/chat/providers/chat_messages_notifier_streaming_seams_test.dart: 8896

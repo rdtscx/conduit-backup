@@ -160,6 +160,20 @@ final class ChatSendPlaceholderHandle {
     return _owns(ref, active);
   }
 
+  /// Whether the chat open now is the one this send went into, whichever
+  /// account is signed in since: false for a new chat's send that has made
+  /// no chat yet, whatever is open. A send names its chat here before it
+  /// opens it.
+  bool wentIntoOpenChat(dynamic ref) {
+    final active = ref.read(activeConversationProvider) as Conversation?;
+    _followOpenWebUiRemap(
+      ref.read(activeConversationInPlaceRemapProvider),
+      active,
+    );
+    return active != null &&
+        chatMutationOwnerScopeForConversation(active) == _ownerConversationId;
+  }
+
   bool _owns(dynamic ref, Conversation? conversation) {
     if (_usesOpenWebUiContext &&
         (!identical(_readAppDatabaseOrNull(ref), _openWebUiDatabase) ||
@@ -408,6 +422,10 @@ Future<void> durableSend(
   /// throw to refuse the send. Not run by a send that takes none from the
   /// tray: a stored one given [contextAttachments], or a LibreChat one.
   void Function(List<ChatContextAttachment> taken)? onContextTaken,
+
+  /// This message's files as [prepareHermesTurn] read them. A Hermes turn
+  /// over another connection is refused; any other send ignores it.
+  PreparedHermesTurn? preparedHermesTurn,
 }) => _whileNewChatSettingsTaken(ref, () async {
   // The files' states the Hermes check reads are the ones the send takes.
   final sentStates =
@@ -438,6 +456,7 @@ Future<void> durableSend(
       onContextTaken,
       filesModelId,
       contextAttachments,
+      preparedHermesTurn,
     );
   }
 

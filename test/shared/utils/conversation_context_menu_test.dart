@@ -1,11 +1,25 @@
+import 'dart:async';
+
 import 'package:conduit/shared/theme/app_theme.dart';
 import 'package:conduit/shared/theme/tweakcn_themes.dart';
 import 'package:conduit/shared/utils/conversation_context_menu.dart';
 import 'package:conduit/features/navigation/widgets/conversation_tile.dart';
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
+import 'package:conduit/l10n/app_localizations.dart';
+import 'package:conduit_core/auth/api_auth_interceptor.dart'
+    show ApiAuthSnapshot;
+import 'package:conduit_core/database/database_provider.dart';
+import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
+import 'package:conduit_core/models/conversation.dart';
+import 'package:conduit_core/models/server_config.dart';
+import 'package:conduit_core/providers/app_providers.dart';
+import 'package:conduit_core/services/api_service.dart';
+import 'package:conduit_core/services/worker_manager.dart';
+import 'package:conduit_core/sync/chat_locks.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _buildHarness(Widget child) {
@@ -13,6 +27,48 @@ Widget _buildHarness(Widget child) {
     theme: AppTheme.light(TweakcnThemes.t3Chat),
     home: Scaffold(body: Center(child: child)),
   );
+}
+
+final _chat = Conversation(
+  id: 'srv-chat',
+  title: 'Seeds',
+  createdAt: DateTime.utc(2026, 11, 1),
+  updatedAt: DateTime.utc(2026, 11, 1),
+);
+
+final class _Listed extends Conversations {
+  @override
+  Future<List<Conversation>> build() async => [_chat];
+}
+
+/// The account's client, noting each new title.
+final class _Client extends ApiService {
+  _Client(this.titled)
+    : super(
+        serverConfig: const ServerConfig(
+          id: 'garden',
+          name: 'Garden server',
+          url: 'https://garden.invalid',
+        ),
+        workerManager: WorkerManager(),
+      );
+
+  final void Function(String? title) titled;
+
+  @override
+  Future<void> updateConversation(
+    String id, {
+    String? title,
+    String? systemPrompt,
+    List<String>? models,
+    ApiAuthSnapshot? authSnapshot,
+  }) async => titled(title);
+
+  final pins = <bool>[];
+
+  @override
+  Future<void> pinConversation(String id, bool pinned) async =>
+      pins.add(pinned);
 }
 
 void main() {
@@ -166,5 +222,109 @@ void main() {
 
     await gesture.up();
     await tester.pumpAndSettle();
+  });
+
+  /// Shows [_chat]'s menu, whose client [client] makes, and gives what its
+  /// action [label] runs.
+  Future<({ProviderContainer container, ConduitContextMenuAction action})>
+  pumpAction(
+    WidgetTester tester,
+    String label,
+    ApiService Function(Ref ref) client,
+  ) async {
+    late ProviderContainer container;
+    late ConduitContextMenuAction action;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(null),
+          currentUserProvider2.overrideWithValue(null),
+          openWebUiAuthSessionEpochProvider.overrideWithValue(Object()),
+          conversationsProvider.overrideWith(_Listed.new),
+          activeServerProvider.overrideWith((ref) async => null),
+          apiServiceProvider.overrideWith(client),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(TweakcnThemes.t3Chat),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) {
+                container = ProviderScope.containerOf(context);
+                action = buildConversationActionsWithFolders(
+                  context: context,
+                  ref: ref,
+                  conversation: _chat,
+                  folders: const [],
+                ).firstWhere((action) => action.label == label);
+                return const SizedBox();
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await container.read(conversationsProvider.future);
+    return (container: container, action: action);
+  }
+
+  testWidgets('a rename whose client is rebuilt as the server takes it shows '
+      'in the open chat and the list', (tester) async {
+    final sent = <String?>[];
+    final (:container, action: rename) = await pumpAction(tester, 'Rename', (
+      ref,
+    ) {
+      final client = _Client((title) {
+        sent.add(title);
+        ref.invalidateSelf();
+      });
+      ref.onDispose(client.dispose);
+      return client;
+    });
+    container.read(activeConversationProvider.notifier).set(_chat);
+
+    final renaming = rename.onSelected();
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), 'Seed swap');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await renaming;
+
+    expect(sent, ['Seed swap']);
+    expect(container.read(activeConversationProvider)?.title, 'Seed swap');
+    expect(
+      container.read(conversationsProvider).requireValue.single.title,
+      'Seed swap',
+    );
+  });
+
+  testWidgets('a pin that waits for the chat is sent though the page has '
+      'closed', (tester) async {
+    final client = _Client((_) {});
+    addTearDown(client.dispose);
+    final (:container, action: pin) = await pumpAction(
+      tester,
+      'Pin',
+      (_) => client,
+    );
+    final page = tester.element(find.byType(Scaffold));
+    final busy = Completer<void>();
+    final save = container
+        .read(chatLocksProvider)
+        .runExclusive('srv-chat', () => busy.future);
+
+    final pinning = pin.onSelected();
+    unawaited(
+      Navigator.of(page).pushReplacement(
+        MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    busy.complete();
+    await save;
+    await pinning;
+
+    expect(client.pins, [true]);
   });
 }

@@ -139,6 +139,7 @@ import 'personal_valves_sheet.dart';
 import 'model_suggestion_overlay.dart';
 import 'prompt_suggestion_overlay.dart';
 import 'skill_suggestion_overlay.dart';
+import 'voice_input_refusal_notice.dart';
 
 part 'composer_busy_controls.dart';
 
@@ -1226,12 +1227,35 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     if (origin.temporary || store == null) return;
     _nativeSendRecordings.note(
       send,
-      store.recordings
-          .watch(origin.scope, origin.chatId)
-          .first
-          .then((items) => [for (final item in items) item.id]),
+      _savedRecordingIds(origin),
       store.recordings.discard,
     );
+  }
+
+  /// The recordings [draft] holds as it is sent, to discard once the send is
+  /// taken. A send does not wait for them: they are only its clean-up.
+  static Future<List<String>> _savedRecordingIds(ComposerDraftContext draft) {
+    final store = draft.store;
+    if (draft.temporary || store == null) return Future.value(const []);
+    return store.recordings.savedIds(draft.scope, draft.chatId)..ignore();
+  }
+
+  Future<void> _discardSentRecordings(
+    ComposerDraftContext draft,
+    Future<List<String>> ids,
+  ) async {
+    try {
+      for (final id in await ids) {
+        await draft.store?.recordings.discard(id);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      AdaptiveSnackBar.show(
+        context,
+        message: AppLocalizations.of(context)!.recordingDiscardFailed,
+        type: AdaptiveSnackBarType.error,
+      );
+    }
   }
 
   /// The native page's send was taken or refused: taken, the noted
@@ -1881,16 +1905,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     // leaves its text, mentions and attachments exactly where they are.
     final originDraft = ref.read(composerDraftContextProvider);
     final sentSnapshot = _controller.snapshotDraft();
-    final recordings = originDraft.temporary || originDraft.store == null
-        ? const <String>[]
-        : (await originDraft.store!.recordings
-                  .watch(originDraft.scope, originDraft.chatId)
-                  .first)
-              .map((item) => item.id)
-              .toList();
-    if (!sameAccount() || !chatMutationTokenStillActive(ref, owner.chat)) {
-      return;
-    }
+    final recordings = _savedRecordingIds(originDraft);
     final committed = await send(
       wireText,
       files,
@@ -1898,19 +1913,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     );
     if (committed != null) {
       await _draftBinding?.markSent(originDraft, sentSnapshot);
-      try {
-        for (final id in recordings) {
-          await originDraft.store?.recordings.discard(id);
-        }
-      } catch (_) {
-        if (mounted) {
-          AdaptiveSnackBar.show(
-            context,
-            message: AppLocalizations.of(context)!.recordingDiscardFailed,
-            type: AdaptiveSnackBarType.error,
-          );
-        }
-      }
+      unawaited(_discardSentRecordings(originDraft, recordings));
     }
     // Clear only the composer that sent the turn: same account, showing the
     // chat the turn went into, and not edited since.
@@ -6251,7 +6254,16 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     );
     if (mounted) setState(() {});
     try {
-      await _recordingSession?.close();
+      if (_recordingSession case final earlier?) {
+        try {
+          await earlier.close();
+        } catch (_) {
+          if (!earlier.hasUnsavedAudio) rethrow;
+          // The notice with their Retry may be gone.
+          _showRecordingSaveFailure(earlier);
+          return;
+        }
+      }
       final ok = await _voiceInputService.initialize();
       if (!mounted || generation != _voiceStartGeneration) return;
       if (!ok) {
@@ -6311,8 +6323,13 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
               if (!mounted || _dictation != run) return;
               setState(() => _isRecording = false);
               if (!saved) {
+                final l10n = AppLocalizations.of(context)!;
                 unawaited(
-                  _showVoiceRefused(AppLocalizations.of(context)!.errorMessage),
+                  _showVoiceRefused(
+                    error is VoiceInputUnavailableException
+                        ? l10n.voiceInputUnavailable
+                        : l10n.errorMessage,
+                  ),
                 );
               }
             },
@@ -6449,19 +6466,16 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     );
   }
 
-  /// Dictation could not listen: what the person turned off for the app,
-  /// with a way to its Settings, or else [otherwise].
+  /// Dictation could not listen: what the person refused the app, with a way
+  /// to its Settings where only they can undo it, or else [otherwise].
   Future<void> _showVoiceRefused(String otherwise) async {
     final refusal = await _voiceInputService.refusal();
     if (!mounted) return;
     final l10n = AppLocalizations.of(context)!;
-    final message = switch (refusal) {
-      VoiceInputRefusal.microphone => l10n.microphonePermissionDenied,
-      VoiceInputRefusal.speechRecognition =>
-        l10n.speechRecognitionPermissionDenied,
-      null => null,
-    };
-    if (message == null) return _showVoiceUnavailable(otherwise);
+    final notice = voiceInputRefusalNotice(l10n, refusal);
+    if (notice == null) return _showVoiceUnavailable(otherwise);
+    final (:message, :opensSettings) = notice;
+    if (!opensSettings) return _showComposerNotice(message);
     void open() => unawaited(_voiceInputService.openSystemSettings());
     if (widget.nativePage?.composerNotice(
           message,

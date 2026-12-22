@@ -384,6 +384,10 @@
   "@signInAccountPendingApproval": {
     "description": "Sign-in error when the Open WebUI account still waits for an administrator to approve it."
   },
+  "signInAccountArchived": "Váš účet byl archivován. Pro obnovení přístupu kontaktujte správce.",
+  "@signInAccountArchived": {
+    "description": "Sign-in error when an administrator archived the Open WebUI account: it cannot sign in until it is restored."
+  },
   "signInTwoStepVerificationRequired": "Tento účet používá dvoufázové ověření. Přihlaste se znovu a pak zadejte kód z ověřovací aplikace.",
   "@signInTwoStepVerificationRequired": {
     "description": "Sign-in error when saved credentials met Open WebUI's two-step verification, which needs a code typed in."
@@ -7271,6 +7275,11 @@
   "pushExplainNeedsAdminSetup": "Push potřebuje na tomto serveru open source funkci Conduit Push a nainstalovat ji může jen správce. Pošlete správci odkaz na nastavení.",
   "pushExplainCanInstall": "Push potřebuje na tomto serveru open source funkci Conduit Push. Jste správce, takže ji můžete nainstalovat hned.",
   "pushExplainUpdateAvailable": "Push funguje. Tato aplikace obsahuje novější verzi funkce Conduit Push.",
+  "pushAutoUpdateTitle": "Automaticky aktualizovat serverové pluginy",
+  "pushAutoUpdateDescription": "Na serverech, které spravujete, udržuje Conduit svou push funkci a plugin ve verzích dodaných s touto aplikací.",
+  "pushPluginUpdatedTo": "Aktualizováno na verzi {version}",
+  "pushPluginTakesEffectOnRestart": "Verze {version} je nainstalovaná. Plně se projeví až po příštím restartu Hermesu.",
+  "pushPluginUpdateFailed": "Aktualizace na verzi {version} se nedokončila. Push dál funguje s verzí {installed}.",
   "pushExplainPluginsDisabled": "Tento server Open WebUI běží s vypnutými funkcemi, takže na něm Conduit Push nemůže běžet. Správce je může zapnout.",
   "pushExplainServerTooOld": "Tento server je pro push oznámení příliš starý. Aktualizujte ho, abyste je mohli používat.",
   "pushExplainNeedsHermesPlugin": "Push potřebuje v Hermes open source plugin Conduit. Conduit ho může nainstalovat přes nástěnku Hermes.",
@@ -7351,6 +7360,7 @@
   "pushExplainFailed": "Conduit to zkusí znovu sám, až ho příště otevřete, nebo to můžete zkusit znovu hned.",
   "pushHermesCommandLatest": "Tím se nainstaluje nejnovější zveřejněná verze pluginu.",
   "pushHermesPluginUpdateForWaiting": "Aktualizujte plugin Conduit v Hermes, abyste dostávali upozornění, když chat čeká.",
+  "pushHermesPluginNewer": "Push funguje. Tato aplikace obsahuje novější verzi pluginu Conduit.",
   "pushHermesUpdateForWaiting": "Aktualizujte Hermes na verzi 0.21.6 nebo novější, abyste dostávali upozornění, když chat čeká.",
   "hermesJobCreatedNotifyFailed": "Úloha byla vytvořena, ale oznámení pro ni se nepodařilo zapnout.",
   "hermesJobUpdatedNotifyFailed": "Úloha byla uložena, ale její oznámení se nepodařilo změnit.",

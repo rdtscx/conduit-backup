@@ -18,6 +18,7 @@ import 'package:conduit_core/features/push/services/hermes_push_backend.dart';
 import 'package:conduit_core/features/push/services/push_backend.dart';
 import 'package:conduit_core/features/push/services/push_backend_factory.dart';
 import 'package:conduit_core/features/push/services/push_events.dart';
+import 'package:conduit_core/features/push/services/push_plugin_auto_update.dart';
 import 'package:conduit_core/features/push/services/hermes_watch_clients.dart';
 import 'package:conduit_core/features/push/services/push_relay_client.dart';
 import 'package:conduit_core/features/push/services/push_settings_store.dart';
@@ -549,7 +550,7 @@ class PushCoordinator extends _$PushCoordinator {
     _targets = next;
     _watchClients.retainOnly(next);
     final current = {for (final t in next) t.scope: t};
-    _retireMovedHermesTargets(previous.values, current);
+    _retireMovedHermesTargets(previous.values, current, ref);
     _publishTargets();
     _scheduleDisplayConfig();
 
@@ -935,7 +936,7 @@ class PushCoordinator extends _$PushCoordinator {
         if (full ||
             everyTarget ||
             stale(target) ||
-            (!_isOn(target.scope) &&
+            (!_settledOn(target.scope, ref) &&
                 (!throttle || _mayRetry(target.scope, now))))
           _reconcile(target),
     ]);
@@ -943,11 +944,6 @@ class PushCoordinator extends _$PushCoordinator {
     await _processTombstones();
     await _sweepNative();
     await _settings.setLastFullReconcile(_now());
-  }
-
-  bool _mayRetry(String scope, DateTime now) {
-    final last = _runner(scope).lastAttempt;
-    return last == null || now.difference(last) >= _timings.resumeRetryInterval;
   }
 
   Future<void> _reconcile(
@@ -970,6 +966,7 @@ class PushCoordinator extends _$PushCoordinator {
     return runner.lock.synchronized(() async {
       if (!ref.mounted || runner.generation != generation) return;
       runner.lastAttempt = _now();
+      runner.setUps++;
       try {
         await _pipeline(
           target,
@@ -1028,7 +1025,8 @@ class PushCoordinator extends _$PushCoordinator {
     void checkpoint() {
       if (!ref.mounted ||
           runner.generation != generation ||
-          runner.endpointEpoch != endpointEpoch) {
+          runner.endpointEpoch != endpointEpoch ||
+          _target(target.scope)?.serverIdentity != target.serverIdentity) {
         throw const _Aborted();
       }
     }
@@ -1108,8 +1106,7 @@ class PushCoordinator extends _$PushCoordinator {
     }
     try {
       checkpoint();
-      var probe = await backend.probe();
-      checkpoint();
+      var probe = await probePushPlugin(ref, target, backend, checkpoint);
       if (!probe.isReady) {
         throw _Stop(probe.status, failure: probe.failure, probe: probe);
       }
@@ -1640,10 +1637,7 @@ class PushCoordinator extends _$PushCoordinator {
   }
 
   Future<bool> _install(PushTarget target) async {
-    _setTarget(
-      target.scope,
-      (t) => t.copyWith(status: PushStatus.settingUp, clearFailure: true),
-    );
+    _installBegins(target.scope);
     try {
       await _withBackend(target, (backend) => backend.install());
       return true;
@@ -2310,16 +2304,14 @@ class PushCoordinator extends _$PushCoordinator {
     final scope = target.scope;
     // About a server an edit has since moved the connection away from.
     if (_target(scope)?.serverIdentity != target.serverIdentity) return;
-    final record = _record(scope);
+    final record = _recordAfter(target, probe);
     final lastError = status == PushStatus.failed ? failure : null;
     if (record.lastError != lastError) {
-      unawaited(
-        _saveRecord(
-          scope,
-          lastError == null
-              ? record.copyWith(clearLastError: true)
-              : record.copyWith(lastError: lastError),
-        ),
+      _saveRecordSoon(
+        scope,
+        lastError == null
+            ? record.copyWith(clearLastError: true)
+            : record.copyWith(lastError: lastError),
       );
     }
     _setTarget(
@@ -2339,8 +2331,10 @@ class PushCoordinator extends _$PushCoordinator {
         transport: record.transport,
         events: record.events ?? const <String>[],
         serverVersion: _version(probe, probe?.serverVersion, t.serverVersion),
-        pluginVersion: _version(probe, probe?.pluginVersion, t.pluginVersion),
+        pluginVersion: _running(target, probe, t.pluginVersion),
+        installedPluginVersion: _onDisk(probe, t.installedPluginVersion),
         bundledVersion: probe?.bundledVersion ?? t.bundledVersion,
+        hermesUpdateCommand: probe?.hermesUpdateCommand,
       ),
     );
     _scheduleDisplayConfig();
@@ -2550,6 +2544,7 @@ final class _ScopeRunner {
   /// setup started before it stops too, so it cannot save the old endpoint.
   int endpointEpoch = 0;
   DateTime? lastAttempt;
+  int setUps = 0;
 
   /// The removals under way, settled whatever their outcome. A setup waits
   /// for them before it starts.

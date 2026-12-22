@@ -9,6 +9,8 @@ import 'package:conduit_core/features/push/services/hermes_push_backend.dart'
     show kConduitHermesPluginPinned;
 import 'package:conduit_core/features/push/services/openwebui_push_backend.dart'
     show kConduitPushFunctionId;
+import 'package:conduit_core/features/push/services/push_backend.dart'
+    show pushPluginOlder;
 import 'package:conduit_core/features/push/services/push_events.dart'
     show HermesWaitingUpdate, pushHermesWaitingUpdate;
 import 'package:conduit_core/ports/push_platform_port.dart';
@@ -90,17 +92,22 @@ NativeSheetSectionConfig _statusSection(
             : 'bell.slash',
         kind: NativeSheetItemKind.info,
       ),
-      if (command != null)
-        NativeSheetItemConfig(
-          id: 'push-target-command:$scope',
-          title: l10n.pushHermesCommandLabel,
-          subtitle: command,
-          sfSymbol: 'terminal',
-          kind: NativeSheetItemKind.info,
-        ),
+      if (command != null) _commandRow(l10n, scope, command),
     ],
   );
 }
+
+NativeSheetItemConfig _commandRow(
+  AppLocalizations l10n,
+  String scope,
+  String command,
+) => NativeSheetItemConfig(
+  id: 'push-target-command:$scope',
+  title: l10n.pushHermesCommandLabel,
+  subtitle: command,
+  sfSymbol: 'terminal',
+  kind: NativeSheetItemKind.info,
+);
 
 /// Where a fix that installs code links to that code.
 String? _sourceUrl(PushTargetAction action) => switch (action) {
@@ -162,9 +169,22 @@ NativeSheetSectionConfig? _actionSection(
       );
   }
   final source = _sourceUrl(action);
+  // Push works here, so this is an update the user can make on the server.
+  final update = target.status == PushStatus.on
+      ? target.hermesUpdateCommand
+      : null;
   return NativeSheetSectionConfig(
     footer: page.notice,
     items: [
+      if (update != null) ...[
+        NativeSheetItemConfig(
+          id: 'push-target-plugin-newer:$scope',
+          title: l10n.pushHermesPluginNewer,
+          sfSymbol: 'puzzlepiece.extension',
+          kind: NativeSheetItemKind.info,
+        ),
+        _commandRow(l10n, scope, update),
+      ],
       row,
       if (source != null)
         NativeSheetItemConfig(
@@ -206,7 +226,11 @@ NativeSheetSectionConfig? _diagnosticsSection(
       }, 'antenna.radiowaves.left.and.right'),
     if (target.serverVersion case final version?)
       line('server', l10n.pushDiagnosticsServer, version, 'server.rack'),
-    if (target.pluginVersion case final version?)
+    if (target.pluginVersion ??
+            (target.status == PushStatus.restartHermes
+                ? target.installedPluginVersion
+                : null)
+        case final version?)
       line(
         'plugin',
         l10n.pushDiagnosticsPlugin,
@@ -248,6 +272,56 @@ NativeSheetSectionConfig? _diagnosticsSection(
   );
 }
 
+/// How [target]'s server plugin stands, a row each: an update of Conduit's
+/// that didn't finish while the installed one is still older; and a version
+/// on Hermes's disk it has not loaded yet, whoever installed it, or one
+/// Conduit updated in this app run. What Conduit's own updates did shows
+/// only while they are on.
+NativeSheetSectionConfig? _pluginUpdateSection(
+  AppLocalizations l10n,
+  PushTargetState target,
+  PushPluginUpdateState? updates,
+) {
+  final scope = target.scope;
+  final running = target.pluginVersion;
+  final onDisk = target.installedPluginVersion ?? running;
+  final own = updates != null && updates.automatic ? updates : null;
+  final failure = own?.failures[scope];
+  final updated = own?.updatedTo[scope];
+  // It says push keeps working: only while it does.
+  final working =
+      target.status == PushStatus.on ||
+      target.status == PushStatus.updateAvailable;
+  NativeSheetItemConfig line(String key, String text) => NativeSheetItemConfig(
+    id: 'push-target-plugin-$key:${_encoded(scope)}',
+    title: text,
+    sfSymbol: 'puzzlepiece.extension',
+    kind: NativeSheetItemKind.info,
+  );
+  final rows = [
+    if (failure != null &&
+        working &&
+        (target.bundledVersion ?? failure.version) == failure.version &&
+        pushPluginOlder(onDisk ?? failure.installed, failure.version))
+      line(
+        'update',
+        l10n.pushPluginUpdateFailed(
+          failure.version,
+          running ?? failure.installed ?? '?',
+        ),
+      ),
+    if (onDisk != null && pushPluginOlder(running, onDisk))
+      line('restart', l10n.pushPluginTakesEffectOnRestart(onDisk))
+    // Unless it was removed, or another app put an older one back, since.
+    else if (updated != null &&
+        working &&
+        onDisk != null &&
+        !pushPluginOlder(onDisk, updated))
+      line('update', l10n.pushPluginUpdatedTo(updated)),
+  ];
+  return rows.isEmpty ? null : NativeSheetSectionConfig(items: rows);
+}
+
 /// The page of one account's or connection's push: what its status means,
 /// the fix it needs, a test, whether it uses push, which replies notify
 /// (Open WebUI), and diagnostics. [title] names the account or connection.
@@ -259,6 +333,7 @@ NativeSheetDetailConfig buildPushTargetPage(
   required bool pushEnabled,
   bool waitingEnabled = false,
   PushTargetPageState page = const PushTargetPageState(),
+  PushPluginUpdateState? updates,
 }) {
   final scope = _encoded(target.scope);
   final isOpenWebUi = target.target.kind == PushTargetKind.openWebUi;
@@ -276,6 +351,7 @@ NativeSheetDetailConfig buildPushTargetPage(
     announcement: testResult ?? page.notice,
     sections: [
       _statusSection(l10n, target, waitingEnabled: waitingEnabled),
+      ?_pluginUpdateSection(l10n, target, updates),
       ?action,
       NativeSheetSectionConfig(
         // A test that went through says so; one that didn't, in its group.
@@ -424,6 +500,7 @@ class PushSettingsPages extends SettingsPageModule {
   final Set<String> _following = {};
   ProviderSubscription<Object?>? _pushSubscription;
   ProviderSubscription<Object?>? _accountsSubscription;
+  ProviderSubscription<Object?>? _updatesSubscription;
   bool _redrawQueued = false;
   AppLocalizations? _l10n;
 
@@ -452,6 +529,12 @@ class PushSettingsPages extends SettingsPageModule {
     }
     _follow(detailId);
     await _apply(l10n, detailId);
+    // Its versions are drawn as they arrive.
+    if (pushTargetScopeOf(detailId) case final scope?) {
+      _fireAndForget(
+        _ref.read(pushCoordinatorProvider.notifier).readPluginVersions(scope),
+      );
+    }
   }
 
   @override
@@ -493,6 +576,7 @@ class PushSettingsPages extends SettingsPageModule {
     final container = _ref.container;
     _pushSubscription = container.listen(pushStateIfUsedProvider, redraw);
     _accountsSubscription = container.listen(openWebUiAccountsProvider, redraw);
+    _updatesSubscription = container.listen(pushPluginUpdatesProvider, redraw);
   }
 
   void _stopFollowing() {
@@ -500,6 +584,8 @@ class PushSettingsPages extends SettingsPageModule {
     _pushSubscription = null;
     _accountsSubscription?.close();
     _accountsSubscription = null;
+    _updatesSubscription?.close();
+    _updatesSubscription = null;
   }
 
   /// Redraws the pages followed, once for changes that land together.
@@ -551,6 +637,7 @@ class PushSettingsPages extends SettingsPageModule {
               .read(appSettingsProvider)
               .notificationWaitingEnabled,
           page: _pages[scope] ?? const PushTargetPageState(),
+          updates: _ref.read(pushPluginUpdatesProvider),
         ),
         detailSheets: _unknown([
           if (target.target case HermesPushTarget(:final connectionId))
@@ -695,7 +782,9 @@ class PushSettingsPages extends SettingsPageModule {
           ),
         );
       case PushTargetAction.copyCommand:
-        final command = target.hermesInstallCommand;
+        final command = target.status == PushStatus.on
+            ? target.hermesUpdateCommand
+            : target.hermesInstallCommand;
         if (command == null) return;
         await Clipboard.setData(ClipboardData(text: command));
         if (!_stillOpen(scope, visit)) return;

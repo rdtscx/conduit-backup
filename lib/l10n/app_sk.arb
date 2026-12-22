@@ -384,6 +384,10 @@
   "@signInAccountPendingApproval": {
     "description": "Sign-in error when the Open WebUI account still waits for an administrator to approve it."
   },
+  "signInAccountArchived": "Váš účet bol archivovaný. Ak chcete obnoviť prístup, kontaktujte správcu.",
+  "@signInAccountArchived": {
+    "description": "Sign-in error when an administrator archived the Open WebUI account: it cannot sign in until it is restored."
+  },
   "signInTwoStepVerificationRequired": "Tento účet používa dvojstupňové overenie. Prihláste sa znova a potom zadajte kód z overovacej aplikácie.",
   "@signInTwoStepVerificationRequired": {
     "description": "Sign-in error when saved credentials met Open WebUI's two-step verification, which needs a code typed in."
@@ -7271,6 +7275,11 @@
   "pushExplainNeedsAdminSetup": "Push potrebuje na tomto serveri open source funkciu Conduit Push a nainštalovať ju môže iba správca. Pošlite správcovi odkaz na nastavenie.",
   "pushExplainCanInstall": "Push potrebuje na tomto serveri open source funkciu Conduit Push. Ste správca, takže ju môžete nainštalovať hneď.",
   "pushExplainUpdateAvailable": "Push funguje. Táto aplikácia obsahuje novšiu verziu funkcie Conduit Push.",
+  "pushAutoUpdateTitle": "Automaticky aktualizovať serverové pluginy",
+  "pushAutoUpdateDescription": "Na serveroch, ktoré spravujete, udržiava Conduit svoju push funkciu a plugin vo verziách dodaných s touto aplikáciou.",
+  "pushPluginUpdatedTo": "Aktualizované na verziu {version}",
+  "pushPluginTakesEffectOnRestart": "Verzia {version} je nainštalovaná. Naplno sa prejaví až po najbližšom reštarte Hermesu.",
+  "pushPluginUpdateFailed": "Aktualizácia na verziu {version} sa nedokončila. Push ďalej funguje s verziou {installed}.",
   "pushExplainPluginsDisabled": "Tento server Open WebUI beží s vypnutými funkciami, takže na ňom Conduit Push nemôže bežať. Správca ich môže zapnúť.",
   "pushExplainServerTooOld": "Tento server je na push upozornenia príliš starý. Aktualizujte ho, aby ste ich mohli používať.",
   "pushExplainNeedsHermesPlugin": "Push potrebuje v Hermes open source plugin Conduit. Conduit ho môže nainštalovať cez nástenku Hermes.",
@@ -7351,6 +7360,7 @@
   "pushExplainFailed": "Conduit to skúsi znova sám, keď ho nabudúce otvoríte, alebo to môžete skúsiť znova hneď.",
   "pushHermesCommandLatest": "Týmto sa nainštaluje najnovšia zverejnená verzia pluginu.",
   "pushHermesPluginUpdateForWaiting": "Aktualizujte plugin Conduit v Hermes, aby ste dostávali upozornenia, keď chat čaká.",
+  "pushHermesPluginNewer": "Push funguje. Táto aplikácia obsahuje novšiu verziu pluginu Conduit.",
   "pushHermesUpdateForWaiting": "Aktualizujte Hermes na verziu 0.21.6 alebo novšiu, aby ste dostávali upozornenia, keď chat čaká.",
   "hermesJobCreatedNotifyFailed": "Úloha bola vytvorená, ale upozornenia pre ňu sa nepodarilo zapnúť.",
   "hermesJobUpdatedNotifyFailed": "Úloha bola uložená, ale jej upozornenia sa nepodarilo zmeniť.",

@@ -6,6 +6,8 @@ import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/daos/chats_dao.dart';
 import 'package:conduit_core/database/mappers/chat_blob_mapper.dart';
 import 'package:conduit_core/database/mappers/conversation_assembler.dart';
+import 'package:conduit_core/database/mappers/note_mapper.dart'
+    show decodeJsonMap;
 import 'package:conduit_core/models/chat_comparison.dart'
     show kMessageHeldByServerMetadataKey;
 import 'package:conduit_core/models/chat_message.dart';
@@ -301,6 +303,60 @@ class _ChangedItem {
   final int? createdAt;
 }
 
+final Expando<Set<String>> _taken = Expando<Set<String>>();
+
+/// Whether the read that returned [chat] from [PullSync.pullChat] stored what
+/// the server says of message [id]. It did not when the server's copy was
+/// older than what is stored, or lacks the message, or where the stored row
+/// kept other words.
+bool tookMessage(Conversation chat, String id) =>
+    _taken[chat]?.contains(id) ?? true;
+
+/// Notes for [tookMessage] what [response] gave the [stored] rows; with no
+/// response, nothing.
+@visibleForTesting
+void noteTaken(
+  Conversation chat, [
+  Map<String, dynamic>? response,
+  List<MessageRow> stored = const [],
+]) {
+  final rows = {for (final row in stored) row.id: row};
+  final Map<Object?, Object?> given = switch (response?['chat']) {
+    {'history': {'messages': final Map messages}} => messages,
+    {'messages': final List list} => {
+      for (final entry in list.whereType<Map>()) entry['id']: entry,
+    },
+    _ => const {},
+  };
+  _taken[chat] = {
+    for (final MapEntry(key: id, value: message) in given.entries)
+      if (id is String && _saysTheSame(rows[id], message)) id,
+  };
+}
+
+/// Whether [row] says what the server's [message] does: its text, or where
+/// there is none, the rest that makes an answer of it.
+bool _saysTheSame(MessageRow? row, Object? message) {
+  if (row == null || message is! Map) return true;
+  final content = message['content'];
+  if (content is! String) return true;
+  if (content.isNotEmpty || row.content.isNotEmpty) {
+    return content == row.content;
+  }
+  final payload = decodeJsonMap(row.payload);
+  return const [
+    'output',
+    'files',
+    'embeds',
+    'sources',
+    'code_executions',
+    'followUps',
+  ].every(
+    (part) =>
+        const DeepCollectionEquality().equals(payload[part], message[part]),
+  );
+}
+
 /// Watermark-delta pull (CDT-RFC-001 §7.1 + Q-03 archived sub-loop).
 ///
 /// All timestamp comparisons are int-vs-int server epoch seconds;
@@ -371,6 +427,9 @@ class PullSync {
   /// [ChatsDao.localTitleClock] when each raw response was requested, so
   /// the merge can tell a copy read before this device wrote the title.
   final _titleClocksAtFetch = Expando<int>();
+
+  /// [ChatsDao.beginServerRead] as each raw response was requested.
+  final _readsAt = Expando<int>();
 
   /// How many times a pull reads a chat whose copy comes back older than a
   /// push of it, or a turn stored here, which stores none of it
@@ -738,6 +797,7 @@ class PullSync {
     final pushVersion = _db.chatsDao.pushVersion(id);
     final localTurnVersion = _db.chatsDao.localTurnVersion(id);
     final titleClock = _db.chatsDao.localTitleClock;
+    final readAt = _db.chatsDao.beginServerRead();
     final generation = _locks.generation;
     final response = await _client.getChatRaw(id);
     if (response != null) {
@@ -746,6 +806,7 @@ class PullSync {
       _pushVersionsAtFetch[response] = pushVersion;
       _localTurnVersionsAtFetch[response] = localTurnVersion;
       _titleClocksAtFetch[response] = titleClock;
+      _readsAt[response] = readAt;
       _generationsAtFetch[response] = generation;
     }
     return response;
@@ -811,20 +872,18 @@ class PullSync {
           // Parsed under the lock, as the stored chat is assembled: an
           // account-wide change waits for it.
           if (merged.staleRead && !chat.bodySynced) {
-            return (
-              readAgain: false,
-              conversation: await _parseWithoutDeletes(id, resp),
-            );
+            final parsed = await _parseWithoutDeletes(id, resp);
+            noteTaken(parsed);
+            return (readAgain: false, conversation: parsed);
           }
           final messages = await _db.messagesDao.getForChat(id);
-          return (
-            readAgain: false,
-            conversation: await assembleConversationGuarded(
-              chat,
-              messages,
-              offload: _parseOffload,
-            ),
+          final stored = await assembleConversationGuarded(
+            chat,
+            messages,
+            offload: _parseOffload,
           );
+          noteTaken(stored, merged.staleRead ? null : resp, messages);
+          return (readAgain: false, conversation: stored);
         });
       } on StaleServerReadException {
         // A bulk change ended while this was in flight: nothing is stored, as
@@ -1002,6 +1061,10 @@ class PullSync {
       if (retainedTasks != null) meta['_conduit_tasks'] = retainedTasks;
     }
     final rows = await _rowsOf(resp);
+    final readAt = _readsAt[resp];
+    final shareId = resp['share_id'] is String
+        ? resp['share_id'] as String
+        : null;
 
     // §7.3 createChat crash-heal: if this server chat is the materialization of
     // a local createChat that crashed between server-create and remap-commit,
@@ -1019,7 +1082,8 @@ class PullSync {
       await _db.chatsDao.refreshServerEnvelope(
         id,
         meta: meta,
-        shareId: resp['share_id'] is String ? resp['share_id'] as String : null,
+        readAt: readAt,
+        shareId: shareId,
       );
       _db.chatsDao.clearPendingServerTasks(id);
       return (mustPush: false, staleRead: false);
@@ -1033,7 +1097,8 @@ class PullSync {
     final titlesAtFetch = _titleClocksAtFetch[resp];
     final write = await _db.chatsDao.mergeServerChat(
       server: rows,
-      shareId: resp['share_id'] is String ? resp['share_id'] as String : null,
+      readAt: readAt,
+      shareId: shareId,
       userId: resp['user_id']?.toString(),
       meta: meta,
       listLastReadAt: listLastReadAt,

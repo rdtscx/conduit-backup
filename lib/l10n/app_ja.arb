@@ -384,6 +384,10 @@
   "@signInAccountPendingApproval": {
     "description": "Sign-in error when the Open WebUI account still waits for an administrator to approve it."
   },
+  "signInAccountArchived": "アカウントはアーカイブされています。アクセスを復元するには、管理者にお問い合わせください。",
+  "@signInAccountArchived": {
+    "description": "Sign-in error when an administrator archived the Open WebUI account: it cannot sign in until it is restored."
+  },
   "signInTwoStepVerificationRequired": "このアカウントは 2 段階認証を使用しています。もう一度サインインして、認証アプリのコードを入力してください。",
   "@signInTwoStepVerificationRequired": {
     "description": "Sign-in error when saved credentials met Open WebUI's two-step verification, which needs a code typed in."
@@ -6965,6 +6969,11 @@
   "pushExplainNeedsAdminSetup": "プッシュにはこのサーバーにオープンソースの Conduit Push 関数が必要で、インストールできるのは管理者だけです。管理者に設定リンクを送ってください。",
   "pushExplainCanInstall": "プッシュにはこのサーバーにオープンソースの Conduit Push 関数が必要です。あなたは管理者なので、今すぐインストールできます。",
   "pushExplainUpdateAvailable": "プッシュは動作しています。このアプリには Conduit Push 関数の新しいバージョンが含まれています。",
+  "pushAutoUpdateTitle": "サーバーのプラグインを自動でアップデート",
+  "pushAutoUpdateDescription": "管理しているサーバーで、Conduit はプッシュ用の関数とプラグインをこのアプリに含まれるバージョンに保ちます。",
+  "pushPluginUpdatedTo": "バージョン {version} にアップデートしました",
+  "pushPluginTakesEffectOnRestart": "バージョン {version} がインストールされました。次に Hermes が再起動すると、完全に有効になります。",
+  "pushPluginUpdateFailed": "バージョン {version} へのアップデートが完了しませんでした。プッシュはバージョン {installed} で引き続き動作します。",
   "pushExplainPluginsDisabled": "この Open WebUI サーバーは関数がオフになっているため、Conduit Push を実行できません。管理者がオンにできます。",
   "pushExplainServerTooOld": "このサーバーはプッシュ通知には古すぎます。使うにはアップデートしてください。",
   "pushExplainNeedsHermesPlugin": "プッシュには Hermes にオープンソースの Conduit プラグインが必要です。Conduit が Hermes ダッシュボードからインストールできます。",
@@ -7045,6 +7054,7 @@
   "pushExplainFailed": "次に Conduit を開いたときに自動で再試行します。今すぐ再試行することもできます。",
   "pushHermesCommandLatest": "プラグインの最新の公開バージョンをインストールします。",
   "pushHermesPluginUpdateForWaiting": "チャットが対応待ちのときに通知を受けるには、Hermes の Conduit プラグインを更新してください。",
+  "pushHermesPluginNewer": "プッシュは機能しています。このアプリには、より新しいバージョンの Conduit プラグインが付属しています。",
   "pushHermesUpdateForWaiting": "チャットが対応待ちのときに通知を受けるには、Hermes を 0.21.6 以降に更新してください。",
   "hermesJobCreatedNotifyFailed": "ジョブは作成されましたが、通知をオンにできませんでした。",
   "hermesJobUpdatedNotifyFailed": "ジョブは保存されましたが、通知を変更できませんでした。",

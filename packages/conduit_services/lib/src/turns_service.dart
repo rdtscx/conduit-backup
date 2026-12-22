@@ -17,6 +17,8 @@ import 'package:conduit_core/features/chat/attachments/attachment_routing.dart'
 import 'package:conduit_core/features/chat/composer/openwebui_prompt_answers.dart'
     show canUsePersistedOpenWebUiPrompt;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
+import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart'
+    show currentUserProvider2;
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
 import 'package:conduit_core/features/chat/providers/openwebui_chat_prompt_provider.dart';
 import 'package:conduit_core/features/chat/providers/openwebui_prompt_resolution.dart';
@@ -1116,6 +1118,15 @@ final class TurnsService implements ChatTurns, AddressReplies {
     }
     return false;
   }
+
+  /// Whether the app has opened another chat than the one [pending] was
+  /// sent in. A new chat's send may have made its chat without [_stillOpen]
+  /// having seen its answer there: the send itself says which chat it made.
+  bool _appOpenedAnother(_ChatSession session, _PendingTurn pending) =>
+      session.requestedChatId != null
+      ? !_stillOpen(session)
+      : _appChatId() != null &&
+            !(pending.handle?.wentIntoOpenChat(_container) ?? false);
 
   void _onAppChat(Conversation? previous, Conversation? next) {
     final session = _appChat;
@@ -3733,11 +3744,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
           );
         }
         if (!pending.started.isCompleted) {
-          // The app's chat: one the app has left meanwhile refused the
-          // words (the core's own check), as a send the app's chat no
-          // longer takes.
+          // The app's chat: one the app has left meanwhile takes the words
+          // no longer, whatever refused them. Any other failure is told as
+          // itself.
           pending.started.completeError(
-            session.root && session.requestedChatId != _appChatId()
+            session.root && _appOpenedAnother(session, pending)
                 ? const RpcError(
                     code: ConduitErrorCodes.conflict,
                     args: <String, String>{'reason': 'closed'},
@@ -5043,7 +5054,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
           account.require('the LibreChat pause is answered');
           return resolveLibreChatPendingAction(
             scope.container,
-            messageId,
+            messageId, action.actionId,
             decisions: decisions,
             answers: answers,
           );

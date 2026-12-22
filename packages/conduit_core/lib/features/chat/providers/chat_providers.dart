@@ -59,6 +59,9 @@ export 'package:conduit_core/database/account_storage_isolation.dart'
 // The refusal a send of this library throws when its context is not taken.
 export 'package:conduit_core/features/chat/services/chat_send_route.dart'
     show ChatContextNotTakenException;
+// What a change of an Open WebUI chat here throws once its account changed.
+export 'package:conduit_core/features/chat/services/openwebui_session_request.dart'
+    show OpenWebUiAccountChangedException;
 import 'package:collection/collection.dart'
     show DeepCollectionEquality, ListEquality;
 import 'package:conduit_core/database/app_database.dart';
@@ -66,6 +69,7 @@ import 'package:conduit_core/database/daos/outbox_dao.dart';
 import 'package:conduit_core/database/database_manager.dart';
 
 import 'package:conduit_core/database/database_provider.dart';
+import 'package:conduit_core/features/chat/services/openwebui_session_request.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_answering_providers.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_sync_providers.dart';
 import 'package:conduit_core/features/librechat/models/librechat_message.dart'
@@ -94,6 +98,8 @@ import 'package:conduit_core/database/mappers/answer_edit.dart'
     show editableAnswerText;
 import 'package:conduit_core/database/mappers/chat_blob_mapper.dart';
 import 'package:conduit_core/database/mappers/conversation_assembler.dart';
+import 'package:conduit_core/database/mappers/note_mapper.dart'
+    show decodeJsonMap;
 
 import 'package:conduit_core/providers/host_ports.dart';
 
@@ -106,17 +112,15 @@ import 'package:conduit_core/sync/clock.dart';
 import 'package:conduit_core/sync/id_remapper.dart';
 
 import 'package:conduit_core/sync/outbox_drainer.dart'
-    show OutboxDeferralException;
-import 'package:conduit_core/sync/pull_sync.dart' show parseChatRowsWorker;
+    show OutboxDeferralException, TimedOutboxDeferral;
+import 'package:conduit_core/sync/pull_sync.dart' 
+    show parseChatRowsWorker, tookMessage;
 import 'package:conduit_core/sync/sync_engine.dart';
 import 'package:conduit_core/sync/sync_api_client.dart'
     show StaleParentRefusal, SyncTerminalException;
 
 import 'package:conduit_core/features/chat/providers/queued_completion_provider.dart'
-    show
-        QueuedCompletionInfo,
-        chatSessionScopedQueuedCompletionOverrides,
-        queuedCompletionInfoByMessageProvider;
+    show chatSessionScopedQueuedCompletionOverrides, queuedAnswerIds;
 import 'package:conduit_core/features/chat/attachments/attachment_routing.dart';
 import 'package:conduit_core/features/chat/services/chat_send_route.dart';
 import 'package:conduit_core/features/chat/composer/composer_busy.dart'
@@ -269,6 +273,7 @@ import 'package:conduit_core/features/notifications/services/hermes_push_watches
         hermesPushWatchesProvider;
 
 part 'chat_action_availability.dart';
+part 'chat_answer_landing.dart';
 part 'chat_attachments.dart';
 part 'chat_branch_controller.dart';
 part 'chat_capability_providers.dart';
@@ -297,9 +302,13 @@ part 'chat_librechat_completions.dart';
 part 'chat_librechat_turns.dart';
 part 'chat_message_structure.dart';
 part 'chat_model_controls.dart';
+part 'chat_messages_adoption.dart';
+part 'chat_messages_done_recovery.dart';
 part 'chat_messages_notifier.dart';
+part 'chat_messages_task_monitor.dart';
 part 'chat_mutation_ownership.dart';
 part 'chat_openapi_tools.dart';
+part 'chat_openwebui_changes.dart';
 part 'chat_openwebui_requests.dart';
 part 'chat_openwebui_settings.dart';
 part 'chat_regeneration.dart';

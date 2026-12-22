@@ -295,7 +295,12 @@ List<ConduitContextMenuAction> buildConversationActionsWithFolders({
   Future<void> togglePin() async {
     final errorMessage = l10n.failedToUpdatePin;
     try {
-      await chat.pinConversation(ref, selectionId, !isPinned);
+      // The page can close while the pin waits for the chat.
+      await chat.pinConversation(
+        ProviderScope.containerOf(context, listen: false),
+        selectionId,
+        !isPinned,
+      );
     } catch (_) {
       if (!context.mounted) return;
       await _showConversationError(context, errorMessage);
@@ -580,7 +585,6 @@ Future<void> _moveConversation(
   required String? currentFolderId,
   required List<Folder> folders,
 }) async {
-  final rawConversationId = ChatStorageIdentity.parse(conversationId).rawId;
   final target = await _showConversationMoveSheet(
     context,
     folders: folders,
@@ -602,32 +606,14 @@ Future<void> _moveConversation(
 
   final l10n = AppLocalizations.of(context)!;
   try {
-    final api = ref.read(apiServiceProvider);
-    if (api == null) throw Exception('No API service');
-    await api.moveConversationToFolder(rawConversationId, destination);
+    // The page can close while the move waits for the chat.
+    await chat.moveOpenWebUiConversation(
+      ProviderScope.containerOf(context, listen: false),
+      conversationId,
+      destination,
+    );
     if (!context.mounted) return;
-
     ConduitHaptics.selectionClick();
-    ref
-        .read(conversationsProvider.notifier)
-        .updateConversation(
-          conversationId,
-          // The move keeps the chat's last activity: Open WebUI 0.12.5 leaves
-          // its date alone, and the refresh below brings the date of an older
-          // server, which still moves it.
-          (conversation) => conversation.copyWith(folderId: destination),
-          trustFolderConversation:
-              destination != null && destination.isNotEmpty,
-        );
-
-    final activeConversation = ref.read(activeConversationProvider);
-    if (activeConversation != null &&
-        conversationMatchesScopedId(activeConversation, conversationId)) {
-      ref
-          .read(activeConversationProvider.notifier)
-          .set(activeConversation.copyWith(folderId: destination));
-    }
-    refreshConversationsCache(ref, includeFolders: true);
   } catch (_) {
     if (!context.mounted) return;
     await _showConversationError(context, l10n.failedToMoveChat);
@@ -888,17 +874,12 @@ Future<void> _saveConversationTitle(
   String conversationId,
   String title,
 ) async {
-  final account = container.read(apiServiceProvider);
   final current = await chat.renameOpenWebUiConversation(
     container,
     conversationId,
     title,
   );
-  // Checked again as it is shown: the list writes to the database of the
-  // account in charge, which may hold another chat under this id.
-  if (current && identical(container.read(apiServiceProvider), account)) {
-    _showConversationTitle(container, conversationId, title);
-  }
+  if (current) _showConversationTitle(container, conversationId, title);
 }
 
 /// Shows [title] for the chat [conversationId] in the chat list and the
