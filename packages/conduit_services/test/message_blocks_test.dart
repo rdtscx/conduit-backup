@@ -8,7 +8,10 @@ import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/services/chat_completion_transport.dart'
     show
         kHeldReplyUnresolvedMessage,
+        kMessageNotSentMessage,
+        kSettingsUnreadMessage,
         kTailscaleNotConnectedMessage,
+        kTailscaleNoRouteMessage,
         kTailscaleNotInBuildMessage;
 import 'package:conduit_core/services/structured_output.dart'
     show parseOpenWebUIStructuredOutput;
@@ -1083,10 +1086,13 @@ void main() {
 
     // #1860: a server set to Always that Tailscale could not reach: the
     // core keeps the words in English; each window says them its way.
-    test('a reply refused for a server set to Always says so', () {
+    test('a turn that went to no server says why', () {
       for (final (text, type) in [
         (kTailscaleNotConnectedMessage, 'tailscaleAlwaysNotConnected'),
         (kTailscaleNotInBuildMessage, 'tailscaleAlwaysNotInBuild'),
+        (kMessageNotSentMessage, 'messageNotSent'),
+        (kSettingsUnreadMessage, 'settingsUnread'),
+        (kTailscaleNoRouteMessage, 'tailscaleAlwaysNoRoute'),
       ]) {
         final dtos = MessageBlocks().forMessage(
           answer(content: '').copyWith(error: ChatMessageError(content: text)),
@@ -1096,10 +1102,14 @@ void main() {
       }
     });
 
-    test('files Hermes does not have, or cannot be sent again, are named', () {
+    test('a file not taken is named, unless its sentence holds a limit', () {
       for (final reason in [
         FileRefusalReason.attachedElsewhere,
         FileRefusalReason.notRegenerated,
+        FileRefusalReason.tooMuchText,
+        FileRefusalReason.tooMuchChatPdfText,
+        FileRefusalReason.fileUnreadable,
+        FileRefusalReason.tooManyImages,
       ]) {
         final dtos = MessageBlocks().forMessage(
           answer(content: '').copyWith(
@@ -1109,7 +1119,9 @@ void main() {
           ),
         );
         final error = dtos.firstWhere((b) => b.kind == MessageBlockKind.error);
-        expect(error.type, reason.name);
+        // A block has no place for the number: the text is said as it is.
+        final limited = reason == FileRefusalReason.tooManyImages;
+        expect(error.type, limited ? isNull : reason.name);
       }
     });
 

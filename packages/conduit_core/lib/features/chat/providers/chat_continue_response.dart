@@ -121,12 +121,17 @@ Future<void> continueOpenWebUiAnswer(
     api.endSend(messageId);
   }
 
-  Map<String, dynamic>? userSettingsData;
-  String? userSystemPrompt;
-  try {
-    userSettingsData = await api.getUserSettings();
-    userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
-  } catch (_) {}
+  final turnUserSettings = await _TurnUserSettings.read(
+    ref,
+    first: () => api.getUserSettings(),
+    toolIds: ref.read(selectedToolIdsProvider) as List<String>,
+    terminalId: terminalIdForModelRequest(
+      model,
+      selectedTerminalId: ref.read(selectedTerminalIdProvider) as String?,
+    ),
+  );
+  final userSettingsData = turnUserSettings.values;
+  final userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
   requireOwner();
   final turnSettings = await _resolveOpenWebUiTurnSettings(
     owner,
@@ -163,17 +168,16 @@ Future<void> continueOpenWebUiAnswer(
     throw const ContinueAnswerNeedsConnection();
   }
 
-  List<Map<String, dynamic>>? toolServers;
   final admittedToolServers = <PersonalToolAdmission>[];
-  try {
-    toolServers = await _resolveToolServersForRequest(
-      api: api,
-      userSettings: userSettingsData,
-      selectedToolIds: selectedToolIds,
-      personalConnectionsAvailable: _personalConnectionsAvailable(ref),
-      admitted: admittedToolServers,
-    );
-  } catch (_) {}
+  final toolServers = await _resolveToolServersForRequest(
+    ref,
+    api: api,
+    userSettings: userSettingsData,
+    selectedToolIds: selectedToolIds,
+    terminalId: terminalIdForApi,
+    inOpenChat: true,
+    admitted: admittedToolServers,
+  );
   requireOwner();
 
   // The question it answers, as the request names it.
@@ -200,8 +204,7 @@ Future<void> continueOpenWebUiAnswer(
   } catch (_) {}
   requireOwner();
   // Follow-ups only: the chat has its title, and its tags, already.
-  final bgTasks = _buildOpenWebUiBackgroundTasks(
-    userSettings: userSettingsData,
+  Map<String, dynamic> bgTasks() => turnUserSettings.backgroundTasks(
     shouldGenerateTitle: false,
     webSearchEnabled: false,
     imageGenerationEnabled: false,

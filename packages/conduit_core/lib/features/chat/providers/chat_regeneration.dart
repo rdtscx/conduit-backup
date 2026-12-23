@@ -800,11 +800,10 @@ Future<void> regenerateEditedHermesUserMessage(
   );
   final notifier =
       ref.read(chatMessagesProvider.notifier) as ChatMessagesNotifier;
-  final optimisticMessages = List<ChatMessage>.unmodifiable(<ChatMessage>[
-    ...messages.sublist(0, index),
-    edited,
-  ]);
-  notifier.setMessages(optimisticMessages);
+  notifier.setMessages([...messages.sublist(0, index), edited]);
+  // As the page keeps them: with the replies of runs it still holds.
+  final optimisticMessages = ref.read(chatMessagesProvider)
+      as List<ChatMessage>;
   try {
     await regenerateMessage(
       ref,
@@ -816,6 +815,7 @@ Future<void> regenerateEditedHermesUserMessage(
       hermesPreviousUserContent: neverSent ? null : original.content,
       hermesPromptNeverSent: neverSent,
     );
+    requireEditTaken(ref, optimisticMessages);
     await forgetReplacedHermesStoredContent(ref, messageId: messageId);
   } catch (_) {
     // Editing is a branch operation, but the original branch must remain
@@ -823,10 +823,9 @@ Future<void> regenerateEditedHermesUserMessage(
     // our exact optimistic list still owns this storage-scoped conversation;
     // a chat switch or independent same-chat mutation wins the race.
     final current = ref.read(activeConversationProvider) as Conversation?;
-    final currentMessages = ref.read(chatMessagesProvider) as List<ChatMessage>;
     if (current != null &&
         conversationMatchesScopedId(current, activeConversationId) &&
-        identical(currentMessages, optimisticMessages)) {
+        identical(ref.read(chatMessagesProvider), optimisticMessages)) {
       notifier.setMessages(messages);
     }
     rethrow;
@@ -1301,12 +1300,18 @@ Future<void> regenerateMessage(
 
   // For real API, proceed with regeneration using existing conversation messages
   try {
-    Map<String, dynamic>? userSettingsData;
-    String? userSystemPrompt;
-    try {
-      userSettingsData = await api!.getUserSettings();
-      userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
-    } catch (_) {}
+    String? terminalIdNow() => terminalIdForModelRequest(
+      selectedModel,
+      selectedTerminalId: ref.read(selectedTerminalIdProvider) as String?,
+    );
+    final turnUserSettings = await _TurnUserSettings.read(
+      ref,
+      first: () => api!.getUserSettings(),
+      toolIds: ref.read(selectedToolIdsProvider) as List<String>,
+      terminalId: terminalIdNow(),
+    );
+    final userSettingsData = turnUserSettings.values;
+    final userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
     if (!ownsCurrentPreparationState()) return;
     requireRegenerationOwner();
 
@@ -1323,7 +1328,7 @@ Future<void> regenerateMessage(
     // Include selected tool ids so provider-native tool calling is triggered
     final selectedToolIds = ref.read(selectedToolIdsProvider);
     final toolIdsForApi = _extractToolIdsForApi(selectedToolIds);
-    final selectedTerminalId = ref.read(selectedTerminalIdProvider);
+    final terminalIdForApi = terminalIdNow();
     // Include selected filter ids (toggle filters enabled by user)
     final selectedFilterIds = selectedFilterIdsForModel(ref, selectedModel);
     // Get conversation history for context, skipping archived variants that are
@@ -1526,19 +1531,16 @@ Future<void> regenerateMessage(
       return;
     }
 
-    List<Map<String, dynamic>>? toolServers;
     final admittedToolServers = <PersonalToolAdmission>[];
-    try {
-      toolServers = await _resolveToolServersForRequest(
-        api: api,
-        userSettings: userSettingsData,
-        selectedToolIds: selectedToolIds,
-        personalConnectionsAvailable: _personalConnectionsAvailable(ref),
-        onUnresolvedSelections: (ids) =>
-            _clearUnresolvedPersonalToolSelections(ref, ids),
-        admitted: admittedToolServers,
-      );
-    } catch (_) {}
+    final toolServers = await _resolveToolServersForRequest(
+      ref,
+      api: api,
+      userSettings: userSettingsData,
+      selectedToolIds: selectedToolIds,
+      terminalId: terminalIdForApi,
+      inOpenChat: true,
+      admitted: admittedToolServers,
+    );
     if (!ownsLiveRegenerationPlaceholder()) {
       _clearOpenWebUiRegenerationAttemptMarker(
         ref,
@@ -1546,10 +1548,6 @@ Future<void> regenerateMessage(
       );
       return;
     }
-    final terminalIdForApi = terminalIdForModelRequest(
-      selectedModel,
-      selectedTerminalId: selectedTerminalId,
-    );
     final codeInterpreterEnabled =
         codeInterpreterAtRegenerationStart && terminalIdForApi == null;
 
@@ -1569,8 +1567,7 @@ Future<void> regenerateMessage(
       } catch (_) {}
     }
 
-    final bgTasks = _buildOpenWebUiBackgroundTasks(
-      userSettings: userSettingsData,
+    Map<String, dynamic> bgTasks() => turnUserSettings.backgroundTasks(
       shouldGenerateTitle: shouldGenerateTitle,
       webSearchEnabled: webSearchEnabled,
       imageGenerationEnabled: imageGenerationEnabled,
@@ -1791,7 +1788,7 @@ Future<void> regenerateMessage(
           isBackgroundWebSearchPre ||
           imageGenerationEnabled ||
           codeInterpreterEnabled ||
-          bgTasks.isNotEmpty;
+          turnUserSettings.asksForTasks;
 
       final attached = await dispatchChatTransport(
         ref: ref,

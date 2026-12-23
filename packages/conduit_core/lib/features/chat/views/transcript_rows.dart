@@ -10,7 +10,9 @@ import '../../../services/chat_completion_transport.dart'
     show
         isHeldReplyUnresolvedError,
         isMessageNotSentError,
+        isSettingsUnreadError,
         isTailscaleNotConnectedError,
+        isTailscaleNoRouteError,
         isTailscaleNotInBuildError,
         isReplyStillRunningError;
 import '../../../utils/model_display_name.dart';
@@ -490,6 +492,9 @@ enum AssistantErrorWording {
   /// A send refused while it was prepared, before anything went out.
   channelSendError,
 
+  /// The account's settings could not be read, so no answer was asked for.
+  settingsUnread,
+
   /// A Tether relay broke after the request went out.
   tetherRelayInterrupted,
 
@@ -509,11 +514,14 @@ enum AssistantErrorWording {
   /// Its server is set to Always use Tailscale, which this build lacks.
   tailscaleAlwaysNotInBuild,
 
-  /// Files Hermes was not given here ([FileRefusalReason.attachedElsewhere]).
-  fileRefusalAttachedElsewhere,
+  /// Its server is set to Always use Tailscale, which has no route to its
+  /// address.
+  tailscaleAlwaysNoRoute,
 
-  /// Files that Regenerate cannot send ([FileRefusalReason.notRegenerated]).
-  fileRefusalNotRegenerated,
+  /// A file or an image of the message was not taken: said by its
+  /// [FileRefusal] (`fileRefusalOfStoredText`), one of the `fileRefusal…`
+  /// strings.
+  fileRefused,
 
   /// The error's own content, as it is.
   serverText,
@@ -542,19 +550,20 @@ AssistantErrorWording assistantErrorWording(ChatMessageError error) {
   if (isMessageNotSentError(content)) {
     return AssistantErrorWording.channelSendError;
   }
+  if (isSettingsUnreadError(content)) {
+    return AssistantErrorWording.settingsUnread;
+  }
   if (isTailscaleNotConnectedError(content)) {
     return AssistantErrorWording.tailscaleAlwaysNotConnected;
   }
   if (isTailscaleNotInBuildError(content)) {
     return AssistantErrorWording.tailscaleAlwaysNotInBuild;
   }
-  switch (fileRefusalOfStoredText(content)) {
-    case FileRefusalReason.attachedElsewhere:
-      return AssistantErrorWording.fileRefusalAttachedElsewhere;
-    case FileRefusalReason.notRegenerated:
-      return AssistantErrorWording.fileRefusalNotRegenerated;
-    case _:
-      break;
+  if (isTailscaleNoRouteError(content)) {
+    return AssistantErrorWording.tailscaleAlwaysNoRoute;
+  }
+  if (fileRefusalOfStoredText(content) != null) {
+    return AssistantErrorWording.fileRefused;
   }
   switch (error.relay) {
     case TetherRelayFailure.interrupted:

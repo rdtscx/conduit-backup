@@ -1189,6 +1189,9 @@
   "channelLeaveConfirm": "이 채널을 나가시겠습니까?",
   "channelEmptyState": "아직 채널이 없습니다",
   "channelNoMessages": "아직 메시지가 없습니다. 대화를 시작하세요!",
+  "channelTypingOne": "{name} 님이 입력 중…",
+  "channelTypingTwo": "{first} 님과 {second} 님이 입력 중…",
+  "channelTypingMany": "여러 명이 입력 중…",
   "channelMembers": "{count} {count, plural, =1{멤버} other{멤버}}",
   "channelMessageReply": "답장",
   "channelMessageReact": "반응",
@@ -3586,6 +3589,7 @@
   "directModelTooManyImages": "이 모델은 이 채팅이 보낸 것보다 적은 수의 이미지만 요청당 받습니다. 직접 연결 설정에서 요청당 이미지 수를 낮춘 후 다시 시도하세요. 이 메시지 하나에 모델이 받는 것보다 많은 이미지가 있다면 이미지를 줄여 다시 보내세요.",
   "directToolLoopNoAnswer": "모델이 답변하지 않고 도구를 계속 사용했습니다. 다시 시도하거나 웹 검색과 도구를 끄세요.",
   "heldReplyStillRunning": "서버가 아직 이 답변을 작성하고 있습니다. 나중에 이 채팅을 다시 열어 확인하세요.",
+  "settingsUnread": "서버에서 설정을 읽을 수 없어 답변을 요청하지 않았습니다. 다시 시도하세요.",
   "directContextLimitOllamaNote": "직접 운영하는 서버의 Ollama 모델에서는 여기서 선택한 한도가 Ollama가 모델을 불러올 때의 컨텍스트 창 크기도 됩니다. 창이 클수록 메모리를 더 많이 사용합니다.",
   "directContextCompactionModelCount": "{count, plural, other{모델 {count}개}}",
   "@directContextCompactionModelCount": {"placeholders": {"count": {"type": "int", "example": "42"}}},
@@ -4297,6 +4301,7 @@
   "accountsSignOutStopsReply": "로그아웃하면 답변이 중지됩니다.",
   "accountsSwitchAnyway": "그래도 전환",
   "accountsAddressChangeStopsReply": "사용 중인 주소를 변경하면 답변이 중지됩니다.",
+  "libreChatConnectionChangeStopsReply": "Conduit이 이 서버에 연결하는 방식을 변경하면 답변이 중지됩니다.",
   "accountsAddressChangeAnyway": "그래도 변경",
   "accountsSignOutAnyway": "그래도 로그아웃",
   "accountsServerAddresses": "주소",
@@ -4394,6 +4399,12 @@
   "composerAttachPhotos": "사진",
   "modelPickerAppleOnDeviceSubtitle": "이 기기에서 실행, 오프라인 가능",
   "modelPickerApplePccSubtitle": "Apple의 비공개 서버에서 실행",
+  "modelPickerHermesSubtitle": "자체 호스팅 Hermes Agent",
+  "chatStatusSearchingKnowledge": "지식에서 “{query}” 검색 중",
+  "chatStatusSearching": "검색 중",
+  "chatStatusQuerying": "질의 중",
+  "chatStatusSources": "{count, plural, =0{출처를 찾지 못했습니다} other{출처 {count}개를 가져왔습니다}}",
+  "chatStatusProcessing": "처리 중",
   "accountsSavedServers": "저장된 서버",
   "computerEnabledDescription": "채팅에서 데스크톱 및 브라우저 세션을 보고 제어합니다.",
   "computerTrackpadHint": "밀어서 커서를 이동하세요. 탭하면 클릭, 길게 누르면 드래그, 두 손가락으로 스크롤합니다.",
@@ -5280,6 +5291,7 @@
   "hermesFilesOnlyInHermesChats": "Hermes는 자체 채팅에서만 파일을 받습니다.",
   "hermesFilesOnlyForHermesModels": "Hermes용으로 추가한 파일은 Hermes에만 전송됩니다. Hermes 모델을 선택하거나 파일을 제거하세요.",
   "fileRefusalImagesNotTaken": "이 Hermes 서버는 이미지를 읽을 수 없습니다. 메시지를 보내려면 이미지를 제거하세요.",
+  "fileRefusalModelReadsNoImages": "이 모델은 이미지를 읽지 않습니다. 이미지를 제거하거나 이미지를 읽는 모델을 선택하세요.",
   "fileRefusalPdfNotTaken": "이 Hermes 서버는 PDF를 읽을 수 없습니다. 대신 텍스트 또는 DOCX 파일을 첨부하세요.",
   "fileRefusalTooManyImages": "{count, plural, other{이미지는 최대 {count}개까지 첨부할 수 있습니다.}}",
   "fileRefusalTooManyFiles": "{count, plural, other{파일은 최대 {count}개까지 첨부할 수 있습니다.}}",
@@ -5293,6 +5305,7 @@
   "fileRefusalNotUtf8": "{name} 파일을 텍스트로 읽을 수 없습니다. UTF-8로 저장한 후 다시 첨부하세요.",
   "fileRefusalFileLocked": "{name} 파일은 암호로 보호되어 있습니다. 암호를 해제한 후 다시 첨부하세요.",
   "fileRefusalTooMuchText": "파일에 텍스트가 너무 많습니다. 하나를 제거하거나 더 짧은 파일을 첨부하세요.",
+  "fileRefusalTooMuchChatPdfText": "이 채팅에 PDF가 너무 많거나 너무 깁니다. 새 채팅을 시작하고 아직 필요한 PDF를 첨부하세요.",
   "fileRefusalAttachedElsewhere": "Hermes에서 이 파일을 사용할 수 없습니다. 제거한 후 이 기기에서 다시 첨부하세요.",
   "fileRefusalNotRegenerated": "재생성으로는 파일을 다시 보낼 수 없습니다. 파일을 첨부하여 메시지를 다시 보내세요.",
   "labsTitle": "실험실",
@@ -5333,6 +5346,18 @@
   },
   "memoryServerOff": "이 서버에서는 메모리가 꺼져 있습니다.",
   "ttsVoiceRequiresNetwork": "네트워크 필요",
+  "onDeviceSpeechNotWorking": "이 기기에서 기기 음성 인식이 작동하지 않습니다.",
+  "@onDeviceSpeechNotWorking": {
+    "description": "Error in a voice call or dictation when Android's own speech recognizer fails before it hears any words, in a chat whose server cannot take speech, or that has none."
+  },
+  "onDeviceSpeechNotWorkingUseServer": "이 기기에서 기기 음성 인식이 작동하지 않습니다. 설정 → 음성에서 음성 텍스트 변환을 서버로 전환하세요.",
+  "@onDeviceSpeechNotWorkingUseServer": {
+    "description": "The same error as onDeviceSpeechNotWorking, in a chat whose server could take the speech instead. Begins with that sentence. Speech to Text (sttSettings), Server (sttEngineServer) and Voice (voice) are the names shown in Settings."
+  },
+  "voiceCallPowerSaveBlockedNoServer": "절전 모드가 기기 내 음성 인식을 차단하고 있을 수 있습니다. 절전 모드를 끄세요.",
+  "@voiceCallPowerSaveBlockedNoServer": {
+    "description": "Error in a voice call or dictation when Android's own speech recognizer fails while Power saving is on, in a chat whose server cannot take speech, or that has none. The same words as voiceCallPowerSaveBlocked without the advice to switch to Server."
+  },
   "voiceCallPowerSaveBlocked": "절전 모드가 기기 내 음성 인식을 차단하고 있을 수 있습니다. 절전 모드를 끄거나 음성 텍스트 변환을 서버로 전환하세요.",
   "tailscaleTitle": "Tailscale",
   "tailscaleSubtitle": "Tailnet을 통해 개인 서버에 연결",
@@ -5403,5 +5428,6 @@
   "commandNoOutput": "출력 없음",
   "tailscaleAlwaysNotConnected": "이 서버는 항상 Tailscale을 사용하도록 설정되어 있지만 Tailscale이 연결되어 있지 않습니다.",
   "tailscaleAlwaysNotInBuild": "이 서버는 항상 Tailscale을 사용하도록 설정되어 있지만 Tailscale이 이 빌드에 포함되어 있지 않습니다.",
+  "tailscaleAlwaysNoRoute": "이 서버는 항상 Tailscale을 사용하도록 설정되어 있지만 Tailscale에 이 주소로 가는 경로가 없습니다.",
   "tailscaleAlwaysNote": "Conduit은 이 서버에 Tailscale을 통해서만 연결합니다. Tailscale이 연결되지 않은 동안에는 전혀 연결하지 않습니다."
 }

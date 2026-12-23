@@ -778,12 +778,14 @@ Future<void> runComparisonCompletion(
   requireOwner();
   if (isTemporaryChat(chatId)) return;
 
-  Map<String, dynamic>? userSettingsData;
-  String? userSystemPrompt;
-  try {
-    userSettingsData = await api.getUserSettings();
-    userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
-  } catch (_) {}
+  final turnUserSettings = await _TurnUserSettings.read(
+    ref,
+    first: () => api.getUserSettings(),
+    toolIds: toolIds,
+    terminalId: terminalId,
+  );
+  final userSettingsData = turnUserSettings.values;
+  final userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
   requireOwner();
   _rememberOpenWebUiUserSettings(
     ref,
@@ -887,21 +889,19 @@ Future<void> runComparisonCompletion(
     );
   }
 
-  List<Map<String, dynamic>>? toolServers;
   final admittedToolServers = <PersonalToolAdmission>[];
-  try {
-    toolServers = await _resolveToolServersForRequest(
-      api: api,
-      userSettings: userSettingsData,
-      selectedToolIds: toolIds,
-      personalConnectionsAvailable: _personalConnectionsAvailable(ref),
-      admitted: admittedToolServers,
-    );
-  } catch (_) {}
+  final toolServers = await _resolveToolServersForRequest(
+    ref,
+    api: api,
+    userSettings: userSettingsData,
+    selectedToolIds: toolIds,
+    terminalId: terminalId,
+    inOpenChat: live,
+    admitted: admittedToolServers,
+  );
   requireOwner();
 
-  final bgTasks = _buildOpenWebUiBackgroundTasks(
-    userSettings: userSettingsData,
+  Map<String, dynamic> bgTasks() => turnUserSettings.backgroundTasks(
     shouldGenerateTitle: _shouldGenerateQueuedTitle(
       messages,
       assistantMessageId: primary.assistantMessageId,
@@ -910,14 +910,14 @@ Future<void> runComparisonCompletion(
     webSearchEnabled: enableWebSearch,
     imageGenerationEnabled: enableImageGeneration,
   );
-  final isBackgroundFlow =
+  bool isBackgroundFlow() =>
       toolIdsForApi.isNotEmpty ||
       terminalId != null ||
       (toolServers != null && toolServers.isNotEmpty) ||
       enableWebSearch ||
       enableImageGeneration ||
       enableCodeInterpreter ||
-      bgTasks.isNotEmpty;
+      turnUserSettings.asksForTasks;
 
   Map<String, dynamic>? promptVars;
   Map<String, dynamic>? userMessageMap;
@@ -1144,7 +1144,7 @@ Future<void> runComparisonCompletion(
         workerManager: ref.read(workerManagerProvider),
         webSearchEnabled: enableWebSearch,
         imageGenerationEnabled: enableImageGeneration,
-        isBackgroundFlow: isBackgroundFlow,
+        isBackgroundFlow: isBackgroundFlow(),
         modelUsesReasoning: _modelUsesReasoning(slot.model),
         toolsEnabled:
             toolIdsForApi.isNotEmpty ||

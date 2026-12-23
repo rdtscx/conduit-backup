@@ -63,12 +63,14 @@ Future<void> runQueuedCompletion(
   requireActiveOwner();
   final activeConversation = ref.read(activeConversationProvider);
 
-  Map<String, dynamic>? userSettingsData;
-  String? userSystemPrompt;
-  try {
-    userSettingsData = await api.getUserSettings();
-    userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
-  } catch (_) {}
+  final turnUserSettings = await _TurnUserSettings.read(
+    ref,
+    first: () => api.getUserSettings(),
+    toolIds: toolIds,
+    terminalId: terminalId,
+  );
+  final userSettingsData = turnUserSettings.values;
+  final userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
   requireActiveOwner();
   _rememberOpenWebUiUserSettings(
     ref,
@@ -170,21 +172,19 @@ Future<void> runQueuedCompletion(
       sessionIdOverride ?? await _ensureConnectedSocketSessionId(socketService);
   requireActiveOwner();
 
-  List<Map<String, dynamic>>? toolServers;
   final admittedToolServers = <PersonalToolAdmission>[];
-  try {
-    toolServers = await _resolveToolServersForRequest(
-      api: api,
-      userSettings: userSettingsData,
-      selectedToolIds: toolIds,
-      personalConnectionsAvailable: _personalConnectionsAvailable(ref),
-      admitted: admittedToolServers,
-    );
-  } catch (_) {}
+  final toolServers = await _resolveToolServersForRequest(
+    ref,
+    api: api,
+    userSettings: userSettingsData,
+    selectedToolIds: toolIds,
+    terminalId: terminalId,
+    inOpenChat: true,
+    admitted: admittedToolServers,
+  );
   requireActiveOwner();
 
-  final bgTasks = _buildOpenWebUiBackgroundTasks(
-    userSettings: userSettingsData,
+  Map<String, dynamic> bgTasks() => turnUserSettings.backgroundTasks(
     shouldGenerateTitle: _shouldGenerateQueuedTitle(
       messages,
       assistantMessageId: assistantMessageId,
@@ -359,7 +359,7 @@ Future<void> runQueuedCompletion(
         enableWebSearch ||
         enableImageGeneration ||
         enableCodeInterpreter ||
-        bgTasks.isNotEmpty;
+        turnUserSettings.asksForTasks;
 
     final attached = await dispatchChatTransport(
       ref: ref,
@@ -481,12 +481,14 @@ Future<void> runHeadlessCompletion(
     return;
   }
 
-  Map<String, dynamic>? userSettingsData;
-  String? userSystemPrompt;
-  try {
-    userSettingsData = await api.getUserSettings();
-    userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
-  } catch (_) {}
+  final turnUserSettings = await _TurnUserSettings.read(
+    ref,
+    first: () => api.getUserSettings(),
+    toolIds: toolIds,
+    terminalId: terminalId,
+  );
+  final userSettingsData = turnUserSettings.values;
+  final userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
   requireCurrentOwner();
   _rememberOpenWebUiUserSettings(
     ref,
@@ -552,21 +554,19 @@ Future<void> runHeadlessCompletion(
       sessionIdOverride ?? await _ensureConnectedSocketSessionId(socketService);
   requireCurrentOwner();
 
-  List<Map<String, dynamic>>? toolServers;
   final admittedToolServers = <PersonalToolAdmission>[];
-  try {
-    toolServers = await _resolveToolServersForRequest(
-      api: api,
-      userSettings: userSettingsData,
-      selectedToolIds: toolIds,
-      personalConnectionsAvailable: _personalConnectionsAvailable(ref),
-      admitted: admittedToolServers,
-    );
-  } catch (_) {}
+  final toolServers = await _resolveToolServersForRequest(
+    ref,
+    api: api,
+    userSettings: userSettingsData,
+    selectedToolIds: toolIds,
+    terminalId: terminalId,
+    inOpenChat: false,
+    admitted: admittedToolServers,
+  );
   requireCurrentOwner();
 
-  final bgTasks = _buildOpenWebUiBackgroundTasks(
-    userSettings: userSettingsData,
+  Map<String, dynamic> bgTasks() => turnUserSettings.backgroundTasks(
     shouldGenerateTitle: _shouldGenerateQueuedTitle(
       messages,
       assistantMessageId: assistantMessageId,

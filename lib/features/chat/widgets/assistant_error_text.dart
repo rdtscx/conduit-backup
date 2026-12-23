@@ -1,6 +1,8 @@
 import 'package:conduit/l10n/app_localizations.dart';
+import 'package:conduit/shared/utils/file_refusal_text.dart';
 import 'package:conduit_core/features/chat/views/transcript_rows.dart';
 import 'package:conduit_core/models/chat_message.dart';
+import 'package:conduit_core/services/file_refusal.dart';
 
 /// What an assistant reply's error banner says, in [l10n]'s language.
 String assistantErrorText(AppLocalizations l10n, ChatMessageError error) {
@@ -17,6 +19,7 @@ String assistantErrorText(AppLocalizations l10n, ChatMessageError error) {
     AssistantErrorWording.directToolLoopNoAnswer => l10n.directToolLoopNoAnswer,
     AssistantErrorWording.heldReplyStillRunning => l10n.heldReplyStillRunning,
     AssistantErrorWording.channelSendError => l10n.channelSendError,
+    AssistantErrorWording.settingsUnread => l10n.settingsUnread,
     AssistantErrorWording.tetherRelayInterrupted => l10n.tetherRelayInterrupted,
     AssistantErrorWording.tetherRelayUnavailable => l10n.tetherRelayUnavailable,
     AssistantErrorWording.tetherRelayBusy => l10n.tetherRelayBusy,
@@ -26,10 +29,11 @@ String assistantErrorText(AppLocalizations l10n, ChatMessageError error) {
       l10n.tailscaleAlwaysNotConnected,
     AssistantErrorWording.tailscaleAlwaysNotInBuild =>
       l10n.tailscaleAlwaysNotInBuild,
-    AssistantErrorWording.fileRefusalAttachedElsewhere =>
-      l10n.fileRefusalAttachedElsewhere,
-    AssistantErrorWording.fileRefusalNotRegenerated =>
-      l10n.fileRefusalNotRegenerated,
+    AssistantErrorWording.tailscaleAlwaysNoRoute => l10n.tailscaleAlwaysNoRoute,
+    AssistantErrorWording.fileRefused => fileRefusalText(
+      l10n,
+      fileRefusalOfStoredText(error.content)!,
+    ),
     AssistantErrorWording.serverText => error.content!,
     AssistantErrorWording.generic =>
       'An error occurred while generating this response.',

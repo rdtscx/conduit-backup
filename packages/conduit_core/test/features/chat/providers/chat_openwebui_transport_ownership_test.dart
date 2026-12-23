@@ -68,7 +68,7 @@ import 'package:conduit_core/features/integrations/providers/personal_connection
 import 'package:conduit_core/features/tools/providers/tools_providers.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart'
-    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
+    show ApplyInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:riverpod/misc.dart' show Override;
 import 'package:riverpod/riverpod.dart';
@@ -76,6 +76,8 @@ import 'package:test/test.dart';
 
 import '../../../services/fake_engine_io_server.dart';
 import '../../../support/answers_read_hook.dart';
+import '../../../support/on_fake_time.dart';
+import '../../../support/read_tap.dart';
 
 class _SeededActive extends ActiveConversationNotifier {
   _SeededActive(this.initial);
@@ -656,7 +658,7 @@ class _GatedCompletionApi extends ApiService implements _AssistantIdSource {
     Map<String, dynamic>? modelItem,
     String? sessionIdOverride,
     List<Map<String, dynamic>>? toolServers,
-    Map<String, dynamic>? backgroundTasks,
+    Map<String, dynamic> Function()? backgroundTasks,
     String? responseMessageId,
     Map<String, dynamic>? userSettings,
     Map<String, dynamic>? globalParams,
@@ -970,8 +972,8 @@ class _PersistingSyncEngine extends SyncEngine {
 class _RemappingSyncEngine extends _PersistingSyncEngine {
   _RemappingSyncEngine(super.db, super.api, {required this.remapOnDrain});
 
-  final bool remapOnDrain;
-  void Function()? whileDraining;
+  bool remapOnDrain;
+  FutureOr<void> Function()? whileDraining, whileCreating;
   final _remaps = StreamController<RemapEvent>.broadcast(sync: true);
 
   @override
@@ -979,9 +981,12 @@ class _RemappingSyncEngine extends _PersistingSyncEngine {
 
   @override
   Future<void> drainNowForDatabase(AppDatabase expectedDatabase) async {
-    whileDraining?.call();
+    await whileDraining?.call();
     if (remapOnDrain) await landCreation();
   }
+
+  @override
+  Future<void> untilCreateTried(String chatId) async => whileCreating?.call();
 
   Future<String> localChatId() async => (await db.select(db.chats).get())
       .singleWhere((chat) => chat.id.startsWith('local:'))
@@ -1103,30 +1108,6 @@ class _VoiceMetadataApi extends _GatedCompletionApi {
     return [
       {'id': name.toLowerCase(), 'name': name},
     ];
-  }
-}
-
-/// Runs [onRead] once, as the next read of [table] (the outbox unless
-/// named) returns.
-class _ReadTap extends QueryInterceptor {
-  _ReadTap([this.table = 'outbox_ops']);
-
-  final String table;
-  void Function()? onRead;
-
-  @override
-  Future<List<Map<String, Object?>>> runSelect(
-    QueryExecutor executor,
-    String statement,
-    List<Object?> args,
-  ) async {
-    final rows = await executor.runSelect(statement, args);
-    final read = onRead;
-    if (read != null && statement.contains('FROM "$table"')) {
-      onRead = null;
-      read();
-    }
-    return rows;
   }
 }
 
@@ -3228,7 +3209,7 @@ void main() {
 
     test('a 409 whose account was switched while its chat was looked at asks '
         'the new server nothing', () async {
-      final reads = _ReadTap('chats');
+      final reads = ReadTap('chats');
       await db.close();
       db = AppDatabase(NativeDatabase.memory().interceptWith(reads));
       await _seedChat(db, chatId, assistantId: assistantId, withHistory: true);
@@ -4330,7 +4311,7 @@ void main() {
 
     test('a copy read straight from the server is read only as the account '
         'that asked for it', () async {
-      final reads = _ReadTap();
+      final reads = ReadTap();
       await db.close();
       db = AppDatabase(NativeDatabase.memory().interceptWith(reads));
       await seedTurn();
@@ -6834,17 +6815,19 @@ void main() {
           final api = _VoiceMetadataApi();
           final container = opened(api);
           // The user renames the chat while its title is being generated.
-          final renameSent = Completer<void>();
+          final (renaming, renameSent) = (Completer<void>(), Completer<void>());
           api.answering['title'] = () => unawaited(
             container.read(chatTitleLocksProvider).runExclusive(
               'server-chat',
               () async {
+                renaming.complete();
                 await renameSent.future;
                 api.serverTitle = 'My trip';
               },
             ),
           );
           await say(container);
+          await renaming.future;
           await pumpEventQueue();
           renameSent.complete();
           await made;
@@ -6957,22 +6940,58 @@ void main() {
           });
         }
 
-        for (final draining in [true, false]) {
-          test('is saved, and titled, though the scope of its call closed '
-              'while ${draining ? 'it was sent' : 'the model wrote'}', () async {
-            final api = _VoiceMetadataApi();
-            final engine = _RemappingSyncEngine(db, api, remapOnDrain: true);
-            final scope = ChatSessionScope.open(opened(api, engine: engine));
-            const model = Model(id: 'model-1', name: 'Model 1');
-            scope.container.read(selectedModelProvider.notifier).set(model);
-            if (draining) engine.whileDraining = scope.dispose;
-            if (!draining) api.answering['title'] = scope.dispose;
-            await say(scope.container);
-            await made;
+        Future<void> older() => Future.delayed(const Duration(minutes: 3));
+        for (final (closed, arrange)
+            in <(String, void Function(_RemappingSyncEngine, _VoiceMetadataApi, void Function()))>[
+          ('it was sent', (engine, _, close) => engine.whileDraining = close),
+          ('the model wrote', (_, api, close) => api.answering['title'] = close),
+          ('older writes went first, for longer than it waits for its own',
+            (engine, _, close) => engine.whileDraining = () {
+              close();
+              return older();
+            }),
+          ('another drain, busy that long, had its chat', (engine, _, close) => engine
+            ..remapOnDrain = false
+            ..whileDraining = close
+            ..whileCreating = () => older().whenComplete(
+              () => Timer(const Duration(minutes: 1), engine.landCreation),
+            )),
+        ]) {
+          test('is saved, and titled, though its call closed while $closed', () {
+            onFakeTime(() async {
+              final api = _VoiceMetadataApi();
+              final engine = _RemappingSyncEngine(db, api, remapOnDrain: true);
+              final scope = ChatSessionScope.open(opened(api, engine: engine));
+              const model = Model(id: 'model-1', name: 'Model 1');
+              scope.container.read(selectedModelProvider.notifier).set(model);
+              arrange(engine, api, scope.dispose);
+              await say(scope.container);
+              await made;
 
-            check(api.renamed).deepEquals([('server-chat', 'Weekend in Oslo')]);
+              check(api.renamed)
+                  .deepEquals([('server-chat', 'Weekend in Oslo')]);
+            });
           });
         }
+
+        test('keeps its first title when its creation failed, and lands later '
+            'than it waits, though other chats were still going out', () {
+          onFakeTime(() async {
+            final api = _VoiceMetadataApi();
+            final engine = _RemappingSyncEngine(db, api, remapOnDrain: false);
+            engine.whileDraining = () async {
+              final id = await engine.localChatId();
+              final create = await db.outboxDao.liveCreateForChat(id);
+              await db.outboxDao.markFailedRetryable(create!.seq,
+                  error: 'unreachable', nextAttemptAt: 0);
+              Timer(const Duration(seconds: 150), engine.landCreation);
+              await older();
+            };
+            await say(opened(api, engine: engine));
+            await made;
+            check(api.renamed).isEmpty();
+          });
+        });
       });
 
       test('an existing chat is admitted with its stored settings and replays them', () async {
@@ -15910,7 +15929,7 @@ class _FanOutApi extends ApiService implements _AssistantIdSource {
     Map<String, dynamic>? modelItem,
     String? sessionIdOverride,
     List<Map<String, dynamic>>? toolServers,
-    Map<String, dynamic>? backgroundTasks,
+    Map<String, dynamic> Function()? backgroundTasks,
     String? responseMessageId,
     Map<String, dynamic>? userSettings,
     Map<String, dynamic>? globalParams,

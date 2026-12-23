@@ -50,6 +50,7 @@ use crate::l10n::{ActiveL10n as _, L10n};
 use crate::stores::files::{
     FileRef, OpenWith, file_image_state, open_attachment, retry_file_image,
 };
+use crate::views::chat_pane::send_refusal::file_refusal_reason_text;
 use crate::views::words::{apple_error_text, refused_block};
 
 /// How long every chunk of an answer stays laid out for Find in Chat's
@@ -333,12 +334,12 @@ pub fn status_text(status: &MessageStatusDto, l10n: &L10n) -> String {
     let query = status.query.as_deref().filter(|q| !q.trim().is_empty());
     match (status.phrase, query, status.count) {
         (Some(StatusPhrase::KnowledgeSearch), Some(q), _) => {
-            l10n.desktop_status_searching_knowledge(q)
+            l10n.chat_status_searching_knowledge(q)
         }
-        (Some(StatusPhrase::Searching), _, _) => l10n.desktop_status_searching(),
-        (Some(StatusPhrase::Querying), _, _) => l10n.desktop_status_querying(),
-        (Some(StatusPhrase::SourcesRetrieved), _, Some(n)) => l10n.desktop_status_sources(n),
-        (Some(StatusPhrase::Processing), _, _) => l10n.desktop_status_processing(),
+        (Some(StatusPhrase::Searching), _, _) => l10n.chat_status_searching(),
+        (Some(StatusPhrase::Querying), _, _) => l10n.chat_status_querying(),
+        (Some(StatusPhrase::SourcesRetrieved), _, Some(n)) => l10n.chat_status_sources(n),
+        (Some(StatusPhrase::Processing), _, _) => l10n.chat_status_processing(),
         _ => status.description.clone(),
     }
 }
@@ -412,14 +413,15 @@ pub fn error_text(block: &MessageBlockDto, l10n: &L10n) -> String {
         // A message the send refused while preparing it: nothing went out,
         // and the question stays in the chat for Try Again.
         Some("messageNotSent") => Some(l10n.desktop_channel_send_failed()),
+        Some("settingsUnread") => Some(l10n.settings_unread()),
         // A relay to one of the user's Tether devices that failed.
         Some("tetherInterrupted") => Some(l10n.tether_relay_interrupted()),
         Some("tetherUnavailable") => Some(l10n.tether_relay_unavailable()),
         Some("tetherBusy") => Some(l10n.tether_relay_busy()),
-        // Files Hermes does not have, or that Regenerate cannot send.
-        Some("attachedElsewhere") => Some(l10n.file_refusal_attached_elsewhere()),
-        Some("notRegenerated") => Some(l10n.file_refusal_not_regenerated()),
-        Some(t) => refused_block(t, l10n).or_else(|| apple_error_text(t, l10n)),
+        Some(t) => refused_block(t, l10n)
+            .or_else(|| apple_error_text(t, l10n))
+            // A file the message's model did not take.
+            .or_else(|| file_refusal_reason_text(t, l10n)),
         None => None,
     };
     typed.unwrap_or_else(|| {

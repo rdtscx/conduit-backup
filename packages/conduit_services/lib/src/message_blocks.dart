@@ -31,7 +31,9 @@ import 'package:conduit_core/services/chat_completion_transport.dart'
     show
         isHeldReplyUnresolvedError,
         isMessageNotSentError,
+        isSettingsUnreadError,
         isTailscaleNotConnectedError,
+        isTailscaleNoRouteError,
         isTailscaleNotInBuildError;
 import 'package:conduit_core/services/structured_output.dart'
     show OutputCompactionStage, displayedChatFiles, outputCompactions;
@@ -307,9 +309,12 @@ final class MessageBlocks {
           // A message its send refused while preparing it.
           : isMessageNotSentError(block.text)
           ? 'messageNotSent'
+          : isSettingsUnreadError(block.text)
+          ? 'settingsUnread'
           // A server set to Always that Tailscale could not reach (#1860).
-          // Files Hermes does not have, or Regenerate cannot send.
-          : fileRefusalOfStoredText(block.text)?.name ??
+          // A file not taken. Only a reason whose sentence names nothing: a
+          // block has no place for a file's name or a limit.
+          : _bareFileRefusal(block.text) ??
                 tailscaleAlwaysErrorType(block.text) ??
                 switch (block.relayFailure) {
                   TetherRelayFailure.interrupted => 'tetherInterrupted',
@@ -849,5 +854,14 @@ List<ChangedFileDto> changedFileDtos(List<HermesDiffFile> files) =>
 String? tailscaleAlwaysErrorType(String? text) {
   if (isTailscaleNotConnectedError(text)) return 'tailscaleAlwaysNotConnected';
   if (isTailscaleNotInBuildError(text)) return 'tailscaleAlwaysNotInBuild';
+  if (isTailscaleNoRouteError(text)) return 'tailscaleAlwaysNoRoute';
   return null;
 }
+
+/// The reason a stored error refuses a file for, when its sentence takes no
+/// name and no limit; null otherwise.
+String? _bareFileRefusal(String? text) =>
+    switch (fileRefusalOfStoredText(text)) {
+      FileRefusal(:final reason, name: null, limit: null) => reason.name,
+      _ => null,
+    };
