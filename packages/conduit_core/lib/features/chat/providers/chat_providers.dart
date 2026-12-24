@@ -20,8 +20,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:clock/clock.dart' show clock;
-import 'package:dio/dio.dart' show CancelToken, DioException;
+import 'package:clock/clock.dart' show Clock, clock;
+import 'package:dio/dio.dart'
+    show CancelToken, DioException, DioExceptionType, RequestOptions;
 import 'package:drift/drift.dart' show Value;
 import 'package:meta/meta.dart';
 import 'package:conduit_core/utils/openwebui_request_variables.dart';
@@ -71,16 +72,17 @@ import 'package:collection/collection.dart'
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/daos/outbox_completion_answers.dart';
 import 'package:conduit_core/database/daos/outbox_dao.dart';
+import 'package:conduit_core/database/daos/unsent_chat_deletes.dart';
 import 'package:conduit_core/database/database_manager.dart';
 
 import 'package:conduit_core/database/database_provider.dart';
+import 'package:conduit_core/services/openwebui_answer_error.dart';
+import 'package:conduit_core/services/shown_answers.dart';
 import 'package:conduit_core/features/chat/services/openwebui_session_request.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_answering_providers.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_model_providers.dart'
     show libreChatModelCatalogProvider;
 import 'package:conduit_core/features/librechat/providers/librechat_sync_providers.dart';
-import 'package:conduit_core/features/librechat/models/librechat_message.dart'
-    show kLibreChatRootParentId;
 import 'package:conduit_core/features/librechat/models/librechat_model.dart';
 import 'package:conduit_core/features/librechat/models/librechat_share.dart';
 import 'package:conduit_core/features/librechat/models/librechat_tools.dart';
@@ -110,6 +112,8 @@ import 'package:conduit_core/database/mappers/note_mapper.dart'
 
 import 'package:conduit_core/providers/host_ports.dart';
 
+import 'package:conduit_core/providers/account_change_chats.dart'
+    show asItsOwners;
 import 'package:conduit_core/providers/answering_chats.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/sync/outbox_op_wait.dart';
@@ -119,10 +123,14 @@ import 'package:conduit_core/sync/clock.dart';
 
 import 'package:conduit_core/sync/id_remapper.dart';
 
+import 'package:conduit_core/features/tailscale/providers/tailscale_providers.dart'
+    show tailscaleRouterProvider;
 import 'package:conduit_core/features/tailscale/services/tailscale_route_refused.dart'
-    show tailscaleRefusalIn;
+    show TailscaleRouteRefused, tailscaleRefusalIn;
+import 'package:conduit_core/features/tailscale/services/tailscale_router.dart'
+    show TailscaleRefusedRoute;
 import 'package:conduit_core/sync/outbox_drainer.dart'
-    show OutboxDeferralException, TimedOutboxDeferral;
+    show OfflineOutboxDeferral, OutboxDeferralException, TimedOutboxDeferral;
 import 'package:conduit_core/sync/pull_sync.dart'
     show parseChatRowsWorker, savedMessages, tookCopy, tookMessage;
 import 'package:conduit_core/sync/sync_engine.dart';
@@ -130,7 +138,10 @@ import 'package:conduit_core/sync/sync_api_client.dart'
     show StaleParentRefusal, SyncTerminalException;
 
 import 'package:conduit_core/features/chat/providers/queued_completion_provider.dart'
-    show chatSessionScopedQueuedCompletionOverrides, queuedAnswerIds;
+    show
+        AnswerState,
+        answerStates,
+        chatSessionScopedQueuedCompletionOverrides;
 import 'package:conduit_core/features/chat/attachments/attachment_routing.dart';
 import 'package:conduit_core/features/chat/services/chat_model_service.dart';
 import 'package:conduit_core/features/chat/services/chat_send_route.dart';
@@ -253,6 +264,11 @@ import 'package:conduit_core/features/integrations/providers/personal_connection
     show personalConnectionsOfferedProvider, personalSelectionNoticeProvider;
 import 'package:conduit_core/features/tether/tether_offers.dart'
     show isTetherModel, tetherAnswerRecord;
+import 'package:conduit_core/features/chat/services/answer_failure_rules.dart';
+import 'package:conduit_core/features/librechat/models/librechat_message.dart';
+import 'package:conduit_core/features/librechat/models/librechat_stream_event.dart'
+    show LibreChatStreamFinal;
+import 'package:conduit_core/features/librechat/services/librechat_answer_errors.dart';
 import 'package:conduit_core/features/tether/tether_relay_failure.dart'
     show
         answerViaTether,
@@ -278,7 +294,8 @@ import 'package:conduit_core/features/chat/providers/chat_model_choice.dart';
 import 'package:conduit_core/providers/chat_picks_session.dart';
 import 'package:conduit_core/features/chat/services/reviewer_mode_service.dart';
 import 'package:conduit_core/features/notifications/services/notification_thread_clearer.dart'
-    show clearReadChatThreads;
+    show clearReadChatThreads, notificationsDeliveredNow;
+import 'package:conduit_core/ports/delivered_notifications_port.dart';
 import 'package:conduit_core/features/notifications/models/notification_scope.dart';
 import 'package:conduit_core/features/notifications/services/waiting_alerts.dart';
 import 'package:conduit_core/features/notifications/services/hermes_push_watches.dart'

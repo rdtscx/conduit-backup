@@ -3,18 +3,27 @@ import 'dart:convert';
 
 import 'package:checks/checks.dart';
 import 'package:clock/clock.dart';
+import 'package:conduit_core/database/app_database.dart' show AppDatabase;
+import 'package:conduit_core/database/daos/outbox_dao.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
+import 'package:conduit_core/features/chat/providers/chat_providers.dart'
+    show ChatSessionScope, openChatAnswersProvider;
 import 'package:conduit_core/features/chat/providers/openwebui_chat_prompt_provider.dart';
 import 'package:conduit_core/features/chat/providers/openwebui_waiting_forms.dart';
+import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/models/user.dart';
 import 'package:conduit_core/persistence/persistence_keys.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
 import 'package:conduit_core/ports/key_value_store.dart';
 import 'package:conduit_core/providers/answering_chats.dart';
-import 'package:conduit_core/providers/app_providers.dart'
-    show activeServerProvider, socketServiceProvider;
+import 'package:conduit_core/models/socket_transport_availability.dart';
+import 'package:conduit_core/providers/app_providers.dart';
+import 'package:conduit_core/services/connectivity_service.dart';
+import 'package:conduit_core/services/settings_service.dart';
 import 'package:conduit_core/services/socket_service.dart';
+import 'package:conduit_core/testing.dart' show openWebUiStorageOpenOverrides;
+import 'package:drift/native.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:riverpod/misc.dart' show Override;
 import 'package:riverpod/riverpod.dart';
@@ -47,6 +56,35 @@ class _Servers extends Notifier<int> {
 }
 
 final _serversProvider = NotifierProvider<_Servers, int>(_Servers.new);
+
+class _Person extends Notifier<String?> {
+  @override
+  String? build() => 'user-ada';
+
+  void become(String? id) => state = id;
+}
+
+/// The account's socket, which says when it has been closed.
+class _Socket extends SocketService {
+  _Socket(String token) : super(serverConfig: server, authToken: token);
+
+  static const server = ServerConfig(
+    id: 'server-1',
+    name: 'Harbour',
+    url: 'https://owui.example',
+  );
+
+  bool closed = false;
+
+  @override
+  void connectBestEffort({bool force = false, required String reason}) {}
+
+  @override
+  void dispose() {
+    closed = true;
+    super.dispose();
+  }
+}
 
 Map<String, dynamic> _form(String interaction) => <String, dynamic>{
   'mode': 'form',
@@ -278,6 +316,88 @@ void main() {
       check(c.read(openWebUiWaitingFormsProvider)).isEmpty();
     });
   });
+
+  // The answer of the first of two waiting messages has no stream here.
+  for (final (name, app, window, shown, stopped, takes) in [
+    ('of the open chat is taken', 'chat-1', null, true, false, 'app'),
+    (
+      'goes past a fork with the same answer to the chat itself',
+      'chat-fork',
+      'chat-1',
+      true,
+      false,
+      'window',
+    ),
+    (
+      'of a chat whose last window closed is cancelled',
+      null,
+      'chat-1',
+      false,
+      false,
+      null,
+    ),
+    ('of a stopped answer is cancelled', 'chat-1', null, true, true, null),
+  ]) {
+    test('a form no stream takes $name', () async {
+      final socket = _socketService();
+      addTearDown(socket.service.dispose);
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await db.outboxDao.enqueue(
+        kind: OutboxKind.requestCompletion,
+        chatId: 'chat-1',
+        payload: RequestCompletionPayload(
+          assistantMessageId: 'answer-1',
+          model: 'model-0',
+          submitted: true,
+          stopped: stopped,
+        ).toJson(),
+      );
+      final c = container(
+        socket: socket.service,
+        overrides: [
+          ...openWebUiStorageOpenOverrides(database: db),
+          isOnlineProvider.overrideWithValue(true),
+        ],
+      );
+      c.read(openWebUiWaitingFormsProvider);
+      final scope = ChatSessionScope.open(c, isShown: () => shown);
+      addTearDown(scope.dispose);
+      for (final (container, chat) in [(c, app), (scope.container, window)]) {
+        if (chat == null) continue;
+        container
+            .read(activeConversationProvider.notifier)
+            .set(
+              Conversation(
+                id: chat,
+                title: 'Berths',
+                createdAt: DateTime(2026),
+                updatedAt: DateTime(2026),
+              ),
+            );
+        container.listen(openChatAnswersProvider, (_, _) {});
+      }
+      await pumpEventQueue();
+
+      final replies = <Object?>[];
+      socket.service.debugHandleChatEvent(<String, dynamic>{
+        'chat_id': 'chat-1',
+        'message_id': 'answer-1',
+        'data': <String, dynamic>{
+          'type': 'request:elicitation',
+          'data': _form('i-1'),
+        },
+      }, replies.add);
+
+      check({
+        if (c.read(openWebUiLivePromptProvider) != null) 'app',
+        if (scope.container.read(openWebUiLivePromptProvider) != null) 'window',
+      }).deepEquals({?takes});
+      check(replies).deepEquals([
+        if (takes == null) {'action': 'cancel'},
+      ]);
+    });
+  }
 
   test('a waiting form\'s chat is kept by its id and deadline only, marked '
       'in the chat list, and let go once it is answered', () {
@@ -1052,6 +1172,101 @@ void main() {
       check(overA).isEmpty();
     });
   });
+
+  for (final (change, after) in [
+    ('another account signs in', 'user-ben'),
+    ('the account signs out', null),
+  ]) {
+    for (final otherwiseDue in [false, true]) {
+      test('$change${otherwiseDue ? ', the socket due anyway' : ''}: a form '
+          'behind another is cancelled while its connection is there', () async {
+        final person = NotifierProvider<_Person, String?>(_Person.new);
+        final transport = NotifierProvider<_Servers, int>(_Servers.new);
+        final sockets = <_Socket>[];
+        final c = ProviderContainer(
+          overrides: [
+            reviewerModeProvider.overrideWithValue(false),
+            isAuthenticatedProvider2.overrideWith(
+              (ref) => ref.watch(person) != null,
+            ),
+            authTokenProvider3.overrideWith(
+              (ref) => switch (ref.watch(person)) {
+                final id? => 'token-$id',
+                null => null,
+              },
+            ),
+            currentUserProvider2.overrideWith(
+              (ref) => switch (ref.watch(person)) {
+                final id? => User(
+                  id: id,
+                  username: id,
+                  email: '$id@example.test',
+                  role: 'user',
+                ),
+                null => null,
+              },
+            ),
+            activeServerProvider.overrideWith((ref) async => _Socket.server),
+            appSettingsProvider.overrideWithValue(const AppSettings()),
+            socketTransportOptionsProvider.overrideWith((ref) {
+              ref.watch(transport);
+              return const SocketTransportAvailability(
+                allowPolling: true,
+                allowWebsocketOnly: true,
+              );
+            }),
+            connectivityStatusProvider.overrideWithValue(
+              ConnectivityStatus.online,
+            ),
+            socketServiceFactoryProvider.overrideWithValue(({
+              required serverConfig,
+              required authToken,
+              required websocketOnly,
+              required allowWebsocketUpgrade,
+              required allowPolling,
+            }) {
+              sockets.add(_Socket(authToken));
+              return sockets.last;
+            }),
+          ],
+        );
+        addTearDown(c.dispose);
+        // As the app holds them.
+        c
+          ..listen(socketServiceProvider, (_, _) {})
+          ..listen(openWebUiWaitingFormsProvider, (_, _) {});
+        await pumpEventQueue();
+        final socket = sockets.single;
+        final heard = <String>[];
+        // The later one takes the screen, and the first waits behind it.
+        for (final chat in ['behind', 'shown']) {
+          c
+              .read(openWebUiLivePromptProvider.notifier)
+              .handleSocketRequest(
+                conversationId: chat,
+                type: 'request:elicitation',
+                data: _form('i-$chat'),
+                acknowledge: (answer) => heard.add(
+                  '$chat ${(answer as Map)['action']}'
+                  '${socket.closed ? ', too late' : ''}',
+                ),
+                socket: socket,
+              );
+        }
+        check(c.read(openWebUiWaitingFormsProvider)).length.equals(2);
+
+        if (otherwiseDue) c.read(transport.notifier).readAgain();
+        c.read(person.notifier).become(after);
+        await pumpEventQueue();
+
+        check(socket.closed).isTrue();
+        // The one on screen goes with its connection.
+        check(heard).deepEquals(['behind cancel']);
+        check(c.read(openWebUiWaitingFormsProvider)).isEmpty();
+        check(c.read(openWebUiLivePromptProvider)).isNull();
+      });
+    }
+  }
 
   test('another account lets every waiting form go', () {
     fakeAsync((time) {

@@ -17,7 +17,12 @@ import 'package:conduit_core/persistence/preferences_store.dart';
 import 'package:conduit_core/ports/key_value_store.dart';
 import 'package:conduit_core/ports/secure_key_value_store.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart'
-    show authTokenProvider3, currentUserProvider2, isAuthenticatedProvider2;
+    show
+        AuthNavigationState,
+        authNavigationStateProvider,
+        authTokenProvider3,
+        currentUserProvider2,
+        isAuthenticatedProvider2;
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/features/direct_connections/direct_connections.dart'
     show DirectModelId;
@@ -34,7 +39,8 @@ import 'package:conduit_core/features/hermes/providers/hermes_providers.dart'
         HermesConfigController,
         hermesCapabilitiesProvider,
         hermesConnectionGenerationProvider,
-        hermesConfigProvider;
+        hermesConfigProvider,
+        hermesSecretsLoadingProvider;
 import 'package:conduit_core/models/model.dart' as core;
 import 'package:conduit_core/models/tool.dart';
 import 'package:conduit_core/features/tools/providers/tool_sign_in_providers.dart';
@@ -188,6 +194,8 @@ void main() {
       WebSignInCallback(callbackUrl: '${started.callbackPrefix}?code=c'),
     );
     expect((done.id, done.needsSignIn), ('server:mcp:ferry', false));
+    await composer.signOutTool(const ToolSignInStart(toolId: 'x'));
+    expect(_ToolSignIns.signedOut, ['x']);
 
     for (final failure in ToolSignInFailure.values) {
       _ToolSignIns.failure = failure;
@@ -285,6 +293,63 @@ void main() {
       expect(options.hermesFiles, isFalse);
     },
   );
+
+  test("a window's features and call are its own model's, whatever the app has "
+      'selected', () async {
+    const plain = core.Model(
+      id: 'pebble',
+      name: 'Pebble',
+      capabilities: {'image_generation': false, 'web_search': false},
+    );
+    const able = core.Model(id: 'tide', name: 'Tide');
+    final hermes = hermesSyntheticModel();
+    Future<(bool, bool, bool)> offered(
+      core.Model selected,
+      core.Model? shown,
+    ) async {
+      final container = ProviderContainer(
+        overrides: [
+          apiServiceProvider.overrideWithValue(null),
+          reviewerModeProvider.overrideWithValue(false),
+          modelsProvider.overrideWithBuild((_, _) => [plain, able, hermes]),
+          authNavigationStateProvider.overrideWithValue(
+            AuthNavigationState.authenticated,
+          ),
+          userPermissionsProvider.overrideWith(
+            (ref) async => const {
+              'chat': {'call': false},
+            },
+          ),
+          hermesConfigProvider.overrideWithBuild(
+            (_, _) => const HermesConfig(
+              enabled: true,
+              baseUrl: 'https://hermes.example.test/v1',
+              apiKey: 'key',
+            ),
+          ),
+          hermesSecretsLoadingProvider.overrideWithBuild((_, _) => false),
+          hermesCapabilitiesProvider.overrideWith(
+            (ref) async => const HermesCapabilities(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(modelsProvider.future);
+      await container.read(userPermissionsProvider.future);
+      container.read(selectedModelProvider.notifier).set(selected);
+      final options = await ComposerService(
+        container,
+      ).options(ComposerOptionsQuery(modelId: shown?.id));
+      return (options.imageGeneration, options.webSearch, options.voiceCall);
+    }
+
+    expect(await offered(able, plain), (false, false, false));
+    expect(await offered(plain, able), (true, true, false));
+    expect(await offered(able, hermes), (true, true, true));
+    expect(await offered(hermes, able), (true, true, false));
+    // A call in a window without a model starts with the app's.
+    expect((await offered(hermes, null)).$3, isTrue);
+  });
 
   test(
     'placeholder follows the addressed model and a known Hermes bot only',
@@ -1086,6 +1151,10 @@ final class _ToolSignIns extends ToolSignIns {
   /// Whether a proxy's web page is the answer.
   static bool page = false;
   static ApiError? unread;
+  static final signedOut = <String>[];
+
+  @override
+  Future<void> signOut(String toolId) async => signedOut.add(toolId);
 
   @override
   String? build() => null;

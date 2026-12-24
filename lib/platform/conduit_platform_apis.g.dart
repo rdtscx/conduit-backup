@@ -6120,8 +6120,7 @@ class PlatformPushConfig {
   }
 }
 
-/// A decrypted push, handed to Dart while the app is in the foreground so the
-/// notification router decides between a banner and nothing.
+/// A decrypted push, handed to Dart while the app is in the foreground.
 class PlatformPushMessage {
   PlatformPushMessage({
     required this.sid,
@@ -9110,8 +9109,8 @@ abstract class NativeSheetFlutterApi {
 
   void commitEditProfile(PlatformNativeEditProfileCommittedEvent event);
 
-  /// Whether sign-in [sessionId]'s web view may load [url] in its main frame.
-  Future<bool> webSignInAllowsNavigation(String sessionId, String url);
+  /// Whether sign-in [sessionId]'s main frame may load [url]; null ends it.
+  Future<bool?> webSignInAllowsNavigation(String sessionId, String url);
 
   /// Whether sign-in [sessionId]'s web view, having loaded [url], should
   /// run its check.
@@ -9367,7 +9366,7 @@ abstract class NativeSheetFlutterApi {
           final String arg_sessionId = args[0]! as String;
           final String arg_url = args[1]! as String;
           try {
-            final bool output = await api.webSignInAllowsNavigation(
+            final bool? output = await api.webSignInAllowsNavigation(
               arg_sessionId,
               arg_url,
             );
@@ -9637,8 +9636,7 @@ class PushHostApi {
     return pigeonVar_replyValue! as bool;
   }
 
-  /// The current device token, registering for remote notifications first if
-  /// needed. Null when the transport is unavailable.
+  /// The device token, registering first if needed; null without the transport.
   Future<PlatformPushToken?> currentToken(
     PlatformPushTransport transport,
   ) async {
@@ -9830,6 +9828,68 @@ class PushHostApi {
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
       <Object?>[scope],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// The thread (iOS) or group (Android) of each one shown now, by its id.
+  Future<Map<String, String>> deliveredNotifications() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.conduit.PushHostApi.deliveredNotifications$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as Map<Object?, Object?>)
+        .cast<String, String>();
+  }
+
+  /// When the server built each reply push among them (Unix seconds), by its id.
+  Future<Map<String, int>> deliveredReplyTimes() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.conduit.PushHostApi.deliveredReplyTimes$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as Map<Object?, Object?>).cast<String, int>();
+  }
+
+  /// Removes those [deliveredNotifications] named [ids], and no other.
+  Future<void> cancelDelivered(List<String> ids) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.conduit.PushHostApi.cancelDelivered$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[ids],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 

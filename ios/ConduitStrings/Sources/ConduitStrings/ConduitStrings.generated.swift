@@ -101,6 +101,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Plány nejsou k dispozici"),
         "hermesNoSchedulesYet": .text("Žádné plány"),
         "hermesSchedulesSummary": .plural("Aktivní: %1$ld · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.one: "1 plán", .few: "%2$ld plány", .other: "%2$ld plánů"])]),
+        "hermesBotsLoadError": .text("Boty se nepodařilo načíst."),
         "hermesBotsTitle": .text("Boti"),
         "loadingShort": .text("Načítání"),
         "moveFolder": .text("Přesunout složku"),
@@ -115,6 +116,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Nešifrováno"),
+        "hermesRoomsLoadError": .text("Místnosti se nepodařilo načíst."),
         "hermesRoomsTitle": .text("Místnosti"),
         "hermesRoomNew": .text("Nová místnost"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bot", .few: "%1$ld boti", .many: "%1$ld botu", .other: "%1$ld botů"])]),
@@ -232,6 +234,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Tento server je nastaven tak, aby vždy používal Tailscale, a Tailscale není připojen."),
         "tailscaleAlwaysNotInBuild": .text("Tento server je nastaven tak, aby vždy používal Tailscale, který však není součástí tohoto sestavení."),
         "tailscaleAlwaysNoRoute": .text("Tento server je nastaven tak, aby vždy používal Tailscale, ale Tailscale nemá trasu k jeho adrese."),
+        "savedServersUnread": .text("Conduit se nemůže připojit, protože se nepodařilo načíst seznam uložených serverů: restartujte Conduit, nebo u tohoto serveru nastavte Směrování Tailscale na Pouze přímo."),
         "tetherRelayInterrupted": .text("Spojení s vaším zařízením bylo přerušeno. Operace mohla přesto proběhnout, proto ji před opakováním zkontrolujte."),
         "tetherRelayUnavailable": .text("Vaše zařízení teď není přes Tether dostupné. Zkontrolujte, že v něm Tether běží."),
         "tetherRelayBusy": .text("Vaše zařízení přes Tether zpracovává jiné požadavky. Zkuste to znovu, až skončí."),
@@ -371,6 +374,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Zahrnuje změny, které server ještě nepřijal."),
         "chatExportPreparing": .text("Připravuje se export…"),
         "chatBranchWaitForResponse": .text("Počkejte, až tato odpověď skončí."),
+        "chatBranchWaitForSend": .text("Zpráva v tomto chatu ještě nebyla odeslána. Počkejte, až se odešle, nebo ji zrušte a zkuste to znovu."),
         "copyLink": .text("Kopírovat odkaz"),
         "updateAndCopyLink": .text("Aktualizovat a zkopírovat odkaz"),
         "chatShareAudience": .text("Kdo má přístup"),
@@ -394,6 +398,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Dočasný chat se neukládá, takže nemá odkaz ke sdílení."),
         "chatShareUnavailableHermes": .text("Chaty Hermes nemají odkazy ke sdílení."),
         "chatShareUnavailableReadOnly": .text("Tento chat patří někomu jinému, takže ho nemůžete sdílet."),
+        "chatShareUnavailableUnsent": .text("Tento chat ještě není na vašem serveru. Sdílet ho půjde, až tam bude."),
         "queueDraftAction": .text("Do fronty"),
         "hermesTurnSteer": .text("Nasměrovat"),
         "hermesTurnSendNext": .text("Odeslat další"),
@@ -716,6 +721,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Zeitpläne nicht verfügbar"),
         "hermesNoSchedulesYet": .text("Keine Zeitpläne"),
         "hermesSchedulesSummary": .plural("%1$ld aktiv · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.one: "1 Zeitplan", .other: "%2$ld Zeitpläne"])]),
+        "hermesBotsLoadError": .text("Bots konnten nicht geladen werden."),
         "hermesBotsTitle": .text("Bots"),
         "loadingShort": .text("Laden"),
         "moveFolder": .text("Ordner verschieben"),
@@ -730,6 +736,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Nicht verschlüsselt"),
+        "hermesRoomsLoadError": .text("Räume konnten nicht geladen werden."),
         "hermesRoomsTitle": .text("Räume"),
         "hermesRoomNew": .text("Neuer Raum"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld Bot", .other: "%1$ld Bots"])]),
@@ -847,6 +854,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Dieser Server soll immer Tailscale verwenden, und Tailscale ist nicht verbunden."),
         "tailscaleAlwaysNotInBuild": .text("Dieser Server soll immer Tailscale verwenden, das in diesem Build nicht enthalten ist."),
         "tailscaleAlwaysNoRoute": .text("Dieser Server soll immer Tailscale verwenden, aber Tailscale hat keine Route zu seiner Adresse."),
+        "savedServersUnread": .text("Conduit kann keine Verbindung herstellen, weil die Liste deiner gespeicherten Server nicht gelesen werden konnte: Starte Conduit neu oder stelle das Tailscale-Routing dieses Servers auf „Nur direkt“."),
         "tetherRelayInterrupted": .text("Die Verbindung zu deinem Gerät wurde unterbrochen. Der Vorgang könnte trotzdem abgeschlossen sein, prüfe das also, bevor du es erneut versuchst."),
         "tetherRelayUnavailable": .text("Dein Gerät ist über Tether gerade nicht erreichbar. Prüfe, ob Tether darauf läuft."),
         "tetherRelayBusy": .text("Dein Gerät bearbeitet über Tether gerade andere Anfragen. Versuche es erneut, wenn sie abgeschlossen sind."),
@@ -986,6 +994,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Dies enthält Änderungen, die der Server noch nicht erhalten hat."),
         "chatExportPreparing": .text("Export wird vorbereitet…"),
         "chatBranchWaitForResponse": .text("Warte, bis diese Antwort fertig ist."),
+        "chatBranchWaitForSend": .text("Eine Nachricht in diesem Chat wurde noch nicht gesendet. Warte, bis sie gesendet ist, oder brich sie ab und versuche es dann erneut."),
         "copyLink": .text("Link kopieren"),
         "updateAndCopyLink": .text("Aktualisieren und Link kopieren"),
         "chatShareAudience": .text("Wer hat Zugriff"),
@@ -1009,6 +1018,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Ein temporärer Chat wird nicht gespeichert und hat daher keinen Link zum Teilen."),
         "chatShareUnavailableHermes": .text("Hermes-Chats haben keine Links zum Teilen."),
         "chatShareUnavailableReadOnly": .text("Dieser Chat gehört jemand anderem, daher kannst du ihn nicht teilen."),
+        "chatShareUnavailableUnsent": .text("Dieser Chat ist noch nicht auf deinem Server. Du kannst ihn teilen, sobald er dort ist."),
         "queueDraftAction": .text("In Warteschlange"),
         "hermesTurnSteer": .text("Steuern"),
         "hermesTurnSendNext": .text("Nächste senden"),
@@ -1331,6 +1341,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Las programaciones no están disponibles"),
         "hermesNoSchedulesYet": .text("Aún no hay programaciones"),
         "hermesSchedulesSummary": .plural("%1$ld activas · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.one: "1 programación", .other: "%2$ld programaciones"])]),
+        "hermesBotsLoadError": .text("No se pudieron cargar los bots."),
         "hermesBotsTitle": .text("Bots"),
         "loadingShort": .text("Cargando"),
         "moveFolder": .text("Mover carpeta"),
@@ -1345,6 +1356,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Sin cifrar"),
+        "hermesRoomsLoadError": .text("No se pudieron cargar las salas."),
         "hermesRoomsTitle": .text("Salas"),
         "hermesRoomNew": .text("Nueva sala"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bot", .other: "%1$ld bots"])]),
@@ -1462,6 +1474,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Este servidor está configurado para usar siempre Tailscale, y Tailscale no está conectado."),
         "tailscaleAlwaysNotInBuild": .text("Este servidor está configurado para usar siempre Tailscale, que no está incluido en esta compilación."),
         "tailscaleAlwaysNoRoute": .text("Este servidor está configurado para usar siempre Tailscale, pero Tailscale no tiene ninguna ruta a su dirección."),
+        "savedServersUnread": .text("Conduit no puede conectarse porque no pudo leer tu lista de servidores guardados: reinicia Conduit o cambia el Enrutamiento Tailscale de este servidor a Solo directo."),
         "tetherRelayInterrupted": .text("Se interrumpió la conexión con tu dispositivo. Puede que la operación haya terminado igualmente, así que compruébalo antes de volver a intentarlo."),
         "tetherRelayUnavailable": .text("Tu dispositivo no está disponible a través de Tether en este momento. Comprueba que Tether se esté ejecutando en él."),
         "tetherRelayBusy": .text("Tu dispositivo está ocupado con otras solicitudes a través de Tether. Vuelve a intentarlo cuando terminen."),
@@ -1601,6 +1614,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Incluye cambios que el servidor aún no ha recibido."),
         "chatExportPreparing": .text("Preparando la exportación…"),
         "chatBranchWaitForResponse": .text("Espera a que termine esta respuesta."),
+        "chatBranchWaitForSend": .text("Un mensaje de este chat aún no se ha enviado. Espera a que se envíe o cancélalo y vuelve a intentarlo."),
         "copyLink": .text("Copiar enlace"),
         "updateAndCopyLink": .text("Actualizar y copiar enlace"),
         "chatShareAudience": .text("Quién tiene acceso"),
@@ -1624,6 +1638,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Un chat temporal no se guarda, así que no tiene un enlace para compartir."),
         "chatShareUnavailableHermes": .text("Los chats de Hermes no tienen enlaces para compartir."),
         "chatShareUnavailableReadOnly": .text("Este chat pertenece a otra persona, así que no puedes compartirlo."),
+        "chatShareUnavailableUnsent": .text("Este chat aún no está en tu servidor. Podrás compartirlo cuando lo esté."),
         "queueDraftAction": .text("En cola"),
         "hermesTurnSteer": .text("Guiar"),
         "hermesTurnSendNext": .text("Enviar siguiente"),
@@ -1946,6 +1961,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Planifications indisponibles"),
         "hermesNoSchedulesYet": .text("Aucune planification pour le moment"),
         "hermesSchedulesSummary": .plural("%1$ld actives · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.one: "1 planification", .other: "%2$ld planifications"])]),
+        "hermesBotsLoadError": .text("Impossible de charger les bots."),
         "hermesBotsTitle": .text("Bots"),
         "loadingShort": .text("Chargement"),
         "moveFolder": .text("Déplacer le dossier"),
@@ -1960,6 +1976,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Non chiffré"),
+        "hermesRoomsLoadError": .text("Impossible de charger les salons."),
         "hermesRoomsTitle": .text("Salons"),
         "hermesRoomNew": .text("Nouveau salon"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bot", .other: "%1$ld bots"])]),
@@ -2077,6 +2094,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Ce serveur est configuré pour toujours utiliser Tailscale, et Tailscale n'est pas connecté."),
         "tailscaleAlwaysNotInBuild": .text("Ce serveur est configuré pour toujours utiliser Tailscale, qui n'est pas inclus dans cette version."),
         "tailscaleAlwaysNoRoute": .text("Ce serveur est configuré pour toujours utiliser Tailscale, mais Tailscale n'a aucune route vers son adresse."),
+        "savedServersUnread": .text("Conduit ne peut pas se connecter, car il n'a pas pu lire votre liste de serveurs enregistrés : redémarrez Conduit ou réglez le Routage Tailscale de ce serveur sur Direct uniquement."),
         "tetherRelayInterrupted": .text("La connexion à votre appareil a été interrompue. L'opération a peut-être abouti malgré tout ; vérifiez avant de réessayer."),
         "tetherRelayUnavailable": .text("Votre appareil n'est pas joignable via Tether pour le moment. Vérifiez que Tether y est en cours d'exécution."),
         "tetherRelayBusy": .text("Votre appareil traite d'autres requêtes via Tether. Réessayez lorsqu'elles seront terminées."),
@@ -2216,6 +2234,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Cela inclut des modifications que le serveur n'a pas encore reçues."),
         "chatExportPreparing": .text("Préparation de l'export…"),
         "chatBranchWaitForResponse": .text("Attendez la fin de cette réponse."),
+        "chatBranchWaitForSend": .text("Un message de cette discussion n'a pas encore été envoyé. Attendez son envoi ou annulez-le, puis réessayez."),
         "copyLink": .text("Copier le lien"),
         "updateAndCopyLink": .text("Mettre à jour et copier le lien"),
         "chatShareAudience": .text("Qui a accès"),
@@ -2239,6 +2258,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Une conversation temporaire n'est pas enregistrée, elle n'a donc pas de lien à partager."),
         "chatShareUnavailableHermes": .text("Les conversations Hermes n'ont pas de liens à partager."),
         "chatShareUnavailableReadOnly": .text("Cette conversation appartient à quelqu'un d'autre, vous ne pouvez donc pas la partager."),
+        "chatShareUnavailableUnsent": .text("Cette conversation n'est pas encore sur votre serveur. Vous pourrez la partager dès qu'elle y sera."),
         "queueDraftAction": .text("Mettre en file"),
         "hermesTurnSteer": .text("Orienter"),
         "hermesTurnSendNext": .text("Envoyer le suivant"),
@@ -2561,6 +2581,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Pianificazioni non disponibili"),
         "hermesNoSchedulesYet": .text("Nessuna pianificazione"),
         "hermesSchedulesSummary": .plural("%1$ld attive · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.one: "1 pianificazione", .other: "%2$ld pianificazioni"])]),
+        "hermesBotsLoadError": .text("Impossibile caricare i bot."),
         "hermesBotsTitle": .text("Bot"),
         "loadingShort": .text("Caricamento"),
         "moveFolder": .text("Sposta cartella"),
@@ -2575,6 +2596,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Non crittografato"),
+        "hermesRoomsLoadError": .text("Impossibile caricare le stanze."),
         "hermesRoomsTitle": .text("Stanze"),
         "hermesRoomNew": .text("Nuova stanza"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bot", .other: "%1$ld bot"])]),
@@ -2692,6 +2714,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Questo server è impostato per usare sempre Tailscale, e Tailscale non è connesso."),
         "tailscaleAlwaysNotInBuild": .text("Questo server è impostato per usare sempre Tailscale, che non è incluso in questa build."),
         "tailscaleAlwaysNoRoute": .text("Questo server è impostato per usare sempre Tailscale, ma Tailscale non ha una route verso il suo indirizzo."),
+        "savedServersUnread": .text("Conduit non può connettersi perché non è riuscito a leggere l'elenco dei server salvati: riavvia Conduit o imposta il Routing Tailscale di questo server su Solo diretto."),
         "tetherRelayInterrupted": .text("La connessione al tuo dispositivo si è interrotta. L'operazione potrebbe essere comunque riuscita, quindi controlla prima di riprovare."),
         "tetherRelayUnavailable": .text("Il tuo dispositivo non è raggiungibile tramite Tether al momento. Controlla che Tether sia in esecuzione."),
         "tetherRelayBusy": .text("Il tuo dispositivo è occupato con altre richieste tramite Tether. Riprova quando saranno terminate."),
@@ -2831,6 +2854,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Include modifiche che il server non ha ancora ricevuto."),
         "chatExportPreparing": .text("Preparazione dell'esportazione…"),
         "chatBranchWaitForResponse": .text("Attendi che questa risposta finisca."),
+        "chatBranchWaitForSend": .text("Un messaggio in questa chat non è ancora stato inviato. Attendi l'invio o annullalo, poi riprova."),
         "copyLink": .text("Copia link"),
         "updateAndCopyLink": .text("Aggiorna e copia link"),
         "chatShareAudience": .text("Chi ha accesso"),
@@ -2854,6 +2878,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Una chat temporanea non viene salvata, quindi non ha un link da condividere."),
         "chatShareUnavailableHermes": .text("Le chat di Hermes non hanno link da condividere."),
         "chatShareUnavailableReadOnly": .text("Questa chat appartiene a qualcun altro, quindi non puoi condividerla."),
+        "chatShareUnavailableUnsent": .text("Questa chat non è ancora sul tuo server. Potrai condividerla quando ci sarà."),
         "queueDraftAction": .text("Metti in coda"),
         "hermesTurnSteer": .text("Orienta"),
         "hermesTurnSendNext": .text("Invia successivo"),
@@ -3176,6 +3201,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("スケジュールを利用できません"),
         "hermesNoSchedulesYet": .text("スケジュールはありません"),
         "hermesSchedulesSummary": .plural("%1$ld 件が有効 · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.other: "%2$ld 件のスケジュール"])]),
+        "hermesBotsLoadError": .text("ボットを読み込めませんでした。"),
         "hermesBotsTitle": .text("ボット"),
         "loadingShort": .text("読み込み中"),
         "moveFolder": .text("フォルダーを移動"),
@@ -3190,6 +3216,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("暗号化なし"),
+        "hermesRoomsLoadError": .text("ルームを読み込めませんでした。"),
         "hermesRoomsTitle": .text("ルーム"),
         "hermesRoomNew": .text("新しいルーム"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "%1$ld体のボット"])]),
@@ -3307,6 +3334,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("このサーバーは常に Tailscale を使うよう設定されていますが、Tailscale が接続されていません。"),
         "tailscaleAlwaysNotInBuild": .text("このサーバーは常に Tailscale を使うよう設定されていますが、Tailscale はこのビルドに含まれていません。"),
         "tailscaleAlwaysNoRoute": .text("このサーバーは常に Tailscale を使うよう設定されていますが、Tailscale にはこのアドレスへの経路がありません。"),
+        "savedServersUnread": .text("保存済みサーバーの一覧を読み取れなかったため、Conduit は接続できません。Conduit を再起動するか、このサーバーの「Tailscale ルーティング」を「直接接続のみ」に設定してください。"),
         "tetherRelayInterrupted": .text("デバイスとの接続が中断されました。処理は完了している可能性があるため、もう一度実行する前に確認してください。"),
         "tetherRelayUnavailable": .text("現在、Tether 経由でデバイスに接続できません。デバイスで Tether が実行されていることを確認してください。"),
         "tetherRelayBusy": .text("デバイスは Tether 経由でほかのリクエストを処理中です。完了してからもう一度お試しください。"),
@@ -3446,6 +3474,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("サーバーがまだ受信していない変更も含まれます。"),
         "chatExportPreparing": .text("エクスポートを準備しています…"),
         "chatBranchWaitForResponse": .text("この回答が完了するまでお待ちください。"),
+        "chatBranchWaitForSend": .text("このチャットには未送信のメッセージがあります。送信されるまで待つか、キャンセルしてから、もう一度お試しください。"),
         "copyLink": .text("リンクをコピー"),
         "updateAndCopyLink": .text("更新してリンクをコピー"),
         "chatShareAudience": .text("アクセスできるユーザー"),
@@ -3469,6 +3498,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("一時チャットは保存されないため、共有するリンクがありません。"),
         "chatShareUnavailableHermes": .text("Hermes のチャットには共有するリンクがありません。"),
         "chatShareUnavailableReadOnly": .text("このチャットは他のユーザーのものなので、共有できません。"),
+        "chatShareUnavailableUnsent": .text("このチャットはまだサーバーにありません。サーバーに保存されると共有できます。"),
         "queueDraftAction": .text("キューに追加"),
         "hermesTurnSteer": .text("誘導"),
         "hermesTurnSendNext": .text("次を送信"),
@@ -3791,6 +3821,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("일정을 사용할 수 없음"),
         "hermesNoSchedulesYet": .text("아직 일정 없음"),
         "hermesSchedulesSummary": .plural("활성 %1$ld개 · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.other: "일정 %2$ld개"])]),
+        "hermesBotsLoadError": .text("봇을 불러올 수 없습니다."),
         "hermesBotsTitle": .text("봇"),
         "loadingShort": .text("로딩 중"),
         "moveFolder": .text("폴더 이동"),
@@ -3805,6 +3836,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("암호화되지 않음"),
+        "hermesRoomsLoadError": .text("룸을 불러올 수 없습니다."),
         "hermesRoomsTitle": .text("룸"),
         "hermesRoomNew": .text("새 룸"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "봇 %1$ld개"])]),
@@ -3922,6 +3954,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("이 서버는 항상 Tailscale을 사용하도록 설정되어 있지만 Tailscale이 연결되어 있지 않습니다."),
         "tailscaleAlwaysNotInBuild": .text("이 서버는 항상 Tailscale을 사용하도록 설정되어 있지만 Tailscale이 이 빌드에 포함되어 있지 않습니다."),
         "tailscaleAlwaysNoRoute": .text("이 서버는 항상 Tailscale을 사용하도록 설정되어 있지만 Tailscale에 이 주소로 가는 경로가 없습니다."),
+        "savedServersUnread": .text("저장된 서버 목록을 읽지 못해 Conduit이 연결할 수 없습니다. Conduit을 다시 시작하거나 이 서버의 Tailscale 라우팅을 '직접 연결만'으로 설정하세요."),
         "tetherRelayInterrupted": .text("기기와의 연결이 끊겼습니다. 작업이 이미 완료되었을 수 있으니 다시 시도하기 전에 확인하세요."),
         "tetherRelayUnavailable": .text("지금은 Tether를 통해 기기에 연결할 수 없습니다. 기기에서 Tether가 실행 중인지 확인하세요."),
         "tetherRelayBusy": .text("기기가 Tether를 통해 다른 요청을 처리하고 있습니다. 완료된 후 다시 시도하세요."),
@@ -4061,6 +4094,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("서버가 아직 받지 못한 변경 사항도 포함됩니다."),
         "chatExportPreparing": .text("내보내기 준비 중…"),
         "chatBranchWaitForResponse": .text("이 응답이 끝날 때까지 기다려 주세요."),
+        "chatBranchWaitForSend": .text("이 채팅에 아직 전송되지 않은 메시지가 있습니다. 전송될 때까지 기다리거나 취소한 후 다시 시도해 주세요."),
         "copyLink": .text("링크 복사"),
         "updateAndCopyLink": .text("업데이트하고 링크 복사"),
         "chatShareAudience": .text("액세스 권한이 있는 사람"),
@@ -4084,6 +4118,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("임시 채팅은 저장되지 않아 공유할 링크가 없습니다."),
         "chatShareUnavailableHermes": .text("Hermes 채팅에는 공유할 링크가 없습니다."),
         "chatShareUnavailableReadOnly": .text("이 채팅은 다른 사람의 것이므로 공유할 수 없습니다."),
+        "chatShareUnavailableUnsent": .text("이 채팅은 아직 서버에 없습니다. 서버에 저장되면 공유할 수 있습니다."),
         "queueDraftAction": .text("대기열에 추가"),
         "hermesTurnSteer": .text("조정"),
         "hermesTurnSendNext": .text("다음 보내기"),
@@ -4406,6 +4441,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Planningen niet beschikbaar"),
         "hermesNoSchedulesYet": .text("Geen planningen"),
         "hermesSchedulesSummary": .plural("%1$ld actief · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.one: "1 planning", .other: "%2$ld planningen"])]),
+        "hermesBotsLoadError": .text("Bots konden niet worden geladen."),
         "hermesBotsTitle": .text("Bots"),
         "loadingShort": .text("Laden"),
         "moveFolder": .text("Map verplaatsen"),
@@ -4420,6 +4456,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Niet versleuteld"),
+        "hermesRoomsLoadError": .text("Ruimtes konden niet worden geladen."),
         "hermesRoomsTitle": .text("Ruimtes"),
         "hermesRoomNew": .text("Nieuwe ruimte"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bot", .other: "%1$ld bots"])]),
@@ -4537,6 +4574,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Deze server is ingesteld om altijd Tailscale te gebruiken, en Tailscale is niet verbonden."),
         "tailscaleAlwaysNotInBuild": .text("Deze server is ingesteld om altijd Tailscale te gebruiken, dat niet in deze build zit."),
         "tailscaleAlwaysNoRoute": .text("Deze server is ingesteld om altijd Tailscale te gebruiken, maar Tailscale heeft geen route naar het adres."),
+        "savedServersUnread": .text("Conduit kan geen verbinding maken omdat de lijst met opgeslagen servers niet kon worden gelezen: start Conduit opnieuw of zet de Tailscale-routering van deze server op Alleen direct."),
         "tetherRelayInterrupted": .text("De verbinding met je apparaat is onderbroken. De bewerking kan toch zijn voltooid, dus controleer dat voordat je het opnieuw probeert."),
         "tetherRelayUnavailable": .text("Je apparaat is nu niet bereikbaar via Tether. Controleer of Tether erop draait."),
         "tetherRelayBusy": .text("Je apparaat is via Tether bezig met andere verzoeken. Probeer het opnieuw als die klaar zijn."),
@@ -4676,6 +4714,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Dit omvat wijzigingen die de server nog niet heeft ontvangen."),
         "chatExportPreparing": .text("Export voorbereiden…"),
         "chatBranchWaitForResponse": .text("Wacht tot dit antwoord klaar is."),
+        "chatBranchWaitForSend": .text("Een bericht in deze chat is nog niet verzonden. Wacht tot het is verzonden of annuleer het en probeer het opnieuw."),
         "copyLink": .text("Link kopiëren"),
         "updateAndCopyLink": .text("Bijwerken en link kopiëren"),
         "chatShareAudience": .text("Wie heeft toegang"),
@@ -4699,6 +4738,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Een tijdelijke chat wordt niet opgeslagen, dus er is geen link om te delen."),
         "chatShareUnavailableHermes": .text("Hermes-chats hebben geen links om te delen."),
         "chatShareUnavailableReadOnly": .text("Deze chat is van iemand anders, dus je kunt hem niet delen."),
+        "chatShareUnavailableUnsent": .text("Deze chat staat nog niet op je server. Je kunt hem delen zodra hij daar staat."),
         "queueDraftAction": .text("In wachtrij"),
         "hermesTurnSteer": .text("Bijsturen"),
         "hermesTurnSendNext": .text("Volgende verzenden"),
@@ -5021,6 +5061,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Harmonogramy niedostępne"),
         "hermesNoSchedulesYet": .text("Brak harmonogramów"),
         "hermesSchedulesSummary": .plural("%1$#@active_1@ · %2$#@total_2@", [.init(name: "active_1", argument: 1, cases: [.one: "%1$ld aktywny", .few: "%1$ld aktywne", .many: "%1$ld aktywnych", .other: "%1$ld aktywnych"]), .init(name: "total_2", argument: 2, cases: [.one: "%2$ld harmonogram", .few: "%2$ld harmonogramy", .many: "%2$ld harmonogramów", .other: "%2$ld harmonogramu"])]),
+        "hermesBotsLoadError": .text("Nie można wczytać botów."),
         "hermesBotsTitle": .text("Boty"),
         "loadingShort": .text("Wczytywanie"),
         "moveFolder": .text("Przenieś folder"),
@@ -5035,6 +5076,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Bez szyfrowania"),
+        "hermesRoomsLoadError": .text("Nie można wczytać pokojów."),
         "hermesRoomsTitle": .text("Pokoje"),
         "hermesRoomNew": .text("Nowy pokój"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bot", .few: "%1$ld boty", .many: "%1$ld botów", .other: "%1$ld bota"])]),
@@ -5152,6 +5194,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Ten serwer ma zawsze używać Tailscale, a Tailscale nie jest połączony."),
         "tailscaleAlwaysNotInBuild": .text("Ten serwer ma zawsze używać Tailscale, który nie jest dołączony do tej kompilacji."),
         "tailscaleAlwaysNoRoute": .text("Ten serwer ma zawsze używać Tailscale, ale Tailscale nie ma trasy do jego adresu."),
+        "savedServersUnread": .text("Conduit nie może się połączyć, ponieważ nie udało się odczytać listy zapisanych serwerów: uruchom Conduit ponownie albo ustaw Routing Tailscale tego serwera na Tylko bezpośrednio."),
         "tetherRelayInterrupted": .text("Połączenie z Twoim urządzeniem zostało przerwane. Operacja mogła się mimo to zakończyć, więc sprawdź to przed ponowną próbą."),
         "tetherRelayUnavailable": .text("Twoje urządzenie jest teraz niedostępne przez Tether. Sprawdź, czy działa na nim Tether."),
         "tetherRelayBusy": .text("Twoje urządzenie obsługuje przez Tether inne żądania. Spróbuj ponownie, gdy się zakończą."),
@@ -5291,6 +5334,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Obejmuje zmiany, których serwer jeszcze nie otrzymał."),
         "chatExportPreparing": .text("Przygotowywanie eksportu…"),
         "chatBranchWaitForResponse": .text("Poczekaj, aż ta odpowiedź się zakończy."),
+        "chatBranchWaitForSend": .text("Wiadomość w tym czacie nie została jeszcze wysłana. Poczekaj na jej wysłanie lub anuluj ją, a potem spróbuj ponownie."),
         "copyLink": .text("Kopiuj link"),
         "updateAndCopyLink": .text("Zaktualizuj i skopiuj link"),
         "chatShareAudience": .text("Kto ma dostęp"),
@@ -5314,6 +5358,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Czat tymczasowy nie jest zapisywany, więc nie ma linku do udostępnienia."),
         "chatShareUnavailableHermes": .text("Czaty Hermes nie mają linków do udostępnienia."),
         "chatShareUnavailableReadOnly": .text("Ten czat należy do kogoś innego, więc nie możesz go udostępnić."),
+        "chatShareUnavailableUnsent": .text("Tego czatu nie ma jeszcze na Twoim serwerze. Udostępnisz go, gdy się tam znajdzie."),
         "queueDraftAction": .text("Dodaj do kolejki"),
         "hermesTurnSteer": .text("Skieruj"),
         "hermesTurnSendNext": .text("Wyślij następne"),
@@ -5636,6 +5681,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Расписания недоступны"),
         "hermesNoSchedulesYet": .text("Пока нет расписаний"),
         "hermesSchedulesSummary": .format("Активно %1$ld из %2$ld"),
+        "hermesBotsLoadError": .text("Не удалось загрузить ботов."),
         "hermesBotsTitle": .text("Боты"),
         "loadingShort": .text("Загрузка"),
         "moveFolder": .text("Переместить папку"),
@@ -5650,6 +5696,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Без шифрования"),
+        "hermesRoomsLoadError": .text("Не удалось загрузить комнаты."),
         "hermesRoomsTitle": .text("Комнаты"),
         "hermesRoomNew": .text("Новая комната"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld бот", .few: "%1$ld бота", .many: "%1$ld ботов", .other: "%1$ld бота"])]),
@@ -5767,6 +5814,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Этот сервер настроен всегда использовать Tailscale, а Tailscale не подключён."),
         "tailscaleAlwaysNotInBuild": .text("Этот сервер настроен всегда использовать Tailscale, который не включён в эту сборку."),
         "tailscaleAlwaysNoRoute": .text("Этот сервер настроен всегда использовать Tailscale, но у Tailscale нет маршрута к его адресу."),
+        "savedServersUnread": .text("Conduit не может подключиться, потому что не удалось прочитать список сохранённых серверов: перезапустите Conduit или выберите для этого сервера в «Маршрутизация Tailscale» вариант «Только напрямую»."),
         "tetherRelayInterrupted": .text("Соединение с вашим устройством прервалось. Операция могла всё же завершиться, поэтому проверьте это, прежде чем повторять."),
         "tetherRelayUnavailable": .text("Ваше устройство сейчас недоступно через Tether. Убедитесь, что на нём запущен Tether."),
         "tetherRelayBusy": .text("Ваше устройство обрабатывает через Tether другие запросы. Повторите попытку, когда они завершатся."),
@@ -5906,6 +5954,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Включает изменения, которые сервер ещё не получил."),
         "chatExportPreparing": .text("Подготовка экспорта…"),
         "chatBranchWaitForResponse": .text("Дождитесь завершения этого ответа."),
+        "chatBranchWaitForSend": .text("Сообщение в этом чате ещё не отправлено. Дождитесь отправки или отмените его, затем попробуйте снова."),
         "copyLink": .text("Копировать ссылку"),
         "updateAndCopyLink": .text("Обновить и копировать ссылку"),
         "chatShareAudience": .text("У кого есть доступ"),
@@ -5929,6 +5978,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Временный чат не сохраняется, поэтому у него нет ссылки для общего доступа."),
         "chatShareUnavailableHermes": .text("У чатов Hermes нет ссылок для общего доступа."),
         "chatShareUnavailableReadOnly": .text("Этот чат принадлежит другому пользователю, поэтому вы не можете им поделиться."),
+        "chatShareUnavailableUnsent": .text("Этого чата ещё нет на вашем сервере. Поделиться им можно будет, когда он там появится."),
         "queueDraftAction": .text("В очередь"),
         "hermesTurnSteer": .text("Направить"),
         "hermesTurnSendNext": .text("Отправить следующее"),
@@ -6251,6 +6301,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Plány nie sú k dispozícii"),
         "hermesNoSchedulesYet": .text("Žiadne plány"),
         "hermesSchedulesSummary": .plural("Aktívne: %1$ld · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.one: "1 plán", .few: "%2$ld plány", .other: "%2$ld plánov"])]),
+        "hermesBotsLoadError": .text("Botov sa nepodarilo načítať."),
         "hermesBotsTitle": .text("Boti"),
         "loadingShort": .text("Načítava sa"),
         "moveFolder": .text("Presunúť priečinok"),
@@ -6265,6 +6316,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Nešifrované"),
+        "hermesRoomsLoadError": .text("Miestnosti sa nepodarilo načítať."),
         "hermesRoomsTitle": .text("Miestnosti"),
         "hermesRoomNew": .text("Nová miestnosť"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bot", .few: "%1$ld boti", .many: "%1$ld bota", .other: "%1$ld botov"])]),
@@ -6382,6 +6434,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("Tento server je nastavený tak, aby vždy používal Tailscale, a Tailscale nie je pripojený."),
         "tailscaleAlwaysNotInBuild": .text("Tento server je nastavený tak, aby vždy používal Tailscale, ktorý však nie je súčasťou tejto zostavy."),
         "tailscaleAlwaysNoRoute": .text("Tento server je nastavený tak, aby vždy používal Tailscale, ale Tailscale nemá trasu k jeho adrese."),
+        "savedServersUnread": .text("Conduit sa nemôže pripojiť, pretože sa nepodarilo načítať zoznam uložených serverov: reštartujte Conduit alebo pri tomto serveri nastavte Smerovanie Tailscale na Len priamo."),
         "tetherRelayInterrupted": .text("Spojenie s vaším zariadením sa prerušilo. Operácia mohla aj tak prebehnúť, preto ju pred opakovaním skontrolujte."),
         "tetherRelayUnavailable": .text("Vaše zariadenie teraz nie je cez Tether dostupné. Skontrolujte, či je na ňom spustený Tether."),
         "tetherRelayBusy": .text("Vaše zariadenie cez Tether spracúva iné požiadavky. Skúste to znova, keď sa dokončia."),
@@ -6521,6 +6574,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("Zahŕňa zmeny, ktoré server ešte neprijal."),
         "chatExportPreparing": .text("Pripravuje sa export…"),
         "chatBranchWaitForResponse": .text("Počkajte, kým sa táto odpoveď dokončí."),
+        "chatBranchWaitForSend": .text("Správa v tomto chate ešte nebola odoslaná. Počkajte, kým sa odošle, alebo ju zrušte a skúste to znova."),
         "copyLink": .text("Kopírovať odkaz"),
         "updateAndCopyLink": .text("Aktualizovať a skopírovať odkaz"),
         "chatShareAudience": .text("Kto má prístup"),
@@ -6544,6 +6598,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("Dočasný chat sa neukladá, takže nemá odkaz na zdieľanie."),
         "chatShareUnavailableHermes": .text("Chaty Hermes nemajú odkazy na zdieľanie."),
         "chatShareUnavailableReadOnly": .text("Tento chat patrí niekomu inému, takže ho nemôžete zdieľať."),
+        "chatShareUnavailableUnsent": .text("Tento chat ešte nie je na vašom serveri. Zdieľať ho budete môcť, keď tam bude."),
         "queueDraftAction": .text("Do fronty"),
         "hermesTurnSteer": .text("Nasmerovať"),
         "hermesTurnSendNext": .text("Odoslať ďalšie"),
@@ -6866,6 +6921,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("定时任务不可用"),
         "hermesNoSchedulesYet": .text("暂无定时任务"),
         "hermesSchedulesSummary": .plural("%1$ld 个已启用 · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.other: "共 %2$ld 个定时任务"])]),
+        "hermesBotsLoadError": .text("无法加载机器人。"),
         "hermesBotsTitle": .text("机器人"),
         "loadingShort": .text("加载中"),
         "moveFolder": .text("移动文件夹"),
@@ -6880,6 +6936,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("未加密"),
+        "hermesRoomsLoadError": .text("无法加载房间。"),
         "hermesRoomsTitle": .text("房间"),
         "hermesRoomNew": .text("新建房间"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "%1$ld 个机器人"])]),
@@ -6997,6 +7054,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("此服务器设置为始终使用 Tailscale，但 Tailscale 未连接。"),
         "tailscaleAlwaysNotInBuild": .text("此服务器设置为始终使用 Tailscale，但此构建未包含 Tailscale。"),
         "tailscaleAlwaysNoRoute": .text("此服务器设置为始终使用 Tailscale，但 Tailscale 没有到其地址的路由。"),
+        "savedServersUnread": .text("Conduit 无法连接，因为无法读取已保存的服务器列表：请重启 Conduit，或将此服务器的“Tailscale 路由”设为“仅直连”。"),
         "tetherRelayInterrupted": .text("与您设备的连接已中断。操作可能已经完成，请在重试前先确认。"),
         "tetherRelayUnavailable": .text("目前无法通过 Tether 连接到您的设备。请确认设备上的 Tether 正在运行。"),
         "tetherRelayBusy": .text("您的设备正在通过 Tether 处理其他请求。请在完成后重试。"),
@@ -7136,6 +7194,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("其中包含服务器尚未收到的更改。"),
         "chatExportPreparing": .text("正在准备导出…"),
         "chatBranchWaitForResponse": .text("请等待此回复完成。"),
+        "chatBranchWaitForSend": .text("此聊天中有一条消息尚未发送。请等待发送完成或取消该消息，然后重试。"),
         "copyLink": .text("复制链接"),
         "updateAndCopyLink": .text("更新并复制链接"),
         "chatShareAudience": .text("谁有访问权限"),
@@ -7159,6 +7218,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("临时聊天不会被保存，因此没有可分享的链接。"),
         "chatShareUnavailableHermes": .text("Hermes 聊天没有可分享的链接。"),
         "chatShareUnavailableReadOnly": .text("此聊天属于其他人，因此你无法分享。"),
+        "chatShareUnavailableUnsent": .text("此聊天尚未保存到你的服务器。保存后即可分享。"),
         "queueDraftAction": .text("加入队列"),
         "hermesTurnSteer": .text("引导"),
         "hermesTurnSendNext": .text("发送下一条"),
@@ -7481,6 +7541,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("無法使用排程"),
         "hermesNoSchedulesYet": .text("沒有排程"),
         "hermesSchedulesSummary": .plural("%1$ld 個已啟用 · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.other: "共 %2$ld 個排程"])]),
+        "hermesBotsLoadError": .text("無法載入機器人。"),
         "hermesBotsTitle": .text("機器人"),
         "loadingShort": .text("加載中"),
         "moveFolder": .text("移動資料夾"),
@@ -7495,6 +7556,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("未加密"),
+        "hermesRoomsLoadError": .text("無法載入房間。"),
         "hermesRoomsTitle": .text("房間"),
         "hermesRoomNew": .text("新增房間"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "%1$ld 個機器人"])]),
@@ -7612,6 +7674,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("此伺服器設定為一律使用 Tailscale，但 Tailscale 未連線。"),
         "tailscaleAlwaysNotInBuild": .text("此伺服器設定為一律使用 Tailscale，但此建置未包含 Tailscale。"),
         "tailscaleAlwaysNoRoute": .text("此伺服器設定為一律使用 Tailscale，但 Tailscale 沒有通往其位址的路由。"),
+        "savedServersUnread": .text("Conduit 無法連線，因為無法讀取已儲存的伺服器清單：請重新啟動 Conduit，或將此伺服器的「Tailscale 路由」設為「僅直連」。"),
         "tetherRelayInterrupted": .text("與您裝置的連線已中斷。操作可能已經完成，請在重試前先確認。"),
         "tetherRelayUnavailable": .text("目前無法透過 Tether 連線到您的裝置。請確認裝置上的 Tether 正在執行。"),
         "tetherRelayBusy": .text("您的裝置正在透過 Tether 處理其他要求。請在完成後再試一次。"),
@@ -7751,6 +7814,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("其中包含伺服器尚未收到的變更。"),
         "chatExportPreparing": .text("正在準備匯出…"),
         "chatBranchWaitForResponse": .text("請等待此回覆完成。"),
+        "chatBranchWaitForSend": .text("此聊天中有一則訊息尚未傳送。請等待傳送完成或取消該訊息，然後再試一次。"),
         "copyLink": .text("複製連結"),
         "updateAndCopyLink": .text("更新並複製連結"),
         "chatShareAudience": .text("誰有存取權"),
@@ -7774,6 +7838,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("臨時聊天不會被儲存，因此沒有可分享的連結。"),
         "chatShareUnavailableHermes": .text("Hermes 聊天沒有可分享的連結。"),
         "chatShareUnavailableReadOnly": .text("此聊天屬於其他人，因此你無法分享。"),
+        "chatShareUnavailableUnsent": .text("此聊天尚未儲存到你的伺服器。儲存後即可分享。"),
         "queueDraftAction": .text("加入佇列"),
         "hermesTurnSteer": .text("引導"),
         "hermesTurnSendNext": .text("傳送下一則"),
@@ -8096,6 +8161,7 @@ extension ConduitStrings {
         "hermesSchedulesUnavailable": .text("Schedules unavailable"),
         "hermesNoSchedulesYet": .text("No schedules"),
         "hermesSchedulesSummary": .plural("%1$ld active · %2$#@total_1@", [.init(name: "total_1", argument: 2, cases: [.one: "1 schedule", .other: "%2$ld schedules"])]),
+        "hermesBotsLoadError": .text("Couldn't load bots."),
         "hermesBotsTitle": .text("Bots"),
         "loadingShort": .text("Loading"),
         "moveFolder": .text("Move Folder"),
@@ -8110,6 +8176,7 @@ extension ConduitStrings {
         "hermesDesktopGateway": .text("Desktop Gateway"),
         "hermesModeResponsesApi": .text("Responses API"),
         "hermesNotEncrypted": .text("Not encrypted"),
+        "hermesRoomsLoadError": .text("Couldn't load rooms."),
         "hermesRoomsTitle": .text("Rooms"),
         "hermesRoomNew": .text("New Room"),
         "hermesRoomBotCount": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "%1$ld bot", .other: "%1$ld bots"])]),
@@ -8227,6 +8294,7 @@ extension ConduitStrings {
         "tailscaleAlwaysNotConnected": .text("This server is set to always use Tailscale, and Tailscale isn't connected."),
         "tailscaleAlwaysNotInBuild": .text("This server is set to always use Tailscale, which isn't included in this build."),
         "tailscaleAlwaysNoRoute": .text("This server is set to always use Tailscale, but Tailscale has no route to its address."),
+        "savedServersUnread": .text("Conduit can't connect because it couldn't read your list of saved servers: restart Conduit, or set this server's Tailscale routing to Direct only."),
         "tetherRelayInterrupted": .text("The connection to your device was interrupted. It may have finished anyway, so check before you try again."),
         "tetherRelayUnavailable": .text("Your device isn't available through Tether right now. Check that Tether is running on it."),
         "tetherRelayBusy": .text("Your device is busy with other requests through Tether. Try again when they finish."),
@@ -8366,6 +8434,7 @@ extension ConduitStrings {
         "chatExportUnsentNote": .text("This includes changes the server has not received yet."),
         "chatExportPreparing": .text("Preparing export…"),
         "chatBranchWaitForResponse": .text("Wait for this response to finish."),
+        "chatBranchWaitForSend": .text("A message in this chat hasn't been sent yet. Wait for it to send or cancel it, then try again."),
         "copyLink": .text("Copy Link"),
         "updateAndCopyLink": .text("Update and Copy Link"),
         "chatShareAudience": .text("Who Has Access"),
@@ -8389,6 +8458,7 @@ extension ConduitStrings {
         "chatShareUnavailableTemporary": .text("A temporary chat is not saved, so it has no link to share."),
         "chatShareUnavailableHermes": .text("Hermes chats have no links to share."),
         "chatShareUnavailableReadOnly": .text("This chat belongs to someone else, so you can't share it."),
+        "chatShareUnavailableUnsent": .text("This chat isn't on your server yet. You can share it once it is."),
         "queueDraftAction": .text("Queue"),
         "hermesTurnSteer": .text("Steer"),
         "hermesTurnSendNext": .text("Send Next"),
@@ -8712,6 +8782,7 @@ extension ConduitStrings {
     ("hermesSchedulesLoading", \.hermesSchedulesLoading),
     ("hermesSchedulesUnavailable", \.hermesSchedulesUnavailable),
     ("hermesNoSchedulesYet", \.hermesNoSchedulesYet),
+    ("hermesBotsLoadError", \.hermesBotsLoadError),
     ("hermesBotsTitle", \.hermesBotsTitle),
     ("loadingShort", \.loadingShort),
     ("moveFolder", \.moveFolder),
@@ -8726,6 +8797,7 @@ extension ConduitStrings {
     ("hermesDesktopGateway", \.hermesDesktopGateway),
     ("hermesModeResponsesApi", \.hermesModeResponsesApi),
     ("hermesNotEncrypted", \.hermesNotEncrypted),
+    ("hermesRoomsLoadError", \.hermesRoomsLoadError),
     ("hermesRoomsTitle", \.hermesRoomsTitle),
     ("hermesRoomNew", \.hermesRoomNew),
     ("yesterday", \.yesterday),
@@ -8823,6 +8895,7 @@ extension ConduitStrings {
     ("tailscaleAlwaysNotConnected", \.tailscaleAlwaysNotConnected),
     ("tailscaleAlwaysNotInBuild", \.tailscaleAlwaysNotInBuild),
     ("tailscaleAlwaysNoRoute", \.tailscaleAlwaysNoRoute),
+    ("savedServersUnread", \.savedServersUnread),
     ("tetherRelayInterrupted", \.tetherRelayInterrupted),
     ("tetherRelayUnavailable", \.tetherRelayUnavailable),
     ("tetherRelayBusy", \.tetherRelayBusy),
@@ -8948,6 +9021,7 @@ extension ConduitStrings {
     ("chatExportUnsentNote", \.chatExportUnsentNote),
     ("chatExportPreparing", \.chatExportPreparing),
     ("chatBranchWaitForResponse", \.chatBranchWaitForResponse),
+    ("chatBranchWaitForSend", \.chatBranchWaitForSend),
     ("copyLink", \.copyLink),
     ("updateAndCopyLink", \.updateAndCopyLink),
     ("chatShareAudience", \.chatShareAudience),
@@ -8971,6 +9045,7 @@ extension ConduitStrings {
     ("chatShareUnavailableTemporary", \.chatShareUnavailableTemporary),
     ("chatShareUnavailableHermes", \.chatShareUnavailableHermes),
     ("chatShareUnavailableReadOnly", \.chatShareUnavailableReadOnly),
+    ("chatShareUnavailableUnsent", \.chatShareUnavailableUnsent),
     ("queueDraftAction", \.queueDraftAction),
     ("hermesTurnSteer", \.hermesTurnSteer),
     ("hermesTurnSendNext", \.hermesTurnSendNext),
@@ -9615,6 +9690,11 @@ extension ConduitStrings {
     self.table.format("hermesSchedulesSummary", [a1, a2])
   }
 
+  /// Couldn't load bots.
+  ///
+  /// Shown under the Bots header in the Hermes sidebar tab when that list could not be loaded; a Retry button follows.
+  public var hermesBotsLoadError: String { self.table.text("hermesBotsLoadError") }
+
   /// Bots
   ///
   /// Section title above the Hermes Bot Mode roster.
@@ -9684,6 +9764,11 @@ extension ConduitStrings {
   ///
   /// Marker added to a Hermes connection's summary line when it sends credentials over plain HTTP to another device.
   public var hermesNotEncrypted: String { self.table.text("hermesNotEncrypted") }
+
+  /// Couldn't load rooms.
+  ///
+  /// Shown under the Rooms header in the Hermes sidebar tab when that list could not be loaded; a Retry button follows.
+  public var hermesRoomsLoadError: String { self.table.text("hermesRoomsLoadError") }
 
   /// Rooms
   ///
@@ -10309,6 +10394,11 @@ extension ConduitStrings {
   ///
   /// Shown where a request to a server whose Tailscale routing is Always was not sent because inbuilt Tailscale is connected but the tailnet has no route to the server's address (a public address, or a name outside the tailnet).
   public var tailscaleAlwaysNoRoute: String { self.table.text("tailscaleAlwaysNoRoute") }
+
+  /// Conduit can't connect because it couldn't read your list of saved servers: restart Conduit, or set this server's Tailscale routing to Direct only.
+  ///
+  /// Shown where a request was not sent because a list of saved servers could not be read, so Conduit cannot tell whether the address belongs to a server set to Always use Tailscale. Names the way out; use the locale's own words for tailscaleServerRoutingLabel and tailscaleServerRoutingNever.
+  public var savedServersUnread: String { self.table.text("savedServersUnread") }
 
   /// The connection to your device was interrupted. It may have finished anyway, so check before you try again.
   ///
@@ -11033,6 +11123,11 @@ extension ConduitStrings {
   /// Shown instead of changing branches or forking while a response is still being generated.
   public var chatBranchWaitForResponse: String { self.table.text("chatBranchWaitForResponse") }
 
+  /// A message in this chat hasn't been sent yet. Wait for it to send or cancel it, then try again.
+  ///
+  /// Shown instead of duplicating a chat, changing its branches or editing its answers while a message in it is still waiting to be sent (offline, or its sending failed). The waiting message has a Cancel button.
+  public var chatBranchWaitForSend: String { self.table.text("chatBranchWaitForSend") }
+
   /// Copy Link
   ///
   /// Button label to copy a newly created shared chat URL.
@@ -11147,6 +11242,11 @@ extension ConduitStrings {
   ///
   /// Shown on the native iPhone chat page when Share Chat is asked for another user's chat reached through a shared folder: its server refuses any change.
   public var chatShareUnavailableReadOnly: String { self.table.text("chatShareUnavailableReadOnly") }
+
+  /// This chat isn't on your server yet. You can share it once it is.
+  ///
+  /// Said in place of the share options when Share Chat is asked for a chat started offline that waits on the device until its Open WebUI server has made it. No link can exist before that.
+  public var chatShareUnavailableUnsent: String { self.table.text("chatShareUnavailableUnsent") }
 
   /// Queue
   ///

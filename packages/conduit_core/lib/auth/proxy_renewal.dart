@@ -1,7 +1,7 @@
 import 'package:collection/collection.dart' show MapEquality;
 import 'package:dio/dio.dart' show DioException;
 import 'package:meta/meta.dart';
-import 'package:riverpod/riverpod.dart' show AsyncValue;
+import 'package:riverpod/riverpod.dart' show AsyncValue, ProviderContainer;
 
 import 'package:conduit_core/auth/api_auth_interceptor.dart'
     show AuthFailureKind;
@@ -116,6 +116,22 @@ Future<bool> _isUser(
   } finally {
     api.dispose();
   }
+}
+
+/// Whether the session in use as this is called still is, when the result is:
+/// what a window opened for one account brings back, however late, is never
+/// used with another's.
+bool Function() sessionStillInUse(ProviderContainer container) {
+  ({String? account, String? token}) read() => (
+    account: container.read(activeServerProvider).value?.id,
+    token: container.read(authStateManagerProvider).value?.token,
+  );
+  final asked = read();
+  return () {
+    final now = read();
+    return now.account == asked.account &&
+        sameOpenWebUiSession(now.token, asked.token);
+  };
 }
 
 /// A renewal whose captured session is not the renewed account's own user
@@ -267,19 +283,23 @@ Future<bool> renewProxySessionInPlace(
   // through cookies this renewal left there. Another route in use, or a newer
   // sign-in's cookies, is not this renewal's to report on.
   Future<bool> stillThroughThis() async {
-    final now = (await storage.getServerConfigsStrict())
-        .where((config) => config.id == activeServer.id)
-        .firstOrNull;
-    if (now == null ||
-        !route.sameSessionOwner(
-          OpenWebUiEndpoint(
-            id: route.id,
-            url: now.url,
-            mtlsCertificateChainPem: now.mtlsCertificateChainPem,
-            mtlsPrivateKeyPem: now.mtlsPrivateKeyPem,
-            mtlsPrivateKeyPassword: now.mtlsPrivateKeyPassword,
-          ),
-        )) {
+    final registry = await storage.getOpenWebUiRegistryStrict();
+    final selection = storage.endpointSelection;
+    final now = registry.project(
+      activeServer.id,
+      selectedEndpoints: selection,
+    );
+    if (now == null) return false;
+    // By its id too: another route can share the address and the cookies, and
+    // reach the server where this one does not.
+    final inUse = _routeOf(
+      registry,
+      now.id,
+      renewedProxyRouteId(registry, now, selection: selection),
+    );
+    if (inUse == null ||
+        inUse.id != route.id ||
+        !route.sameSessionOwner(inUse)) {
       return false;
     }
     final cookies = _sessionHeaders(now.customHeaders);

@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:conduit/l10n/app_localizations.dart';
 import 'package:conduit/platform/tailscale_webview_proxy.dart';
 import 'package:conduit_core/features/tailscale/models/tailscale_models.dart';
 import 'package:conduit_core/features/tailscale/services/tailscale_router.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -584,6 +586,60 @@ void main() {
   });
 
   group('a sign-in page gate', () {
+    // Which list, address and node count is the router's own test
+    // (tailscale_router_drafts_test.dart).
+    test('asks about an unread saved-server list with the routing its own '
+        'host has', () {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final own = Uri.parse('https://chat.example/login');
+      final other = Uri.parse('https://idp.example.org/');
+      final router = TailscaleRouter()
+        ..updateState(
+          config: const TailscaleConfig(),
+          status: const TailscaleStatus(),
+        )
+        ..setServerOverrides(const [], heldBack: true);
+      for (final (platform, routing, notReady, failed, stopped) in [
+        (TargetPlatform.iOS, ServerTailscaleRouting.auto, true, true, true),
+        (TargetPlatform.iOS, ServerTailscaleRouting.never, true, true, true),
+        // Android's rule leaves it out, where one is in force: what failed to
+        // load under it did for a reason of its own.
+        (
+          TargetPlatform.android,
+          ServerTailscaleRouting.never,
+          true,
+          false,
+          true,
+        ),
+        (
+          TargetPlatform.iOS,
+          ServerTailscaleRouting.always,
+          false,
+          false,
+          false,
+        ),
+      ]) {
+        debugDefaultTargetPlatformOverride = platform;
+        final gate = TailscaleWebViewGate(
+          'https://chat.example',
+          routing,
+          router: router,
+          sync: WebViewProxySync<TailscaleRouter>((_, _) async => true),
+        );
+        expect(
+          [
+            gate.serversUnread(),
+            gate.serversUnread(at: own),
+            gate.serversUnread(stopped: own),
+            gate.serversUnread(at: other),
+          ],
+          [notReady, failed, stopped, true],
+          reason: '$platform, $routing',
+        );
+        gate.dispose();
+      }
+    });
+
     const draft = 'https://draft.internal.lan';
     TailscaleRouter loading() => TailscaleRouter()
       ..updateState(
@@ -797,6 +853,241 @@ void main() {
       });
     });
 
+    NavigationAction going(String url, {bool frame = false}) =>
+        NavigationAction(
+          request: URLRequest(url: WebUri(url)),
+          isForMainFrame: !frame,
+        );
+
+    /// What `stops` answers for [url], null while it waits, and the hosts the
+    /// page was told of.
+    (bool? Function(), List<String>) stopping(
+      FakeAsync time,
+      TailscaleWebViewGate gate,
+      String url, {
+      bool frame = false,
+    }) {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      bool? stopped;
+      final told = <String>[];
+      unawaited(
+        gate
+            .stops(going(url, frame: frame), (why) {
+              final host = Uri.parse(url).host;
+              final words = why(l10n);
+              told.add(words == l10n.signInNeedsTailscale(host) ? host : words);
+            })
+            .then((it) => stopped = it),
+      );
+      time.flushMicrotasks();
+      return (() => stopped, told);
+    }
+
+    TailscaleRouter withAlways() => loading()
+      ..setServerOverrides(const [
+        (
+          url: 'https://ai.internal.lan:8443',
+          routing: ServerTailscaleRouting.always,
+        ),
+      ]);
+
+    // #2143: iOS 16, and an Android web view before 89 while the node is not
+    // ready, take no rule: a redirect would go over the ordinary network.
+    test('stops a later address that needs a rule not in force, and tells '
+        'only the page itself', () {
+      for (final inForce in [false, true]) {
+        for (final (url, needsRule) in [
+          ('https://ai.internal.lan/login', true),
+          // Always is by server, the rule by host.
+          ('http://ai.internal.lan/', true),
+          ('https://nas.tail1234.ts.net/', true),
+          ('https://100.64.1.5/', true),
+          ('https://idp.example.org/authorize?next=ai.internal.lan', false),
+          // The page's own host keeps the page's own routing.
+          ('https://own.tail1234.ts.net/callback', false),
+          ('conduit://ai.internal.lan/callback', false),
+          ('about:blank', false),
+        ]) {
+          for (final frame in [false, true]) {
+            fakeAsync((time) {
+              final gate = TailscaleWebViewGate(
+                'https://own.tail1234.ts.net',
+                ServerTailscaleRouting.never,
+                router: withAlways(),
+                sync: WebViewProxySync<TailscaleRouter>(
+                  (_, _) async => inForce,
+                ),
+              );
+              final (stopped, told) = stopping(time, gate, url, frame: frame);
+              final stops = needsRule && !inForce;
+              final reason = '$url, frame $frame, in force $inForce';
+              expect(stopped(), stops, reason: reason);
+              expect(told, [
+                if (stops && !frame) Uri.parse(url).host,
+              ], reason: reason);
+              gate.dispose();
+              time.flushMicrotasks();
+            });
+          }
+        }
+      }
+    });
+
+    // An iOS rule for a host names the hosts under it too, Android's does not:
+    // no more is stopped than the rule would have covered.
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      test('covers what the rule would on ${platform.name}', () {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final iOS = platform == TargetPlatform.iOS;
+        for (final (url, stops) in [
+          ('https://ai.internal.lan/', true),
+          ('https://AI.internal.lan./', true),
+          ('https://login.ai.internal.lan/', iOS),
+          ('https://xai.internal.lan/', false),
+          ('https://nas.tail1234.ts.net/', true),
+          ('https://[fd7a:115c:a1e0::5]/', true),
+        ]) {
+          fakeAsync((time) {
+            final gate = TailscaleWebViewGate(
+              'https://own.example.com',
+              ServerTailscaleRouting.auto,
+              router: withAlways(),
+              sync: WebViewProxySync<TailscaleRouter>((_, _) async => false),
+            );
+            expect(stopping(time, gate, url).$1(), stops, reason: url);
+            gate.dispose();
+            time.flushMicrotasks();
+          });
+        }
+      });
+    }
+
+    // Until the switch is read, or while the node is not ready, Android's rule
+    // also names the tailnet's address ranges, and wildcards with a Direct
+    // only server cut out of them.
+    test('covers on Android what a rule with ranges and cut wildcards would, '
+        'switch read or not', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      for (final read in [true, false]) {
+        for (final (url, stops) in [
+          ('https://pi.tail1234.ts.net/', true),
+          ('https://app.nas.tail1234.ts.net/', true),
+          ('https://nas.tail1234.ts.net/', false),
+          ('https://100.101.102.103/', true),
+          ('https://100.64.0.9/', false),
+          ('https://[fd7a:115c:a1e0::5]/', true),
+          ('https://101.1.1.1/', false),
+          ('https://example.org/', false),
+        ]) {
+          fakeAsync((time) {
+            final router = read ? loading() : TailscaleRouter();
+            router.setServerOverrides(const [
+              (
+                url: 'https://nas.tail1234.ts.net',
+                routing: ServerTailscaleRouting.never,
+              ),
+              (
+                url: 'https://100.64.0.9',
+                routing: ServerTailscaleRouting.never,
+              ),
+            ]);
+            final gate = TailscaleWebViewGate(
+              'https://own.example.com',
+              ServerTailscaleRouting.auto,
+              router: router,
+              sync: WebViewProxySync<TailscaleRouter>((_, _) async => false),
+            );
+            expect(
+              stopping(time, gate, url).$1(),
+              stops,
+              reason: '$url, switch read $read',
+            );
+            gate.dispose();
+            time.flushMicrotasks();
+          });
+        }
+      }
+    });
+
+    test('its own server set to Always is stopped too once no rule is in '
+        'force, and every host while the servers are held back', () {
+      fakeAsync((time) {
+        final router = loading()..setServerOverrides(const []);
+        final gate = TailscaleWebViewGate(
+          draft,
+          ServerTailscaleRouting.always,
+          router: router,
+          sync: WebViewProxySync<TailscaleRouter>((_, _) async => false),
+        );
+        expect(stopping(time, gate, '$draft/callback').$1(), isTrue);
+        expect(stopping(time, gate, 'https://example.org/').$1(), isFalse);
+        router.setServerOverrides(const [], heldBack: true);
+        expect(stopping(time, gate, 'https://example.org/').$1(), isTrue);
+        gate.dispose();
+        time.flushMicrotasks();
+      });
+    });
+
+    test('asks for the rule again when it is not the one of what is saved '
+        'now, waits for it, and leaves one in force alone', () {
+      fakeAsync((time) {
+        final router = loading()..setServerOverrides(const []);
+        final applying = <Completer<bool>>[];
+        final gate = TailscaleWebViewGate(
+          'https://chat.example.com',
+          ServerTailscaleRouting.auto,
+          router: router,
+          sync: WebViewProxySync<TailscaleRouter>(
+            (_, _) => (applying..add(Completer<bool>())).last.future,
+          ),
+        );
+        unawaited(gate.ready());
+        time.flushMicrotasks();
+        applying.single.complete(true);
+        time.flushMicrotasks();
+
+        // A server set to Always meanwhile.
+        router.setServerOverrides(const [
+          (
+            url: 'https://ai.internal.lan',
+            routing: ServerTailscaleRouting.always,
+          ),
+        ]);
+        const later = 'https://ai.internal.lan/';
+        final (stopped, told) = stopping(time, gate, later);
+        expect(stopped(), isNull);
+        expect(applying, hasLength(2));
+        applying.last.complete(true);
+        time.flushMicrotasks();
+        expect(stopped(), isFalse);
+        expect(told, isEmpty);
+
+        expect(stopping(time, gate, later).$1(), isFalse);
+        expect(applying, hasLength(2));
+
+        // One the platform never acknowledges is not waited on for ever.
+        router.setServerOverrides(const [
+          (
+            url: 'https://ai.internal.lan',
+            routing: ServerTailscaleRouting.always,
+          ),
+          (
+            url: 'https://other.internal.lan',
+            routing: ServerTailscaleRouting.always,
+          ),
+        ]);
+        final (late, toldLate) = stopping(time, gate, later);
+        time.elapse(kTailscaleNodeWait - const Duration(milliseconds: 1));
+        expect(late(), isNull);
+        time.elapse(const Duration(milliseconds: 1));
+        expect(late(), isTrue);
+        expect(toldLate, ['ai.internal.lan']);
+        gate.dispose();
+      });
+    });
+
     test('where web views have no proxy, opens at once and holds nothing', () {
       fakeAsync((time) {
         final router = loading();
@@ -814,6 +1105,7 @@ void main() {
           router.webViewRefusedDomains(),
           isNot(contains('draft.internal.lan')),
         );
+        expect(stopping(time, gate, '$draft/next').$1(), isFalse);
         gate.dispose();
       });
     });

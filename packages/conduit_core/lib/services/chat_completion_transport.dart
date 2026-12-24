@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:conduit_core/features/tailscale/services/tailscale_route_refused.dart';
 import 'package:conduit_core/features/tether/tether_relay_failure.dart';
+import 'package:conduit_core/models/chat_message.dart';
 
 /// The transport mode chosen by the server for a chat completion request.
 enum ChatCompletionTransport { httpStream, taskSocket, jsonCompletion }
@@ -12,10 +13,18 @@ final class ChatCompletionHttpException implements Exception {
     this.statusCode,
     this.detail, {
     this.viaTether = false,
+    this.failure,
+    this.words,
   });
 
   final int statusCode;
   final String detail;
+
+  /// [detail] as it may be stored and shown: without what the app sent.
+  final String? words;
+
+  /// Why, read from the whole answer for the server that gave it.
+  final AnswerFailure? failure;
 
   /// Whether the request went to a model one of the user's devices offers,
   /// as it recorded when it was sent.
@@ -88,6 +97,7 @@ final class ChatCompletionSession {
     this.byteStream,
     this.jsonPayload,
     this.abort,
+    this.refusal,
   });
 
   /// Direct HTTP streamed completion.
@@ -97,6 +107,7 @@ final class ChatCompletionSession {
     String? conversationId,
     required Stream<List<int>> byteStream,
     required Future<void> Function() abort,
+    ChatMessageError? refusal,
   }) => ChatCompletionSession._(
     transport: ChatCompletionTransport.httpStream,
     messageId: messageId,
@@ -104,6 +115,7 @@ final class ChatCompletionSession {
     conversationId: conversationId,
     byteStream: byteStream,
     abort: abort,
+    refusal: refusal,
   );
 
   /// Task/socket-based completion where content arrives via WebSocket events.
@@ -170,6 +182,10 @@ final class ChatCompletionSession {
 
   /// Which transport mode the server chose.
   final ChatCompletionTransport transport;
+
+  /// What the server refused the request with, whose saved answer this session
+  /// reads instead: an error saved with it often has the words alone.
+  final ChatMessageError? refusal;
 
   /// The assistant message ID for this completion.
   final String messageId;
@@ -291,16 +307,25 @@ const String kTailscaleNoRouteMessage =
     'This server is set to always use Tailscale, but Tailscale has no route '
     'to its address.';
 
+/// The error of a reply refused because a list of saved servers could not be
+/// read, so its server may be one set to Always: nothing went to it. The apps
+/// show it in the user's language.
+const String kSavedServersUnreadMessage =
+    "Conduit can't connect because it couldn't read your list of saved "
+    "servers: restart Conduit, or set this server's Tailscale routing to "
+    'Direct only.';
+
 /// What a reply says when [error] was a request refused because its server
-/// is set to Always use Tailscale and Tailscale can't reach it: null for
-/// anything else, a tailnet address set to Automatic, the saved servers
-/// unread, or a refusal that may still go through included, which keep the
-/// usual connection wording.
+/// is set to Always use Tailscale and Tailscale can't reach it, or because
+/// the saved servers could not be read: null for anything else, a tailnet
+/// address set to Automatic or a refusal that may still go through included,
+/// which keep the usual connection wording.
 String? tailscaleAlwaysRefusalMessage(Object? error) => whenAlwaysRefused(
   error,
   notConnected: kTailscaleNotConnectedMessage,
   notInBuild: kTailscaleNotInBuildMessage,
   noRoute: kTailscaleNoRouteMessage,
+  listUnread: kSavedServersUnreadMessage,
 );
 
 /// Whether a stored reply error is [kTailscaleNotConnectedMessage].
@@ -315,11 +340,16 @@ bool isTailscaleNotInBuildError(String? message) =>
 bool isTailscaleNoRouteError(String? message) =>
     message?.trim() == kTailscaleNoRouteMessage;
 
+/// Whether a stored reply error is [kSavedServersUnreadMessage].
+bool isSavedServersUnreadError(String? message) =>
+    message?.trim() == kSavedServersUnreadMessage;
+
 /// Whether a stored error is one [tailscaleAlwaysRefusalMessage] writes.
 bool isTailscaleAlwaysRefusal(String? message) =>
     isTailscaleNotConnectedError(message) ||
     isTailscaleNotInBuildError(message) ||
-    isTailscaleNoRouteError(message);
+    isTailscaleNoRouteError(message) ||
+    isSavedServersUnreadError(message);
 
 /// Ends the byte stream of a held completion whose saved reply was still not
 /// finished when Conduit stopped waiting for it: the server may still be

@@ -44,10 +44,17 @@ void main() {
 
   // From 0.14.2 the window's token is its own browser session, which the
   // app cannot renew; before it, the token is the account's session.
-  for (final (version, adopted) in [('0.14.3', false), ('0.14.1', true)]) {
+  // Renewed over the chat, the account stays signed in throughout: the router
+  // would take the chat away for a sign-in under way.
+  for (final (version, adopted, overChat) in [
+    ('0.14.3', false, false),
+    ('0.14.1', true, false),
+    ('0.14.1', true, true),
+  ]) {
     test(
       'on $version the captured token '
-      '${adopted ? 'is adopted' : 'is ignored and the kept session goes on'}',
+      '${adopted ? 'is adopted' : 'is ignored and the kept session goes on'}'
+      '${overChat ? ', with the account signed in throughout' : ''}',
       () async {
         final asked = <String?>[];
         final proxied = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -70,18 +77,37 @@ void main() {
         OpenWebUiServerVersions.heard(local.url, version);
         await device.twoAccounts(a: kept, aServer: local);
         final process = await device.start();
+        if (!overChat) {
         process.auth.onAuthIssue(AuthFailureKind.proxySessionExpired);
+        }
+        final signedIn = <bool>[];
+        process.container.listen(
+          authStateManagerProvider,
+          (_, now) => signedIn.add(now.value?.isAuthenticated ?? false),
+        );
 
-        await renewProxySessionInPlace(
+        // As the app asks, whether the session its window opened for is still
+        // the one in use: not of the session this very renewal brings.
+        final renewed = await renewProxySessionInPlace(
           process.container,
           activeServer: local,
           capture: ProxyAuthCapture(
             cookies: const {'proxy_session': 'renewed'},
             token: captured,
           ),
+          canCommit: sessionStillInUse(process.container),
         );
+        check(renewed).isTrue();
+        check((await device.secure.readAll())['auth_token_v2'])
+            .equals(adopted ? captured : kept);
+        check(
+          (await device.storage.getServerConfigsStrict())
+              .singleWhere((it) => it.id == local.id)
+              .customHeaders['Cookie'],
+        ).equals('proxy_session=renewed');
 
         final after = await process.settled();
+        if (overChat) check(signedIn).every((it) => it.isTrue());
         check(after.status).equals(AuthStatus.authenticated);
         check(after.token).equals(adopted ? captured : kept);
         check(asked).isNotEmpty();
@@ -428,14 +454,25 @@ void main() {
     // rotated token is the only one the server still takes: it stays, behind
     // the connection issue, as the earlier cookie no longer reaches the
     // server.
-    for (final (meanwhile, cookie) in [
-      ('nothing else happens', 'old'),
-      ('the route gets another header', 'old'),
-      ('the earlier cookie cannot be written back', 'renewed'),
-      ('a newer proxy sign-in saves its own cookie', 'newer'),
+    for (final (meanwhile, cookie, status) in [
+      ('nothing else happens', 'old', AuthStatus.error),
+      ('the route gets another header', 'old', AuthStatus.error),
+      ('the earlier cookie cannot be written back', 'renewed', AuthStatus.error),
+      (
+        'a newer proxy sign-in saves its own cookie',
+        'newer',
+        AuthStatus.authenticated,
+      ),
+      // Signed in at the same proxy with the same cookie, and reached with a
+      // header this one lacks: it may well work.
+      (
+        'the app moves to another route at the same address',
+        'old',
+        AuthStatus.authenticated,
+      ),
     ]) {
     test('a renewal that fails once the session renewed keeps that session, '
-        'behind the connection issue unless a newer sign-in took the route: '
+        'behind the connection issue unless a newer sign-in or another route took over: '
         '$meanwhile', () async {
       server.expireAccessTokens();
       proxy.hooks['POST /api/v1/auths/sessions/refresh'] = () async {
@@ -474,6 +511,26 @@ void main() {
                 headers: const {'Cookie': 'proxy_session=newer'},
                 sessionRevision: device.storage.sessionRevocationRevision,
               );
+            case 'the app moves to another route at the same address':
+              final serverId = (await device.storage
+                      .getOpenWebUiRegistryStrict())
+                  .account('a')!
+                  .serverId;
+              final other = OpenWebUiEndpoint(
+                id: 'r2',
+                url: proxy.url,
+                customHeaders: const {'X-Tenant': 't'},
+              );
+              await device.storage
+                  .editServerEndpoints(serverId, (routes) => [...routes, other]);
+              await device.storage.saveEndpointSessionHeaders(
+                accountId: 'a',
+                route: other,
+                headers: const {'Cookie': 'proxy_session=old'},
+                sessionRevision: device.storage.sessionRevocationRevision,
+              );
+              check(await device.storage.selectEndpoint(serverId, 'r2'))
+                  .isTrue();
           }
         };
       };
@@ -482,9 +539,7 @@ void main() {
 
       final after = await process.settled();
       device.secure.unwritableKey = null;
-      check(after.status).equals(
-        cookie == 'newer' ? AuthStatus.authenticated : AuthStatus.error,
-      );
+      check(after.status).equals(status);
       check(sameOpenWebUiSession(after.token, began)).isTrue();
       check(after.token).isNotNull().not((it) => it.equals(began));
       check(await storedCookies()).deepEquals(['proxy_session=$cookie']);

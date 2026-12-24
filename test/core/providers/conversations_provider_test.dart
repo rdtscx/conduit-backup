@@ -18,13 +18,17 @@ import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/database/mappers/chat_blob_mapper.dart';
 import 'package:conduit_core/database/mappers/conversation_assembler.dart';
 import 'package:conduit_core/models/conversation.dart';
+import 'package:conduit_core/models/folder.dart';
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/providers/app_providers.dart';
+import 'package:conduit_core/services/api_service.dart';
 import 'package:conduit_core/services/socket_service.dart';
 import 'package:conduit_core/sync/pull_sync.dart';
 import 'package:conduit_core/sync/sync_api_client.dart';
 import 'package:conduit_core/sync/sync_engine.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
+import 'package:conduit_core/features/chat/providers/chat_providers.dart'
+    show deleteDirectLocalConversation;
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
@@ -44,6 +48,20 @@ class _RecordingSyncEngine extends SyncEngine {
     pulls.add(reason);
     return Future.value(null);
   }
+}
+
+/// Lists what [_lists] sends.
+class _ListedRepository extends ChatDatabaseRepository {
+  _ListedRepository(AppDatabase server, AppDatabase direct, this._lists)
+    : super(openWebUiDatabase: server, directLocalDatabase: direct);
+
+  final Stream<List<LocatedChatListEntry>> _lists;
+
+  @override
+  Stream<List<LocatedChatListEntry>> watchMergedChatList({
+    int? regularLimit,
+    int? archivedLimit,
+  }) => _lists;
 }
 
 void main() {
@@ -782,6 +800,106 @@ void main() {
           .deepEquals(['chat-2']);
     });
 
+    for (final (gone, kind) in [
+      ('chat-1', ''),
+      ('local:pond', ', unsent'),
+      ('shelf', ', on this device only'),
+    ]) {
+      final onDevice = gone == 'shelf';
+      test(
+        'a chat deleted here$kind stays out of a list read before the delete, '
+        'and is listed once it is stored again',
+        () async {
+          await seedServerChat(gone, updatedAt: 100);
+          final lists = StreamController<List<LocatedChatListEntry>>();
+          addTearDown(lists.close);
+          final container = makeContainer(
+            extraOverrides: [
+              chatDatabaseRepositoryProvider.overrideWithValue(
+                _ListedRepository(db, directDb, lists.stream),
+              ),
+            ],
+          );
+          List<LocatedChatListEntry> listed(List<String> ids) => [
+            for (final id in ids)
+              LocatedChatListEntry(
+                storage: onDevice && id == gone
+                    ? ChatStorageKind.directLocal
+                    : ChatStorageKind.openWebUi,
+                entry: ChatListEntry(
+                  id: id,
+                  title: id,
+                  createdAt: 100,
+                  updatedAt: 100,
+                  pinned: false,
+                  archived: false,
+                  readStatesStored: (onDevice && id == gone ? directDb : db)
+                      .chatsDao
+                      .readStatesStored,
+                ),
+              ),
+          ];
+          List<String> shown() =>
+              idsOf(container.read(conversationsProvider).requireValue);
+
+          final before = listed([gone, 'chat-2']);
+          lists.add(before);
+          await container.read(conversationsProvider.future);
+          check(shown()).deepEquals([gone, 'chat-2']);
+
+          if (onDevice) {
+            await deleteDirectLocalConversation(
+              container,
+              ChatStorageIdentity(
+                rawId: gone,
+                storage: ChatStorageKind.directLocal,
+              ).scopedId,
+            );
+          } else {
+            await (kind.isEmpty
+                ? db.chatsDao.hardDelete(gone)
+                : db.chatsDao.dropLocalChat(gone));
+            container
+                .read(conversationsProvider.notifier)
+                .removeConversation(gone, alreadyDeleted: true);
+          }
+          // Another store changed: the last rows are sent again, also after a
+          // page that newer chats had filled.
+          for (final page in [
+            <LocatedChatListEntry>[],
+            listed(['chat-3']),
+            <LocatedChatListEntry>[],
+          ]) {
+            lists.add(page.isEmpty ? before : page);
+            await pumpEventQueue();
+            check(shown()).deepEquals([page.isEmpty ? 'chat-2' : 'chat-3']);
+          }
+
+          // Restored on the server, before any list came without it.
+          lists.add(listed([gone, 'chat-2']));
+          await pumpEventQueue();
+          check(shown()).deepEquals([gone, 'chat-2']);
+        },
+      );
+    }
+
+    test('a delete that went through does not fail on a database that cannot '
+        'be read', () {
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWith(
+            (ref) => throw StateError('unreadable'),
+          ),
+          isAuthenticatedProvider2.overrideWithValue(true),
+          reviewerModeProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+      container
+          .read(conversationsProvider.notifier)
+          .removeConversation('chat-1', alreadyDeleted: true);
+    });
+
     test('trustConversation and exhausted loadMore are no-ops', () async {
       await seedServerChat('chat-1', updatedAt: 100);
       final container = makeContainer();
@@ -1051,6 +1169,44 @@ void main() {
       check(summaries).isEmpty();
     });
 
+    test('offers Move for a chat its server does not have yet', () async {
+      await seedServerChat('local:moth', updatedAt: 200, folderId: 'f1');
+      final container = makeContainer();
+
+      final chat = (await container.read(
+        folderConversationSummariesProvider('f1').future,
+      )).single;
+
+      check(isUnsentChat(chat)).isTrue();
+    });
+
+    for (final (label, answers) in [('online', true), ('offline', false)]) {
+      test('a folder shared with this account, $label, '
+          '${answers ? 'holds its own chats beside the others\'' : 'is an error, not half a list'}',
+          () async {
+        await seedServerChat('local:mine', updatedAt: 200, folderId: 'f1');
+        // Moved out or deleted on another device, which no sync brought yet.
+        await seedServerChat('gone', updatedAt: 300, folderId: 'f1');
+        final container = makeContainer(
+          extraOverrides: [
+            foldersProvider.overrideWith(_SharedFolder.new),
+            apiServiceProvider.overrideWithValue(_SharedFolderApi(answers)),
+          ],
+        );
+        await container.read(foldersProvider.future);
+
+        final listing = folderConversationSummariesProvider('f1');
+        container.listen(listing, (_, _) {});
+        await waitFor(() => !container.read(listing).isLoading);
+        final read = container.read(listing);
+        if (answers) {
+          check(idsOf(read.requireValue)).deepEquals(['local:mine', 'theirs']);
+        } else {
+          check(read.hasError).isTrue();
+        }
+      });
+    }
+
     test('refreshConversationsCache bumps the refresh tick', () async {
       await seedServerChat('chat-a', updatedAt: 200, folderId: 'f1');
       final container = makeContainer();
@@ -1072,6 +1228,29 @@ void main() {
       check(idsOf(after)).deepEquals(['chat-b', 'chat-a']);
     });
   });
+}
+
+class _SharedFolder extends Folders {
+  @override
+  Future<List<Folder>> build() async => const [
+    Folder(id: 'f1', name: 'Field notes', shared: true),
+  ];
+}
+
+class _SharedFolderApi extends Fake implements ApiService {
+  _SharedFolderApi(this.answers);
+
+  final bool answers;
+
+  @override
+  Future<List<Map<String, dynamic>>> getSharedFolderChats(
+    String folderId, {
+    int maxPages = 100,
+  }) async => answers
+      ? [
+          {'id': 'theirs', 'title': 'Terns', 'updated_at': 1, 'created_at': 1},
+        ]
+      : throw StateError('offline');
 }
 
 Conversation _conversation(

@@ -5223,8 +5223,7 @@ data class PlatformPushConfig (
 }
 
 /**
- * A decrypted push, handed to Dart while the app is in the foreground so the
- * notification router decides between a banner and nothing.
+ * A decrypted push, handed to Dart while the app is in the foreground.
  *
  * Generated class from Pigeon that represents data sent in messages.
  */
@@ -8309,8 +8308,8 @@ class NativeSheetFlutterApi(private val binaryMessenger: BinaryMessenger, privat
       }
     }
   }
-  /** Whether sign-in [sessionId]'s web view may load [url] in its main frame. */
-  fun webSignInAllowsNavigation(sessionIdArg: String, urlArg: String, callback: (Result<Boolean>) -> Unit)
+  /** Whether sign-in [sessionId]'s main frame may load [url]; null ends it. */
+  fun webSignInAllowsNavigation(sessionIdArg: String, urlArg: String, callback: (Result<Boolean?>) -> Unit)
 {
     val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
     val channelName = "dev.flutter.pigeon.conduit.NativeSheetFlutterApi.webSignInAllowsNavigation$separatedMessageChannelSuffix"
@@ -8319,10 +8318,8 @@ class NativeSheetFlutterApi(private val binaryMessenger: BinaryMessenger, privat
       if (it is List<*>) {
         if (it.size > 1) {
           callback(Result.failure(FlutterError(it[0] as String, it[1] as? String, it[2])))
-        } else if (it[0] == null) {
-          callback(Result.failure(FlutterError("null-error", "Flutter api returned null value for non-null return value.", "")))
         } else {
-          val output = it[0] as Boolean
+          val output = it[0] as Boolean?
           callback(Result.success(output))
         }
       } else {
@@ -8498,10 +8495,7 @@ class PccFlutterApi(private val binaryMessenger: BinaryMessenger, private val me
 interface PushHostApi {
   fun availableTransports(): List<PlatformPushTransport>
   fun requestPermission(callback: (Result<Boolean>) -> Unit)
-  /**
-   * The current device token, registering for remote notifications first if
-   * needed. Null when the transport is unavailable.
-   */
+  /** The device token, registering first if needed; null without the transport. */
   fun currentToken(transport: PlatformPushTransport, callback: (Result<PlatformPushToken?>) -> Unit)
   /** Generates a fresh key pair, auth secret and sid for [scope]. */
   fun createSubscription(scope: String): PlatformPushSubscription
@@ -8518,6 +8512,12 @@ interface PushHostApi {
   fun releaseNotification(dedupKey: String, localNotificationId: String)
   /** Removes delivered notifications of [scope], or of the thread it names. */
   fun cancelScope(scope: String)
+  /** The thread (iOS) or group (Android) of each one shown now, by its id. */
+  fun deliveredNotifications(callback: (Result<Map<String, String>>) -> Unit)
+  /** When the server built each reply push among them (Unix seconds), by its id. */
+  fun deliveredReplyTimes(callback: (Result<Map<String, Long>>) -> Unit)
+  /** Removes those [deliveredNotifications] named [ids], and no other. */
+  fun cancelDelivered(ids: List<String>)
   /** The push notification that launched the app, once. */
   fun takeLaunchTap(): PlatformPushTap?
   /** Test nonces the extension or receiver decrypted for [sid] since last call. */
@@ -8733,6 +8733,60 @@ interface PushHostApi {
             val scopeArg = args[0] as String
             val wrapped: List<Any?> = try {
               api.cancelScope(scopeArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              ConduitPlatformApisPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.conduit.PushHostApi.deliveredNotifications$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            api.deliveredNotifications{ result: Result<Map<String, String>> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(ConduitPlatformApisPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(ConduitPlatformApisPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.conduit.PushHostApi.deliveredReplyTimes$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            api.deliveredReplyTimes{ result: Result<Map<String, Long>> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(ConduitPlatformApisPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(ConduitPlatformApisPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.conduit.PushHostApi.cancelDelivered$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val idsArg = args[0] as List<String>
+            val wrapped: List<Any?> = try {
+              api.cancelDelivered(idsArg)
               listOf(null)
             } catch (exception: Throwable) {
               ConduitPlatformApisPigeonUtils.wrapError(exception)

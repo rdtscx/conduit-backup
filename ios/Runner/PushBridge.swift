@@ -286,6 +286,42 @@ final class PushBridge: NSObject, ConduitBridge, PushHostApi {
     }
   }
 
+  func deliveredNotifications(
+    completion: @escaping (Result<[String: String], Error>) -> Void
+  ) {
+    // The system makes its list later: one that arrives before it does was not
+    // there when this was asked.
+    let asked = Date()
+    UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
+      var shown: [String: String] = [:]
+      for request in notifications.filter({ $0.date <= asked }).map(\.request)
+      where !request.content.threadIdentifier.isEmpty {
+        shown[request.identifier] = request.content.threadIdentifier
+      }
+      DispatchQueue.main.async { completion(.success(shown)) }
+    }
+  }
+
+  func deliveredReplyTimes(completion: @escaping (Result<[String: Int64], Error>) -> Void) {
+    UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
+      DispatchQueue.main.async {
+        var times: [String: Int64] = [:]
+        for request in notifications.map(\.request) {
+          guard let tap = self.verifiedTap(request.content.userInfo),
+            let payload = try? PushPayload.parse(Data(tap.payloadJSON.utf8)),
+            let time = payload.replyTime
+          else { continue }
+          times[request.identifier] = Int64(time)
+        }
+        completion(.success(times))
+      }
+    }
+  }
+
+  func cancelDelivered(ids: [String]) throws {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+  }
+
   func takeLaunchTap() throws -> PlatformPushTap? {
     defer { launchTap = nil }
     return launchTap

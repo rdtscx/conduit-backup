@@ -589,6 +589,7 @@
   "desktopEmbedClose": "关闭预览",
   "desktopEmbedLoadFailed": "无法显示此内容。",
   "desktopEmbedNeedsTailscale": "此页面需要 Tailscale，但 Tailscale 未连接。",
+  "desktopEmbedServersUnread": "无法显示此页面，因为 Conduit 无法读取已保存的服务器列表。请重启 Conduit。",
   "desktopImageViewerZoomIn": "放大",
   "desktopImageViewerZoomOut": "缩小",
   "desktopImageViewerActualSize": "实际大小",
@@ -1218,6 +1219,7 @@
       }
     }
   },
+  "desktopConnectionsChangedElsewhere": "你的连接已在其他位置更改。请重试。",
   "desktopAccountChangeFailed": "无法更改账户。请重试。",
   "desktopAccountNothingToCancel": "该登录已经完成，因此没有可取消的内容。",
   "desktopAccountSignedOut": "已退出 {name}。",

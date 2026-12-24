@@ -34,6 +34,11 @@ abstract interface class RequestCompletionRunner {
 /// network work and therefore must not burn retry/parking budget.
 abstract interface class OutboxDeferralException implements Exception {}
 
+/// A deferral because the connection went before anything was sent: the op is
+/// left, and shown, as one that was offline to begin with.
+abstract interface class OfflineOutboxDeferral
+    implements OutboxDeferralException {}
+
 /// A deferral that says how long to leave the op, rather than a second, and
 /// has the outbox drained again as it comes due.
 abstract interface class TimedOutboxDeferral
@@ -615,7 +620,16 @@ class OutboxDrainer {
     return true;
   }
 
-  Future<bool> _execute(OutboxOp op, OutboxKind kind) async {
+  Future<bool> _execute(OutboxOp claimed, OutboxKind kind) async {
+    var op = claimed;
+    for (final adapter in _adapters) {
+      if (adapter is! ReadsBeforePush || !adapter.ownsKind(kind)) continue;
+      if (await (adapter as ReadsBeforePush).readBeforePush(op)) {
+        final now = await _db.outboxDao.opBySeq(op.seq);
+        if (now == null) return true;
+        op = now;
+      }
+    }
     // requestCompletion must be consumed here before the adapter loop. The
     // ChatAdapter owns the kind for FIFO partitioning, but its pushOp
     // intentionally throws for requestCompletion; falling through is a bug.
@@ -681,6 +695,16 @@ class OutboxDrainer {
         nextAttemptAt: _dueOnRefusal.remove(op.seq)
             ? _clock.nowEpochSeconds()
             : _retryAt(op, _clock.nowEpochSeconds() + _offlineRetrySeconds),
+      );
+      return;
+    }
+    if (error is OfflineOutboxDeferral) {
+      await _db.outboxDao.markOfflineDeferred(
+        op.seq,
+        nextAttemptAt: _retryAt(
+          op,
+          _clock.nowEpochSeconds() + _offlineRetrySeconds,
+        ),
       );
       return;
     }

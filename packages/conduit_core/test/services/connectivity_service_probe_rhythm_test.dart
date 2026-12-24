@@ -140,6 +140,39 @@ void main() {
           ),
         ),
         (
+          'an update behind an answer given up on, which lets it past,',
+          (async, db) {
+            queue(
+              async,
+              db,
+              _park,
+              kind: OutboxKind.requestCompletion,
+              payload: const {
+                'assistantMessageId': 'answer-1',
+                'model': 'tide-model',
+                'toolIds': <String>[],
+              },
+            );
+            queue(async, db, _putOff);
+          },
+        ),
+        (
+          'a delete, which goes past an update held up behind a parked op,',
+          (async, db) {
+            queue(async, db, _park);
+            queue(async, db, _putOff);
+            queue(
+              async,
+              db,
+              _putOff,
+              kind: OutboxKind.deleteMessages,
+              payload: const {
+                kDeleteMessagesIdsKey: ['answer-0'],
+              },
+            );
+          },
+        ),
+        (
           'a note\'s update, beside a parked folder op with the same id,',
           (async, db) {
             queue(
@@ -184,33 +217,6 @@ void main() {
           (async, db) {
             queue(async, db, _park);
             queue(async, db, _putOff);
-          },
-        ),
-        (
-          'only a delete waiting on an update held up behind a parked op is '
-              'queued',
-          (async, db) {
-            queue(
-              async,
-              db,
-              _park,
-              kind: OutboxKind.requestCompletion,
-              payload: const {
-                'assistantMessageId': 'answer-1',
-                'model': 'tide-model',
-                'toolIds': <String>[],
-              },
-            );
-            queue(async, db, _putOff);
-            queue(
-              async,
-              db,
-              _putOff,
-              kind: OutboxKind.deleteMessages,
-              payload: const {
-                kDeleteMessagesIdsKey: ['answer-0'],
-              },
-            );
           },
         ),
       ]) {

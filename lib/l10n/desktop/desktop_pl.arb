@@ -589,6 +589,7 @@
   "desktopEmbedClose": "Zamknij podgląd",
   "desktopEmbedLoadFailed": "Nie udało się wyświetlić tej zawartości.",
   "desktopEmbedNeedsTailscale": "Ta strona wymaga Tailscale, a Tailscale nie jest połączony.",
+  "desktopEmbedServersUnread": "Nie można wyświetlić tej strony, ponieważ Conduit nie mógł odczytać listy zapisanych serwerów. Uruchom Conduit ponownie.",
   "desktopImageViewerZoomIn": "Powiększ",
   "desktopImageViewerZoomOut": "Pomniejsz",
   "desktopImageViewerActualSize": "Rozmiar rzeczywisty",
@@ -1218,6 +1219,7 @@
       }
     }
   },
+  "desktopConnectionsChangedElsewhere": "Twoje połączenia zostały zmienione w innym miejscu. Spróbuj ponownie.",
   "desktopAccountChangeFailed": "Nie udało się zmienić konta. Spróbuj ponownie.",
   "desktopAccountNothingToCancel": "To logowanie zostało już zakończone, więc nie było czego anulować.",
   "desktopAccountSignedOut": "Wylogowano z konta {name}.",

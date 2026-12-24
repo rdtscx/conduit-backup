@@ -27,6 +27,26 @@ Set<String> requestCompletionAnswerIds(String rawPayload) {
   return ids;
 }
 
+/// Payload key of a `deleteMessages` op for the answers a Cancel or a Stop took
+/// back before anything was known to be written: the server may have written
+/// one all the same, and then it stays.
+const String kDeleteOnlyEmptyKey = 'onlyEmpty';
+
+/// The kinds of op that, parked, hold up no op of [kind] behind them: a held
+/// answer's delete, and for a change of the chat an answer given up on.
+List<String> kindsLetPast(String kind) => [
+  OutboxKind.deleteMessages.name,
+  if (kind == OutboxKind.updateChat.name) OutboxKind.requestCompletion.name,
+];
+
+/// The kinds of op that, still waiting, hold up no op of [kind] behind them. A
+/// change of the chat can wait long, as for its folder to be made, and sends the
+/// messages as they are here once it goes. One under way has read them already,
+/// and does hold up their delete.
+List<String> kindsWaitingLetPast(String kind) => [
+  if (kind == OutboxKind.deleteMessages.name) OutboxKind.updateChat.name,
+];
+
 /// Whether the server has accepted the request of a stored `requestCompletion`
 /// op's [rawPayload]; with [unstopped], and no Stop has reached it since.
 /// False when unreadable.
@@ -36,6 +56,17 @@ bool requestCompletionSubmitted(String rawPayload, {bool unstopped = false}) {
     return decoded is Map &&
         decoded['submitted'] == true &&
         !(unstopped && decoded['stopped'] == true);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Whether a Stop reached the turn of a stored `requestCompletion` op's
+/// [rawPayload]. False when unreadable.
+bool requestCompletionStopped(String rawPayload) {
+  try {
+    final decoded = jsonDecode(rawPayload);
+    return decoded is Map && decoded['stopped'] == true;
   } catch (_) {
     return false;
   }
@@ -67,6 +98,22 @@ CompletionTried? _triedOf(OutboxOp op, Map<String, dynamic> payload) =>
     };
 
 extension OutboxCompletionTries on OutboxDao {
+  /// Whether a message of chat [chatId] still [waits] to be sent, one given up
+  /// on included, and whether one is on its way or the server is [answering]
+  /// it. A stopped one is neither.
+  Future<({bool waits, bool answering})> answersOwed(String chatId) async {
+    var waits = false, answering = false;
+    for (final (op, payload) in await _completionOps(chatId)) {
+      if (payload['stopped'] == true) continue;
+      if (payload['submitted'] != true && op.status != OutboxStatus.inFlight) {
+        waits = true;
+      } else if (op.status != OutboxStatus.failed) {
+        answering = true;
+      }
+    }
+    return (waits: waits, answering: answering);
+  }
+
   /// The request made for answer [assistantMessageId] of chat [chatId] that has
   /// no reply yet, or null when none was.
   Future<CompletionTried?> completionTried(
@@ -84,11 +131,26 @@ extension OutboxCompletionTries on OutboxDao {
   /// Notes on its op, as the request for answer [assistantMessageId] of chat
   /// [chatId] is about to be made, that it was: from then on the server may
   /// have it, even if the app does not outlive the try.
-  Future<void> noteCompletionTry(
+  ///
+  /// False, and nothing noted, when a delete took the request back since it was
+  /// taken up ([requeueCompletionsWithout]): it is not to be made. A server
+  /// delete goes before it then, and nothing is taken up behind one of those;
+  /// or the answer itself is gone, as with its whole chat.
+  Future<bool> noteCompletionTry(
     String chatId,
     String assistantMessageId, {
     required bool listed,
   }) => transaction(() async {
+    final messages = attachedDatabase.messagesDao;
+    if (await messages.getMessage(chatId, assistantMessageId) == null) {
+      return false;
+    }
+    for (final op in await activeForChat(chatId)) {
+      if (op.kind == OutboxKind.deleteMessages.name) return false;
+      if (requestCompletionAnswerIds(op.payload).contains(assistantMessageId)) {
+        break;
+      }
+    }
     for (final (op, payload) in await _completionOps(chatId)) {
       if (payload['assistantMessageId'] != assistantMessageId) continue;
       final before = _triedOf(op, payload);
@@ -99,6 +161,7 @@ extension OutboxCompletionTries on OutboxDao {
         },
       });
     }
+    return true;
   });
 
   /// Ends each request of chat [chatId] that was made and whose answers have
@@ -167,6 +230,99 @@ extension OutboxCompletionTries on OutboxDao {
       await _write(op, payload, taken ? {'submitted': true} : {'tried': false});
     }
   });
+
+  /// Marks the requests of chat [chatId] still to be made: the person has named
+  /// the chat, and none of them asks the server for a title. In the rename's
+  /// own transaction, and kept with the request over a restart.
+  Future<void> nameCompletions(String chatId) => transaction(() async {
+    for (final (op, payload) in await _completionOps(chatId)) {
+      await _write(op, payload, const {'named': true});
+    }
+  });
+
+  /// A new request's [payload] for chat [chatId], marked while a rename waits:
+  /// that one marked the requests before it.
+  Future<Map<String, dynamic>> marked(
+    String chatId,
+    Map<String, dynamic> payload,
+  ) async => {
+    ...payload,
+    if ((await pendingChatEdits(chatId)).flags.contains('titleEdit'))
+      'named': true,
+  };
+
+  /// Whether the request for [assistantMessageId] is marked ([nameCompletions]).
+  Future<bool> completionNamed(
+    String chatId,
+    String assistantMessageId,
+  ) async => (await _completionOps(chatId)).any(
+    (request) =>
+        request.$2['named'] == true &&
+        requestCompletionAnswerIds(request.$1.payload)
+            .contains(assistantMessageId),
+  );
+
+  /// Takes the [removed] answers out of the requests of chat [chatId], and
+  /// puts what is left behind all that is queued for it now. The mark of one
+  /// taken out ([nameCompletions]) goes to those left. One that may have
+  /// reached the server keeps its place while it is under way; one only taken
+  /// up waits again, and is not made ([noteCompletionTry]).
+  Future<void> requeueCompletionsWithout(
+    String chatId,
+    Set<String> removed,
+  ) async {
+    final asked = await _completionOps(chatId);
+    final named = asked.any((request) => request.$2['named'] == true);
+    for (final (op, before) in asked) {
+      final payload = {
+        ..._withoutAnswers(before, removed),
+        if (named) 'named': true,
+      };
+      final underWay = op.status == OutboxStatus.inFlight;
+      if (removed.containsAll(requestCompletionAnswerIds(op.payload))) {
+        await markDone(op.seq);
+      } else if (underWay && _triedOf(op, before) != null) {
+        await _write(op, payload, const {});
+      } else {
+        await markDone(op.seq);
+        await into(outboxOps).insert(
+          op
+              .toCompanion(true)
+              .copyWith(
+                seq: const Value.absent(),
+                payload: Value(jsonEncode(payload)),
+                status: Value(underWay ? OutboxStatus.pending : op.status),
+              ),
+        );
+      }
+    }
+  }
+
+  /// A request's [payload] for the answers left of its comparison without the
+  /// [removed]: a comparison still, or an ordinary turn for the only one.
+  static Map<String, dynamic> _withoutAnswers(
+    Map<String, dynamic> payload,
+    Set<String> removed,
+  ) {
+    if (payload['comparison'] == null) return payload;
+    final group = ComparisonGroupSnapshot.fromJson(payload['comparison']);
+    final left = [
+      for (final slot in group.slots)
+        if (!removed.contains(slot.assistantMessageId)) slot,
+    ];
+    if (!group.isUsable || left.isEmpty || left.length == group.slots.length) {
+      return payload;
+    }
+    return {
+      ...payload,
+      'assistantMessageId': left.first.assistantMessageId,
+      'model': left.first.model,
+      'comparison': ComparisonGroupSnapshot(
+        userMessageId: group.userMessageId,
+        slots: left,
+      ).toJson(),
+    }..removeWhere((key, _) => key == 'comparison' && left.length == 1);
+  }
 
   Future<void> _write(
     OutboxOp op,

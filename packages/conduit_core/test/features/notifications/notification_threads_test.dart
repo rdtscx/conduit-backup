@@ -7,12 +7,16 @@ import 'package:conduit_core/database/mappers/chat_blob_mapper.dart';
 import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/features/channels/providers/channel_providers.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
-    show markAllConversationsRead;
+    show LibreChatTurnCompletion, markAllConversationsRead;
 import 'package:conduit_core/features/direct_connections/services/direct_run_registry.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart'
     show currentUserProvider2;
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart'
     show hermesActiveConnectionIdProvider;
+import 'package:conduit_core/features/librechat/models/librechat_account.dart';
+import 'package:conduit_core/features/librechat/models/librechat_server.dart';
+import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
+    show activeLibreChatAccountProvider;
 import 'package:conduit_core/features/notifications/models/app_notification.dart';
 import 'package:conduit_core/features/notifications/services/cp1_notification_mapper.dart';
 import 'package:conduit_core/features/notifications/services/local_reply_notifications.dart';
@@ -34,6 +38,7 @@ import 'package:conduit_core/services/worker_manager.dart';
 import 'package:conduit_core/testing/fake_app_lifecycle.dart';
 import 'package:conduit_core/testing/openwebui_storage_overrides.dart';
 import 'package:drift/native.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
@@ -81,6 +86,20 @@ AppNotification _directReply(ChatStorageKind storage, {String? accountId}) =>
       ),
     )!;
 
+final _libreChatReply = appNotificationForLibreChatTurn(
+  LibreChatTurnCompletion(
+    accountId: 'libre-a',
+    conversationId: 'c1',
+    title: 'Weather',
+    message: ChatMessage(
+      id: 'm1',
+      role: 'assistant',
+      content: 'Sunny all week',
+      timestamp: DateTime(2026, 12, 1),
+    ),
+  ),
+);
+
 Conversation _chat(
   String id, {
   required int updated,
@@ -109,6 +128,7 @@ void main() {
         _directReply(ChatStorageKind.directLocal),
         _directReply(ChatStorageKind.openWebUi, accountId: 'acct-a'),
         _directReply(ChatStorageKind.openWebUi, accountId: 'acct-b'),
+        _libreChatReply,
       ];
       final cases = <(String, String?, Set<String>)>[
         // (shown id, account, dedup keys whose thread it holds)
@@ -129,12 +149,17 @@ void main() {
         ),
         // A Hermes session's thread follows the sessions shown instead.
         (shown('local:hermes_s1', null), 'acct-a', <String>{}),
-        (shown('c1', ChatStorageKind.libreChat), 'acct-a', <String>{}),
+        (
+          shown('c1', ChatStorageKind.libreChat),
+          'acct-a',
+          {_libreChatReply.dedupKey},
+        ),
       ];
       for (final (id, account, expected) in cases) {
         final threads = notificationThreadsOfChat(
           id,
           openWebUiAccountId: account,
+          libreChatAccountId: 'libre-a',
         );
         check(because: '$id in $account', {
           for (final n in notifications)
@@ -171,6 +196,13 @@ void main() {
           conversationsProvider.overrideWith(_Chats.new),
           settledActiveAccountIdProvider.overrideWith(_Account.new),
           hermesActiveConnectionIdProvider.overrideWithValue('conn-1'),
+          activeLibreChatAccountProvider.overrideWithValue(
+            LibreChatAccount(
+              id: 'libre-a',
+              server: LibreChatServer(baseUrl: 'https://libre.example.test'),
+              userId: 'me',
+            ),
+          ),
           channelsListProvider.overrideWith(_Channels.new),
           socketServiceProvider.overrideWithValue(socket),
         ],
@@ -216,6 +248,12 @@ void main() {
         'direct-local:2',
         ChatStorageKind.directLocal,
         'direct|chat:direct-local:2',
+      ),
+      (
+        'a LibreChat chat',
+        'c1',
+        ChatStorageKind.libreChat,
+        'librechat:libre-a|chat:c1',
       ),
       ('a Hermes session', 'local:hermes_s1', null, 'hermes:conn-1|hermes:s1'),
     ]) {
@@ -362,8 +400,8 @@ void main() {
       ]);
     });
 
-    test('Open WebUI Mark All as Read clears only the chats it read, in the '
-        'account it was asked for', () async {
+    test('Open WebUI Mark All as Read clears only the chats it read, of what '
+        'was there when asked, in the account it was asked for', () async {
       final serverDb = AppDatabase(NativeDatabase.memory());
       addTearDown(serverDb.close);
       final api = _Api();
@@ -396,11 +434,26 @@ void main() {
           lastReadAt: 100,
         );
       }
+      port.shown.addAll({
+        'c1-seen': 'owui:acct-a|chat:c1',
+        'c2-seen': 'owui:acct-a|chat:c2',
+        'other-account': 'owui:acct-b|chat:c1',
+      });
 
+      final listing = port.listing = Completer<void>();
       final all = markAllConversationsRead(owui);
+      // The server is asked though the system has not listed anything yet.
       await api.markAllArrived.future;
-      // While the server is asked: c2 is marked unread here, and another
-      // account settles.
+      // While the server is asked: a reply arrives in c1 and is stored, c2 is
+      // marked unread here, and another account settles.
+      port.shown['c1-late'] = 'owui:acct-a|chat:c1';
+      await serverDb.chatsDao.upsertEnvelopeStub(
+        id: 'c1',
+        title: 'Garden plans',
+        createdAt: 1,
+        updatedAt: 600,
+        lastReadAt: 100,
+      );
       await serverDb.chatsDao.markUnread('c2');
       await serverDb.chatsDao.finishUnread('c2', refused: false, previous: 100);
       (owui.read(settledActiveAccountIdProvider.notifier) as _Account).settle(
@@ -408,13 +461,21 @@ void main() {
       );
       api.markAllGate.complete();
       await all;
+      // Stored without the list, and through what was there when asked.
+      check((await serverDb.chatsDao.getChat('c1'))!.lastReadAt).equals(500);
+      check(port.shown).length.equals(4);
+      listing.complete();
+      await pumpEventQueue();
 
-      check(port.cleared).deepEquals([
-        {'owui:acct-a|chat:c1'},
+      check(port.shown.keys).unorderedEquals([
+        'c1-late',
+        'c2-seen',
+        'other-account',
       ]);
     });
 
-    test('Mark All as Read clears every chat it read, once stored', () async {
+    test('Mark All as Read clears what every chat it read had when asked, once '
+        'stored', () async {
       for (final id in ['direct-local:1', 'direct-local:2']) {
         await directDb.chatsDao.upsertLocalOnlyChat(
           rows: ChatBlobMapper.blobToRows(
@@ -430,10 +491,124 @@ void main() {
         );
       }
       await container.read(activeServerProvider.future);
-      await markAllConversationsRead(container);
-      check(port.cleared.single).deepEquals({
-        'direct|chat:direct-local:1',
-        'direct|chat:direct-local:2',
+      port.shown.addAll({
+        'one': 'direct|chat:direct-local:1',
+        'two': 'direct|chat:direct-local:2',
+        'elsewhere': 'owui:acct-a|chat:c1',
+      });
+      final listing = port.listing = Completer<void>();
+      final marking = markAllConversationsRead(container);
+      port.shown['late'] = 'direct|chat:direct-local:1';
+      await marking;
+      for (final id in ['direct-local:1', 'direct-local:2']) {
+        check((await directDb.chatsDao.getChat(id))!.lastReadAt).equals(200);
+      }
+      listing.complete();
+      await pumpEventQueue();
+      check(port.shown.keys).unorderedEquals(['elsewhere', 'late']);
+    });
+
+    test('a chat read elsewhere loses the replies it had by then, and keeps '
+        'what may be newer', () async {
+      port
+        ..shown.addAll({
+          for (final id in ['before', 'same-second', 'after', 'no-time'])
+            id: 'owui:acct-a|chat:c1',
+          'other-chat': 'owui:acct-a|chat:c2',
+          'marked-unread': 'owui:acct-a|chat:c3',
+          'other-account': 'owui:acct-b|chat:c1',
+          'on-device': 'direct|chat:c1',
+          'channel': 'owui:acct-a|channel:c1',
+        })
+        ..builtAt.addAll({
+          for (final id in port.shown.keys)
+            if (id != 'no-time') id: 100,
+          'same-second': 200,
+          'after': 300,
+        });
+
+      container.read(Provider((ref) => repliesReadElsewhereClearer(ref)!))({
+        'c1': 200,
+        'c3': 0,
+      });
+      await pumpEventQueue();
+      check(port.shown.keys).unorderedEquals([
+        'same-second',
+        'after',
+        'no-time',
+        'other-chat',
+        'marked-unread',
+        'other-account',
+        'on-device',
+        'channel',
+      ]);
+    });
+
+    for (final (name, change) in <(String, void Function(_Account account))>[
+      ('another account is in use', (account) => account.settle('acct-b')),
+      (
+        'its account signed in anew',
+        (account) => container
+          ..invalidate(openWebUiAuthSessionEpochProvider)
+          ..read(openWebUiAuthSessionEpochProvider),
+      ),
+      ('nothing changed', (_) {}),
+    ]) {
+      test('a read elsewhere, with the alerts listed slowly, clears '
+          '${name == 'nothing changed' ? '' : 'nothing '}when $name by '
+          'then', () async {
+        port
+          ..shown['seen'] = 'owui:acct-a|chat:c1'
+          ..builtAt['seen'] = 100
+          ..listing = Completer<void>();
+        final clear = container.read(
+          Provider((ref) => repliesReadElsewhereClearer(ref)!),
+        );
+        clear({'c1': 200});
+        await pumpEventQueue();
+        change(
+          container.read(settledActiveAccountIdProvider.notifier) as _Account,
+        );
+        port.listing!.complete();
+        await pumpEventQueue();
+        check(port.shown.isEmpty).equals(name == 'nothing changed');
+      });
+    }
+
+    test(
+      'an alert replaced by a newer one while they are listed stays',
+      () async {
+        port
+          ..shown['reply'] = 'owui:acct-a|chat:c1'
+          ..builtAt['reply'] = 100
+          ..listing = Completer<void>();
+        final clear = container.read(
+          Provider((ref) => repliesReadElsewhereClearer(ref)!),
+        );
+        clear({'c1': 200});
+        await pumpEventQueue();
+        // The same id, as a success that replaces its failure has.
+        port
+          ..builtAt['reply'] = 300
+          ..listing!.complete();
+        await pumpEventQueue();
+        check(port.shown).isNotEmpty();
+      },
+    );
+
+    test('a system that never lists its notifications is given up on', () {
+      fakeAsync((async) {
+        port
+          ..shown['seen'] = 'direct|chat:direct-local:1'
+          ..listing = Completer<void>();
+        List<DeliveredNotification>? among;
+        unawaited(
+          notificationsDeliveredNow(container).then((listed) => among = listed),
+        );
+        async.elapse(const Duration(seconds: 4));
+        check(among).isNull();
+        async.elapse(const Duration(seconds: 1));
+        check(among).isNotNull().isEmpty();
       });
     });
   });
@@ -442,9 +617,40 @@ void main() {
 final class _Port implements DeliveredNotificationsPort {
   final cleared = <Set<String>>[];
 
+  /// What the system shows: each notification's thread, by its id.
+  final shown = <String, String>{};
+
   @override
-  Future<void> cancelThreads(List<String> threads) async =>
-      cleared.add(threads.toSet());
+  Future<void> cancelThreads(List<String> threads) async {
+    cleared.add(threads.toSet());
+    shown.removeWhere((_, thread) => threads.contains(thread));
+  }
+
+  /// While set, what was listed is answered only once this completes.
+  Completer<void>? listing;
+
+  @override
+  Future<List<({String id, String thread})>> delivered() async {
+    final listed = [
+      for (final MapEntry(key: id, value: thread) in shown.entries)
+        (id: id, thread: thread),
+    ];
+    await listing?.future;
+    return listed;
+  }
+
+  /// When the server built each reply push shown, by its id.
+  final builtAt = <String, int>{};
+
+  @override
+  Future<Map<String, int>> replyTimes() async => {
+    for (final MapEntry(:key, :value) in builtAt.entries)
+      if (shown.containsKey(key)) key: value,
+  };
+
+  @override
+  Future<void> cancel(List<String> ids) async =>
+      shown.removeWhere((id, _) => ids.contains(id));
 }
 
 /// The real [ShownChats], with nothing shown yet and no database to read

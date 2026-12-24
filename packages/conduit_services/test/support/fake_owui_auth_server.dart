@@ -52,11 +52,14 @@ final class FakeOwuiAuthServer {
   Completer<void>? holdSessionCheck;
 
   /// While set, a read of the user's settings
-  /// (`GET /api/v1/users/user/settings`) waits for it, once [settingsToPass]
-  /// more reads have gone through; [settingsAsked] completes as one reaches
-  /// it.
+  /// (`GET /api/v1/users/user/settings`) waits for it, but for those
+  /// [settingsPass] lets through; [settingsAsked] completes as one reaches it.
   Completer<void>? holdSettings;
-  int settingsToPass = 0;
+  bool Function()? settingsPass;
+
+  /// Whether that read is refused with a 500 now, as [settingsBroken] refuses
+  /// every one.
+  bool Function()? settingsRefused;
 
   /// Whether that read is refused with a 500.
   bool settingsBroken = false;
@@ -69,6 +72,9 @@ final class FakeOwuiAuthServer {
   /// completes as one reaches it.
   Completer<void>? holdModels;
   Completer<void> modelsAsked = Completer<void>();
+
+  /// While set, a read of `/api/config` waits for it.
+  Completer<void>? holdConfig;
 
   /// While set, a read of the user's permissions waits for it;
   /// [permissionsAsked] completes as one reaches it.
@@ -128,6 +134,12 @@ final class FakeOwuiAuthServer {
   /// A sign-in proxy in front of the server: a request without this cookie
   /// (`name=value`) is sent to the proxy's sign-in page, health checks too.
   final String? proxyCookie;
+
+  /// Lets every request through all the same.
+  bool proxyOpen = false;
+
+  /// Another cookie it lets through.
+  String? proxyAlsoTakes;
 
   /// Takes [other]'s sessions as its own, from now on: the same server
   /// reached another way (here, through a sign-in proxy).
@@ -210,6 +222,18 @@ final class FakeOwuiAuthServer {
   /// the legacy request shape, saving the pending turn first.
   String version = '0.13.1';
 
+  /// While set, a proxy in front answers every request with this status: it
+  /// could not reach the server.
+  int? gatewayStatus;
+
+  /// Whether it takes sign-ins from apps through its own page (0.14.2 and
+  /// later), and the `Cookie` of each request for one it accepted.
+  bool webSignIn = false;
+  final webSignInsAccepted = <String?>[];
+
+  /// The folders `GET /api/v1/folders/` lists.
+  List<Map<String, dynamic>> folders = const <Map<String, dynamic>>[];
+
   /// `features.enable_context_compaction` in `/api/config`.
   bool contextCompaction = false;
 
@@ -224,6 +248,8 @@ final class FakeOwuiAuthServer {
     if (settings != null && !settings.isCompleted) settings.complete();
     final models = holdModels;
     if (models != null && !models.isCompleted) models.complete();
+    final config = holdConfig;
+    if (config != null && !config.isCompleted) config.complete();
     final permissionsHold = holdPermissions;
     if (permissionsHold != null && !permissionsHold.isCompleted) {
       permissionsHold.complete();
@@ -268,6 +294,14 @@ final class FakeOwuiAuthServer {
         );
       return response.close();
     }
+    if (gatewayStatus case final status?) {
+      await request.drain<void>();
+      response
+        ..statusCode = status
+        ..headers.contentType = ContentType.html
+        ..write('<html><body>Bad gateway</body></html>');
+      return response.close();
+    }
     final accepted = proxyAccepts;
     final renewed =
         accepted != null &&
@@ -294,8 +328,9 @@ final class FakeOwuiAuthServer {
     }
     final proxy = proxyCookie;
     if (proxy != null &&
-        !(request.headers.value(HttpHeaders.cookieHeader) ?? '').contains(
-          proxy,
+        !proxyOpen &&
+        ![proxy, ?proxyAlsoTakes].any(
+          (request.headers.value(HttpHeaders.cookieHeader) ?? '').contains,
         )) {
       await request.drain<void>();
       if (path == '/oauth2/start') {
@@ -319,6 +354,7 @@ final class FakeOwuiAuthServer {
       return json(<String, dynamic>{'version': version});
     }
     if (path == '/api/config') {
+      await holdConfig?.future;
       return json(<String, dynamic>{
         'status': true,
         'name': 'Open WebUI',
@@ -345,6 +381,17 @@ final class FakeOwuiAuthServer {
           'audio': {
             'tts': {'engine': ttsEngine},
           },
+      });
+    }
+    if (path == '/api/v1/auths/sessions/requests') {
+      await request.drain<void>();
+      if (!webSignIn) {
+        return json(<String, dynamic>{'detail': 'Not Found'}, 404);
+      }
+      webSignInsAccepted.add(request.headers.value('cookie'));
+      final n = '${webSignInsAccepted.length}'.padLeft(12, '0');
+      return json(<String, dynamic>{
+        'session_id': '00000000-0000-4000-8000-$n',
       });
     }
     if (path == '/api/v1/auths/signin' && request.method == 'POST') {
@@ -516,6 +563,7 @@ final class FakeOwuiAuthServer {
       _tokens.remove(token);
       return json(<String, dynamic>{'status': true});
     }
+    if (path == '/api/v1/folders/') return json(folders);
     if (path == '/api/v1/tools/' || path == '/api/v1/tools') {
       return json(tools);
     }
@@ -541,11 +589,11 @@ final class FakeOwuiAuthServer {
       });
     }
     if (path == '/api/v1/users/user/settings' && request.method == 'GET') {
-      if (settingsBroken) return json(<String, dynamic>{}, 500);
+      if (settingsBroken || (settingsRefused?.call() ?? false)) {
+        return json(<String, dynamic>{}, 500);
+      }
       if (holdSettings case final hold?) {
-        if (settingsToPass > 0) {
-          settingsToPass--;
-        } else {
+        if (!(settingsPass?.call() ?? false)) {
           if (!settingsAsked.isCompleted) settingsAsked.complete();
           await hold.future;
         }

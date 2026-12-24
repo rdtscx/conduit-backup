@@ -22,11 +22,13 @@ import '../mappers/conversation_assembler.dart';
 import '../tables/chats.dart';
 import '../tables/messages.dart';
 import 'chat_envelope_changes.dart';
+import 'chat_list_entry.dart';
 import 'chats_dao_bulk_scope.dart';
 import 'folders_dao.dart';
 import 'outbox_dao.dart';
 import 'server_chat_bulk_scope.dart';
 
+export 'chat_list_entry.dart';
 export 'server_chat_bulk_scope.dart';
 
 part 'chats_dao.g.dart';
@@ -93,49 +95,6 @@ ORDER BY updated_at DESC, id ASC
 ''', variables);
 }
 
-/// Exactly the fields the conversation-list UI uses plus `createdAt`
-/// (required by `Conversation`) and [heldTextUnstored]. REQ §10.2: never
-/// message bodies.
-class ChatListEntry {
-  const ChatListEntry({
-    required this.id,
-    required this.title,
-    required this.createdAt,
-    required this.updatedAt,
-    required this.pinned,
-    required this.archived,
-    this.folderId,
-    this.lastReadAt,
-    this.heldTextUnstored = false,
-    this.readStatesStored = 0,
-    this.shareId,
-  });
-
-  final String id;
-  final String title;
-
-  /// Epoch seconds.
-  final int createdAt;
-  final int updatedAt;
-  final bool pinned;
-  final bool archived;
-  final String? folderId;
-
-  /// Epoch seconds: the read shown ([shownLastReadAt]).
-  final int? lastReadAt;
-
-  /// Held unread for the server's text no pull has stored here yet
-  /// ([Chats.heldTextAt]): a read here now leaves it unread.
-  final bool heldTextUnstored;
-
-  /// [ChatsDao.readStatesStored] when this row was read: it shows that many
-  /// of this device's reads and unreads.
-  final int readStatesStored;
-
-  /// The chat's share link, as stored here: null for none known.
-  final String? shareId;
-}
-
 /// Minimal local envelope used by full-list server reconciliation.
 class ServerChatReconcileEntry {
   const ServerChatReconcileEntry({
@@ -177,6 +136,16 @@ typedef AllReadBoundary = ({
   Map<String, ({int through, bool heldUnread, int? heldTextAt})> chats,
   int began,
 });
+
+extension ChatServerCopy on ChatRow {
+  /// Whether the chat took the server's id and no copy of the server's was
+  /// stored since: there is nothing yet to merge a change with.
+  bool get lacksServerCopy =>
+      !deleted &&
+      bodySynced &&
+      serverUpdatedAt == null &&
+      !id.startsWith('local:');
+}
 
 @DriftAccessor(tables: [Chats, Messages])
 class ChatsDao extends DatabaseAccessor<AppDatabase>
@@ -410,8 +379,9 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
 
   int _readStatesStored = 0;
 
-  /// How many reads and unreads made on this device are stored. A chat list
-  /// read once it got here shows them all ([ChatListEntry.readStatesStored]).
+  /// How many reads, unreads and deletes made on this device are stored. A
+  /// chat list read once it got here shows them all
+  /// ([ChatListEntry.readStatesStored]).
   int get readStatesStored => _readStatesStored;
 
   /// Counts a read or unread as stored, then has the chat lists read again:
@@ -866,9 +836,9 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
           );
         }
         if (existing != null && existing.dirty) {
-          final localMessages = await (select(
-            messages,
-          )..where((t) => t.chatId.equals(serverChat.id))).get();
+          final localMessages = await attachedDatabase.messagesDao.getForChat(
+            serverChat.id,
+          );
           final local = chatRowsFromDb(existing, localMessages);
           final dirtyMessageIds = <String>{
             for (final m in localMessages)
@@ -909,9 +879,9 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
                   serverRows,
                   chatRowsFromDb(
                     existing,
-                    await (select(
-                      messages,
-                    )..where((t) => t.chatId.equals(serverChat.id))).get(),
+                    await attachedDatabase.messagesDao.getForChat(
+                      serverChat.id,
+                    ),
                   ).messages,
                 ),
           shareId: shareId,
@@ -940,9 +910,9 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
 
       final base = existing.serverUpdatedAt!;
 
-      final localMessages = await (select(
-        messages,
-      )..where((t) => t.chatId.equals(serverChat.id))).get();
+      final localMessages = await attachedDatabase.messagesDao.getForChat(
+        serverChat.id,
+      );
       final local = chatRowsFromDb(existing, localMessages);
       final dirtyMessageIds = <String>{
         for (final m in localMessages)
@@ -2078,12 +2048,13 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
   /// Permanently removes an on-device chat. Any unexpected stale outbox rows
   /// are deleted defensively so this method cannot leave synchronizable work
   /// behind.
-  Future<void> deleteLocalOnlyChat(String chatId) {
-    return transaction(() async {
+  Future<void> deleteLocalOnlyChat(String chatId) async {
+    await transaction(() async {
       await _outboxDao.purgeFor([chatId], OutboxKind.deleteChat);
       await (delete(chats)..where((t) => t.id.equals(chatId))).go();
       await _deleteChatRemapMetadata(chatId);
     });
+    _readStatesStored++;
   }
 
   /// A local edit adds nothing to read. Keep a read chat read through
@@ -2106,7 +2077,10 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
       final row = await getChat(chatId);
       if (row == null || row.deleted) return;
       final edits = <String, dynamic>{
-        if (title.present && title.value != row.title) 'titleEdit': true,
+        // The name made up for a chat, confirmed, is chosen too.
+        if (title.present &&
+            (title.value != row.title || chatId.startsWith('local:')))
+          'titleEdit': true,
         if (folderId.present && folderId.value != row.folderId)
           'folderEdit': true,
         if (pinned.present && pinned.value != row.pinned) 'pinEdit': true,
@@ -2745,12 +2719,13 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
   /// (W2): hard-deletes the chat row (FK cascades messages) AND deletes every
   /// pending outbox op for it, in one transaction — no `deleteChat` op (the
   /// chat never existed server-side). Caller holds the chat lock.
-  Future<void> dropLocalChat(String localId) {
-    return transaction(() async {
+  Future<void> dropLocalChat(String localId) async {
+    await transaction(() async {
       await _outboxDao.purgeFor([localId], OutboxKind.deleteChat);
       await (delete(chats)..where((t) => t.id.equals(localId))).go();
       await _deleteChatRemapMetadata(localId);
     });
+    _readStatesStored++;
   }
 
   /// §7.5 reconcile purge of a CONFIRMED server-side delete: hard-deletes the
@@ -2759,6 +2734,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
   /// the chat lock. Unlike [dropLocalChat] this is for a SERVER-keyed chat the
   /// reconcile proved gone (404/401), so any pending op for it is moot.
   Future<void> purgeReconciledChat(String chatId) {
+    noteEnvelopeChanged(chatId, deleted: true);
     return transaction(() async {
       await _outboxDao.purgeFor([chatId], OutboxKind.deleteChat);
       await (delete(chats)..where((t) => t.id.equals(chatId))).go();
@@ -3000,9 +2976,12 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
             createdAt: message.createdAt,
             orderIndex: orderIndex,
             payload: jsonEncode(
-              withStoredContextSummary(
-                withStoredTetherRecord(
-                  withStoredMessageMeta(message.payload, existing?.payload),
+              withGoneFieldsNamed(
+                withStoredContextSummary(
+                  withStoredTetherRecord(
+                    withStoredMessageMeta(message.payload, existing?.payload),
+                    existing?.payload,
+                  ),
                   existing?.payload,
                 ),
                 existing?.payload,
@@ -3058,7 +3037,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
         await _outboxDao.enqueue(
           kind: OutboxKind.requestCompletion,
           chatId: chatId,
-          payload: completion.toJson(),
+          payload: await _outboxDao.marked(chatId, completion.toJson()),
         );
       }
     });
@@ -3082,8 +3061,15 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
   /// stopped ([RequestCompletionPayload.stopped]): its attempt may still be
   /// preparing, may fail and come back, or may be resumed after a restart,
   /// and every attempt reads the mark and never sends. Caller holds the chat
-  /// lock. Returns the number of requestCompletion ops removed.
-  Future<int> cancelPendingCompletion(String chatId) {
+  /// lock. Returns the number of requestCompletion ops removed. With [only], the
+  /// turns of those answers are the ones stopped, and all others stay as they
+  /// are. One of the [followed] stays, ended: a message sent behind it may not
+  /// be stored yet.
+  Future<int> cancelPendingCompletion(
+    String chatId, {
+    Set<String>? only,
+    Set<String> followed = const {},
+  }) {
     return transaction(() async {
       final live =
           await (select(_outboxDao.outboxOps)..where(
@@ -3098,6 +3084,10 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
               .get();
       final pending = <OutboxOp>[];
       for (final op in live) {
+        if (only != null &&
+            !_requestCompletionAssistantIds(op.payload).any(only.contains)) {
+          continue;
+        }
         if (op.status == OutboxStatus.pending &&
             !requestCompletionSubmitted(op.payload)) {
           pending.add(op);
@@ -3137,35 +3127,18 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
                 ..where((t) => t.seq.isIn([for (final op in pending) op.seq])))
               .go();
 
-      if (placeholders.isNotEmpty) {
-        for (final placeholder in placeholders) {
-          await _removeAssistantChildLink(
-            chatId: chatId,
-            parentId: placeholder.parentId,
-            assistantMessageId: placeholder.id,
-          );
-        }
-
-        await (delete(messages)..where(
-              (t) =>
-                  t.chatId.equals(chatId) &
-                  t.id.isIn([for (final row in placeholders) row.id]),
-            ))
-            .go();
-        await _dropFromLegacyMessages(chatId, {
-          for (final row in placeholders) row.id,
-        });
-
-        final chat = await getChat(chatId);
-        if (chat != null &&
-            placeholders.any((row) => row.id == chat.currentMessageId)) {
-          final replacementTip = placeholders
-              .firstWhere((row) => row.id == chat.currentMessageId)
-              .parentId;
-          await (update(chats)..where((t) => t.id.equals(chatId))).write(
-            ChatsCompanion(currentMessageId: Value<String?>(replacementTip)),
-          );
-        }
+      final (:kept, :tip) = await _takeBackAnswers(
+        chatId,
+        placeholders,
+        followed,
+      );
+      if (tip.present) {
+        await (update(chats)..where((t) => t.id.equals(chatId))).write(
+          ChatsCompanion(currentMessageId: tip),
+        );
+      }
+      if (kept) {
+        await _outboxDao.enqueue(kind: OutboxKind.updateChat, chatId: chatId);
       }
 
       return removedOps;
@@ -3544,6 +3517,59 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
     }
   }
 
+  /// Takes back [answers], whose requests will not go out, and says where the
+  /// chat's tip moves if it was one. An answer that a message follows stays
+  /// ([kept]), empty and ended, as Stop leaves one: what follows it would lose
+  /// its parent.
+  Future<({bool kept, Value<String?> tip})> _takeBackAnswers(
+    String chatId,
+    List<MessageRow> answers,
+    Set<String> followed,
+  ) async {
+    final ids = [for (final row in answers) row.id];
+    final after = await (select(
+      messages,
+    )..where((t) => t.chatId.equals(chatId) & t.parentId.isIn(ids))).get();
+    final kept = {...ids.where(followed.contains), ...after.map((r) => r.parentId)};
+    final gone = [
+      for (final row in answers)
+        if (!kept.contains(row.id)) row,
+    ];
+    await attachedDatabase.messagesDao.endAnswersUnsent(chatId, {
+      ...kept.nonNulls,
+    });
+    for (final row in gone) {
+      await _removeAssistantChildLink(
+        chatId: chatId,
+        parentId: row.parentId,
+        assistantMessageId: row.id,
+      );
+    }
+    final goneIds = {for (final row in gone) row.id};
+    await (delete(
+      messages,
+    )..where((t) => t.chatId.equals(chatId) & t.id.isIn(goneIds))).go();
+    await _dropFromLegacyMessages(chatId, goneIds);
+    // Open WebUI keeps what a save leaves out, and a save may have put the
+    // empty answer there. Queued ahead of the save that follows.
+    if (goneIds.isNotEmpty && !chatId.startsWith('local:')) {
+      await _outboxDao.enqueue(
+        kind: OutboxKind.deleteMessages,
+        chatId: chatId,
+        payload: {
+          kDeleteMessagesIdsKey: [...goneIds],
+          kDeleteOnlyEmptyKey: true,
+        },
+      );
+    }
+    final current = (await getChat(chatId))?.currentMessageId;
+    final tip = gone.where((row) => row.id == current).firstOrNull;
+    return (
+      kept: kept.isNotEmpty,
+      tip: tip == null ? const Value<String?>.absent() : Value(tip.parentId),
+    );
+  }
+
   /// Cancels one queued assistant completion from the chat UI. Unlike
   /// [cancelPendingCompletion], this is scoped to a single assistant placeholder
   /// and also removes parked `failed` ops so the failed-response affordance can
@@ -3551,6 +3577,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
   Future<int> cancelQueuedCompletion(
     String chatId, {
     required String assistantMessageId,
+    Set<String> followed = const {},
   }) {
     return transaction(() async {
       if (assistantMessageId.isEmpty) return 0;
@@ -3602,37 +3629,13 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
       )..where((t) => t.seq.isIn(matchingSeqs))).go();
 
       if (placeholders.isNotEmpty) {
-        for (final placeholder in placeholders) {
-          await _removeAssistantChildLink(
-            chatId: chatId,
-            parentId: placeholder.parentId,
-            assistantMessageId: placeholder.id,
-          );
-        }
-
-        await (delete(messages)..where(
-              (t) =>
-                  t.chatId.equals(chatId) &
-                  t.id.isIn([for (final row in placeholders) row.id]),
-            ))
-            .go();
-        await _dropFromLegacyMessages(chatId, {
-          for (final row in placeholders) row.id,
-        });
-
-        final chat = await getChat(chatId);
-        final tip = chat == null
-            ? null
-            : placeholders
-                  .where((row) => row.id == chat.currentMessageId)
-                  .firstOrNull;
+        final (kept: _, :tip) = await _takeBackAnswers(
+          chatId,
+          placeholders,
+          followed,
+        );
         await (update(chats)..where((t) => t.id.equals(chatId))).write(
-          ChatsCompanion(
-            currentMessageId: tip == null
-                ? const Value.absent()
-                : Value<String?>(tip.parentId),
-            dirty: const Value(true),
-          ),
+          ChatsCompanion(currentMessageId: tip, dirty: const Value(true)),
         );
 
         await _outboxDao.enqueue(kind: OutboxKind.updateChat, chatId: chatId);
@@ -3814,13 +3817,15 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  /// The chats held for the server's text that no pull has stored here yet
-  /// ([Chats.heldTextAt]), with the server date stored for each.
-  Future<List<({String id, int serverUpdatedAt})>>
-  chatsAwaitingHeldText() async {
+  /// The chats a pull reads whatever their date: those held for the server's
+  /// text that none has stored here yet ([Chats.heldTextAt]), and those that
+  /// lack the server's copy ([ChatServerCopy]). With the server date stored for
+  /// each.
+  Future<List<({String id, int serverUpdatedAt})>> chatsAwaitingRead() async {
     final rows = await customSelect(
-      'SELECT id, coalesce(server_updated_at, held_text_at) AS at '
-      'FROM chats WHERE held_text_at IS NOT NULL AND deleted = 0',
+      'SELECT id, coalesce(server_updated_at, held_text_at, updated_at) AS at '
+      'FROM chats WHERE deleted = 0 AND (held_text_at IS NOT NULL OR '
+      "(server_updated_at IS NULL AND body_synced = 1 AND id NOT LIKE 'local:%'))",
       readsFrom: {chats},
     ).get();
     return [
@@ -3946,12 +3951,13 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// Row delete; FK cascades messages; one tx.
-  Future<void> hardDelete(String chatId) {
+  Future<void> hardDelete(String chatId) async {
     noteEnvelopeChanged(chatId, deleted: true);
-    return transaction(() async {
+    await transaction(() async {
       await (delete(chats)..where((t) => t.id.equals(chatId))).go();
       await _deleteChatRemapMetadata(chatId);
     });
+    _readStatesStored++;
   }
 
   Future<void> _deleteChatRemapMetadata(String chatId) async {

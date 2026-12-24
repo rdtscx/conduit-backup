@@ -6,15 +6,19 @@ import 'package:clock/clock.dart';
 import 'package:conduit/features/hermes/views/hermes_room_page.dart';
 import 'package:conduit/features/hermes/widgets/hermes_room_timeline.dart';
 import 'package:conduit/features/hermes/widgets/hermes_rooms_section.dart';
+import 'package:conduit/features/hermes/widgets/hermes_sessions_tab.dart';
 import 'package:conduit/l10n/app_localizations.dart';
 import 'package:conduit/platform/flutter_key_value_store.dart';
 import 'package:conduit/shared/widgets/conduit_components.dart';
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
 import 'package:conduit/shared/widgets/timeline_day_headers.dart';
 import 'package:conduit_core/features/hermes/models/hermes_bot.dart';
+import 'package:conduit_core/features/hermes/models/hermes_capabilities.dart';
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
 import 'package:conduit_core/features/hermes/models/hermes_room.dart';
 import 'package:conduit_core/features/hermes/models/hermes_room_log.dart';
+import 'package:conduit_core/features/hermes/models/hermes_session.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_list_rows.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_room_providers.dart';
 import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart';
@@ -223,6 +227,16 @@ Widget _app({required List overrides, required Widget home}) => ProviderScope(
   ),
 );
 
+final class _Chats extends HermesSessionsController {
+  _Chats(this.gone);
+
+  final FutureOr<bool> Function() gone;
+
+  @override
+  Future<List<HermesSessionSummary>> build() async =>
+      await gone() ? throw Exception('gone') : const [];
+}
+
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -398,6 +412,241 @@ void main() {
       await tester.pumpAndSettle();
 
       check(submit().onPressed).isNull();
+    });
+
+    testWidgets('the tab says when bots and rooms could not be read, once, '
+        'and keeps those it has', (tester) async {
+      final service = _CreatingGateway().service;
+      var gone = true;
+      var chatsGone = false;
+      var none = false;
+      var noRooms = false;
+      final search = TextEditingController();
+      addTearDown(search.dispose);
+      Future<T> read<T extends Object>(T rows) async =>
+          gone ? throw Exception('gone') : hermesReadFrom(service, rows);
+      final container = ProviderContainer(
+        retry: (_, _) => null,
+        overrides: [
+          hermesApiServiceProvider.overrideWithValue(service),
+          hermesCapabilitiesProvider.overrideWith(
+            (ref) async => HermesCapabilities.desktopCoreOnly,
+          ),
+          hermesSessionsProvider.overrideWith(
+            () => _Chats(() => chatsGone),
+          ),
+          hermesArchivedSessionsProvider.overrideWith((ref) async => const []),
+          hermesBotsProvider.overrideWith((ref) => read(none ? [] : [..._bots])),
+          hermesRoomCapabilitiesProvider.overrideWith(
+            (ref) async => noRooms && !gone
+                ? null
+                : await read(HermesRoomCapabilities.fromJson(const {})),
+          ),
+          hermesRoomsProvider.overrideWith((ref) => read(none ? [] : [_room])),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: HermesSessionsTab(
+              showBottomNavigationBar: false,
+              searchController: search,
+            ),
+          ),
+        ),
+      );
+      Future<void> readAgain() async {
+        container
+          ..invalidate(hermesSessionsProvider)
+          ..invalidate(hermesBotsProvider)
+          ..invalidate(hermesRoomCapabilitiesProvider)
+          ..invalidate(hermesRoomsProvider);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      void expectShown({required bool rows, required bool failed}) {
+        expect(find.text('Scout'), rows ? findsOneWidget : findsNothing);
+        expect(
+          find.text('Daily standup'),
+          rows ? findsOneWidget : findsNothing,
+        );
+        for (final key in ['hermes-bots-error', 'hermes-rooms-error']) {
+          expect(
+            find.byKey(ValueKey(key)),
+            failed ? findsOneWidget : findsNothing,
+          );
+        }
+      }
+
+      await readAgain();
+      expectShown(rows: false, failed: true);
+      gone = false;
+      await readAgain();
+      expectShown(rows: true, failed: false);
+      gone = true;
+      await readAgain();
+      expectShown(rows: true, failed: true);
+      // The chats' message speaks for all of them.
+      chatsGone = true;
+      await readAgain();
+      expectShown(rows: true, failed: false);
+
+      // Back from a search, they are read again.
+      chatsGone = false;
+      await readAgain();
+      expectShown(rows: true, failed: true);
+      search.text = 'harbour';
+      await tester.pump(const Duration(milliseconds: 400));
+      gone = false;
+      search.clear();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expectShown(rows: true, failed: false);
+
+      // With none to list yet, a failure is still one.
+      none = true;
+      await readAgain();
+      expectShown(rows: false, failed: false);
+      gone = true;
+      await readAgain();
+      expectShown(rows: false, failed: true);
+
+      // A gateway that says it has none shows nothing; away, it says nothing.
+      gone = false;
+      noRooms = true;
+      await readAgain();
+      expectShown(rows: false, failed: false);
+      expect(find.text('Bots'), findsNothing);
+      expect(find.text('Rooms'), findsNothing);
+      gone = true;
+      await readAgain();
+      expectShown(rows: false, failed: true);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Retry reads what failed, and nothing that is being read', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final service = _CreatingGateway().service;
+      final failing = <String>{};
+      final reads = <String>[];
+      Completer<void>? slow;
+      Future<T> read<T extends Object>(String list, T rows) async {
+        reads.add(list);
+        final fails = failing.contains(list);
+        await slow?.future;
+        return fails ? throw Exception('gone') : hermesReadFrom(service, rows);
+      }
+
+      final container = ProviderContainer(
+        retry: (_, _) => null,
+        overrides: [
+          hermesApiServiceProvider.overrideWithValue(service),
+          hermesCapabilitiesProvider.overrideWith(
+            (ref) async => HermesCapabilities.desktopCoreOnly,
+          ),
+          hermesSessionsProvider.overrideWith(
+            () => _Chats(() async {
+              reads.add('sessions');
+              final fails = failing.contains('sessions');
+              await slow?.future;
+              return fails;
+            }),
+          ),
+          hermesArchivedSessionsProvider.overrideWith(
+            (ref) => read('archived', const []),
+          ),
+          hermesBotsProvider.overrideWith((ref) => read('bots', [..._bots])),
+          hermesRoomCapabilitiesProvider.overrideWith(
+            (ref) =>
+                read('capabilities', HermesRoomCapabilities.fromJson(const {})),
+          ),
+          hermesRoomsProvider.overrideWith((ref) => read('rooms', [_room])),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: HermesSessionsTab(showBottomNavigationBar: false),
+          ),
+        ),
+      );
+      Future<void> settle() async {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      await settle();
+      const sections = {'bots', 'rooms', 'archived'};
+      for (final (failed, message, read) in [
+        ({'rooms'}, 'hermes-rooms-error', {'rooms'}),
+        ({'capabilities'}, 'hermes-rooms-error', {'capabilities'}),
+        (sections, 'hermes-bots-error', {'bots'}),
+        (sections, 'hermes-rooms-error', {'rooms'}),
+        (sections, 'hermes-archived-sessions-error', {'archived'}),
+        ({'sessions'}, null, {'sessions'}),
+        // The chats' message speaks for the bots and rooms too.
+        ({'sessions', ...sections}, null, {'sessions', ...sections}),
+      ]) {
+        failing.addAll(failed);
+        container
+          ..invalidate(hermesSessionsProvider)
+          ..invalidate(hermesArchivedSessionsProvider)
+          ..invalidate(hermesBotsProvider)
+          ..invalidate(hermesRoomCapabilitiesProvider)
+          ..invalidate(hermesRoomsProvider);
+        await settle();
+        failing.clear();
+        reads.clear();
+        final retry = message == null
+            ? find.text('Retry')
+            : find.descendant(
+                of: find.byKey(ValueKey(message)),
+                matching: find.text('Retry'),
+              );
+        slow = Completer();
+        for (var tap = 0; tap < 2; tap++) {
+          await tester.tap(retry);
+          await settle();
+        }
+        expect(reads, unorderedEquals(read));
+        slow!.complete();
+        slow = null;
+        await settle();
+        expect(retry, findsNothing);
+      }
+
+      // A pull reads them all.
+      reads.clear();
+      await tester.fling(
+        find.byType(CustomScrollView),
+        const Offset(0, 400),
+        1000,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        reads,
+        unorderedEquals([
+          'sessions',
+          'archived',
+          'bots',
+          'capabilities',
+          'rooms',
+        ]),
+      );
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('a room created after the sheet closed still lists', (

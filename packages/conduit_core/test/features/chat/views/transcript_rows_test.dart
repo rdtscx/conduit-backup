@@ -2,10 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:checks/checks.dart';
+import 'package:conduit_core/features/chat/views/queued_card.dart';
 import 'package:conduit_core/features/chat/views/transcript_rows.dart';
 import 'package:conduit_core/features/direct_connections/models/direct_connection_profile.dart';
 import 'package:conduit_core/features/direct_connections/models/direct_remote_model.dart';
 import 'package:conduit_core/features/direct_connections/services/direct_model_registry.dart';
+import 'package:conduit_core/features/tailscale/services/tailscale_route_refused.dart'
+    show TailscaleRefusalReason;
 import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/models/model.dart';
 import 'package:test/test.dart';
@@ -140,10 +143,66 @@ void main() {
         ).equals(testCase['expected'] as String);
       });
     }
+    // A sentence no case holds is one a UI may lack words for.
+    final failures = _list(file['failures']);
+    test('has a case for each code an answer can store', () {
+      const elsewhere = {
+        // Said with the sentences above.
+        AnswerErrorCode.toolsUnsupported,
+        AnswerErrorCode.tooManyImages,
+      };
+      check([for (final failure in failures) failure['code']]).deepEquals([
+        for (final code in AnswerErrorCode.values)
+          if (!elsewhere.contains(code)) code.name,
+      ]);
+    });
+    for (final testCase in failures) {
+      test('failure: ${testCase['code']}', () {
+        final code = AnswerErrorCode.parse(testCase['code'])!;
+        check(code.showsWords).equals(testCase.containsKey('words'));
+        check(
+          assistantErrorWording(
+            ChatMessageError(content: 'Stored.', failure: AnswerFailure(code)),
+          ),
+        ).equals(AssistantErrorWording.failure);
+      });
+    }
+    test('a code of a newer version shows its content', () {
+      final newer = file['unknownFailure'] as Map<String, dynamic>;
+      final failure = AnswerFailure.fromJson({'code': newer['code']});
+      check(
+        assistantErrorWording(
+          ChatMessageError(
+            content: newer['content'] as String,
+            failure: failure,
+          ),
+        ),
+      ).equals(AssistantErrorWording.serverText);
+    });
     for (final testCase in _list(file['looksLikeError'])) {
       test('looks like an error: ${testCase['name']}', () {
         check(assistantContentLooksLikeError(testCase['content'] as String))
             .equals(testCase['expected'] as bool);
+      });
+    }
+  });
+
+  group('queued card', () {
+    for (final testCase in _cases('queued_card.json')) {
+      test(testCase['name'] as String, () {
+        final waits = testCase['waits'] as Map<String, dynamic>;
+        final card = queuedCard(
+          failed: waits['failed'] == true,
+          parentGone: waits['parentGone'] == true,
+          offline: waits['offline'] == true,
+          settingsUnread: waits['settingsUnread'] == true,
+          alwaysRefused: switch (waits['alwaysRefused']) {
+            final String reason => TailscaleRefusalReason.values.byName(reason),
+            _ => null,
+          },
+        );
+        check({'title': card.title.name, 'line': card.line.name})
+            .deepEquals(testCase['expected'] as Map<String, dynamic>);
       });
     }
   });

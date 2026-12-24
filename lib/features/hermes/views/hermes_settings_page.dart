@@ -195,6 +195,7 @@ class _HermesSettingsPageState extends ConsumerState<HermesSettingsPage> {
         tailscaleAlwaysNotConnected: l10n.tailscaleAlwaysNotConnected,
         tailscaleAlwaysNotInBuild: l10n.tailscaleAlwaysNotInBuild,
         tailscaleAlwaysNoRoute: l10n.tailscaleAlwaysNoRoute,
+        savedServersUnread: l10n.savedServersUnread,
         persistenceFailed: l10n.directConnectionSaveFailed,
         activationFailed: l10n.hermesOnboardingFailed,
       );
@@ -203,15 +204,9 @@ class _HermesSettingsPageState extends ConsumerState<HermesSettingsPage> {
   /// the user has not agreed to send them to. True when they may go.
   Future<bool> _confirmPlainHttp() async {
     if (!_controller.needsPlainHttpConsent(_saved())) return true;
-    final l10n = AppLocalizations.of(context)!;
-    final confirmed = await ThemedDialogs.confirm(
-      context,
-      title: l10n.directMcpInsecureCredentialsTitle,
-      message: l10n.hermesInsecureCredentialsMessage,
-      confirmText: l10n.directMcpInsecureCredentialsConfirm,
-      barrierDismissible: false,
-    );
-    if (!confirmed || !mounted) return false;
+    if (!await ThemedDialogs.confirmPlainHttp(context) || !mounted) {
+      return false;
+    }
     _controller.grantPlainHttpConsent();
     return true;
   }

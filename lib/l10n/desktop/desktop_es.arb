@@ -589,6 +589,7 @@
   "desktopEmbedClose": "Cerrar vista previa",
   "desktopEmbedLoadFailed": "No se pudo mostrar este contenido.",
   "desktopEmbedNeedsTailscale": "Esta página necesita Tailscale, y Tailscale no está conectado.",
+  "desktopEmbedServersUnread": "No se puede mostrar esta página porque Conduit no pudo leer tu lista de servidores guardados. Reinicia Conduit.",
   "desktopImageViewerZoomIn": "Ampliar",
   "desktopImageViewerZoomOut": "Reducir",
   "desktopImageViewerActualSize": "Tamaño real",
@@ -1218,6 +1219,7 @@
       }
     }
   },
+  "desktopConnectionsChangedElsewhere": "Tus conexiones se modificaron en otro lugar. Inténtalo de nuevo.",
   "desktopAccountChangeFailed": "No se pudo cambiar la cuenta. Inténtalo de nuevo.",
   "desktopAccountNothingToCancel": "Ese inicio de sesión ya había terminado, así que no había nada que cancelar.",
   "desktopAccountSignedOut": "Has cerrado sesión en {name}.",

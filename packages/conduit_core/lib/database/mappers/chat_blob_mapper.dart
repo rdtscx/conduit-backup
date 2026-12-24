@@ -19,6 +19,12 @@ library;
 
 import 'dart:convert';
 
+import 'package:conduit_markdown/conduit_markdown.dart'
+    show comparableAssistantBody;
+
+import 'package:conduit_core/services/answer_copies.dart'
+    show showsMoreTextThan, storedAnswerShows;
+
 /// Normalized chat-level row data (CDT-RFC-001 §6.1).
 ///
 /// Envelope fields ([title], [folderId], [pinned], [archived], [createdAt],
@@ -187,6 +193,83 @@ Map<String, dynamic> withStoredContextSummary(
   return <String, dynamic>{...incoming, key: summary};
 }
 
+/// The parts of an answer Open WebUI keeps in columns of their own. Since
+/// 0.13.5 it keeps each one that an update leaves out; any other field goes
+/// when it is left out. `meta` and `contextSummary` are such columns too, but
+/// the server's to write, and kept here ([withStoredMessageMeta],
+/// [withStoredContextSummary]).
+const _keptWhenLeftOut = {
+  'error',
+  'files',
+  'sources',
+  'embeds',
+  'statusHistory',
+  'output',
+  'usage',
+};
+
+/// [incoming] with each part of the message that only its [stored] payload
+/// has named as empty, so that the server drops it too. A list is emptied as a
+/// list, whatever was stored: servers up to 0.13.4 go through `files` without
+/// asking for null.
+///
+/// An `output` that shows the words [incoming] has is not named as empty: a
+/// writer that holds only an answer's text leaves it out without dropping it
+/// ([_outputBehind]).
+/// Returns [incoming] itself when nothing is gone.
+Map<String, dynamic> withGoneFieldsNamed(
+  Map<String, dynamic> incoming,
+  String? stored,
+) {
+  if (stored == null ||
+      !_keptWhenLeftOut.any(
+        (key) => !incoming.containsKey(key) && stored.contains('"$key"'),
+      )) {
+    return incoming;
+  }
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(stored);
+  } on FormatException {
+    return incoming;
+  }
+  if (decoded is! Map) return incoming;
+  final Map<dynamic, dynamic> old = decoded;
+  bool gone(String key) => !incoming.containsKey(key) && old.containsKey(key);
+  return <String, dynamic>{
+    ...incoming,
+    for (final key in _keptWhenLeftOut)
+      if (key != 'output' && gone(key))
+        key: key == 'error' || key == 'usage' ? null : const <Object?>[],
+    if (gone('output')) 'output': ?_outputBehind(old, incoming),
+  };
+}
+
+/// The output of [stored] once [incoming], which names none, takes its place:
+/// the same one while it shows what [incoming] has, for the writer after this
+/// one has to know that the server has it, and an empty one when it shows
+/// anything else. Null, to leave it out, when it shows the same words and more
+/// in its reasoning and tool blocks: those were not shown here, and a push
+/// still has to find that out.
+List<Object?>? _outputBehind(
+  Map<dynamic, dynamic> stored,
+  Map<String, dynamic> incoming,
+) {
+  const none = <Object?>[];
+  final (output, text) = (stored['output'], incoming['content']);
+  if (output is! List || output.isEmpty || text is! String) return none;
+  final content = stored['content'];
+  final shown = storedAnswerShows(content is String ? content : '', [
+    for (final item in output)
+      if (item is Map) Map<String, dynamic>.from(item),
+  ]);
+  if (comparableAssistantBody(shown) != comparableAssistantBody(text) ||
+      showsMoreTextThan(text, shown)) {
+    return none;
+  }
+  return showsMoreTextThan(shown, text) ? null : output;
+}
+
 /// The compaction summaries Open WebUI stored in a chat blob's
 /// `history.messages`, by message id.
 Map<String, String> contextSummariesOfBlob(Object? blob) {
@@ -309,7 +392,8 @@ class ChatRows {
 
   /// These rows without the messages [ids], entries that are not rows
   /// included, and without any mention of them: a row's `childrenIds` drops
-  /// them, and a `currentId` naming one moves to its nearest ancestor kept,
+  /// them, a row that followed one follows its nearest ancestor kept, and a
+  /// `currentId` naming one moves to that ancestor,
   /// then on down the last of each one's kept children, as Open WebUI's own
   /// delete moves it: an answer kept beside a removed one stays shown.
   /// Ancestors that lead back to a removed message leave no `currentId`.
@@ -333,20 +417,49 @@ class ChatRows {
         },
       for (final message in messages) message.id: message.parentId,
     };
-    var currentId = chat.currentMessageId;
+    final childrenOf = <String, Iterable<String>>{
+      for (final MapEntry(:key, :value) in [
+        ...unmappableMessages.entries,
+        for (final message in messages) MapEntry(message.id, message.payload),
+      ])
+        if (value case {'childrenIds': final List children})
+          key: children.whereType<String>(),
+    };
     final visited = <String>{};
-    while (currentId != null && ids.contains(currentId)) {
-      if (!visited.add(currentId)) {
-        currentId = null;
-        break;
+    String? keptFrom(String? id) {
+      visited.clear();
+      while (id != null && ids.contains(id)) {
+        id = visited.add(id) ? parents[id] : null;
       }
-      currentId = parents[currentId];
+      return id;
     }
+
+    // In the order the removed messages list them, as Open WebUI's own delete
+    // takes them, then any that no message lists.
+    final order = <String>{};
+    void follow(String id) {
+      if (!order.add(id) || !ids.contains(id)) return;
+      (childrenOf[id] ?? const <String>[]).forEach(follow);
+    }
+
+    for (final MapEntry(key: id, value: parentId) in parents.entries) {
+      if (ids.contains(id) && !ids.contains(parentId)) follow(id);
+    }
+    order.addAll(parents.keys);
+    final moved = {
+      for (final id in order)
+        if (!ids.contains(id) &&
+            ids.contains(parents[id]) &&
+            parents.containsKey(parents[id]))
+          id: keptFrom(parents[id]),
+    };
+    final kept = {
+      for (final message in messages)
+        if (!ids.contains(message.id))
+          message.id: _relinked(message, ids, moved),
+    };
+    var currentId = keptFrom(chat.currentMessageId);
     if (currentId != chat.currentMessageId) {
-      final kept = {
-        for (final message in messages)
-          if (!ids.contains(message.id)) message.id: message,
-      };
       while (currentId != null && visited.add(currentId)) {
         final children = kept[currentId]?.payload['childrenIds'];
         final next = children is List
@@ -370,13 +483,19 @@ class ChatRows {
             ? chat.rawExtra
             : <String, dynamic>{...chat.rawExtra, 'messages': keptLegacy},
       ),
-      messages: [
-        for (final message in messages)
-          if (!ids.contains(message.id)) _withoutChildren(message, ids),
-      ],
+      messages: [...kept.values],
       unmappableMessages: {
         for (final entry in unmappableMessages.entries)
-          if (!ids.contains(entry.key)) entry.key: entry.value,
+          if (!ids.contains(entry.key))
+            entry.key: switch (entry.value) {
+              final Map<String, dynamic> raw => _relinkedPayload(
+                entry.key,
+                raw,
+                ids,
+                moved,
+              ),
+              final other => other,
+            },
       },
       unmappableMessageOrder: {
         for (final entry in unmappableMessageOrder.entries)
@@ -625,29 +744,54 @@ class ChatRows {
     return children is List && children.any(ids.contains);
   }
 
-  static MessageRowData _withoutChildren(
+  static MessageRowData _relinked(
     MessageRowData message,
     Set<String> ids,
+    Map<String, String?> moved,
   ) {
-    if (!_namesChildren(message, ids)) return message;
-    final children = message.payload['childrenIds'] as List;
+    final payload = _relinkedPayload(message.id, message.payload, ids, moved);
+    if (identical(payload, message.payload)) return message;
     return MessageRowData(
       id: message.id,
       chatId: message.chatId,
-      parentId: message.parentId,
+      parentId: moved.containsKey(message.id)
+          ? moved[message.id]
+          : message.parentId,
       role: message.role,
       content: message.content,
       model: message.model,
       createdAt: message.createdAt,
       orderIndex: message.orderIndex,
-      payload: <String, dynamic>{
-        ...message.payload,
-        'childrenIds': [
-          for (final child in children)
-            if (!ids.contains(child)) child,
-        ],
-      },
+      payload: payload,
     );
+  }
+
+  /// The message [id] without its children [ids], and with those [moved] to it
+  /// or to a parent of its own; [payload] itself when that changes nothing.
+  static Map<String, dynamic> _relinkedPayload(
+    String id,
+    Map<String, dynamic> payload,
+    Set<String> ids,
+    Map<String, String?> moved,
+  ) {
+    final adopted = [
+      for (final MapEntry(:key, :value) in moved.entries)
+        if (value == id) key,
+    ];
+    final moves = moved.containsKey(id);
+    if (!moves && adopted.isEmpty && !_listsAny(payload, ids)) return payload;
+    final children = payload['childrenIds'];
+    return <String, dynamic>{
+      ...payload,
+      if (moves) 'parentId': moved[id],
+      if (children is List || adopted.isNotEmpty)
+        'childrenIds': [
+          if (children is List)
+            for (final child in children)
+              if (!ids.contains(child)) child,
+          ...adopted,
+        ],
+    };
   }
 }
 

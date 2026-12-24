@@ -2147,9 +2147,9 @@ abstract class NativeSheetFlutterApi {
   void onModelControlChanged(PlatformNativeSheetModelControlChangedEvent event);
   void commitEditProfile(PlatformNativeEditProfileCommittedEvent event);
 
-  /// Whether sign-in [sessionId]'s web view may load [url] in its main frame.
+  /// Whether sign-in [sessionId]'s main frame may load [url]; null ends it.
   @async
-  bool webSignInAllowsNavigation(String sessionId, String url);
+  bool? webSignInAllowsNavigation(String sessionId, String url);
 
   /// Whether sign-in [sessionId]'s web view, having loaded [url], should
   /// run its check.
@@ -2261,14 +2261,9 @@ class PlatformPushConfig {
   Map<String, String> strings;
 }
 
-/// A decrypted push, handed to Dart while the app is in the foreground so the
-/// notification router decides between a banner and nothing.
+/// A decrypted push, handed to Dart while the app is in the foreground.
 class PlatformPushMessage {
-  PlatformPushMessage({
-    required this.sid,
-    required this.scope,
-    required this.payloadJson,
-  });
+  PlatformPushMessage({required this.sid, required this.scope, required this.payloadJson});
 
   String sid;
   String scope;
@@ -2294,8 +2289,7 @@ abstract class PushHostApi {
   @async
   bool requestPermission();
 
-  /// The current device token, registering for remote notifications first if
-  /// needed. Null when the transport is unavailable.
+  /// The device token, registering first if needed; null without the transport.
   @async
   PlatformPushToken? currentToken(PlatformPushTransport transport);
 
@@ -2314,7 +2308,13 @@ abstract class PushHostApi {
 
   /// Removes delivered notifications of [scope], or of the thread it names.
   void cancelScope(String scope);
-
+  /// The thread (iOS) or group (Android) of each one shown now, by its id.
+  @async
+  Map<String, String> deliveredNotifications();
+  /// When the server built each reply push among them (Unix seconds), by its id.
+  @async Map<String, int> deliveredReplyTimes();
+  /// Removes those [deliveredNotifications] named [ids], and no other.
+  void cancelDelivered(List<String> ids);
   /// The push notification that launched the app, once.
   PlatformPushTap? takeLaunchTap();
 

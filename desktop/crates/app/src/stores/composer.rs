@@ -49,6 +49,8 @@ use gpui_kit::{
     AppContext as _, AsyncApp, Context, EventEmitter, Image, ImageFormat, Task, WeakEntity,
 };
 
+pub(crate) mod tool_sign_in;
+
 use super::chat::{ReadSwitches, TurnOptions, TurnSwitches};
 use super::rpc::Rpc;
 
@@ -761,7 +763,12 @@ pub enum ComposerEvent {
     /// A file's chip left the composer (removed, sent, tried again, or its
     /// draft gone): what was said about it goes too.
     FileGone { id: u64 },
-    /// `models.setControl` was refused: the pick was put back.
+    /// A tool's sign-in did not finish (no error: no window to show it in).
+    ToolSignInFailed(Option<RpcError>),
+    /// Another sign-in began: what was said about the last goes.
+    ToolSignInBegun,
+    /// `models.setControl` or `models.setReasoningEffort` was refused: the
+    /// picker shows what still goes out.
     ControlNotSaved(String),
     /// `models.select` was refused.
     ModelNotSelected(String),
@@ -1005,6 +1012,7 @@ pub struct ComposerStore {
     _options: Option<Task<()>>,
     _searches: [Option<Task<()>>; 5],
     _draft: Option<Task<()>>,
+    tool_sign_in_page: tool_sign_in::Page,
 }
 
 /// Which composition an async result belongs to: the account scope and
@@ -1137,6 +1145,7 @@ impl ComposerStore {
             _verdict_retry: [None, None],
             _searches: [None, None, None, None, None],
             _draft: None,
+            tool_sign_in_page: crate::shell::sso::tool_sign_in::show,
         }
     }
 
@@ -1339,6 +1348,7 @@ impl ComposerStore {
     /// options are its own, not a model's.
     pub fn reconnected(&mut self, cx: &mut Context<Self>) {
         self.session += 1;
+        self.end_tool_sign_in_of_last_daemon(cx);
         if self.channel.is_some() {
             return;
         }
@@ -1636,7 +1646,7 @@ impl ComposerStore {
                         }
                         Err(e) => {
                             log::warn!("models.setReasoningEffort: {e}");
-                            cx.emit(ComposerEvent::ModelNotSelected(e.to_string()));
+                            cx.emit(ComposerEvent::ControlNotSaved(e.to_string()));
                         }
                     }
                 });
@@ -1969,7 +1979,10 @@ impl ComposerStore {
             .map(|t| t.id.as_str())
             .chain(librechat.iter().map(|(id, _)| id.as_str()))
             .collect();
-        self.tool_ids.retain(|id| offered.contains(id.as_str()));
+        // The one signed in to now stays: a list that couldn't be read has none.
+        let waits = self.signing_in_to(cx);
+        self.tool_ids
+            .retain(|id| offered.contains(id.as_str()) || waits.as_ref() == Some(id));
         // Filters start from the model's own defaults, until the user picks.
         let filters: BTreeSet<&str> = options.filters.iter().map(|f| f.id.as_str()).collect();
         if self.filters_touched {
@@ -2234,7 +2247,7 @@ impl ComposerStore {
     }
 
     pub fn toggle_tool(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.tool_ids.remove(id) {
+        if !self.sign_in_to_tool(id, cx) && !self.tool_ids.remove(id) {
             self.tool_ids.insert(id.to_string());
         }
         cx.notify();
@@ -5083,6 +5096,7 @@ impl ComposerStore {
         self.context.clear();
         self.say_context_left_out(cx);
         self.tool_ids.clear();
+        self.end_tool_sign_in(false, cx);
         self.filter_ids.clear();
         self.filters_touched = false;
         self.web_search = false;
@@ -6138,7 +6152,7 @@ mod tests {
         })
     }
 
-    fn store(
+    pub(super) fn store(
         daemon: &FakeDaemon,
         outcome: Arc<Mutex<Vec<Result<UploadedFile, UploadError>>>>,
         cx: &mut TestAppContext,
@@ -8302,6 +8316,7 @@ mod tests {
                 description: None,
                 device: false,
                 needs_sign_in: false,
+                signed_in: false,
             }],
             ..Default::default()
         }));
@@ -8476,6 +8491,7 @@ mod tests {
             description: None,
             device: false,
             needs_sign_in: false,
+            signed_in: false,
         }
     }
 

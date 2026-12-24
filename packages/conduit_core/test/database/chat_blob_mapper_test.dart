@@ -979,6 +979,59 @@ void main() {
       check(rows.chat.currentMessageId).equals('q2');
     });
 
+    // As Open WebUI's own delete moves them.
+    test('what followed a left-out message follows the one kept before it', () {
+      final rows = rowsOf({
+        'q1': message('q1', children: ['a1']),
+        'a1': message(
+          'a1',
+          parentId: 'q1',
+          role: 'assistant',
+          children: ['q2'],
+        ),
+        'q2': message('q2', parentId: 'a1', children: ['a2']),
+        'a2': message(
+          'a2',
+          parentId: 'q2',
+          role: 'assistant',
+          children: ['q3'],
+        ),
+        'q3': message('q3', parentId: 'a2'),
+      }, currentId: 'q3').withoutMessages({'q2', 'a2'});
+
+      final [q1, a1, q3] = rows.messages;
+      check(q3.parentId).equals('a1');
+      check(q3.payload['parentId']).equals('a1');
+      check(a1.payload['childrenIds']).isA<List>().deepEquals(['q3']);
+      check(q1.payload['childrenIds']).isA<List>().deepEquals(['a1']);
+      check(rows.chat.currentMessageId).equals('q3');
+    });
+
+    test('what followed left-out messages keeps the order those gave it', () {
+      // The removed question's alternatives, stored in another order than it
+      // lists them, one of them removed too.
+      final rows = rowsOf({
+        'q1': message('q1', children: ['a1']),
+        'a1': message(
+          'a1',
+          parentId: 'q1',
+          role: 'assistant',
+          children: ['x', 'gone', 'z'],
+        ),
+        'z': message('z', parentId: 'a1'),
+        'y2': message('y2', parentId: 'gone'),
+        'y1': message('y1', parentId: 'gone'),
+        'x': message('x', parentId: 'a1'),
+        'gone': message('gone', parentId: 'a1', children: ['y1', 'y2']),
+      }, currentId: 'a1').withoutMessages({'a1', 'gone'});
+
+      final q1 = rows.messages.firstWhere((m) => m.id == 'q1');
+      check(q1.payload['childrenIds'])
+          .isA<List>()
+          .deepEquals(['x', 'y1', 'y2', 'z']);
+      check(rows.chat.currentMessageId).equals('z');
+    });
+
     test('an entry that is not a row leaves too, and its parent stops '
         'naming it', () {
       // `p1` has no role, so it cannot be a row; `x1` is unrelated garbage
@@ -1000,6 +1053,25 @@ void main() {
       check((messages['q1'] as Map)['childrenIds'])
           .isA<List>()
           .deepEquals(['x1']);
+    });
+
+    test('an entry that is not a row and stays is linked past what left', () {
+      Map<String, dynamic> raw(String id, String? parentId, List<String> to) =>
+          {'id': id, 'parentId': parentId, 'childrenIds': to};
+      final rows = rowsOf({
+        'p1': raw('p1', null, ['p2', 'q0']),
+        'p2': raw('p2', 'p1', ['p3', 'q1']),
+        'p3': raw('p3', 'p2', []),
+        'q0': message('q0', parentId: 'p1'),
+        'q1': message('q1', parentId: 'p2'),
+      }, currentId: 'q1').withoutMessages({'p2'});
+
+      check(rows.unmappableMessages).deepEquals({
+        'p1': raw('p1', null, ['q0', 'p3', 'q1']),
+        'p3': raw('p3', 'p1', []),
+      });
+      check(rows.messages.map((m) => (m.id, m.parentId)))
+          .deepEquals([('q0', 'p1'), ('q1', 'p1')]);
     });
 
     test('the legacy message list loses it too, and nothing else', () {

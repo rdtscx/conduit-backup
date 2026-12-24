@@ -87,12 +87,7 @@ class _Web implements HttpClientAdapter {
   Map<dynamic, dynamic> get messages =>
       (server.getChatById(_chat)!['chat']['history'] as Map)['messages'] as Map;
 
-  void remove(String id) => server.saveFromTask(_chat, {
-    'history': {
-      'messages': {...messages}..remove(id),
-      'currentId': null,
-    },
-  });
+  void remove(String id) => server.deleteChatMessage(_chat, id);
 
   @override
   Future<ResponseBody> fetch(
@@ -238,9 +233,6 @@ class _App {
     );
     final failed = (await info.read())[id]!;
     info.close();
-    // Left again: while the chat is open, an answer that waits behind this one
-    // counts as being written, and holds it back (#1919).
-    container.read(activeConversationProvider.notifier).clear();
     await container.read(queuedCompletionActionsProvider).retry(failed);
   }
 
@@ -320,7 +312,8 @@ class _App {
 
   /// Whether the answers wait in sight: shown as queued, with Cancel.
   Future<bool> shown() async =>
-      queuedAnswerIds(await ops(), isOnline: true).isNotEmpty;
+      answerStates(await ops(), isOnline: true)[_chat]?['a1'] ==
+      AnswerState.waiting;
 
   Future<String> text(String id) async =>
       (await db.messagesDao.getMessage(_chat, id))!.content;

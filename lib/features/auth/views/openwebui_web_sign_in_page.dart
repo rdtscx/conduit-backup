@@ -6,6 +6,10 @@ import 'package:conduit_core/auth/auth_state_manager.dart';
 import 'package:conduit_core/auth/openwebui_web_sign_in.dart';
 import 'package:conduit_core/auth/webview_origin.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
+import 'package:conduit_core/features/tailscale/services/tailscale_route_refused.dart'
+    show alwaysRefusalIn;
+import 'package:conduit_core/features/tailscale/services/tailscale_router.dart'
+    show TailscaleRefusalReason;
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/navigation/routes.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
@@ -224,7 +228,9 @@ class _OpenWebUiWebSignInPageState
       if (!mounted || !isCurrent()) return cancel();
       if (!covered || !await _markWindow()) {
         cancel();
-        if (mounted && isCurrent()) _fail(null);
+        if (mounted && isCurrent()) {
+          _fail(null, why: covered ? null : gate.why(_notFinished));
+        }
         return;
       }
       if (!mounted || !isCurrent()) return cancel();
@@ -263,7 +269,12 @@ class _OpenWebUiWebSignInPageState
       if (begun != null) {
         _manager.cancelOpenWebUiWebSignIn(callbackPrefix: begun);
       }
-      if (mounted && isCurrent()) _fail(null);
+      if (!mounted || !isCurrent()) return;
+      // Asked before the page is, the server is refused for the same list.
+      final unread =
+          alwaysRefusalIn(error)?.reason ==
+          TailscaleRefusalReason.savedServersUnread;
+      _fail(null, why: unread ? (l10n) => l10n.savedServersUnread : null);
     }
   }
 
@@ -298,9 +309,17 @@ class _OpenWebUiWebSignInPageState
     );
   }
 
-  void _fail(OpenWebUiWebSignInFailure? failure) {
+  static String _notFinished(AppLocalizations l10n) =>
+      l10n.webSignInNotFinished;
+
+  void _fail(
+    OpenWebUiWebSignInFailure? failure, {
+    WhyNotShown? why,
+  }) {
     // Left: leaving wiped the store, and a page opened since may own it.
     if (!mounted || _left) return;
+    // What still waits in this sign-in touches nothing any more.
+    _attempts.callOff();
     final l10n = AppLocalizations.of(context)!;
     // Whatever the window held of the server goes now, not when it is left.
     unawaited(_wipeStore());
@@ -314,9 +333,15 @@ class _OpenWebUiWebSignInPageState
         OpenWebUiWebSignInFailure.proxySignInRequired => l10n.proxyAuthFailed,
         OpenWebUiWebSignInFailure.signOutUnfinished =>
           l10n.earlierSignInNotCleared,
-        _ => l10n.webSignInNotFinished,
+        _ => (why ?? _notFinished)(l10n),
       };
     });
+  }
+
+  void _stopAt(WhyNotShown why, _ShownSignIn started) {
+    if (!_isCurrent(started)) return;
+    _manager.cancelOpenWebUiWebSignIn(callbackPrefix: started.callbackPrefix);
+    _fail(null, why: why);
   }
 
   Future<NavigationActionPolicy?> _onNavigation(
@@ -350,7 +375,14 @@ class _OpenWebUiWebSignInPageState
         }
         return NavigationActionPolicy.CANCEL;
       case WebSignInNavigation.allow:
-        return NavigationActionPolicy.ALLOW;
+        // Not the callback: the web view never loads it.
+        final stopped = await _gate!.stops(
+          action,
+          (why) => _stopAt(why, started),
+        );
+        return stopped || !_isCurrent(started)
+            ? NavigationActionPolicy.CANCEL
+            : NavigationActionPolicy.ALLOW;
     }
   }
 
@@ -483,7 +515,7 @@ class _OpenWebUiWebSignInPageState
             _manager.cancelOpenWebUiWebSignIn(
               callbackPrefix: started.callbackPrefix,
             );
-            _fail(null);
+            _fail(null, why: _gate!.why(_notFinished, at: request.url));
           },
         ),
         if (_loading)

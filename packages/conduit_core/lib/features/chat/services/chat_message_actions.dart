@@ -8,6 +8,8 @@ library;
 
 import 'dart:async';
 
+import 'package:conduit_core/database/chat_database_repository.dart'
+    show ChatStorageKind;
 import 'package:conduit_core/features/chat/services/chat_send_route.dart'
     show chatSendTakesContext;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
@@ -66,7 +68,8 @@ enum ChatMessageDeleteOutcome {
   /// Nothing matched the ids; no state changed.
   nothingToDelete,
 
-  /// Removed locally, and on the server when the chat is server-backed.
+  /// Removed locally. The server has deleted them too, or, for a chat stored
+  /// here, is still to be told by the outbox and may refuse.
   deleted,
 
   /// The server rejected a delete. The transcript, active conversation and
@@ -97,10 +100,12 @@ final class ChatViewClosedException implements Exception {
 /// confirmation.
 ///
 /// Ids are applied bottom-up so each removal only reparents rows already
-/// visited. A removed streaming message has its transport stopped first. For
-/// a server-backed chat each id is deleted on the server; a failure restores
-/// the state captured before the delete, minus the ids the server confirmed,
-/// so the transcript never shows a message the server no longer has.
+/// visited. A removed streaming message has its transport stopped first. In a
+/// chat stored here the messages are gone at once, and the outbox tells the
+/// server. In any other server-backed chat each id is deleted on the server
+/// first; a failure restores the state captured before the delete, minus the
+/// ids the server confirmed, so the transcript never shows a message the server
+/// no longer has.
 ///
 /// [isStillCurrent] is checked after the server round trip: a view no longer
 /// current is neither rolled back nor touched (the Flutter page passes its
@@ -168,14 +173,31 @@ Future<ChatMessageDeleteOutcome> _deleteChatMessageGroup(
   ref.read(conversationsProvider.notifier).recordActivity(updatedConversation);
 
   final api = ref.read(apiServiceProvider);
-  if (api == null || isTemporaryChat(updatedConversation.id)) {
+  final isTemporary = isTemporaryChat(updatedConversation.id);
+  final mayBeStored = isTemporary
+      ? chatStorageKindOf(updatedConversation) == ChatStorageKind.openWebUi
+      : api != null && conversationUsesOpenWebUiStorage(updatedConversation);
+  if (!mayBeStored && (api == null || isTemporary)) {
     return ChatMessageDeleteOutcome.deleted;
   }
   final deletedOnServer = <String>[];
+  var chatId = updatedConversation.id;
   try {
-    for (final id in orderedIds) {
-      await api.deleteConversationMessage(updatedConversation.id, id);
-      deletedOnServer.add(id);
+    final here = mayBeStored
+        ? await deleteOpenWebUiMessagesHere(
+            ref,
+            chatId,
+            orderedIds,
+            shown: removedIds,
+          )
+        : null;
+    if (here != null) {
+      chatId = here;
+    } else if (!isTemporary) {
+      for (final id in orderedIds) {
+        await api.deleteConversationMessage(chatId, id);
+        deletedOnServer.add(id);
+      }
     }
   } catch (error, stackTrace) {
     DebugLogger.error(
@@ -206,11 +228,18 @@ Future<ChatMessageDeleteOutcome> _deleteChatMessageGroup(
               : message,
       ];
     }
-    final restoredConversation = deletedOnServer.isEmpty && stoppedIds.isEmpty
-        ? activeConversation
+    // The server may have made the chat meanwhile: it keeps its new id.
+    final open = ref.read(activeConversationProvider) as Conversation?;
+    final moved =
+        isTemporary &&
+        isActiveConversationInPlaceRemap(ref, activeConversation.id, open?.id);
+    final before = moved ? open! : activeConversation;
+    final restoredConversation =
+        deletedOnServer.isEmpty && stoppedIds.isEmpty && !moved
+        ? before
         : inheritNativeHermesConversationProvenance(
-            activeConversation,
-            activeConversation.copyWith(messages: restoredMessages),
+            before,
+            before.copyWith(messages: restoredMessages),
           );
     messagesNotifier.setMessages(restoredMessages);
     ref.read(activeConversationProvider.notifier).set(restoredConversation);
@@ -219,12 +248,10 @@ Future<ChatMessageDeleteOutcome> _deleteChatMessageGroup(
         .recordActivity(restoredConversation);
     return ChatMessageDeleteOutcome.persistFailed;
   }
-  // Deleted on the server. A view closed meanwhile (an account change closes
-  // its chat's) is not touched: its providers are gone.
+  // A view closed meanwhile (an account change closes its chat's) is not
+  // touched: its providers are gone.
   if (isStillCurrent == null || isStillCurrent()) {
-    ref
-        .read(conversationsProvider.notifier)
-        .trustConversation(updatedConversation.id);
+    ref.read(conversationsProvider.notifier).trustConversation(chatId);
   }
   return ChatMessageDeleteOutcome.deleted;
 }
@@ -298,8 +325,9 @@ List<String>? editedMessageAttachmentIds(ChatMessage message) {
 /// and nothing is sent ([ChatViewClosedException]).
 ///
 /// [isCancelled] says whether the user gave the edit up (Cancel, Stop). It is
-/// asked at that moment too ([ChatEditCancelledException]), and not after: a
-/// send that is under way ends as a stopped one does.
+/// asked at that moment too ([ChatEditCancelledException]), in a native Hermes
+/// chat again before its answer shows, and not after: a send that is under way
+/// ends as a stopped one does.
 Future<bool> resendEditedUserMessage(
   dynamic ref, {
   required String messageId,
@@ -380,6 +408,8 @@ Future<bool> resendEditedUserMessage(
         ref,
         messageId: messageId,
         content: text,
+        // Once more before its answer shows: finding the cut can wait.
+        requireWanted: requireWanted,
       );
       taken();
       return true;
@@ -472,10 +502,10 @@ Future<bool> resendEditedUserMessage(
         (ref.read(chatMessagesProvider.notifier) as ChatMessagesNotifier)
             .setMessages([
               // One changed since is newer than what was cut.
-              for (final (index, message) in page.indexed)
-                _sameButMetadata(message, cut[index])
-                    ? messages[index]
-                    : message,
+              if (page.isNotEmpty) ...[
+                ...page.take(page.length - 1),
+                _linkedAs(messages[page.length - 1], page.last),
+              ],
               ...messages.sublist(cut.length),
             ]);
       }
@@ -495,9 +525,14 @@ Future<bool> resendEditedUserMessage(
   }
 }
 
-/// The send itself links the message it answers to its question.
-bool _sameButMetadata(ChatMessage left, ChatMessage right) =>
-    left.copyWith(metadata: null) == right.copyWith(metadata: null);
+/// [message] with the links it had [before] a send linked it to its question.
+ChatMessage _linkedAs(ChatMessage before, ChatMessage message) {
+  const key = 'childrenIds';
+  final links = before.metadata?[key];
+  final metadata = <String, dynamic>{...?message.metadata}..remove(key);
+  if (links != null) metadata[key] = links;
+  return message.copyWith(metadata: metadata.isEmpty ? null : metadata);
+}
 
 bool _sameMessageIds(List<ChatMessage> left, List<ChatMessage> right) {
   if (left.length != right.length) return false;

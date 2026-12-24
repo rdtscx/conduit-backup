@@ -2060,20 +2060,19 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
             }
             let api = self.flutterApi
             let sessionId = request.sessionId
-            func ask(
+            func ask<Answer>(
                 _ question: @escaping (
                     NativeSheetFlutterApi,
-                    @escaping (Result<Bool, PigeonError>) -> Void
+                    @escaping (Result<Answer, PigeonError>) -> Void
                 ) -> Void,
-                _ answer: @escaping (Bool) -> Void
+                unanswered: Answer,
+                _ answer: @escaping (Answer) -> Void
             ) {
-                guard let api else {
-                    answer(false)
-                    return
-                }
+                guard let api else { return answer(unanswered) }
                 question(api) { result in
-                    let value = (try? result.get()) ?? false
-                    DispatchQueue.main.async { answer(value) }
+                    var value = unanswered
+                    if case .success(let told) = result { value = told }
+                    DispatchQueue.main.async { [value] in answer(value) }
                 }
             }
             let signIn = NativeWebSignInViewController(
@@ -2086,7 +2085,7 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
                             url: target,
                             completion: reply
                         )
-                    }, answer)
+                    }, unanswered: false, answer)
                 },
                 checksPage: { target, answer in
                     ask({ api, reply in
@@ -2095,7 +2094,7 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
                             url: target,
                             completion: reply
                         )
-                    }, answer)
+                    }, unanswered: false, answer)
                 },
                 onFinish: { signedIn in completion(.success(signedIn)) }
             )
@@ -5579,16 +5578,21 @@ private final class NativeSheetMultilineTextTableViewCell: UITableViewCell, UITe
 }
 
 private final class NativeSheetTextFieldTableViewCell: UITableViewCell {
-    static let reuseId = "NativeSheetTextFieldTableViewCell"
+    /// Text, account passwords and other secrets share no field: `SecretTextField` says why.
+    static let reuseIds = ["NativeSheetTextCell", "NativeSheetPasswordCell", "NativeSheetSecretCell"]
+    static func reuseId(for item: NativeSheetItem) -> String {
+        reuseIds[item.kind != "secureTextField" ? 0 : item.passwordRole != nil ? 1 : 2]
+    }
 
     private let stack = UIStackView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let textField = UITextField()
+    private let textField: UITextField
     private var onChange: ((String) -> Void)?
     private var onDone: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        textField = reuseIdentifier == Self.reuseIds[2] ? SecretTextField() : UITextField()
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
         NativeSheetSettingsStyle.applyCellStyle(self)
@@ -5622,10 +5626,7 @@ private final class NativeSheetTextFieldTableViewCell: UITableViewCell {
         textField.rightViewMode = .always
         textField.addAction(UIAction { [weak self] _ in
             self?.onChange?(self?.textField.text ?? "")
-        }, for: .editingChanged)
-        textField.addAction(UIAction { [weak self] _ in
-            self?.onChange?(self?.textField.text ?? "")
-        }, for: .editingDidEnd)
+        }, for: [.editingChanged, .editingDidEnd])
         textField.addAction(UIAction { [weak self] _ in
             self?.onChange?(self?.textField.text ?? "")
             self?.textField.resignFirstResponder()
@@ -5656,13 +5657,10 @@ private final class NativeSheetTextFieldTableViewCell: UITableViewCell {
         onDone = nil
         textField.text = ""
         textField.placeholder = nil
-        textField.isSecureTextEntry = false
     }
 
-    /// What a secure field holds, for AutoFill. Only the account's own
-    /// password is one: the system offers to save it. Any other secret (an
-    /// API key, a token) is marked a one-time code, which it never offers to
-    /// save.
+    /// What a secure field holds, for AutoFill: a one-time code is offered no
+    /// saved password. It does not stop iOS from saving one; the field does.
     static func secureContentType(passwordRole: String?) -> UITextContentType {
         switch passwordRole {
         case "current": return .password
@@ -7202,10 +7200,9 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
             NativeSheetMultilineTextTableViewCell.self,
             forCellReuseIdentifier: NativeSheetMultilineTextTableViewCell.reuseId
         )
-        tableView.register(
-            NativeSheetTextFieldTableViewCell.self,
-            forCellReuseIdentifier: NativeSheetTextFieldTableViewCell.reuseId
-        )
+        for id in NativeSheetTextFieldTableViewCell.reuseIds {
+            tableView.register(NativeSheetTextFieldTableViewCell.self, forCellReuseIdentifier: id)
+        }
         tableView.register(
             NativeSheetReadOnlyTextTableViewCell.self,
             forCellReuseIdentifier: NativeSheetReadOnlyTextTableViewCell.reuseId
@@ -7508,7 +7505,7 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
             return cell
         case "textField", "secureTextField":
             let cell = tableView.dequeueReusableCell(
-                withIdentifier: NativeSheetTextFieldTableViewCell.reuseId,
+                withIdentifier: NativeSheetTextFieldTableViewCell.reuseId(for: item),
                 for: indexPath
             ) as! NativeSheetTextFieldTableViewCell
             cell.configure(
@@ -10580,12 +10577,13 @@ final class NativeWebSignInViewController: UIViewController,
     WKUIDelegate,
     UIAdaptivePresentationControllerDelegate
 {
-    typealias Question = (String, @escaping (Bool) -> Void) -> Void
+    typealias Question<Answer> = (String, @escaping (Answer) -> Void) -> Void
 
     private let request: PlatformWebSignInRequest
     private let startURL: URL
-    private let allowsNavigation: Question
-    private let checksPage: Question
+    /// Nil ends the sign-in.
+    private let allowsNavigation: Question<Bool?>
+    private let checksPage: Question<Bool>
     private var onFinish: ((Bool) -> Void)?
     private var webView: WKWebView?
     private let spinner = UIActivityIndicatorView(style: .medium)
@@ -10604,8 +10602,8 @@ final class NativeWebSignInViewController: UIViewController,
     init(
         request: PlatformWebSignInRequest,
         startURL: URL,
-        allowsNavigation: @escaping Question,
-        checksPage: @escaping Question,
+        allowsNavigation: @escaping Question<Bool?>,
+        checksPage: @escaping Question<Bool>,
         onFinish: @escaping (Bool) -> Void
     ) {
         self.request = request
@@ -10743,8 +10741,11 @@ final class NativeWebSignInViewController: UIViewController,
             decisionHandler(.cancel)
             return
         }
-        allowsNavigation(target) { allowed in
-            decisionHandler(allowed ? .allow : .cancel)
+        allowsNavigation(target) { [weak self] allowed in
+            decisionHandler(allowed == true ? .allow : .cancel)
+            guard let self, allowed == nil, self.onFinish != nil else { return }
+            self.finish(false)
+            self.dismiss(animated: true)
         }
     }
 

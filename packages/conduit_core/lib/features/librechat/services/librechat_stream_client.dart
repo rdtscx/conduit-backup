@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:meta/meta.dart';
 
+import 'package:conduit_core/models/answer_failure.dart';
 import 'package:conduit_core/features/librechat/models/librechat_message.dart';
 import 'package:conduit_core/features/librechat/models/librechat_stream_event.dart';
 import 'package:conduit_core/features/librechat/services/librechat_errors.dart';
@@ -153,6 +154,8 @@ final class LibreChatTurnRefusedException extends LibreChatApiException {
     required super.message,
     super.statusCode,
     super.code,
+    super.said,
+    super.reason,
   });
 }
 
@@ -164,6 +167,7 @@ final class LibreChatTurnDeferredException extends LibreChatApiException {
     required super.message,
     super.statusCode,
     super.code,
+    super.said,
     this.retryAfter,
   });
 
@@ -220,6 +224,7 @@ final class LibreChatStreamClient {
     if (data is! Map) {
       throw const LibreChatApiException(
         message: 'The LibreChat server sent an unexpected reply.',
+        reason: AnswerErrorCode.unreadable,
       );
     }
     final streamId = data['streamId'] ?? data['conversationId'];
@@ -227,6 +232,7 @@ final class LibreChatStreamClient {
     if (streamId is! String || conversationId is! String) {
       throw const LibreChatApiException(
         message: 'The LibreChat server did not start the reply.',
+        reason: AnswerErrorCode.unreadable,
       );
     }
     final createdAt = data['generationCreatedAt'];
@@ -273,6 +279,9 @@ final class LibreChatStreamClient {
       );
     } on DioException catch (error) {
       final status = error.response?.statusCode;
+      if (status == 404) {
+        _requireServers404(await _withBodyRead(error, errorBodyTimeout));
+      }
       // 404: the generation finished and was cleaned up; 409: a newer turn
       // replaced it. Either way the saved conversation has the answer.
       if (status == 404 || status == 409) {
@@ -368,15 +377,41 @@ final class LibreChatStreamClient {
       if (data is! Map || data['active'] is! bool) {
         throw const LibreChatApiException(
           message: 'The LibreChat server sent an unexpected reply.',
+          reason: AnswerErrorCode.unreadable,
         );
       }
       return Map<String, dynamic>.from(data);
     } on DioException catch (error) {
       if (error.response?.statusCode == 404) {
+        _requireServers404(error);
         return const <String, dynamic>{'active': false};
       }
       throw libreChatErrorOf(error);
     }
+  }
+
+  /// Throws, as for a server that can't be asked, unless the 404 [error] is
+  /// LibreChat's own: the stream route's for a reply it doesn't know, or the
+  /// server's for a route it doesn't have. A proxy in between has its own,
+  /// a page or JSON, when the server is away.
+  static void _requireServers404(DioException error) {
+    Object? body = error.response?.data;
+    if (body is String) {
+      try {
+        body = jsonDecode(body);
+      } on FormatException {
+        // A page.
+      }
+    }
+    if (body is Map &&
+        (body['error'] == 'Stream not found' ||
+            body['message'] == 'Endpoint not found')) {
+      return;
+    }
+    throw const LibreChatApiException(
+      message: 'The LibreChat server sent an unexpected reply.',
+      reason: AnswerErrorCode.unreadable,
+    );
   }
 
   /// The conversations with a generation running for this user.
@@ -427,7 +462,7 @@ final class LibreChatStreamClient {
   /// format (LibreChat's denyRequest): moderation, a ban, a limit.
   static void _throwIfDenied(Object? data) {
     if (data is String && data.contains('event:')) {
-      throw LibreChatTurnRefusedException(message: _deniedMessage(data));
+      throw _denied(data);
     }
   }
 
@@ -440,6 +475,7 @@ final class LibreChatStreamClient {
         message: base.message,
         statusCode: status,
         code: base.code,
+        said: base.said,
         retryAfter: _retryAfter(response?.headers.value('retry-after')),
       );
     }
@@ -454,6 +490,7 @@ final class LibreChatStreamClient {
         message: base.message,
         statusCode: status,
         code: base.code,
+        said: base.said,
       );
     }
     return base;
@@ -464,8 +501,9 @@ final class LibreChatStreamClient {
     return seconds == null || seconds < 0 ? null : Duration(seconds: seconds);
   }
 
-  /// The readable reason in a denyRequest stream.
-  static String _deniedMessage(String body) {
+  /// The refusal in a denyRequest stream: its reason, a violation's JSON or
+  /// plain words (moderation and other refusals explain themselves).
+  static LibreChatApiException _denied(String body) {
     final scanner = SseFrameScanner();
     String? text;
     for (final frame in scanner.addChunk('$body\n\n')) {
@@ -481,26 +519,30 @@ final class LibreChatStreamClient {
         text = frame.data;
       }
     }
-    if (text == null) return 'The LibreChat server refused the message.';
+    Object? violation;
     try {
-      final violation = jsonDecode(text);
-      if (violation is Map) {
-        return switch (violation['type']) {
-          'ban' => LibreChatApiException.bannedMessage,
-          'concurrent' =>
-            'Too many replies are running at once. Wait for one to finish.',
-          'message_limit' =>
-            'You sent too many messages. Wait a moment and try again.',
-          _ =>
-            violation['message'] is String
-                ? violation['message'] as String
-                : 'The LibreChat server refused the message.',
-        };
-      }
+      violation = text == null ? null : jsonDecode(text);
     } on FormatException {
-      // Plain text: moderation and other refusals explain themselves.
+      // Plain text.
     }
-    return text;
+    final type = violation is Map ? violation['type'] : null;
+    if (type == 'ban') return const LibreChatBannedException();
+    final said = violation is Map ? violation['message'] : text;
+    return LibreChatTurnRefusedException(
+      message: switch (type) {
+        _ when said is String => said,
+        'concurrent' =>
+          'Too many replies are running at once. Wait for one to finish.',
+        'message_limit' =>
+          'You sent too many messages. Wait a moment and try again.',
+        _ => 'The LibreChat server refused the message.',
+      },
+      code: type is String ? type : null,
+      said: said is String,
+      reason: said is String || type is String
+          ? null
+          : AnswerErrorCode.refused,
+    );
   }
 }
 

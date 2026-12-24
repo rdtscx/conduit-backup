@@ -88,6 +88,7 @@ import 'package:conduit_core/persistence/account_scoped_preferences.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
 import 'package:conduit_core/persistence/persistence_keys.dart';
 
+import 'package:conduit_core/utils/after_refresh.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit_core/utils/list_loads.dart';
 
@@ -95,6 +96,8 @@ import 'package:conduit_core/utils/server_version_compat.dart';
 
 import 'package:conduit_core/services/worker_manager.dart';
 
+import 'package:conduit_core/providers/account_change_chats.dart'
+    show keepAccountAnswered;
 import 'package:conduit_core/providers/chat_picks_session.dart';
 import 'package:conduit_core/features/tether/tether_devices.dart';
 import 'package:conduit_core/features/tools/providers/tools_providers.dart';
@@ -110,8 +113,7 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
         chatMutationTokenStillActive,
         chatOwnsSelection,
         chatSessionRegistryProvider,
-        openWebUiSettingsOwnerKey,
-        openWebUiUserSettingsCacheProvider,
+        keepOpenWebUiUserSettings,
         showChatModel;
 import 'package:conduit_core/database/account_storage_isolation.dart'
     show conversationUsesOpenWebUiStorage;
@@ -135,6 +137,7 @@ import 'package:drift/drift.dart' show Value;
 
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/daos/chats_dao.dart' show ChatListEntry;
+import 'package:conduit_core/database/daos/outbox_folder_moves.dart';
 
 import 'package:conduit_core/database/database_manager.dart'
     show DatabaseLifetimeLease, DatabaseManager;

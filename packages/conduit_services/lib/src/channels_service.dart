@@ -10,13 +10,20 @@ import 'package:conduit_core/features/channels/providers/channel_providers.dart'
     hide ChannelMessages, ChannelTypingUsers;
 import 'package:conduit_core/features/channels/providers/channel_socket_handler.dart';
 import 'package:conduit_core/features/channels/utils/channel_actions.dart';
+import 'package:conduit_core/features/channels/utils/channel_link_target.dart';
 import 'package:conduit_core/features/channels/utils/channel_mentions.dart';
 import 'package:conduit_core/features/channels/utils/channel_presentation.dart';
+import 'package:conduit_core/features/chat/services/openwebui_session_request.dart'
+    show
+        OpenWebUiAccountChangedException,
+        OpenWebUiNotConnectedException,
+        openWebUiAccountGone;
 import 'package:conduit_core/features/chat/utils/file_utils.dart';
 import 'package:conduit_core/features/notifications/models/notification_scope.dart';
 import 'package:conduit_core/features/notifications/services/notification_event_classifier.dart';
 import 'package:conduit_core/models/channel.dart';
 import 'package:conduit_core/models/channel_message.dart';
+import 'package:conduit_core/network/openwebui_channel_link.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/api_service.dart';
 import 'package:conduit_core/services/socket_service.dart';
@@ -220,7 +227,6 @@ final class ChannelsService {
   }
 
   Future<ChannelList> save(ChannelEdit edit) async {
-    final api = _api();
     final session = _session();
     final fields = channelEditFields(edit.name, edit.description);
     if (fields == null) {
@@ -230,18 +236,34 @@ final class ChannelsService {
       );
     }
     final (:name, :description) = fields;
-    final channels = _container.read(channelsListProvider.notifier);
     if (edit.id == null) {
-      // As mobile's New Channel: a group, with its maker as a member.
-      final channel = await createGroupChannel(
-        api,
-        name: name,
-        description: description,
-        isPrivate: edit.private,
-      );
+      // As mobile's New Channel: a group, with its maker as a member. It waits
+      // for a client on its way, and is refused as a new folder is.
+      if (openWebUiAccountGone(_container)) _api();
+      try {
+        await createGroupChannel(
+          _container,
+          session: session,
+          name: name,
+          description: description,
+          isPrivate: edit.private,
+        );
+      } on OpenWebUiAccountChangedException {
+        throw const RpcError(
+          code: ConduitErrorCodes.sessionExpired,
+          args: <String, String>{'reason': 'account'},
+          debugMessage: 'the account changed before the channel was made',
+        );
+      } on OpenWebUiNotConnectedException {
+        throw const RpcError(
+          code: ConduitErrorCodes.connectionFailed,
+          debugMessage:
+              'the account had no connection before the channel was made',
+        );
+      }
       _sameAccount(session);
-      channels.addChannel(channel);
     } else {
+      final api = _api();
       // Mobile's Edit Channel changes the name and the description only.
       final json = await editChannel(
         api,
@@ -252,7 +274,9 @@ final class ChannelsService {
         description: description ?? '',
       );
       _sameAccount(session);
-      channels.applyEditResponse(Channel.fromJson(json));
+      _container
+          .read(channelsListProvider.notifier)
+          .applyEditResponse(Channel.fromJson(json));
     }
     return list();
   }
@@ -322,9 +346,36 @@ final class ChannelsService {
     );
   }
 
+  /// What a clicked link opens here ([readChannelLink]); neither id for a
+  /// link that opens as any other.
+  Future<ChannelLinkTarget> resolveLink(String url) async {
+    final session = _session();
+    final OpenWebUiChannelLink? link;
+    try {
+      link = await readChannelLink(_container, url);
+    } on ChannelLinkUnavailableException catch (error) {
+      throw RpcError(
+        code: ConduitErrorCodes.notFound,
+        debugMessage: '$error',
+      );
+    } on OpenWebUiAccountChangedException catch (error) {
+      throw RpcError(
+        code: ConduitErrorCodes.sessionExpired,
+        debugMessage: '$error',
+      );
+    }
+    _sameAccount(session);
+    return ChannelLinkTarget(
+      channelId: link?.channelId,
+      threadId: link?.threadId,
+    );
+  }
+
   /// The channel in front of the user now (none: [id] null). Its new
-  /// messages are read as they arrive.
+  /// messages are read as they arrive. A [window] without one takes nothing
+  /// from the window that has one.
   Future<void> focus(String? id, {String? window}) async {
+    if (id == null && window != _focusedWindow) return;
     _focusedWindow = window;
     _focusedAccount = _container.read(settledActiveAccountIdProvider);
     _setFocused(id);
@@ -946,23 +997,17 @@ final class ChannelsService {
       );
       if (notification == null || !_fresh(notification.dedupKey)) return;
       final channelId = notification.sourceId;
-      if (channelId == _focused) {
-        // In front of the user: read as it arrives.
-        _container
-            .read(channelSocketHandlerProvider.notifier)
-            .emitLastReadAt(channelId);
-        return;
-      }
+      // In front of the user: its messages tell when it is read.
+      if (channelId == _focused) return;
       final data = envelope is Map ? envelope['data'] : null;
       if (_listed(channelId) == null) {
         unawaited(
           _container.read(channelsListProvider.notifier).refresh(quiet: true),
         );
       } else if (keepsChannelList) {
-        final postedAt = data is Map ? data['created_at'] : null;
         _container
             .read(channelsListProvider.notifier)
-            .bumpUnread(channelId, postedAt: postedAt is int ? postedAt : null);
+            .bumpUnread(channelId, postedAt: notification.postedAt);
       }
       if (!announcesPosts) return;
       final author = data is Map ? data['user'] : null;

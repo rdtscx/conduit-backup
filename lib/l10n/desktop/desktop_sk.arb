@@ -589,6 +589,7 @@
   "desktopEmbedClose": "Zavrieť náhľad",
   "desktopEmbedLoadFailed": "Tento obsah sa nepodarilo zobraziť.",
   "desktopEmbedNeedsTailscale": "Táto stránka potrebuje Tailscale, a Tailscale nie je pripojený.",
+  "desktopEmbedServersUnread": "Túto stránku nemožno zobraziť, pretože sa nepodarilo načítať zoznam uložených serverov. Reštartujte Conduit.",
   "desktopImageViewerZoomIn": "Zväčšiť",
   "desktopImageViewerZoomOut": "Zmenšiť",
   "desktopImageViewerActualSize": "Skutočná veľkosť",
@@ -1218,6 +1219,7 @@
       }
     }
   },
+  "desktopConnectionsChangedElsewhere": "Vaše pripojenia boli zmenené inde. Skúste to znova.",
   "desktopAccountChangeFailed": "Účet sa nepodarilo zmeniť. Skúste to znova.",
   "desktopAccountNothingToCancel": "Prihlásenie už bolo dokončené, takže nebolo čo zrušiť.",
   "desktopAccountSignedOut": "Odhlásené z účtu {name}.",

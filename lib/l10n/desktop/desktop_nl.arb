@@ -589,6 +589,7 @@
   "desktopEmbedClose": "Voorvertoning sluiten",
   "desktopEmbedLoadFailed": "Deze inhoud kan niet worden getoond.",
   "desktopEmbedNeedsTailscale": "Deze pagina heeft Tailscale nodig, en Tailscale is niet verbonden.",
+  "desktopEmbedServersUnread": "Deze pagina kan niet worden getoond omdat Conduit de lijst met opgeslagen servers niet kon lezen. Start Conduit opnieuw.",
   "desktopImageViewerZoomIn": "Zoom in",
   "desktopImageViewerZoomOut": "Zoom uit",
   "desktopImageViewerActualSize": "Werkelijke grootte",
@@ -1218,6 +1219,7 @@
       }
     }
   },
+  "desktopConnectionsChangedElsewhere": "Je verbindingen zijn elders gewijzigd. Probeer het opnieuw.",
   "desktopAccountChangeFailed": "Het account kon niet worden gewijzigd. Probeer het opnieuw.",
   "desktopAccountNothingToCancel": "Die aanmelding was al voltooid, dus er viel niets te annuleren.",
   "desktopAccountSignedOut": "Uitgelogd bij {name}.",

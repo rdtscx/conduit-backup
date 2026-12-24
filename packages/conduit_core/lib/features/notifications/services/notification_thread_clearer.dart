@@ -6,6 +6,8 @@ import 'package:conduit_core/features/channels/providers/channel_providers.dart'
 import 'package:conduit_core/features/channels/providers/channel_socket_handler.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/features/hermes/services/hermes_backend_service.dart';
+import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
+    show activeLibreChatAccountProvider;
 import 'package:conduit_core/ports/delivered_notifications_port.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
@@ -17,14 +19,53 @@ final deliveredNotificationsPortProvider = Provider<DeliveredNotificationsPort>(
   (ref) => DeliveredNotificationsPort.hostDefault,
 );
 
+/// How long a clear waits for the system's list.
+const _listWait = Duration(seconds: 5);
+
+DeliveredNotificationsPort _port(dynamic ref) =>
+    ref.read(deliveredNotificationsPortProvider) as DeliveredNotificationsPort;
+
+/// What the system shows now. A read that waits on anything asks for it at
+/// the press, before its first wait, and hands the answer to its clear, so a
+/// notification that arrives during the wait stays. Only the clear waits for
+/// it: the read itself never does. Empty when it can't be listed, or not
+/// within [_listWait]: then nothing is known to have been there, and nothing
+/// is removed. [ref] is a `Ref` or a `ProviderContainer`.
+Future<List<DeliveredNotification>> notificationsDeliveredNow(
+  dynamic ref,
+) async {
+  try {
+    return await _port(ref).delivered().timeout(_listWait);
+  } catch (error) {
+    DebugLogger.warning(
+      'list-delivered-failed',
+      scope: 'notifications/system',
+      data: {'errorType': error.runtimeType.toString()},
+    );
+    return const [];
+  }
+}
+
+/// Removes what is listed under [threads]: of [among] only, when given.
 /// [ref] is a `Ref` or a `ProviderContainer`.
-void _clear(dynamic ref, Set<String> threads) {
+void _clear(
+  dynamic ref,
+  Set<String> threads, {
+  Future<List<DeliveredNotification>>? among,
+}) {
   if (threads.isEmpty) return;
-  final port = ref.read(
-    deliveredNotificationsPortProvider,
-  ) as DeliveredNotificationsPort;
+  final port = _port(ref);
+  Future<void> clear() async {
+    if (among == null) return port.cancelThreads(threads.toList());
+    final ids = [
+      for (final shown in await among)
+        if (threads.contains(shown.thread)) shown.id,
+    ];
+    if (ids.isNotEmpty) await port.cancel(ids);
+  }
+
   unawaited(
-    port.cancelThreads(threads.toList()).catchError((Object error) {
+    clear().catchError((Object error) {
       DebugLogger.warning(
         'clear-threads-failed',
         scope: 'notifications/system',
@@ -34,33 +75,93 @@ void _clear(dynamic ref, Set<String> threads) {
   );
 }
 
-/// Removes the delivered notifications of Hermes session [sessionId] of
-/// [service]'s connection, once the user's Mark as Read of it is stored.
+/// Removes those of [among] that are of Hermes session [sessionId] of
+/// [service]'s connection, once the gateway has marked it read. [among] was
+/// asked for at the press ([notificationsDeliveredNow]).
 void clearHermesSessionThread(
   Ref ref,
   HermesBackendService service,
   String sessionId,
+  Future<List<DeliveredNotification>> among,
 ) {
   final connectionId = service.config.connectionId;
   if (connectionId == null) return;
-  _clear(ref, {notificationThreadOfHermesSession(connectionId, sessionId)});
+  _clear(ref, {
+    notificationThreadOfHermesSession(connectionId, sessionId),
+  }, among: among);
 }
 
 /// Removes the delivered notifications of chats [chatIds] (scoped ids) of
 /// Open WebUI account [openWebUiAccountId], once the user's own Mark as
 /// Read or Mark All as Read of them is stored. The account is the one the
 /// read was made for, taken before it was stored: a switch meanwhile does
-/// not move the clear to another account. [ref] is a `Ref` or a
-/// `ProviderContainer`.
+/// not move the clear to another account. A read that waited on the server
+/// passes [among], asked for at the press ([notificationsDeliveredNow]).
+/// A LibreChat chat, which has no Mark as Read, clears in
+/// [libreChatAccountId] as it comes to show.
+/// [ref] is a `Ref` or a `ProviderContainer`.
 void clearReadChatThreads(
   dynamic ref,
   Iterable<String> chatIds,
-  String? openWebUiAccountId,
-) {
+  String? openWebUiAccountId, {
+  String? libreChatAccountId,
+  Future<List<DeliveredNotification>>? among,
+}) {
   _clear(ref, {
     for (final id in chatIds)
-      ...notificationThreadsOfChat(id, openWebUiAccountId: openWebUiAccountId),
-  });
+      ...notificationThreadsOfChat(
+        id,
+        openWebUiAccountId: openWebUiAccountId,
+        libreChatAccountId: libreChatAccountId,
+      ),
+  }, among: among);
+}
+
+/// Removes the pushes for replies in Open WebUI chats that were read after the
+/// push was built, on whatever device; for the account in use now, null
+/// without one. It is told when each chat was last read, by its id, as the
+/// server listed them. Both times are that server's, in whole seconds: a push
+/// from the same second may be the newer one, and stays, as does one without a
+/// time. So does a notification of the app's own, which has this device's
+/// time, and one that says a chat waits, which reading does not answer.
+void Function(Map<String, int> lastReadAts)? repliesReadElsewhereClearer(
+  Ref ref,
+) {
+  final accountId = ref.read(settledActiveAccountIdProvider);
+  if (accountId == null) return null;
+  final session = ref.read(openWebUiAuthSessionEpochProvider);
+  bool stillInUse() =>
+      ref.mounted &&
+      ref.read(settledActiveAccountIdProvider) == accountId &&
+      identical(ref.read(openWebUiAuthSessionEpochProvider), session);
+  Future<void> clear(Map<String, int> lastReadAts) async {
+    if (lastReadAts.isEmpty || !stillInUse()) return;
+    final port = _port(ref);
+    final readAt = {
+      for (final MapEntry(key: chatId, :value) in lastReadAts.entries)
+        notificationThreadOfOpenWebUiChat(accountId, chatId): value,
+    };
+    // The times last: one replaced by a newer alert meanwhile has that one's.
+    final shown = await port.delivered().timeout(_listWait);
+    final builtAt = await port.replyTimes().timeout(_listWait);
+    final ids = [
+      for (final (:id, :thread) in shown)
+        if ((builtAt[id], readAt[thread]) case (final built?, final read?)
+            when built > 0 && built < read)
+          id,
+    ];
+    if (ids.isNotEmpty && stillInUse()) await port.cancel(ids);
+  }
+
+  return (lastReadAts) => unawaited(
+    clear(lastReadAts).catchError((Object error) {
+      DebugLogger.warning(
+        'clear-read-elsewhere-failed',
+        scope: 'notifications/system',
+        data: {'errorType': error.runtimeType.toString()},
+      );
+    }),
+  );
 }
 
 /// Removes the delivered notifications of what is read here: a chat, a
@@ -69,9 +170,9 @@ void clearReadChatThreads(
 /// app in front, nothing over it). A selected channel that comes to show
 /// again is read too, as its page's load reads it. The user's own Mark as Read and Mark All
 /// as Read clear once they are stored ([clearReadChatThreads],
-/// [clearHermesSessionThread]). A read made on another device clears
-/// nothing: nothing says which deliveries it covered. The host keeps it
-/// alive from startup.
+/// [clearHermesSessionThread]). A read made on another device clears what
+/// [repliesReadElsewhereClearer] can tell it covered, and nothing of a channel
+/// or a Hermes session. The host keeps it alive from startup.
 final notificationThreadClearerProvider = Provider<void>((ref) {
   /// The ids [next] shows that [previous] did not.
   Set<String> cameToShow(
@@ -84,6 +185,7 @@ final notificationThreadClearerProvider = Provider<void>((ref) {
       ref,
       cameToShow(previous, next),
       ref.read(settledActiveAccountIdProvider),
+      libreChatAccountId: ref.read(activeLibreChatAccountProvider)?.id,
     );
   }, fireImmediately: true);
 

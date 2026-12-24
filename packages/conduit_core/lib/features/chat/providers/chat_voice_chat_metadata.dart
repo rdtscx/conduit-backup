@@ -68,9 +68,15 @@ Future<void> _generateVoiceChatMetadata(
       first: () => send(
         (api, authSnapshot) => api.getUserSettings(authSnapshot: authSnapshot),
       ),
+      stored: true,
+      takesNothing: true,
     );
-    await userSettings.settled;
-    final tasks = userSettings.backgroundTasks(shouldGenerateTitle: true);
+    // Named here since, though the server may not have heard of it.
+    final named = (await db.chatsDao.getChat(chatId))?.title != initialTitle;
+    final tasks = userSettings.backgroundTasks(
+      shouldGenerateTitle: true,
+      titleGiven: named,
+    );
     final messages = [
       <String, dynamic>{'role': 'user', 'content': content},
     ];

@@ -74,7 +74,9 @@ mod turn_options;
 pub use turn_options::{ReadSwitches, TurnOptions, TurnSwitches, empty_queue};
 mod answer_group;
 mod queue_read;
+mod queued_state;
 pub use answer_group::{AnswerGroup, hover_moves};
+pub use queued_state::QueuedState;
 
 /// The events an open chat follows (`turn.*` scoped to its id;
 /// `chats.changed` and `turn.finished` are unscoped).
@@ -162,6 +164,11 @@ pub struct LiveTurn {
     /// The store's newest `chats.get` when the overlay opened or its turn
     /// started: a copy asked for by then knows nothing of this turn.
     since: u64,
+    /// It is over by what the daemon said of the chat: its own end was not
+    /// heard.
+    missed: bool,
+    /// The finished words that stood under its id as its turn started.
+    before: Option<String>,
 }
 
 impl LiveTurn {
@@ -180,6 +187,8 @@ impl LiveTurn {
             continued: None,
             heard: false,
             since: 0,
+            missed: false,
+            before: None,
         }
     }
 
@@ -276,6 +285,8 @@ pub fn empty_block(kind: MessageBlockKind) -> MessageBlockDto {
         error: None,
         is_error: None,
         r#type: None,
+        error_name: None,
+        server_words: None,
         statuses: None,
         files: None,
         sources: None,
@@ -659,49 +670,6 @@ pub struct ShownArtifact {
     pub artifact: ArtifactDto,
 }
 
-/// What an answer waiting to go out waits for, as its banner says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum QueuedState {
-    /// The server can't be reached: it goes once it can.
-    Offline,
-    /// Its turn behind the replies before it.
-    Pending,
-    /// Waiting, offline or not, for its server, set to always use Tailscale
-    /// while Tailscale can't reach it.
-    Always {
-        offline: bool,
-        reason: crate::views::words::AlwaysReason,
-    },
-    /// Sending it failed: Retry or Remove. `settings_unread`: the account's
-    /// settings, which hold a tool server or terminal picked for it, could
-    /// not be read.
-    Failed { settings_unread: bool },
-    /// Sending it failed because the message it follows is gone from the
-    /// server: sent again it fails again, so only Remove.
-    ParentGone,
-}
-
-impl QueuedState {
-    pub fn of(queued: &QueuedCompletionDto) -> Self {
-        if queued.failed && queued.parent_gone {
-            Self::ParentGone
-        } else if queued.failed {
-            Self::Failed {
-                settings_unread: queued.error_type.as_deref() == Some("settingsUnread"),
-            }
-        } else if let Some(reason) = &queued.always_refused {
-            Self::Always {
-                offline: queued.offline,
-                reason: crate::views::words::AlwaysReason::of(Some(reason)),
-            }
-        } else if queued.offline {
-            Self::Offline
-        } else {
-            Self::Pending
-        }
-    }
-}
-
 /// The states each queued answer was told in ([`ChatStoreEvent::Queued`]),
 /// by chat and answer, for every chat store: its banner leaves and comes
 /// back as the transcript scrolls, and a chat opened again gets a new
@@ -926,9 +894,12 @@ pub struct ChatStore {
     /// True while a `chats.loadOlder` RPC is in flight.
     loading_older: bool,
     generation: u64,
-    /// What [`Self::queue`] was last asked about (`stored_reply`); `None`
-    /// after a read that failed.
-    queue_about: Option<Option<(String, bool)>>,
+    /// What [`Self::queue`] was last asked about (`stored_reply`).
+    queue_about: Option<(String, bool)>,
+    /// `queue.get` answered that no reply runs, a stored one included, which
+    /// goes before what an older copy of the chat shows. An event does not
+    /// say as much: it knows only of a chat the daemon has open.
+    queue_idle: bool,
     /// How often [`Self::queue`] was told: a read that fails takes back
     /// nothing told since it was asked.
     queue_told: u64,
@@ -1079,6 +1050,7 @@ impl ChatStore {
             loading_older: false,
             generation: 0,
             queue_about: None,
+            queue_idle: false,
             queue_told: 0,
             shown_read: 0,
             ended_at: HashMap::new(),
@@ -1371,11 +1343,10 @@ impl ChatStore {
 
     // ── Queue ───────────────────────────────────────────────────────────
 
-    /// A message typed now would be queued behind the running answer, or
-    /// behind an answer that waits in the outbox (sent while offline): the
-    /// daemon still writes that one, and a turn sent beside it is refused
-    /// as the chat is busy. Queued, it goes out once that answer has (as
-    /// on the phone).
+    /// A message typed now would be queued behind the running answer. Behind
+    /// one that waits in the outbox (sent while offline) it is sent, and waits
+    /// there too, unless the daemon offers the queue then: to a Direct model it
+    /// would go at once.
     pub fn queue_offered(&self) -> bool {
         self.queue.offer && (self.is_streaming() || self.answer_queued() || self.question_held())
     }
@@ -1389,35 +1360,10 @@ impl ChatStore {
             .is_some_and(|m| m.role == "user" && m.held)
     }
 
-    /// The newest answer waits in the outbox: its stored row shows it
-    /// queued.
+    /// An answer waits in the outbox, the newest or one a message follows: its
+    /// stored row shows it queued.
     pub fn answer_queued(&self) -> bool {
-        self.messages()
-            .last()
-            .is_some_and(|m| m.role == "assistant" && m.queued.is_some())
-    }
-
-    /// The newest answer is streaming still, and is known to be none to stop:
-    /// it only waits to be sent (it shows as queued), or the daemon follows a
-    /// reply here that is not this account's (`queue.stop`). Where nothing is
-    /// known, a reply keeps its Stop, the only way out of one a crash left
-    /// streaming.
-    pub fn answer_waits(&self) -> bool {
-        self.is_streaming()
-            && !self.writes()
-            && !self.queue.stop
-            && (self.queue.answering || self.answer_queued())
-    }
-
-    fn set_queue(&mut self, queue: QueueState, cx: &mut Context<Self>) {
-        if queue.chat_id != self.chat_id {
-            return;
-        }
-        self.queue_told += 1;
-        if queue != self.queue {
-            self.queue = queue;
-            cx.notify();
-        }
+        self.messages().iter().any(|m| m.queued.is_some())
     }
 
     /// Runs a `queue.*` call and shows the queue it answers with; a refusal
@@ -1609,9 +1555,11 @@ impl ChatStore {
                     self.detail = Some(detail);
                     self.shown_read = generation;
                     self.missing = false;
+                    let ends = self.missed_ends();
                     if self.settle() {
                         self.fetch_again(cx);
                     }
+                    self.tell_missed(ends, cx);
                     self.follow_stored_reply(cx);
                 }
                 // A temporary chat is not stored until the daemon has it in
@@ -2013,9 +1961,19 @@ impl ChatStore {
                     self.expected.insert(e.message_id.clone());
                 }
                 let generation = self.generation;
+                let before = (self.messages().iter())
+                    .find(|m| m.id == e.message_id && !m.streaming && m.queued.is_none())
+                    // An empty one that did not fail was no attempt.
+                    .filter(|m| m.error_code.is_some() || !m.content.trim().is_empty())
+                    .map(|m| m.content.clone());
                 let live = self.live_for(&e.message_id);
                 live.since = generation;
+                // Told again after a reconnect, it is the same attempt.
+                if !(live.heard && live.streaming()) {
+                    live.before = before;
+                }
                 live.heard = true;
+                live.missed = false;
                 live.model = Some(e.model.clone());
                 live.phase = LivePhase::Streaming;
                 // Under the keys the answers now go by ([`Self::live_for`]
@@ -3105,7 +3063,13 @@ impl ChatStore {
     /// An answer is being written, or one is on its way (Stop shows
     /// instead of Send, unless [`Self::answer_waits`]).
     pub fn is_streaming(&self) -> bool {
-        self.writes() || self.messages().last().is_some_and(|m| m.streaming)
+        self.writes() || (self.stored_reply_runs() && !self.known_over())
+    }
+
+    /// A stored answer is being written, wherever it stands: the core says
+    /// which one is (`answersBeingWritten`).
+    fn stored_reply_runs(&self) -> bool {
+        self.messages().iter().any(|m| m.streaming)
     }
 
     /// A turn followed here is on its way or being written.
@@ -3142,7 +3106,11 @@ impl ChatStore {
     /// Edit, regenerate and rate apply: a stored chat of this account with
     /// nothing streaming (and not a Hermes session another Hermes app owns).
     pub fn can_branch(&self) -> bool {
-        !self.temporary && !self.read_only() && !self.hermes_read_only() && !self.is_streaming()
+        !self.temporary
+            && !self.read_only()
+            && !self.hermes_read_only()
+            && !self.is_streaming()
+            && !self.answer_queued()
     }
 
     /// A Hermes session's chat: its session, and whether this app may
@@ -3363,7 +3331,7 @@ impl ChatStore {
         if target != message_id && local.is_none() {
             return;
         }
-        let branch = self.abilities().branch && !self.is_streaming();
+        let branch = self.abilities().branch && self.can_branch();
         if branch && self.switching {
             self.queued_version = Some(target.to_string());
         }
@@ -3417,7 +3385,7 @@ impl ChatStore {
                 return None;
             }
             let target = m.sibling_ids[next].clone();
-            let branch = self.abilities().branch && !self.is_streaming();
+            let branch = self.abilities().branch && self.can_branch();
             self.choose_version(message_id, &target, cx);
             return Some(VersionStep {
                 index: next + 1,
@@ -3452,6 +3420,10 @@ impl ChatStore {
     }
 
     pub(crate) fn failed(&mut self, action: ChatAction, e: &RpcError, cx: &mut Context<Self>) {
+        // Stopped before it went out: nothing to tell.
+        if e.args.get("reason").map(String::as_str) == Some("stopped") {
+            return;
+        }
         log::warn!("{action:?} failed: {e}");
         cx.emit(ChatStoreEvent::Failed {
             action,
@@ -3739,10 +3711,7 @@ impl ChatStore {
                     if s.live.as_ref().is_some_and(|l| l.message_id == id) {
                         s.live = None;
                     }
-                    // Stopped before it went out: nothing to tell.
-                    if e.args.get("reason").map(String::as_str) != Some("stopped") {
-                        s.failed(ChatAction::Continue, &e, cx);
-                    }
+                    s.failed(ChatAction::Continue, &e, cx);
                     s.rebuild(cx);
                 }
             });
@@ -9032,42 +9001,46 @@ mod tests {
         });
     }
 
+    /// An answer that waits in the outbox is not one being written: a message
+    /// is sent behind it. The one before it may be.
     #[gpui_kit::test]
-    fn behind_a_queued_answer_a_new_message_is_queued(cx: &mut TestAppContext) {
-        // The answer waits in the outbox and nothing streams here; the
-        // daemon still offers the queue for it (its core writes that
-        // answer, and a turn sent beside it would be refused as busy).
-        let daemon = FakeDaemon::new();
-        daemon.returns::<methods::ChatsGet>(queued_answer());
-        let (store, _) = open(&daemon, "c1", cx);
-        cx.run_until_parked();
-        let offered = |offer: bool, cx: &mut TestAppContext| {
-            store.update(cx, |s, cx| {
-                let mut queue = empty_queue("c1".into());
-                queue.offer = offer;
-                s.on_event(&Event::QueueChanged(queue), cx);
-            });
-            cx.run_until_parked();
-            store.read_with(cx, |s, _| s.queue_offered())
-        };
-        store.read_with(cx, |s, _| {
-            assert!(s.answer_queued());
-            assert!(!s.is_streaming());
-        });
-        assert!(offered(true, cx), "queued behind it, as on the phone");
-        // Without the daemon's offer (its request failed for good, say),
-        // Send sends.
-        assert!(!offered(false, cx));
-    }
-
-    /// An answer in the outbox still counts as one being written, but there is
-    /// nothing to stop until the daemon says it goes out (`queue.stop`),
-    /// whether or not the answer shows as queued yet.
-    #[gpui_kit::test]
-    fn an_answer_waits_until_the_daemon_can_stop_it(cx: &mut TestAppContext) {
-        let waits = |stored: ChatResult, told: Option<bool>, cx: &mut TestAppContext| {
+    fn a_waiting_answer_is_not_the_one_being_written(cx: &mut TestAppContext) {
+        // The daemon offers the queue behind one that only waits for a message
+        // that would go at once, to a Direct model.
+        for (written, offer) in [(false, false), (true, true), (false, true)] {
+            let mut stored = queued_answer();
+            let messages = &mut stored.chat.as_mut().unwrap().messages;
+            messages[1].streaming = written;
             let daemon = FakeDaemon::new();
             daemon.returns::<methods::ChatsGet>(stored);
+            let (store, _) = open(&daemon, "c1", cx);
+            cx.run_until_parked();
+            store.update(cx, |s, cx| {
+                let mut queue = empty_queue("c1".into());
+                (queue.offer, queue.answering, queue.stop) = (offer, offer, written);
+                s.on_event(&Event::QueueChanged(queue), cx);
+            });
+            store.read_with(cx, |s, _| {
+                assert!(s.answer_queued() && !s.can_branch());
+                assert_eq!(s.is_streaming(), written);
+                assert_eq!(s.queue_offered(), offer);
+                assert!(!s.answer_waits());
+            });
+        }
+    }
+
+    /// A stored reply still running has its Stop until the daemon says it is
+    /// none of this account's (`queue.stop`).
+    #[gpui_kit::test]
+    fn a_reply_is_stopped_unless_the_daemon_says_it_is_not_ours(cx: &mut TestAppContext) {
+        for (told, waits) in [(Some(false), true), (Some(true), false), (None, false)] {
+            let mut answer = message("a1", "assistant", "");
+            answer.streaming = true;
+            let daemon = FakeDaemon::new();
+            daemon.returns::<methods::ChatsGet>(chat(
+                "c1",
+                vec![message("u1", "user", "hi"), answer],
+            ));
             let (store, _) = open(&daemon, "c1", cx);
             cx.run_until_parked();
             store.update(cx, |s, cx| {
@@ -9077,33 +9050,11 @@ mod tests {
                 }
                 s.on_event(&Event::QueueChanged(queue), cx);
             });
-            cx.run_until_parked();
             store.read_with(cx, |s, _| {
                 assert!(s.is_streaming());
-                s.answer_waits()
-            })
-        };
-        let answer = |queued: bool| {
-            let mut answer = message("a1", "assistant", "");
-            answer.streaming = true;
-            answer.queued = queued.then(QueuedCompletionDto::default);
-            chat("c1", vec![message("u1", "user", "hi"), answer])
-        };
-        assert!(waits(answer(true), Some(false), cx), "in the outbox");
-        assert!(
-            waits(answer(true), None, cx),
-            "in the outbox, after a restart"
-        );
-        assert!(!waits(answer(true), Some(true), cx), "going out");
-        assert!(!waits(answer(false), Some(true), cx), "being written");
-        assert!(
-            !waits(answer(false), None, cx),
-            "left streaming by a crash: nothing else ends it"
-        );
-        assert!(
-            waits(answer(false), Some(false), cx),
-            "not shown queued, but nothing to stop: another person's"
-        );
+                assert_eq!(s.answer_waits(), waits, "{told:?}");
+            });
+        }
     }
 
     #[gpui_kit::test]

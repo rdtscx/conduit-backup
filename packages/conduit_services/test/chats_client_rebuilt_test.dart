@@ -252,6 +252,23 @@ void main() {
     }
   }
 
+  test('a Mark as Unread asked for while a route change reads the '
+      'configuration goes through the client it brings', () async {
+    loseClient();
+
+    final marking = chats.markUnread(
+      const MarkUnread(chatId: 'srv-chat', unread: true),
+    );
+    await pumpEventQueue();
+    rebuild();
+    configRead.complete(null);
+    await marking;
+
+    expect(asked.toggles, isEmpty);
+    expect(rebuilt.toggles, ['unread srv-chat']);
+    expect(told, ['srv-chat']);
+  });
+
   test('a new folder asked for while a route change reads the configuration '
       'is made through the client it brings', () async {
     loseClient();
@@ -342,6 +359,86 @@ void main() {
     createdAt: 1,
     updatedAt: 1,
   );
+
+  for (final (label, change, flag, listed, open, windows)
+      in <
+        (
+          String,
+          Future<void> Function(),
+          String,
+          (String, String?, bool, bool),
+          bool?,
+          List<String>,
+        )
+      >[
+        (
+          'renamed',
+          () => chats.rename('local:seeds', 'Seed swap'),
+          'titleEdit',
+          ('Seed swap', null, false, false),
+          false,
+          ['local:seeds'],
+        ),
+        (
+          'moved',
+          () => chats.move(
+            const MoveChat(chatId: 'local:seeds', folderId: 'folder-seeds'),
+          ),
+          'folderEdit',
+          ('Seeds', 'folder-seeds', false, false),
+          false,
+          ['local:seeds'],
+        ),
+        (
+          'pinned',
+          () => chats.setPinned('local:seeds', value: true),
+          'pinEdit',
+          ('Seeds', null, true, false),
+          true,
+          [],
+        ),
+        (
+          'archived',
+          () => chats.setArchived('local:seeds', value: true),
+          'archiveEdit',
+          ('Seeds', null, false, true),
+          null,
+          [],
+        ),
+        (
+          'archived with others',
+          () => chats.bulk(
+            const BulkChats(
+              chatIds: ['local:seeds'],
+              action: BulkChatAction.archive,
+            ),
+          ),
+          'archiveEdit',
+          ('Seeds', null, false, true),
+          null,
+          [],
+        ),
+      ]) {
+    test('a chat its server does not have yet is $label here, and the server '
+        'is not waited for', () async {
+      await stored('local:seeds');
+      openChat('local:seeds');
+
+      await change();
+
+      final row = (await db.chatsDao.getChat('local:seeds'))!;
+      expect((row.title, row.folderId, row.pinned, row.archived), listed);
+      expect(
+        (await db.outboxDao.pendingChatEdits('local:seeds')).flags,
+        {flag},
+      );
+      expect(container.read(activeConversationProvider)?.pinned, open);
+      expect(asked.toggles, isEmpty);
+      expect(engine.pulled, isEmpty);
+      expect(engine.reasons, isNot(contains('chats.mutation')));
+      expect(told, windows);
+    });
+  }
 
   for (final (label, lost) in [
     ('was rebuilt', false),

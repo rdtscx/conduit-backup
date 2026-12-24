@@ -120,6 +120,9 @@ enum VoiceCallRefusal {
 
   /// The model's backend has no voice calls (LibreChat).
   backendUnsupported,
+
+  /// The Open WebUI server has calls switched off for the account.
+  notAllowed,
 }
 
 /// Something worth telling the user mid-call that does not end it.
@@ -160,7 +163,8 @@ class ChatVoiceModeSnapshot {
   }) : answeredByVoice =
            answeredByVoice &&
            (phase == ChatVoiceModePhase.listening ||
-               phase == ChatVoiceModePhase.muted);
+               phase == ChatVoiceModePhase.muted ||
+               phase == ChatVoiceModePhase.paused);
 
   final ChatVoiceModePhase phase;
   final String transcript;
@@ -168,7 +172,7 @@ class ChatVoiceModeSnapshot {
 
   /// In a realtime call, whether [assistantPreview] is the voice's own answer
   /// to the user's latest words: the chat's model was not asked. Only while
-  /// the call listens, so no end or failure of it has to clear this.
+  /// the call listens or is held, so no end or failure of it has to clear this.
   final bool answeredByVoice;
   final String spokenResponse;
   final int? spokenWordStart;

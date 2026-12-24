@@ -216,7 +216,7 @@ class _ToolSignInPageState extends ConsumerState<ToolSignInPage> {
       final covered = await gate.ready();
       if (stale() || !covered) {
         _signIns.cancel(shown.attempt);
-        if (!stale()) _fail(null, reached: false);
+        if (!stale()) _fail(null, why: gate.why(_network));
         return;
       }
       setState(() => _shown = _Shown(shown));
@@ -225,24 +225,30 @@ class _ToolSignInPageState extends ConsumerState<ToolSignInPage> {
     }
   }
 
-  void _fail(Object? error, {bool reached = true}) {
+  static String _network(AppLocalizations l10n) =>
+      l10n.browserSignInErrorNetwork;
+
+  void _fail(Object? error, {bool reached = true, WhyNotShown? why}) {
     if (!mounted || _left) return;
     final l10n = AppLocalizations.of(context)!;
     if (error is ToolSignInException &&
         error.failure == ToolSignInFailure.superseded) {
       return _close();
     }
+    // What still waits in this sign-in touches nothing any more.
+    _attempt++;
     _cancelShown();
     _wipeOwnStore();
     setState(() {
       _loading = false;
       _finishing = false;
       _error = switch (error) {
+        _ when why != null => why(l10n),
         ToolSignInException(failure: ToolSignInFailure.declined) =>
           l10n.browserSignInErrorAccessDenied,
         ToolSignInException(failure: ToolSignInFailure.notSetUp) =>
           l10n.toolSignInNotSetUp,
-        _ when !reached => l10n.browserSignInErrorNetwork,
+        _ when !reached => _network(l10n),
         null || ToolSignInException() => l10n.webSignInNotFinished,
         // A proxy's own page: nothing the server said.
         DioException(:final response?)
@@ -254,6 +260,7 @@ class _ToolSignInPageState extends ConsumerState<ToolSignInPage> {
                 notConnected: l10n.tailscaleAlwaysNotConnected,
                 notInBuild: l10n.tailscaleAlwaysNotInBuild,
                 noRoute: l10n.tailscaleAlwaysNoRoute,
+                listUnread: l10n.savedServersUnread,
               ) ??
               switch (error) {
                 // As a request fails, and as the reading of the tools does.
@@ -381,7 +388,13 @@ class _ToolSignInPageState extends ConsumerState<ToolSignInPage> {
         if (!current()) return NavigationActionPolicy.CANCEL;
         switch (_classify(shown, url)) {
           case WebSignInNavigation.allow:
-            return NavigationActionPolicy.ALLOW;
+            // Not the callback: the core answers it, and goes its own way.
+            final stopped = await _gate!.stops(action, (why) {
+              if (current()) _fail(null, why: why);
+            });
+            return stopped || !current()
+                ? NavigationActionPolicy.CANCEL
+                : NavigationActionPolicy.ALLOW;
           case WebSignInNavigation.callback when action.isForMainFrame:
             unawaited(_complete(shown, url));
           case WebSignInNavigation.callback || WebSignInNavigation.block:
@@ -412,7 +425,7 @@ class _ToolSignInPageState extends ConsumerState<ToolSignInPage> {
             'errorType': error.type.toString(),
           },
         );
-        _fail(null, reached: false);
+        _fail(null, why: _gate!.why(_network, at: request.url));
       },
       // A site's 4xx can be its own form or its check for a person.
       onReceivedHttpError: (_, request, response) {

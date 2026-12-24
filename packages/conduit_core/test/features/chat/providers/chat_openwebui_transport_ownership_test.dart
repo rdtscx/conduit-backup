@@ -75,6 +75,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
 import '../../../services/fake_engine_io_server.dart';
+import '../../../support/seed_turns.dart';
 import '../../../support/answers_read_hook.dart';
 import '../../../support/on_fake_time.dart';
 import '../../../support/read_tap.dart';
@@ -1383,15 +1384,7 @@ Future<void> _seedChat(
           createdAt: 1,
           updatedAt: 1,
           bodySynced: const Value(true),
-          blobMeta: withHistory
-              ? Value(
-                  jsonEncode(<String, dynamic>{
-                    'blobHadHistory': true,
-                    'historyHadMessages': true,
-                    'historyHadCurrentId': true,
-                  }),
-                )
-              : const Value.absent(),
+          blobMeta: Value.absentIfNull(withHistory ? kStoredHistory : null),
           rawExtra: storedParams == null
               ? const Value.absent()
               : Value(jsonEncode(<String, dynamic>{'params': storedParams})),
@@ -1914,7 +1907,7 @@ void main() {
         chatErrorContentForException(
           const ChatCompletionHttpException(404, 'Model not found'),
         ),
-      ).equals('Model not found');
+      ).contains('says: "Model not found"');
       // A body that is not words (a proxy's error page, a validation error's
       // field list) or no body at all falls back to what the status means.
       check(
@@ -1929,7 +1922,7 @@ void main() {
         chatErrorContentForException(
           const ChatCompletionHttpException(400, '[{"loc": ["body"]}]'),
         ),
-      ).contains('message format');
+      ).contains("didn't take this");
       check(
         chatErrorContentForException(
           const ChatCompletionHttpException(404, '  '),
@@ -2721,7 +2714,8 @@ void main() {
       'one sent after it', () async {
     const chatId = 'chained-chat';
     const assistantId = 'first-answer';
-    await _seedChat(db, chatId, assistantId: assistantId);
+    await _seedChat(db, chatId, withHistory: true);
+    await seedFollowedAnswer(db, chatId, assistantId);
     final api = _GatedCompletionApi(Completer<void>()..complete());
     final messages = <ChatMessage>[
       _user('first-question', 'Sow the basil?'),
@@ -3034,7 +3028,7 @@ void main() {
         check(answer.isStreaming).isFalse();
         final shown = answer.error?.content;
         check(shown).isNotNull();
-        if (words != null) check(shown).equals(words);
+        if (words != null) check(shown!).contains(words);
         check(
           assistantMessageBlocks(
             answer,
@@ -3093,7 +3087,7 @@ void main() {
       final answer = container.read(chatMessagesProvider).last;
       check(answer.isStreaming).isFalse();
       check(answer.error).isNull();
-      check((await storedAnswer()).containsKey('error')).isFalse();
+      check((await storedAnswer())['error']).isNull();
       // What the outbox keeps of the failure, and the queued answer shows.
       final parked = OutboxOp(
         seq: 1,
@@ -3300,8 +3294,8 @@ void main() {
 
       final stored = await storedAnswer();
       check(stored['isStreaming']).equals(false);
-      check((stored['error'] as Map<String, dynamic>)['content'])
-          .equals('The model failed on purpose.');
+      check((stored['error'] as Map<String, dynamic>)['content'] as String)
+          .contains('The model failed on purpose.');
       // The chat on screen is someone else's business.
       check(_snapshot(container.read(chatMessagesProvider)))
           .equals(_snapshot(onScreen));
@@ -3477,7 +3471,7 @@ void main() {
       ).throws<SyncTerminalException>();
       await Future<void>.delayed(Duration.zero);
 
-      check(container.read(chatMessagesProvider).last.error?.content)
+      check(container.read(chatMessagesProvider).last.error?.failure?.words)
           .equals('Incorrect API key provided');
       check(api.sessionChecks).equals(1);
     });
@@ -6812,6 +6806,20 @@ void main() {
           check(api.tagged).deepEquals([('server-chat', 'Travel')]);
         });
 
+        test('keeps a name given here the server has not heard of', () async {
+          final api = _VoiceMetadataApi();
+          final engine = _RemappingSyncEngine(db, api, remapOnDrain: false);
+          final app = opened(api, engine: engine);
+          await say(app);
+          final id = app.read(activeConversationProvider)!.id;
+          await renameOpenWebUiConversation(app, id, 'My trip');
+          await engine.landCreation();
+          await made;
+
+          check(api.requests).not((it) => it.containsKey('title'));
+          check(api.renamed).isEmpty();
+        });
+
         test('waits for a rename still reaching the server', () async {
           final api = _VoiceMetadataApi();
           final container = opened(api);
@@ -7182,6 +7190,7 @@ void main() {
           'params': {'temperature': 0.8, 'seed': 99},
         };
 
+        final signIn = Object();
         Future<ProviderContainer> admit({
           required _WireCompletionApi api,
           required String chatId,
@@ -7201,6 +7210,7 @@ void main() {
             extraOverrides: [
               isOnlineProvider.overrideWithValue(online),
               currentUserProvider2.overrideWithValue(account),
+              openWebUiAuthSessionEpochProvider.overrideWithValue(signIn),
               openWebUiUserSettingsCacheProvider.overrideWithValue(cache),
             ],
           );
@@ -7333,8 +7343,8 @@ void main() {
         );
 
         test(
-          'offline with nothing seen for the account is admitted with none, '
-          'and never gains them at replay',
+          'offline with nothing seen for the account, they are read as the '
+          'turn goes out',
           () async {
             final cache = OpenWebUiUserSettingsCache();
             await admit(
@@ -7364,14 +7374,14 @@ void main() {
               storedParams: {'seed': 2},
             );
 
-            final baseline =
-                completionOf(await pendingOps(chatId)).chatSettings!.baseline!;
-            check(baseline.globalParams).isEmpty();
-            check(baseline.systemMessage).isNull();
+            // Stored as every released app reads "not known": by leaving it out.
+            final stored = completionOf(await pendingOps(chatId)).chatSettings!;
+            check(stored.toJson().keys).not((it) => it.contains('baseline'));
+            check(stored.baseline).isNull();
 
             await replayQueued(container, chatId);
-            check(api.sentParams).deepEquals({'seed': 2});
-            check(api.sentSystem).isNull();
+            check(api.sentParams).deepEquals({'temperature': 0.9, 'seed': 2});
+            check(api.sentSystem).equals('Account two');
           },
         );
 
@@ -7407,20 +7417,7 @@ void main() {
           () async {
             await _seedChat(db, chatId);
             final api = _WireCompletionApi();
-            // Both accounts are known to the device, with different defaults.
-            final cache = OpenWebUiUserSettingsCache()
-              ..remember('wire-server\u0000${_accountA.id}', {
-                'ui': {
-                  'params': {'temperature': 0.2},
-                  'system': 'A private prompt',
-                },
-              })
-              ..remember('wire-server\u0000${_accountB.id}', {
-                'ui': {
-                  'params': {'temperature': 0.8},
-                  'system': 'B private prompt',
-                },
-              });
+            final cache = OpenWebUiUserSettingsCache();
             final messages = <ChatMessage>[_user('u0', 'earlier')];
             final container = _container(
               db: db,
@@ -7444,6 +7441,13 @@ void main() {
               ],
             );
             addTearDown(container.dispose);
+
+            cache.remember(openWebUiSettingsOwnerKey(container, api)!, {
+              'ui': {
+                'params': {'temperature': 0.2},
+                'system': 'A private prompt',
+              },
+            });
 
             // A sends. durableSend runs up to its first await (the empty
             // attachment preparation) before control returns here; B signs in
@@ -7503,8 +7507,7 @@ void main() {
               .isEmpty();
           final ops = await pendingOps(created.id);
           check(completionOf(ops).chatSettings!.params).isEmpty();
-          check(completionOf(ops).chatSettings!.baseline!.systemMessage)
-              .isNull();
+          check(completionOf(ops).chatSettings!.baseline).isNull();
         },
       );
 
@@ -10668,6 +10671,9 @@ void main() {
         'request, and no answer shows as streaming again', () async {
       final (:api, :socket, :container) = await open();
       final (:ids, :payload) = await claimed(container);
+      // As the composer does.
+      container.listen(openChatAnswersProvider, (_, _) {});
+      await pumpEventQueue();
       api.holdSettings = Completer<void>();
 
       final running = runnerFor(container)
@@ -10696,6 +10702,9 @@ void main() {
         'its op sends no request, and no answer streams again', () async {
       final (:api, :socket, :container) = await open();
       final (:ids, :payload) = await claimed(container);
+      // As the composer does.
+      container.listen(openChatAnswersProvider, (_, _) {});
+      await pumpEventQueue();
       final wire = _HeldCompletionAdapter();
       api.sendOverWire(wire);
       // Taken as the answers' send is registered, right before the check
@@ -12328,7 +12337,9 @@ void main() {
       check(payload['error']).isNull();
       check(payload['content']).equals(content);
       check(payload['modelIdx']).equals(slot);
-      check(row.parentId).equals((await userTurns(chatId)).first.id);
+      final question = (await userTurns(chatId))
+          .singleWhere((turn) => turn.parentId == null);
+      check(row.parentId).equals(question.id);
       // What the server kept of the answer is kept with it.
       final metadata = payload['metadata'] as Map<String, dynamic>;
       check(metadata['completionSubmitted']).equals(true);

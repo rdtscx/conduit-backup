@@ -35,7 +35,9 @@ import 'chat_providers.dart'
     show
         chatMessagesProvider,
         conversationUsesOpenWebUiStorage,
-        errorMentionsReasoningEffort;
+        errorMentionsReasoningEffort,
+        followedMessages,
+        stopAnswerProvider;
 import 'reasoning_effort_provider.dart' show kAutomaticReasoningEffort;
 
 part 'queued_completion_provider.g.dart';
@@ -80,18 +82,21 @@ final class _QueuedCompletionSessionRetired implements Exception {
 /// ([QueuedCompletionInfo]).
 abstract interface class QueuedCompletionShown {
   QueuedCompletionPhase get phase;
+  bool get isOffline;
   String? get lastError;
   String? get frozenReasoningEffort;
   String? get frozenPickedReasoningEffort;
   bool get parentGone;
 }
 
-/// Why a queued answer stopped, where the apps have words for it.
+/// Why a queued answer stopped or waits, where the apps have words for it.
 extension QueuedCompletionReason on QueuedCompletionShown {
   /// The account's settings, which hold a tool server or terminal picked for
-  /// it, could not be read (`ChatSettingsUnread`).
+  /// it, could not be read (`ChatSettingsUnread`). One that still waits says
+  /// so between its tries, unless it waits for the connection.
   bool get settingsUnread =>
-      phase == QueuedCompletionPhase.failed && isSettingsUnreadError(lastError);
+      (phase == QueuedCompletionPhase.failed || !isOffline) &&
+      isSettingsUnreadError(lastError);
 }
 
 /// Whether queued answer [info], replayed through [model], offers Retry
@@ -136,6 +141,7 @@ class QueuedCompletionInfo implements QueuedCompletionShown {
     this.frozenPickedReasoningEffort,
     this.blockedBySeq,
     this.parentGone = false,
+    this.changeRefused = false,
     this.answerIds = const <String>{},
   }) : _databaseOwner = databaseOwner,
        _ownership = null;
@@ -154,6 +160,7 @@ class QueuedCompletionInfo implements QueuedCompletionShown {
     this.frozenPickedReasoningEffort,
     this.blockedBySeq,
     this.parentGone = false,
+    this.changeRefused = false,
     this.answerIds = const <String>{},
   }) : _databaseOwner = ownership.session.database!,
        _ownership = ownership;
@@ -170,6 +177,7 @@ class QueuedCompletionInfo implements QueuedCompletionShown {
   final String assistantMessageId;
   @override
   final QueuedCompletionPhase phase;
+  @override
   final bool isOffline;
   @override
   final String? lastError;
@@ -194,6 +202,10 @@ class QueuedCompletionInfo implements QueuedCompletionShown {
   @override
   final bool parentGone;
 
+  /// The server refused the change of the chat that goes first, which only a
+  /// Retry sends again.
+  final bool changeRefused;
+
   /// Every answer the request asks for: [assistantMessageId] and, for a
   /// comparison, each column's. Read from the op [seq] names, so it needs no
   /// place in [==].
@@ -201,9 +213,10 @@ class QueuedCompletionInfo implements QueuedCompletionShown {
 
   bool get isFailed => phase == QueuedCompletionPhase.failed;
 
-  /// Shown as failed: failed itself, or held up behind a request refused
-  /// for its gone parent, which is not sent again (only Remove is offered).
-  bool get showsFailed => isFailed || parentGone;
+  /// Shown as failed: failed itself, held up behind a request refused for its
+  /// gone parent, which is not sent again (only Remove is offered), or behind
+  /// a refused change of the chat ([changeRefused]).
+  bool get showsFailed => isFailed || parentGone || changeRefused;
 
   bool _isCurrent(dynamic ref) {
     final ownership = _ownership;
@@ -232,7 +245,8 @@ class QueuedCompletionInfo implements QueuedCompletionShown {
           frozenReasoningEffort == other.frozenReasoningEffort &&
           frozenPickedReasoningEffort == other.frozenPickedReasoningEffort &&
           blockedBySeq == other.blockedBySeq &&
-          parentGone == other.parentGone;
+          parentGone == other.parentGone &&
+          changeRefused == other.changeRefused;
 
   @override
   int get hashCode => Object.hash(
@@ -250,6 +264,7 @@ class QueuedCompletionInfo implements QueuedCompletionShown {
     frozenPickedReasoningEffort,
     blockedBySeq,
     parentGone,
+    changeRefused,
   );
 }
 
@@ -366,6 +381,7 @@ Stream<Map<String, QueuedCompletionInfo>> queuedCompletionInfoByMessage(
         frozenReasoningEffort: shown.frozenReasoningEffort,
         frozenPickedReasoningEffort: shown.frozenPickedReasoningEffort,
         parentGone: shown.parentGone,
+        changeRefused: shown.changeRefused,
         answerIds: requestCompletionAnswerIds(op.payload),
       );
     }
@@ -382,15 +398,16 @@ Stream<Map<String, QueuedCompletionInfo>> queuedCompletionInfoByMessage(
 /// which can race a cold connection) often fails once and is retried after
 /// about a second, and a banner for that one attempt flashes on screen. So
 /// a pending op shows when it is offline-deferred (queued until the
-/// connection returns), has stalled across [_queuedCompletionStallAttempts]
-/// attempts, or failed an attempt and the connection is gone since: the
+/// connection returns), could not read the account's settings, has stalled
+/// across [_queuedCompletionStallAttempts] attempts, or failed an attempt and the connection is gone since: the
 /// drainer tries nothing more until it is back. An op never tried shows
 /// nothing for [isOnline] alone, which can be briefly false while
 /// connectivity resolves at startup.
 ///
 /// [blockedBy] is an earlier op of the same chat that is stuck the same way
 /// (see [queuedCompletionDisplaysOf]): a pending op behind it shows too, as
-/// waiting for what holds it up.
+/// waiting for what holds it up. So does one [behind] an earlier request of the
+/// chat, whatever that one does: it goes out once that answer has ended.
 ///
 /// A pending op the server has accepted never shows: its answer is being
 /// written there, and Retry and Cancel are for one still to go out.
@@ -398,6 +415,7 @@ QueuedCompletionDisplay? queuedCompletionDisplayOf(
   OutboxOp op, {
   required bool isOnline,
   OutboxOp? blockedBy,
+  bool behind = false,
 }) {
   final id = _assistantMessageIdFromPayload(op.payload);
   if (id == null) return null;
@@ -405,7 +423,9 @@ QueuedCompletionDisplay? queuedCompletionDisplayOf(
       ? QueuedCompletionPhase.failed
       : QueuedCompletionPhase.pending;
   if (phase == QueuedCompletionPhase.pending &&
-      ((!_queuedOpIsStuck(op, isOnline: isOnline) && blockedBy == null) ||
+      ((!_queuedOpIsStuck(op, isOnline: isOnline) &&
+              blockedBy == null &&
+              !behind) ||
           requestCompletionSubmitted(op.payload))) {
     return null;
   }
@@ -421,6 +441,9 @@ QueuedCompletionDisplay? queuedCompletionDisplayOf(
     assistantMessageId: id,
     phase: phase,
     parentGone: parentGone,
+    changeRefused:
+        blockedBy?.status == OutboxStatus.failed &&
+        blockedBy?.kind != OutboxKind.requestCompletion.name,
     isOffline: lastError == 'offline' || !isOnline,
     lastError: lastError,
     frozenReasoningEffort: frozen?.chat ?? frozen?.picked,
@@ -451,23 +474,48 @@ Map<String, QueuedCompletionDisplay> queuedCompletionDisplaysOf(
   return displays;
 }
 
-/// The answers in [ops], by chat, that show as queued
-/// ([queuedCompletionDisplaysOf]), every column of a comparison among them:
-/// Cancel takes them back, and there is nothing to stop.
-Map<String, Set<String>> queuedAnswerIds(
+/// What an answer with a request in the outbox is at.
+enum AnswerState {
+  /// Its request waits to be sent, and it shows as queued
+  /// ([queuedCompletionDisplaysOf]): nothing writes it, there is nothing to
+  /// stop, and Cancel takes it back.
+  waiting,
+
+  /// Its request is on its way, or the server has it: it is being written, and
+  /// Stop ends it.
+  written,
+}
+
+/// The one answer to whether an unfinished answer waits or is being written, by
+/// chat and answer, from the requests in [ops], every column of a comparison
+/// among them. An answer that is not here has no request: it is being written
+/// if its message says so. One stopped is neither.
+Map<String, Map<String, AnswerState>> answerStates(
   Iterable<OutboxOp> ops, {
   required bool isOnline,
 }) {
-  final queued = <String, Set<String>>{};
-  for (final (:op, shown: _, blocker: _) in _queuedCompletionDisplayEntries(
-    ops,
-    isOnline: isOnline,
-  )) {
-    if (op.chatId case final chatId?) {
-      (queued[chatId] ??= {}).addAll(requestCompletionAnswerIds(op.payload));
+  final waiting = {
+    for (final (:op, shown: _, blocker: _) in _queuedCompletionDisplayEntries(
+      ops,
+      isOnline: isOnline,
+    ))
+      op.seq,
+  };
+  final states = <String, Map<String, AnswerState>>{};
+  for (final op in ops) {
+    final chatId = op.chatId;
+    if (chatId == null || op.kind != OutboxKind.requestCompletion.name) {
+      continue;
+    }
+    if (requestCompletionStopped(op.payload)) continue;
+    final waits = waiting.contains(op.seq);
+    for (final id in requestCompletionAnswerIds(op.payload)) {
+      (states[chatId] ??= {})[id] = waits
+          ? AnswerState.waiting
+          : AnswerState.written;
     }
   }
-  return queued;
+  return states;
 }
 
 /// Each request-completion in [ops] that shows, with what it shows and the
@@ -479,6 +527,7 @@ _queuedCompletionDisplayEntries(
   required bool isOnline,
 }) sync* {
   final stuck = <String, OutboxOp>{};
+  final asked = <String>{};
   for (final op in ops) {
     final chatId = op.chatId;
     final blocker = chatId == null ? null : stuck[chatId];
@@ -487,8 +536,12 @@ _queuedCompletionDisplayEntries(
         op,
         isOnline: isOnline,
         blockedBy: blocker,
+        behind: chatId != null && !asked.add(chatId),
       );
-      if (shown != null) yield (op: op, shown: shown, blocker: blocker);
+      // A stopped one is not sent again: nothing to retry or cancel.
+      if (shown != null && !requestCompletionStopped(op.payload)) {
+        yield (op: op, shown: shown, blocker: blocker);
+      }
     }
     // Only the chat's own ops hold its answers up: a note or folder op that
     // shares the id runs in its own domain.
@@ -499,7 +552,7 @@ _queuedCompletionDisplayEntries(
         !stuck.containsKey(chatId) &&
         op.status != OutboxStatus.inFlight &&
         ((op.status == OutboxStatus.failed &&
-                OutboxDao.parkedOpHoldsUpLaterOps(op.kind)) ||
+                OutboxDao.parkedOpHoldsUpLaterOps(op)) ||
             _queuedOpIsStuck(op, isOnline: isOnline))) {
       stuck[chatId] = op;
     }
@@ -507,7 +560,8 @@ _queuedCompletionDisplayEntries(
 }
 
 /// A pending op that genuinely waits: offline-deferred, held until
-/// Tailscale connects ([isTailscaleHeld]), put off because the server does not
+/// Tailscale connects ([isTailscaleHeld]), refused for settings that could not
+/// be read, put off because the server does not
 /// say whether it took the request (`lookForSentTurn`), stalled across
 /// [_queuedCompletionStallAttempts] attempts, or tried and failed with the
 /// connection gone since ([queuedCompletionDisplayOf]). One being sent right
@@ -517,6 +571,7 @@ bool _queuedOpIsStuck(OutboxOp op, {required bool isOnline}) =>
     op.status == OutboxStatus.pending &&
     (op.lastError == 'offline' ||
         isTailscaleHeld(op.lastError) ||
+        isSettingsUnreadError(op.lastError) ||
         (op.lastError == kTimedDeferral &&
             !requestCompletionSubmitted(op.payload)) ||
         op.attempts >= _queuedCompletionStallAttempts ||
@@ -532,11 +587,13 @@ final class QueuedCompletionDisplay implements QueuedCompletionShown {
     this.frozenReasoningEffort,
     this.frozenPickedReasoningEffort,
     this.parentGone = false,
+    this.changeRefused = false,
   });
 
   final String assistantMessageId;
   @override
   final QueuedCompletionPhase phase;
+  @override
   final bool isOffline;
   @override
   final String? lastError;
@@ -553,11 +610,15 @@ final class QueuedCompletionDisplay implements QueuedCompletionShown {
   @override
   final bool parentGone;
 
+  /// As [QueuedCompletionInfo.changeRefused].
+  final bool changeRefused;
+
   bool get isFailed => phase == QueuedCompletionPhase.failed;
 
-  /// Shown as failed: failed itself, or held up behind a request refused
-  /// for its gone parent, which is not sent again (only Remove is offered).
-  bool get showsFailed => isFailed || parentGone;
+  /// Shown as failed: failed itself, held up behind a request refused for its
+  /// gone parent, which is not sent again (only Remove is offered), or behind
+  /// a refused change of the chat ([changeRefused]).
+  bool get showsFailed => isFailed || parentGone || changeRefused;
 }
 
 /// A chat session scope's own queued-completion state and actions, so they
@@ -710,20 +771,31 @@ class QueuedCompletionActions {
       mutation: () => db.chatsDao.cancelQueuedCompletion(
         info.chatId,
         assistantMessageId: info.assistantMessageId,
+        followed: info._ownsActiveConversation(_ref)
+            ? followedMessages(_ref.read(chatMessagesProvider))
+            : const {},
       ),
     );
     if (!result.committed) return 0;
     final removed = result.value ?? 0;
-    if (removed == 0) return 0;
+    if (removed == 0) return await _stoppedOnItsWay(info) ? 1 : 0;
     if (!info._isCurrent(_ref)) return removed;
 
     final active = _ref.read(activeConversationProvider);
     if (active != null && info._ownsActiveConversation(_ref)) {
       final messages = _ref.read(chatMessagesProvider);
-      final updatedMessages = messages
-          .where((message) => message.id != info.assistantMessageId)
-          .toList(growable: false);
-      if (updatedMessages.length != messages.length) {
+      // One that a message follows stays, ended, as it does in storage.
+      final followed = messages.any(
+        (m) => m.metadata?['parentId'] == info.assistantMessageId,
+      );
+      final updatedMessages = [
+        for (final message in messages)
+          if (message.id != info.assistantMessageId)
+            message
+          else if (followed)
+            message.copyWith(isStreaming: false),
+      ];
+      if (followed || updatedMessages.length != messages.length) {
         _ref.read(chatMessagesProvider.notifier).setMessages(updatedMessages);
       }
 
@@ -744,6 +816,16 @@ class QueuedCompletionActions {
       },
     );
     return removed;
+  }
+
+  /// A Cancel that came as the request went out is Stop: whether [info]'s
+  /// answer is now being written in the open chat, and was stopped. As for a
+  /// Stop, one the server did not take is owed, and asked again.
+  Future<bool> _stoppedOnItsWay(QueuedCompletionInfo info) async {
+    if (!info._isCurrent(_ref) || !info._ownsActiveConversation(_ref)) {
+      return false;
+    }
+    return await _ref.read(stopAnswerProvider)(info.assistantMessageId) != null;
   }
 
   /// Holds a managed database lifetime lease and wraps the complete DAO write

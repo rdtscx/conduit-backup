@@ -45,6 +45,9 @@ final class QueuedAnswerTests: XCTestCase {
     XCTAssertEqual(unread.title, "Send Failed")
     XCTAssertEqual(
       unread.line, "Couldn't read your settings on the server, so no answer was requested. Try again.")
+    let waiting = words.queued(QueuedCompletionDto(errorType: "settingsUnread"))
+    XCTAssertEqual(waiting.title, "Queued for Sending")
+    XCTAssertEqual(waiting.line, unread.line)
     let unknown = words.queued(QueuedCompletionDto(failed: true, errorType: "laterOn"))
     XCTAssertEqual(unknown.line, "Retry the queued response or cancel it.")
     let offline = words.queued(QueuedCompletionDto(offline: true, error: raw))
@@ -63,6 +66,42 @@ final class QueuedAnswerTests: XCTestCase {
       notInBuild.line, "This server is set to always use Tailscale, which isn't included in this build.")
     let failedAlways = words.queued(QueuedCompletionDto(failed: true, alwaysRefused: "off"))
     XCTAssertEqual(failedAlways.line, "Retry the queued response or cancel it.")
+  }
+
+  /// The core's shared cases for what the card says.
+  func testTheCoresSharedCardCases() throws {
+    let url = TranscriptGroupingTests.fixture.deletingLastPathComponent()
+      .appendingPathComponent("queued_card.json")
+    let file = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    let strings = ConduitStrings(languageTag: "en", preferredLanguages: [])
+    let titles = [
+      "failed": strings.chatQueuedFailedTitle, "offline": strings.chatQueuedOfflineTitle,
+      "pending": strings.chatQueuedPendingTitle,
+    ]
+    let lines = [
+      "tailscaleNotInBuild": strings.tailscaleAlwaysNotInBuild,
+      "tailscaleNoRoute": strings.tailscaleAlwaysNoRoute,
+      "tailscaleNotConnected": strings.tailscaleAlwaysNotConnected,
+      "savedServersUnread": strings.savedServersUnread,
+      "settingsUnread": strings.settingsUnread, "failed": strings.chatQueuedFailedMessage,
+      "offline": strings.chatQueuedOfflineMessage, "pending": strings.chatQueuedPendingMessage,
+    ]
+    for testCase in file["cases"] as! [[String: Any]] {
+      let name = testCase["name"] as! String
+      let waits = testCase["waits"] as! [String: Any]
+      let expected = testCase["expected"] as! [String: String]
+      let card = TranscriptWords(strings).queued(
+        QueuedCompletionDto(
+          failed: waits["failed"] as? Bool ?? false, offline: waits["offline"] as? Bool ?? false,
+          errorType: waits["settingsUnread"] as? Bool == true ? "settingsUnread" : nil,
+          parentGone: waits["parentGone"] as? Bool ?? false, alwaysRefused: waits["alwaysRefused"] as? String))
+      XCTAssertEqual(card.title, try XCTUnwrap(titles[expected["title"]!], name), name)
+      if expected["line"] == "none" {
+        XCTAssertNil(card.line, name)
+      } else {
+        XCTAssertEqual(card.line, try XCTUnwrap(lines[expected["line"]!], name), name)
+      }
+    }
   }
 
   func testEachButtonSendsItsCall() async {
@@ -205,5 +244,70 @@ final class QueuedAnswerTests: XCTestCase {
     host.send(.chatsChanged(ChatsChanged(chatId: chat)), named: "chats.changed")
     await settle()
     XCTAssertEqual(model.rows.map(\.id), ["q1"])
+  }
+
+  /// #2244: a message behind the reply being written is cancelled. It goes at
+  /// once, not with that reply's end, whose text so far stays.
+  func testAMessageCancelledBehindARunningReplyLeavesAtOnce() async {
+    let chat = "chat-pond"
+    let before = [
+      TranscriptModelTests.question("q1", "And frogs?"), TranscriptModelTests.answer("a1", "", streaming: true, blocks: []),
+      TranscriptModelTests.question("q2", "And newts?"),
+    ]
+    var waiting = TranscriptModelTests.answer("a2", "", streaming: true, blocks: [])
+    waiting.queued = QueuedCompletionDto(offline: false)
+    host.answer(Methods.EventsSubscribe.self, EventSubscription())
+    host.answer(Methods.ChatsOpen.self, OpenChat(chatId: chat))
+    host.answer(Methods.ChatsGet.self, TranscriptModelTests.chat(chat, before + [waiting]))
+    let model = TranscriptModel(client: host, sleep: { _ in })
+    await model.start()
+    await settle()
+    host.send(.turnStarted(TurnStarted(chatId: chat, messageId: "a1", model: "tide-model")), named: "turn.started")
+    host.send(
+      .turnDelta(TurnDelta(chatId: chat, messageId: "a1", text: "", append: TextAppend(offset: 0, text: "Frogs croak"))), named: "turn.delta")
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["q1", "a1", "q2", "a2"])
+
+    host.answer(Methods.ChatsGet.self, TranscriptModelTests.chat(chat, before))
+    host.send(.chatsChanged(ChatsChanged(chatId: chat)), named: "chats.changed")
+    await settle()
+    XCTAssertEqual(model.rows.map(\.id), ["q1", "a1", "q2"])
+    XCTAssertEqual(model.rows[1].parts, [.markdown("Frogs croak")])
+    XCTAssertTrue(model.answering)
+
+    // The reply goes on where it was.
+    host.send(
+      .turnDelta(TurnDelta(chatId: chat, messageId: "a1", text: "", append: TextAppend(offset: 11, text: " at dusk"))), named: "turn.delta")
+    await settle()
+    XCTAssertEqual(model.rows[1].parts, [.markdown("Frogs croak at dusk")])
+  }
+
+  /// The reply has ended here and is not read back yet, and another waits:
+  /// the host would refuse Regenerate.
+  func testAReplyThatEndedIsNotRegeneratedWhileAnotherWaits() async {
+    let chat = "chat-pond"
+    var waiting = TranscriptModelTests.answer("a2", "", streaming: true, blocks: [])
+    waiting.queued = QueuedCompletionDto(offline: false)
+    host.answer(Methods.EventsSubscribe.self, EventSubscription())
+    host.answer(Methods.ChatsOpen.self, OpenChat(chatId: chat))
+    host.answer(
+      Methods.ChatsGet.self,
+      TranscriptModelTests.chat(
+        chat,
+        [
+          TranscriptModelTests.question("q1", "And frogs?"),
+          TranscriptModelTests.answer("a1", "", streaming: true, blocks: []),
+          TranscriptModelTests.question("q2", "And newts?"), waiting,
+        ]))
+    let model = TranscriptModel(client: host, sleep: { _ in })
+    await model.start()
+    host.send(.turnStarted(TurnStarted(chatId: chat, messageId: "a1", model: "tide-model")), named: "turn.started")
+    await settle()
+    host.fail(Methods.ChatsGet.self, .internal)
+    host.send(
+      .turnCompleted(TurnCompleted(chatId: chat, messageId: "a1", text: "Frogs croak.")), named: "turn.completed")
+    await settle()
+    XCTAssertTrue(model.rows[1].finished)
+    XCTAssertEqual(model.rows[1].regenerate, .offered(enabled: false, retry: false))
   }
 }

@@ -2,7 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/native_sheet_bridge.dart';
+import '../../core/utils/native_sheet_utils.dart';
+import '../../l10n/app_localizations.dart';
 import '../../shared/services/navigation_service.dart';
+import '../../shared/utils/headers_not_sent.dart';
 import '../../shared/widgets/platform_ui/platform_ui.dart'
     show AdaptiveAlertDialog, AlertAction, AlertActionStyle;
 
@@ -108,6 +111,25 @@ class SettingsPages extends Notifier<SettingsPagesState> {
     return existing != null;
   }
 
+  /// Puts a Change Password form drawn in another language into [l10n]'s, as
+  /// its visit begins: nothing else describes a form that is there already.
+  /// So is the note that the password was changed, which shows until the
+  /// server is asked again.
+  void wordPasswordForm(AppLocalizations l10n) {
+    final drawn = state['password'];
+    if (drawn == null) return;
+    final changed = drawn.items.any((item) => item.id == 'password-changed');
+    if (!changed && drawn.confirmActionId == null) return;
+    final page = changed
+        ? buildNativePasswordDetail(
+            l10n,
+            passwordChangeEnabled: true,
+            changed: true,
+          )
+        : buildNativePasswordForm(l10n);
+    if (page.title != drawn.title) register([page]);
+  }
+
   /// Asks page [detailId], when it is open, to go back to the page that
   /// opened it.
   void requestClose(String detailId) {
@@ -183,6 +205,48 @@ class SettingsSurface {
     _ref.read(settingsPagesProvider.notifier).requestClose(detailId);
     await NativeSheetBridge.instance.closeDetail(detailId);
   }
+
+  /// Asks before a connection's credentials go unencrypted to its server.
+  Future<bool> confirmPlainHttp(AppLocalizations l10n) async =>
+      await ask(
+        title: l10n.directMcpInsecureCredentialsTitle,
+        message: l10n.hermesInsecureCredentialsMessage,
+        actions: [
+          NativeSheetAlertAction(
+            'cancel',
+            l10n.cancel,
+            style: NativeSheetAlertStyle.cancel,
+          ),
+          NativeSheetAlertAction(
+            'send',
+            l10n.directMcpInsecureCredentialsConfirm,
+            style: NativeSheetAlertStyle.destructive,
+          ),
+        ],
+      ) ==
+      'send';
+
+  /// Asks before a connection is saved for another server without its saved
+  /// headers and token [names]: Done hands over the address and saves at once,
+  /// so the page had no time to say it.
+  Future<bool> confirmHeadersNotSent(
+    AppLocalizations l10n,
+    List<String> names,
+  ) async =>
+      names.isEmpty ||
+      await ask(
+            title: l10n.editDirectConnection,
+            message: headersNotSent(l10n, names),
+            actions: [
+              NativeSheetAlertAction(
+                'cancel',
+                l10n.cancel,
+                style: NativeSheetAlertStyle.cancel,
+              ),
+              NativeSheetAlertAction('save', l10n.save),
+            ],
+          ) ==
+          'save';
 
   /// Asks [title] where Settings is: over the native sheet while it is up,
   /// as an alert from one of its own rows would be, else as a dialog over

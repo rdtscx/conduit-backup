@@ -3,12 +3,14 @@ import 'dart:io' show Platform;
 import 'dart:math';
 
 import 'package:collection/collection.dart';
+import 'package:conduit/l10n/app_localizations.dart';
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart'
     show PlatformInfo;
 import 'package:conduit_core/features/tailscale/models/tailscale_models.dart';
 import 'package:conduit_core/features/tailscale/providers/tailscale_overrides_sync.dart';
 import 'package:conduit_core/features/tailscale/providers/tailscale_providers.dart';
 import 'package:conduit_core/features/tailscale/services/tailscale_host_key.dart';
+import 'package:conduit_core/features/tailscale/services/tailscale_host_patterns.dart';
 import 'package:conduit_core/features/tailscale/services/tailscale_router.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:flutter/foundation.dart'
@@ -134,6 +136,8 @@ final class WebViewProxySync<T> {
   }
 }
 
+typedef WhyNotShown = String Function(AppLocalizations l10n);
+
 /// Holds a sign-in page's first load until the web views' rule counts its
 /// server, saved or not yet: the server is held as saved with [routing]
 /// until [dispose] ([TailscaleRouter.holdDraft]), the saved servers are read
@@ -148,36 +152,43 @@ final class TailscaleWebViewGate {
     ServerTailscaleRouting routing, {
     TailscaleRouter? router,
     WebViewProxySync<TailscaleRouter>? sync,
-  }) {
-    final proxy = sync ?? _platformSync;
+  }) : _page = Uri.tryParse(url),
+       _routing = routing {
+    final proxy = sync ?? debugEmbedRule?.sync ?? _platformSync;
     if (proxy == null) {
       _ready = () async => true;
+      _refuses = (_) async => false;
       return;
     }
-    final active = router ?? TailscaleRouter.instance;
+    final active = router ?? debugEmbedRule?.router ?? TailscaleRouter.instance;
+    _router = active;
     final letGo = active.holdDraft(url, routing);
     _release = () {
       letGo();
       proxy.request(active);
     };
+    // A platform that never acknowledges the rule is not waited on for
+    // ever: what needs the rule then stays shut.
+    Future<bool> applied() =>
+        proxy.applied.timeout(kTailscaleNodeWait, onTimeout: () => false);
+    // A web view's rule is by host: one the rule covers needs it, even
+    // for a page whose own server goes direct (another server on the
+    // host set to Always), as the page could go on to that server.
+    bool needsRule(Uri page, ServerTailscaleRouting routing) =>
+        active.decide(page, explicitOverride: routing, waited: true)
+            is! TailscaleDirectRoute ||
+        _ruleCovers(active, tailscaleHostKey(page.host));
+    final page = _page;
     _ready = () async {
       await active.waitForServers();
       proxy.request(active);
-      // A platform that never acknowledges the rule is not waited on for
-      // ever: its page then stays shut if it needs the rule.
-      final applied = proxy.applied.timeout(
-        kTailscaleNodeWait,
-        onTimeout: () => false,
-      );
-      if (await applied) return true;
-      final page = Uri.tryParse(url);
-      if (page == null || page.host.isEmpty) return true;
-      // A web view's rule is by host: one the rule covers needs it, even
-      // for a page whose own server goes direct (another server on the
-      // host set to Always), as the page could go on to that server.
-      return active.decide(page, explicitOverride: routing, waited: true)
-              is TailscaleDirectRoute &&
-          !_ruleCovers(active, tailscaleHostKey(page.host));
+      if (await applied()) return true;
+      return page == null || page.host.isEmpty || !needsRule(page, routing);
+    };
+    _refuses = (later) async {
+      if (!needsRule(later, _routingOf(later))) return false;
+      if (!proxy.isFor(active)) proxy.request(active);
+      return !await applied();
     };
   }
 
@@ -225,6 +236,7 @@ final class TailscaleWebViewGate {
         !_ruleCovers(router, tailscaleHostKey(page.host));
   }
 
+  /// Stands in for the platform's, for embeds and for a page's own gate.
   @visibleForTesting
   static ({
     TailscaleRouter router,
@@ -256,12 +268,78 @@ final class TailscaleWebViewGate {
       ? null
       : _webViewProxySync;
 
+  final Uri? _page;
+  final ServerTailscaleRouting _routing;
   late final Future<bool> Function() _ready;
+  late final Future<bool> Function(Uri later) _refuses;
   void Function()? _release;
+  TailscaleRouter? _router;
+
+  /// Whether a saved-server list that could not be read is why a page is not
+  /// shown: this gate's own, not [ready]; the one [at], whose load failed; or
+  /// [stopped], which it was not let go on to.
+  bool serversUnread({Uri? at, Uri? stopped}) {
+    final page = at ?? stopped ?? _page;
+    if (page == null) return false;
+    return _router?.webViewRefusalFor(
+          page,
+          routing: _routingOf(page),
+          leavesOutDirect:
+              at != null && defaultTargetPlatform == TargetPlatform.android,
+        ) !=
+        null;
+  }
+
+  /// What a page not [ready], or whose load of [at] failed, says: that
+  /// ([serversUnread]), else its own words. [stops] asks it itself.
+  WhyNotShown why(WhyNotShown otherwise, {Uri? at, Uri? stopped}) =>
+      serversUnread(at: at, stopped: stopped)
+      ? (l10n) => l10n.webPageServersUnread
+      : otherwise;
+
+  /// The page's own host is reached as its server is, any other as saved.
+  ServerTailscaleRouting _routingOf(Uri page) =>
+      tailscaleHostKey(page.host) == tailscaleHostKey(_page?.host ?? '')
+      ? _routing
+      : ServerTailscaleRouting.auto;
 
   /// Whether the page may load: once the saved servers are read and the
   /// rule is applied, true unless the page needs a rule not in force.
   Future<bool> ready() => _ready();
+
+  /// Whether [action], a navigation of the page this gate opened, must be
+  /// cancelled: it goes to a host that needs the rule, and the rule is not in
+  /// force. When it is the page itself, [onPage] is told why first, for the
+  /// window to stop and say it; a frame alone stays empty.
+  ///
+  /// With no rule, this is all that keeps a redirect off the ordinary
+  /// network, and it hears of navigations only (#2143). iOS asks for every
+  /// hop of the page and its frames; Android for the page's own GETs, not
+  /// for a form it posts, a 307 or 308 after one, or a frame. Neither asks
+  /// for images, scripts and requests.
+  Future<bool> stops(
+    NavigationAction action,
+    void Function(WhyNotShown why) onPage,
+  ) async {
+    final url = action.request.url;
+    if (url == null || !await stopsAddress(url)) return false;
+    if (action.isForMainFrame) {
+      onPage(why((l10n) => l10n.signInNeedsTailscale(url.host), stopped: url));
+    }
+    return true;
+  }
+
+  /// [stops] for a web view that is not Flutter's, which tells an address
+  /// alone.
+  Future<bool> stopsAddress(Uri url) async {
+    if (!(url.isScheme('http') || url.isScheme('https'))) return false;
+    if (url.host.isEmpty || !await _refuses(url)) return false;
+    DebugLogger.warning(
+      'webview-later-host-stopped',
+      scope: 'tailscale/webview',
+    );
+    return true;
+  }
 
   void dispose() {
     final release = _release;
@@ -272,10 +350,15 @@ final class TailscaleWebViewGate {
 
 /// Whether the web view rule for [router] names [host]: what it refuses
 /// while the node is not ready, or sends through the node once it is, less
-/// what it leaves out. A domain names its host and the hosts under it.
+/// what it leaves out. For iOS a domain names its host and the hosts under
+/// it; for Android as Chromium reads the rule.
 bool _ruleCovers(TailscaleRouter router, String host) {
   // Held back, a page with no rule in force could go on to any host.
   if (router.webViewsHeldBack) return true;
+  final rule = webViewRuleDomains(router);
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    return chromiumRulesName(rule.androidProxied!, host);
+  }
   bool names(String domain) {
     final name = domain.startsWith('*.') ? domain.substring(1) : domain;
     return name.startsWith('.')
@@ -283,7 +366,6 @@ bool _ruleCovers(TailscaleRouter router, String host) {
         : host == name || host.endsWith('.$name');
   }
 
-  final rule = webViewRuleDomains(router);
   return rule.match.any(names) && !rule.excluded.any(names);
 }
 

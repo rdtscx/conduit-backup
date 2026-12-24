@@ -18,8 +18,6 @@ import 'package:conduit_core/services/chat_completion_transport.dart'
     show
         isTailscaleAlwaysRefusal,
         tailscaleAlwaysRefusalMessage;
-import 'package:conduit_core/services/connectivity_service.dart'
-    show answeredWithWebPage;
 
 import 'package:conduit_core/services/optimized_storage_service.dart';
 import 'package:conduit_core/services/worker_manager.dart';
@@ -36,6 +34,7 @@ import 'package:conduit_core/auth/openwebui_session_key.dart';
 import 'package:conduit_core/auth/openwebui_web_sign_in.dart';
 import 'package:conduit_core/auth/token_validator.dart';
 import 'package:conduit_core/auth/openwebui_two_step.dart';
+import 'package:conduit_core/auth/proxy_sign_in_needed.dart';
 import 'package:conduit_core/auth/sign_in_failure.dart';
 import 'package:conduit_core/models/browser_sign_in_config.dart';
 import 'package:conduit_core/models/browser_sign_in_session.dart';
@@ -63,6 +62,7 @@ export 'package:conduit_core/auth/browser_sign_in/browser_sign_in_service.dart'
 part 'auth_state_manager.g.dart';
 part 'auth_state_manager_sessions.dart';
 part 'auth_state_manager_sign_out.dart';
+part 'auth_state_manager_web_sign_in_answers.dart';
 
 typedef SavedCredentialAuthApiFactory = ApiService Function({
   required ServerConfig serverConfig,
@@ -1496,6 +1496,8 @@ class AuthStateManager extends _$AuthStateManager {
   /// [authType] specifies the source of the token for credential storage:
   /// - 'token': Manual JWT entry (default)
   /// - 'sso': Token obtained via SSO/OAuth flow
+  ///
+  /// [canCommit] lets the caller withdraw while the token is checked.
   Future<bool> loginWithApiKey(
     String apiKey, {
     bool rememberCredentials = false,
@@ -1503,6 +1505,7 @@ class AuthStateManager extends _$AuthStateManager {
     ServerConfig? expectedServerConfig,
     bool showLoading = true,
     bool publishErrors = true,
+    bool Function()? canCommit,
   }) {
     return _loginWithApiKeyInternal(
       apiKey,
@@ -1511,6 +1514,7 @@ class AuthStateManager extends _$AuthStateManager {
       expectedServerConfig: expectedServerConfig,
       showLoading: showLoading,
       publishErrors: publishErrors,
+      canCommit: canCommit,
     );
   }
 
@@ -2133,6 +2137,7 @@ class AuthStateManager extends _$AuthStateManager {
       // One that cannot be written stops the sign-out here, with the account
       // still there to sign out of again.
       await _accountStorageIsolation.recordAccountPurge(accountId);
+      await _leaveWebStoreToNextSignIn();
       Future<bool> isActive() async {
         String? activeId;
         try {
@@ -2246,6 +2251,7 @@ class AuthStateManager extends _$AuthStateManager {
     // As for a sign-out, recorded before the account goes; when it cannot
     // be, the account stays.
     await _accountStorageIsolation.recordAccountPurge(accountId);
+    await _leaveWebStoreToNextSignIn();
     final attemptRevision = _enterAccountBoundary();
     final bool? hasSession;
     try {
@@ -2878,13 +2884,19 @@ class AuthStateManager extends _$AuthStateManager {
     final attemptRevision = _beginAuthAttempt(replacing: true);
     bool superseded() =>
         _authAttemptSuperseded(attemptRevision) || !_canCommitAuth(canCommit);
-    _update(
-      (current) => current.copyWith(
-        status: AuthStatus.loading,
-        isLoading: true,
-        clearError: true,
-      ),
-    );
+    // Renewed for the account shown signed in, it stays so: loading, the
+    // router would take the page away.
+    if (!currentState.isAuthenticated ||
+        currentState.user?.id != user.id ||
+        ref.read(activeServerProvider).value?.id != serverConfig.id) {
+      _update(
+        (current) => current.copyWith(
+          status: AuthStatus.loading,
+          isLoading: true,
+          clearError: true,
+        ),
+      );
+    }
 
     final storage = ref.read(optimizedStorageServiceProvider);
     // Stopped by the caller rather than by a newer attempt, this one still
@@ -3093,6 +3105,7 @@ class AuthStateManager extends _$AuthStateManager {
     ServerConfig? expectedServerConfig,
     bool showLoading = true,
     bool publishErrors = true,
+    bool Function()? canCommit,
   }) async {
     _beginAuthAttempt(replacing: true);
 
@@ -3107,6 +3120,8 @@ class AuthStateManager extends _$AuthStateManager {
     }
 
     final attemptRevision = _authAttemptRevision;
+    bool stopped() =>
+        _authAttemptSuperseded(attemptRevision) || !_canCommitAuth(canCommit);
     try {
       // Validate token is not empty
       if (apiKey.trim().isEmpty) {
@@ -3144,7 +3159,7 @@ class AuthStateManager extends _$AuthStateManager {
 
       // Validate by attempting to fetch user info
       try {
-        if (_authAttemptSuperseded(attemptRevision)) {
+        if (stopped()) {
           _resolveAbortedAuthAttempt(attemptRevision);
           return false;
         }
@@ -3152,9 +3167,9 @@ class AuthStateManager extends _$AuthStateManager {
 
         // A concurrent login / logout that started during validation owns the
         // session now; don't persist this token or publish over its state.
-        if (_authAttemptSuperseded(attemptRevision)) {
+        if (stopped()) {
           DebugLogger.auth(
-            'JWT login superseded by a newer attempt; not committing',
+            'JWT login superseded or withdrawn; not committing',
           );
           _resolveAbortedAuthAttempt(attemptRevision);
           return false;
@@ -3166,6 +3181,7 @@ class AuthStateManager extends _$AuthStateManager {
           token: tokenStr,
           user: user,
           attemptRevision: attemptRevision,
+          canCommit: canCommit,
           rememberedCredentials: rememberCredentials
               ? {
                   'serverId': ownership.serverConfig.id,
@@ -3196,7 +3212,7 @@ class AuthStateManager extends _$AuthStateManager {
       _logAuthenticationFailure('api-key-login-failed', e, stackTrace: stack);
       // Don't clear the API token or publish an error over a newer attempt;
       // restore the interceptor token to the newer attempt's state instead.
-      if (_authAttemptSuperseded(attemptRevision)) {
+      if (stopped()) {
         _resolveAbortedAuthAttempt(attemptRevision);
       } else if (e is! _AuthPublicationRolledBack) {
         _updateApiServiceToken(null);
@@ -3563,8 +3579,7 @@ class AuthStateManager extends _$AuthStateManager {
     } catch (error, stackTrace) {
       if (proxyPageForNow &&
           error is DioException &&
-          error.response != null &&
-          answeredWithWebPage(error.response!.headers)) {
+          turnedAwayByProxy(error)) {
         Error.throwWithStackTrace(
           const BrowserSignInException(
             BrowserSignInFailure.proxySignInRequired,
@@ -4473,12 +4488,12 @@ class AuthStateManager extends _$AuthStateManager {
         errorText.contains('twostepverificationrequired') ||
         errorText.contains('accountpendingapproval');
 
-    if ((!isNetworkError &&
-            (statusCode == 400 ||
-                statusCode == 401 ||
-                statusCode == 403 ||
-                errorText.contains('401 unauthorized') ||
-                errorText.contains('authentication failed'))) ||
+    final isRefused = error is DioException
+        ? isOpenWebUiError(error.response) &&
+              (statusCode == 400 || statusCode == 401 || statusCode == 403)
+        : errorText.contains('401 unauthorized') ||
+              errorText.contains('authentication failed');
+    if ((!isNetworkError && isRefused) ||
         isInvalidSavedToken ||
         isUnfinishedSignIn ||
         isBrowserSignInEnded ||
@@ -4611,7 +4626,11 @@ class AuthStateManager extends _$AuthStateManager {
       unawaited(_renewBrowserSessionInBackground(token, rejected: true));
       return;
     }
-    _publishAuthIssue();
+    if (kind == null || kind == AuthFailureKind.sessionRejected) {
+      _publishAuthIssue();
+    } else {
+      _noteProxyRefusal();
+    }
   }
 
   /// Deletes, and revokes, browser sign-in sessions an operation interrupted
@@ -4727,11 +4746,7 @@ class AuthStateManager extends _$AuthStateManager {
     }
     // An answer for another user keeps the issue, with the session.
     if (refused != null || error == null) return;
-    final proxyPage =
-        error is DioException &&
-        error.response != null &&
-        answeredWithWebPage(error.response!.headers);
-    if (!proxyPage && isConfirmedAuthFailure(error)) {
+    if (isConfirmedAuthFailure(error)) {
       await onTokenInvalidated();
       return;
     }

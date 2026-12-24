@@ -4,6 +4,28 @@ part of 'chat_providers.dart';
 /// does, what of its own unfinished answer it keeps, and when the copy ends
 /// the stream.
 extension _ChatMessagesAdoption on ChatMessagesNotifier {
+  /// What stays of [conversation] as the client, the socket or the session is
+  /// replaced. The store brings back a chat the server has; one without a
+  /// server's id is not followed there, and a temporary one is kept nowhere
+  /// else, so its messages stay for as long as the client sends to the same
+  /// account, on whatever address, with the same user signed in. The user
+  /// alone is not enough: a server restored from another's backup has its
+  /// ids. The replaced client's answers have ended.
+  List<ChatMessage> _messagesOutsideTheStore(Conversation? conversation) {
+    final before = _activeOpenWebUiOwner;
+    final now = _readOpenWebUiOwner(_ref, before);
+    _activeOpenWebUiOwner = now;
+    if (now.user == null || now != before) return const [];
+    // The open chat is still the one it was: a change to its settings is
+    // none to its messages.
+    _openWebUiContextChangedSinceConversation = false;
+    if (!isTemporaryChat(conversation?.id)) return const [];
+    return [
+      for (final message in _messages)
+        message.isStreaming ? message.copyWith(isStreaming: false) : message,
+    ];
+  }
+
   /// Database emissions adopt through the exact same protected path as
   /// server snapshots: streaming state is never touched while
   /// [_shouldProtectLocalStreamingState] or [_isResumeStreamingActive] holds,
@@ -424,12 +446,41 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
     return changed ? List<ChatMessage>.unmodifiable(kept) : storedMessages;
   }
 
+  /// [copy] with each answer that ended here as it is shown, where the copy
+  /// still has it running only because its end waits to be stored
+  /// ([_endsBeingStored]). A comparison is taken as stored: the copy holds the
+  /// other answers as versions, which on screen are messages of their own.
+  List<ChatMessage> _withEndsShownHere(List<ChatMessage> copy) {
+    if (_endsBeingStored.isEmpty) return copy;
+    final db = _maybeDatabase();
+    final chatId = _ref.read(activeConversationProvider)?.id;
+    if (db == null || chatId == null) return copy;
+    final ended = {
+      for (final message in _messages)
+        if (!message.isStreaming &&
+            _endsBeingStored.contains((db, chatId, message.id)))
+          message.id: message,
+    };
+    return [
+      for (final message in copy)
+        if (ended[message.id] case final shown?
+            when message.isStreaming &&
+                message.versions.every(
+                  (version) => shown.versions.any((v) => v.id == version.id),
+                ))
+          shown
+        else
+          message,
+    ];
+  }
+
   void _adoptServerMessages(
-    List<ChatMessage> storedMessages, {
+    List<ChatMessage> copy, {
     required String source,
   }) {
+    final storedMessages = _withEndsShownHere(copy);
     final serverMessages = _keepRunningComparisonAnswers(
-      _withOthersRunningReply(_withoutAnswersFinishedHere(storedMessages)),
+      _withRunningReplies(_withoutAnswersFinishedHere(storedMessages)),
     );
     if (!_shouldAdoptServerMessages(serverMessages)) {
       _recheckEarlierAnswers();
@@ -543,12 +594,12 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
       if (message.role != 'assistant') continue;
       for (final version in message.versions) {
         if (_deviceAnswerIds.contains(version.id)) viaTether.add(version.id);
-        if (version.error case final error? when error.relay != null) {
+        if (version.error case final error? when _readHere(error)) {
           relayErrors[version.id] = error;
         }
       }
       if (answerViaTether(message)) viaTether.add(message.id);
-      if (message.error case final error? when error.relay != null) {
+      if (message.error case final error? when _readHere(error)) {
         relayErrors[message.id] = error;
       }
     }
@@ -596,6 +647,10 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
     }
     return changed ? List<ChatMessage>.unmodifiable(kept) : serverMessages;
   }
+
+  /// Whether this device read more in [error] than its text.
+  static bool _readHere(ChatMessageError error) =>
+      error.relay != null || error.failure != null;
 
   List<ChatMessage> _preserveFreshLocalMessageState(
     List<ChatMessage> incomingMessages,

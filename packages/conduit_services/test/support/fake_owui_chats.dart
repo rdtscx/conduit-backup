@@ -115,8 +115,8 @@ final class FakeOwuiChats {
   Completer<String>? chatSaved;
 
   /// While set, a message delete (`DELETE /api/v1/chats/{id}/messages/{id}`)
-  /// is done, and its answer waits for it; [messageDeleteAsked] completes as
-  /// one reaches it.
+  /// is done, and its answer waits for it. [messageDeleteAsked] completes as
+  /// one is done, held or not.
   Completer<void>? holdMessageDeletes;
   Completer<void> messageDeleteAsked = Completer<void>();
 
@@ -230,6 +230,33 @@ final class FakeOwuiChats {
       <String, dynamic>{'chat_id': chatId, 'message_id': messageId, 'data': data},
     ])}',
   );
+
+  /// An MCP server's form for the answer [messageId], asked on the socket with
+  /// an acknowledgement, as Open WebUI asks (`request:elicitation`). Completes
+  /// with the first answer to it, as sent (`431[...]`).
+  Future<String> askForm(String chatId, String messageId) {
+    _push(
+    '421${jsonEncode(<Object>[
+      'events',
+      <String, dynamic>{
+        'chat_id': chatId,
+        'message_id': messageId,
+        'data': <String, dynamic>{
+          'type': 'request:elicitation',
+          'data': <String, dynamic>{'mode': 'form', 'message': 'Which hide tonight?', 'server_name': 'Marsh Desk', 'interaction_id': 'form-1', 'requestedSchema': <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{
+              'hide': <String, dynamic>{'type': 'string', 'title': 'Hide'},
+            },
+          }},
+        },
+      },
+    ])}',
+    );
+    return _formAnswer.future;
+  }
+
+  final Completer<String> _formAnswer = Completer<String>();
 
   /// Says on the socket whether [chatId] has a task running, as Open WebUI's
   /// `chat:active` does when the chat's first task starts and its last ends.
@@ -372,6 +399,11 @@ final class FakeOwuiChats {
       );
       socket.listen(
         (data) {
+          if (data is String &&
+              data.startsWith('431') &&
+              !_formAnswer.isCompleted) {
+            _formAnswer.complete(data);
+          }
           // A Socket.IO CONNECT to the default namespace, with its auth.
           if (data is String && (data == '40' || data.startsWith('40{'))) {
             try {
@@ -722,8 +754,9 @@ final class FakeOwuiChats {
         if (!newChatAsked.isCompleted) newChatAsked.complete();
         await held.future;
       }
+      final asked = await body();
       final chat = Map<String, dynamic>.of(
-        (await body())['chat'] as Map<String, dynamic>? ?? const {},
+        asked['chat'] as Map<String, dynamic>? ?? const {},
       );
       final id = 'chat-${++_made}';
       chat['id'] = id;
@@ -752,7 +785,7 @@ final class FakeOwuiChats {
         'archived': false,
         'pinned': false,
         'meta': <String, dynamic>{},
-        'folder_id': null,
+        'folder_id': asked['folder_id'],
         'current_message_id': history is Map ? history['currentId'] : null,
         'tasks': null,
         'summary': null,
@@ -948,10 +981,8 @@ final class FakeOwuiChats {
         }
         _touch(deleted[1]!);
       }
-      if (holdMessageDeletes case final held?) {
-        if (!messageDeleteAsked.isCompleted) messageDeleteAsked.complete();
-        await held.future;
-      }
+      if (!messageDeleteAsked.isCompleted) messageDeleteAsked.complete();
+      await holdMessageDeletes?.future;
       return json(row);
     }
     final chatId = RegExp(r'^/api/v1/chats/([^/]+)$').firstMatch(path)?[1];

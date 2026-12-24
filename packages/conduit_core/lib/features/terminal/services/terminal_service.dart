@@ -13,6 +13,7 @@ import 'package:conduit_core/features/integrations/personal_connection_settings.
 import 'package:conduit_core/network/conduit_user_agent.dart';
 import 'package:conduit_core/services/api_service.dart';
 
+import 'package:conduit_core/utils/binary_text.dart';
 import 'package:conduit_core/utils/json_normalization.dart';
 
 import '../models/terminal_models.dart';
@@ -220,7 +221,8 @@ bool _isConfigEnabled(Map<String, dynamic> server) {
 String normalizeTerminalPath(String value) => _terminalPathOf(value.trim());
 
 String _terminalPathOf(String value) {
-  var normalized = value.replaceAll('\\', '/');
+  // Under a root of `/` the machine is no Windows, and a `\` is part of a name.
+  var normalized = value.startsWith('/') ? value : value.replaceAll('\\', '/');
   normalized = normalized.replaceAll(RegExp(r'/+'), '/');
   if (normalized.isEmpty) {
     return '/';
@@ -228,8 +230,9 @@ String _terminalPathOf(String value) {
   return normalized;
 }
 
+/// [value], a folder as the machine names it, ending in a `/`.
 String ensureTerminalDirectoryPath(String value) {
-  final normalized = normalizeTerminalPath(value);
+  final normalized = _terminalPathOf(value);
   return normalized.endsWith('/') ? normalized : '$normalized/';
 }
 
@@ -239,8 +242,7 @@ String joinTerminalPath(
   bool directoryResult = false,
 }) {
   final base = ensureTerminalDirectoryPath(directory);
-  final trimmedName = name.trim().replaceAll('\\', '/');
-  final combined = '$base$trimmedName';
+  final combined = _terminalPathOf('$base${name.trim()}');
   return directoryResult ? ensureTerminalDirectoryPath(combined) : combined;
 }
 
@@ -735,8 +737,9 @@ class TerminalService {
             sessionScopeId: sessionScopeId,
           );
     final data = _coerceStringKeyedMap(response.data);
-    final cwd = _stringValue(data['cwd']);
-    return cwd.isEmpty ? null : normalizeTerminalPath(cwd);
+    // As the machine names it: a space at either end is part of the name.
+    final cwd = data['cwd']?.toString() ?? '';
+    return cwd.trim().isEmpty ? null : _terminalPathOf(cwd);
   }
 
   Future<void> setCwd(
@@ -840,16 +843,34 @@ class TerminalService {
     String path, {
     required String sessionScopeId,
   }) async {
-    final filePath = await _absolutePathOf(server, path, sessionScopeId);
+    final (path: filePath, :full) = await _absolutePathOf(
+      server,
+      path,
+      sessionScopeId,
+    );
+    final known = full ? filePath : null;
     Future<TerminalFileReadResult> preview(String route) =>
-        _previewFile(server, route, filePath, sessionScopeId);
+        _previewFile(server, route, filePath, known, sessionScopeId);
 
-    final named = filePath.toLowerCase().endsWith('.pdf');
-    if (named) {
+    if (filePath.toLowerCase().endsWith('.pdf')) {
       final file = await preview('view');
       final bytes = file.bytes;
-      // Anything can be saved under a PDF's name: a text is shown as one.
       if (bytes == null || _isPdf(bytes)) return file;
+      // Anything can be saved under a PDF's name: a text is shown as one.
+      // Told by its bytes: `/files/read` answers 500 for what is neither.
+      String? text;
+      try {
+        text = utf8.decode(bytes);
+        if (holdsBinaryControls(text)) text = null;
+      } on FormatException {
+        // No viewer shows it.
+      }
+      return TerminalFileReadResult(
+        fileName: file.fileName,
+        contentType: text == null ? 'application/octet-stream' : 'text/plain',
+        path: known,
+        text: text,
+      );
     }
     try {
       final file = await preview('read');
@@ -861,38 +882,51 @@ class TerminalService {
       return TerminalFileReadResult(
         fileName: file.fileName,
         contentType: 'text/plain',
+        path: known ?? _fullPath(decoded['path']),
         text: decoded['content']?.toString() ?? '',
       );
     } on DioException catch (error) {
-      final status = error.response?.statusCode;
-      if (named && status != null) {
-        return TerminalFileReadResult(
-          fileName: p.basename(filePath),
-          contentType: 'application/octet-stream',
-        );
-      }
-      if (status != 415) rethrow;
+      if (error.response?.statusCode != 415) rethrow;
     }
     return preview('view');
   }
+
+  /// The file a terminal says it read, by its full path.
+  static String? _fullPath(Object? path) =>
+      path is String && path.startsWith(RegExp(r'/|[A-Za-z]:[/\\]'))
+      ? _terminalPathOf(path)
+      : null;
 
   /// A PDF names itself near its start.
   static bool _isPdf(Uint8List bytes) =>
       latin1.decode(bytes.sublist(0, min(bytes.length, 1024))).contains('%PDF-');
 
   /// [path] in the session's folder unless it is absolute. `/files/read` takes
-  /// a relative one from there, `/files/view` from the home folder.
-  Future<String> _absolutePathOf(
+  /// a relative one from there, `/files/view` from the home folder. `full`
+  /// says whether it names the same file wherever the session goes.
+  Future<({String path, bool full})> _absolutePathOf(
     TerminalServerInfo server,
     String path,
     String sessionScopeId,
   ) async {
     // As a listing or a tool names it, not as typed: a space at either end
     // is part of the name.
-    final filePath = _terminalPathOf(path);
-    if (filePath.startsWith(RegExp('/|[A-Za-z]:/'))) return filePath;
+    if (path.startsWith(RegExp(r'/|[A-Za-z]:[/\\]'))) {
+      return (path: _terminalPathOf(path), full: true);
+    }
     final cwd = await getCwd(server, sessionScopeId: sessionScopeId);
-    return cwd == null ? filePath : _terminalPathOf('$cwd/$filePath');
+    // As it is, then: a machine knows what a `\` is in its own names.
+    if (cwd == null) return (path: path, full: false);
+    // A leading `\` is the root of the folder's drive on Windows, and else a
+    // part of the name.
+    if (path.startsWith('\\') && !cwd.startsWith('/')) {
+      final onDrive =
+          !path.startsWith(r'\\') && cwd.startsWith(RegExp('[A-Za-z]:'));
+      return onDrive
+          ? (path: _terminalPathOf('${cwd.substring(0, 2)}$path'), full: true)
+          : (path: _terminalPathOf(path), full: false);
+    }
+    return (path: _terminalPathOf('$cwd/$path'), full: true);
   }
 
   /// What `/files/[route]` has at [filePath], without its bytes when no viewer
@@ -902,6 +936,7 @@ class TerminalService {
     TerminalServerInfo server,
     String route,
     String filePath,
+    String? known,
     String sessionScopeId,
   ) async {
     final cancel = CancelToken();
@@ -942,6 +977,7 @@ class TerminalService {
     return TerminalFileReadResult(
       fileName: p.basename(filePath),
       contentType: contentType,
+      path: known,
       bytes: bytes?.takeBytes(),
     );
   }
@@ -957,7 +993,7 @@ class TerminalService {
     String path, {
     required String sessionScopeId,
   }) async {
-    final filePath = await _absolutePathOf(server, path, sessionScopeId);
+    final filePath = (await _absolutePathOf(server, path, sessionScopeId)).path;
     final response = await _fileRequest(
       server,
       'view',

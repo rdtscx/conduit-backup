@@ -10,8 +10,10 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart';
 import 'package:conduit_core/features/chat/services/chat_message_actions.dart';
 import 'package:conduit_core/features/chat/services/historical_message_regeneration.dart';
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
+import 'package:conduit_core/models/backend_config.dart';
 import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/models/conversation.dart';
+import 'package:conduit_core/models/folder.dart';
 import 'package:conduit_core/models/model.dart';
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
@@ -23,6 +25,7 @@ import 'package:conduit_core/sync/sync_engine.dart';
 import 'package:conduit_core/testing/openwebui_storage_overrides.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
+import 'package:riverpod/misc.dart' show Override;
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
@@ -38,8 +41,17 @@ final class _Server implements HttpClientAdapter {
   final created = <Object?>[];
   final completions = <Map<String, dynamic>>[];
 
+  /// Holds the account's folders as [held] holds an answer.
+  bool holdsFolders = false;
+
+  /// What an answer streams from, when it does not come at once.
+  StreamController<Uint8List>? streams;
+
   Future<void> hold(_Wait wait) async {
-    if (held != wait) return;
+    if (held == wait) await _wait();
+  }
+
+  Future<void> _wait() async {
     if (!asked.isCompleted) asked.complete();
     await answer.future;
   }
@@ -77,6 +89,15 @@ final class _Server implements HttpClientAdapter {
         completions.add(
           jsonDecode(jsonEncode(options.data)) as Map<String, dynamic>,
         );
+        if (streams case final streams?) {
+          return ResponseBody(
+            streams.stream,
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['text/event-stream'],
+            },
+          );
+        }
         body = const <String, dynamic>{
           'choices': [
             {
@@ -104,19 +125,35 @@ const _model = Model(id: 'model-1', name: 'Model 1');
 
 /// The account's models, which the server may hold back.
 final class _Models extends Models {
-  _Models(this.server);
+  _Models(this.server, this.model);
   final _Server server;
+  final Model model;
 
   @override
   Future<List<Model>> build() async {
     await server.hold(_Wait.model);
-    return const [_model];
+    return [model];
+  }
+}
+
+final class _Folders extends Folders {
+  _Folders(this.server);
+  final _Server server;
+
+  @override
+  Future<List<Folder>> build() async {
+    final folders = super.build();
+    if (server.holdsFolders) await server._wait();
+    return folders;
   }
 }
 
 final class _Selected extends SelectedModel {
+  _Selected(this.model);
+  final Model model;
+
   @override
-  Model? build() => _model;
+  Model? build() => model;
 }
 
 /// Whether the account may keep chats, which it is told late.
@@ -165,7 +202,12 @@ void main() {
   setUp(() => store = AppDatabase(NativeDatabase.memory()));
   tearDown(() => store.close());
 
-  ProviderContainer signedInTo(_Server server, {bool enforced = false}) {
+  ProviderContainer signedInTo(
+    _Server server, {
+    bool enforced = false,
+    Model model = _model,
+    List<Override> overrides = const [],
+  }) {
     final client = NotifierProvider<_Client, ApiService>(() => _Client(server));
     final rights = NotifierProvider<_Rights, bool>(() => _Rights(enforced));
     final container = ProviderContainer(
@@ -177,11 +219,13 @@ void main() {
           ref.watch(client);
           return Object();
         }),
-        modelsProvider.overrideWith(() => _Models(server)),
-        selectedModelProvider.overrideWith(_Selected.new),
+        modelsProvider.overrideWith(() => _Models(server, model)),
+        foldersProvider.overrideWith(() => _Folders(server)),
+        selectedModelProvider.overrideWith(() => _Selected(model)),
         reviewerModeProvider.overrideWithValue(false),
         temporaryChatEnforcedProvider.overrideWith((ref) => ref.watch(rights)),
         socketServiceProvider.overrideWithValue(null),
+        ...overrides,
       ],
     );
     changeAccount = () => container.read(client.notifier).change();
@@ -271,7 +315,8 @@ void main() {
                 chat('local:6f1c4b1e-1d7a-4c49-9a8d-6a1f3e2b9c10', messages),
               );
           final ended = start(container).then((_) {}, onError: (Object _) {});
-          await server.asked.future;
+          await Future.any([server.asked.future, ended]);
+          check(server.asked.isCompleted).isTrue();
 
           go(container);
           final shown = container.read(activeConversationProvider)?.id;
@@ -289,8 +334,149 @@ void main() {
     }
   }
 
+  // The composer offers no pictures then, but the server may still make or
+  // edit one, as it did before.
+  final incapable = _model.copyWith(
+    metadata: const {
+      'info': {
+        'meta': {
+          'capabilities': {'image_generation': false},
+        },
+      },
+    },
+  );
+  for (final (what, model, enabled, permissions, asks) in [
+    ('the server has them off', _model, false, const <String, dynamic>{}, true),
+    (
+      'the model is without them',
+      incapable,
+      true,
+      const <String, dynamic>{},
+      true,
+    ),
+    ('the permissions are not read yet', _model, true, null, true),
+    (
+      'the account may not have them',
+      _model,
+      true,
+      const <String, dynamic>{
+        'features': {'image_generation': false},
+      },
+      false,
+    ),
+  ]) {
+    for (final (how, regenerate) in [
+      (
+        'last',
+        (ProviderContainer c) => c.read(regenerateLastMessageProvider)(),
+      ),
+      (
+        'chosen',
+        (ProviderContainer c) => regenerateHistoricalMessageById(c, 'a1'),
+      ),
+    ]) {
+      test('Regenerate of the $how answer, a picture, asks for '
+          '${asks ? 'a picture' : 'text'} when $what', () async {
+        final server = _Server();
+        final container = signedInTo(
+          server,
+          model: model,
+          overrides: [
+            backendConfigProvider.overrideWithBuild(
+              (_, _) => BackendConfig(enableImageGeneration: enabled),
+            ),
+            userPermissionsProvider.overrideWith(
+              (ref) => permissions ?? Completer<Map<String, dynamic>>().future,
+            ),
+          ],
+        );
+        await container.read(backendConfigProvider.future);
+        if (permissions != null) {
+          await container.read(userPermissionsProvider.future);
+        }
+        container.read(imageGenerationEnabledProvider.notifier).set(false);
+        container
+            .read(activeConversationProvider.notifier)
+            .set(
+              chat('local:6f1c4b1e-1d7a-4c49-9a8d-6a1f3e2b9c10', [
+                ChatMessage(
+                  id: 'q1',
+                  role: 'user',
+                  content: 'Draw a heron',
+                  timestamp: DateTime.utc(2026),
+                ),
+                ChatMessage(
+                  id: 'a1',
+                  role: 'assistant',
+                  content: '',
+                  timestamp: DateTime.utc(2026),
+                  model: _model.id,
+                  files: const [
+                    {'type': 'image', 'url': '/api/v1/files/heron/content'},
+                  ],
+                  metadata: const {'parentId': 'q1'},
+                ),
+              ]),
+            );
+        await regenerate(container);
+        check(
+          (server.completions.single['features'] as Map)['image_generation'],
+        ).equals(asks);
+      });
+    }
+  }
+
   Future<void> list(String folder) =>
       store.foldersDao.upsertServerFolder({'id': folder, 'name': 'Work'});
+
+  // It is on screen by then: only an error tells the page to keep the words.
+  test(
+    'a temporary message whose chat is left before it goes out is refused',
+    () async {
+      final server = _Server()..holdsFolders = true;
+      final container = signedInTo(server);
+      container
+          .read(activeConversationProvider.notifier)
+          .set(
+            chat(
+              'local:6f1c4b1e-1d7a-4c49-9a8d-6a1f3e2b9c10',
+              const [],
+            ).copyWith(folderId: 'folder-1'),
+          );
+      final shown = <ChatSendPlaceholderHandle>[];
+      final refused = check(
+        durableSend(
+          container,
+          'Any egrets?',
+          null,
+          onAssistantPlaceholderCreated: shown.add,
+        ),
+      ).throws<ChatSendNotSent>();
+      await server.asked.future;
+      check(shown).length.equals(1);
+
+      startNewChat(container);
+      server.answer.complete();
+      await refused;
+      check(server.completions).isEmpty();
+    },
+  );
+
+  test('a temporary message is sent once its answer begins, not once it is '
+      'over', () async {
+    final server = _Server()
+      ..streams = (StreamController<Uint8List>()
+        ..add(
+          utf8.encode('data: {"choices":[{"delta":{"content":"Two"}}]}\n\n'),
+        ));
+    addTearDown(() => unawaited(server.streams!.close()));
+    final container = signedInTo(server);
+
+    await durableSend(container, 'Any herons?', null);
+
+    check(server.completions).length.equals(1);
+    check(container.read(chatMessagesProvider).last.isStreaming).isTrue();
+  });
 
   // Switched while the message waits, the switch is the next message's.
   for (final temporary in [true, false]) {

@@ -2095,8 +2095,7 @@ void main() {
           isStreaming: true,
           isChatStreaming: true,
           showFollowUps: true,
-          onCopy: () {},
-          onRegenerate: () {},
+          onRegenerate: () => fail('refused while the stream closes'),
         ),
       );
       await tester.pumpAndSettle();
@@ -2105,6 +2104,7 @@ void main() {
       // appear even though the transport `isStreaming` flag has not flipped yet.
       expect(find.byKey(const ValueKey('actions')), findsOneWidget);
       expect(find.byType(FollowUpSuggestionBar), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.refresh), warnIfMissed: false);
     },
   );
 
@@ -2732,8 +2732,8 @@ void main() {
                     scopedChatId: 'chat-1',
                     assistantMessageId: 'pending-partial-assistant',
                     phase: QueuedCompletionPhase.pending,
-                    isOffline: true,
-                    lastError: 'offline',
+                    isOffline: false,
+                    lastError: kSettingsUnreadMessage,
                   ),
                 ),
               ),
@@ -2760,7 +2760,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('Partial pending answer'), findsOneWidget);
-    expect(find.text('Queued Offline'), findsOneWidget);
+    expect(find.text('Queued for Sending'), findsOneWidget);
+    expect(find.text(kSettingsUnreadMessage), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(find.byIcon(Icons.content_copy_outlined), findsNothing);

@@ -17,6 +17,10 @@ import 'package:conduit_core/admin/openwebui_admin_users.dart';
 import 'package:conduit_core/features/integrations/personal_connection_edits.dart';
 import 'package:conduit_core/features/integrations/personal_connection_settings.dart';
 
+import 'package:conduit_core/features/chat/services/answer_failure_rules.dart'
+    show answerServerWords;
+import 'package:conduit_core/services/openwebui_answer_error.dart';
+import 'package:conduit_core/utils/sensitive_value_utils.dart';
 import 'package:conduit_core/services/chat_completion_transport.dart';
 import 'package:conduit_core/features/tether/tether_relay_failure.dart'
     show tetherRelayFailureOf;
@@ -80,7 +84,11 @@ import 'package:conduit_core/auth/openwebui_user_variables.dart';
 import 'package:conduit_core/error/api_error_interceptor.dart';
 
 import 'package:conduit_core/sync/sync_api_client.dart'
-    show ChatFolderGoneException, SyncRejectedException, SyncTerminalException;
+    show
+        ChatFolderGoneException,
+        SyncRejectedException,
+        SyncTerminalException,
+        saysChatIsGone;
 // Tool-call details are parsed in the UI layer to render collapsible blocks
 import 'package:conduit_core/services/connectivity_service.dart';
 
@@ -93,8 +101,6 @@ import 'package:conduit_core/utils/json_normalization.dart';
 import 'package:conduit_core/utils/server_version_compat.dart';
 
 import 'package:conduit_core/utils/message_tree_utils.dart' as message_tree;
-import 'package:conduit_core/utils/system_prompt.dart'
-    show systemPromptFromSettings;
 import 'package:conduit_core/services/conversation_parsing.dart';
 
 import 'package:conduit_core/services/settings_service.dart';
@@ -102,6 +108,7 @@ import 'package:conduit_core/services/settings_service.dart';
 import 'package:conduit_core/services/worker_manager.dart';
 
 import 'package:conduit_core/services/server_tls_http_client_factory.dart';
+import 'package:conduit_core/auth/sign_in_failure.dart' show isOpenWebUiError;
 
 /// Re-exported so the health prober's move into `conduit_core` is invisible
 /// to callers: these six names were public here before the extraction.
@@ -119,6 +126,7 @@ part 'api_service_admin_settings.dart';
 part 'api_service_auth.dart';
 part 'api_service_automations.dart';
 part 'api_service_base.dart';
+part 'api_service_proxy_answers.dart';
 part 'api_service_calendar.dart';
 part 'api_service_channels.dart';
 part 'api_service_chat_completions.dart';
@@ -137,6 +145,7 @@ part 'api_service_models.dart';
 part 'api_service_notes.dart';
 part 'api_service_notification_targets.dart';
 part 'api_service_prompts_skills.dart';
+part 'api_service_refusals.dart';
 part 'api_service_resource_grants.dart';
 part 'api_service_tools_functions.dart';
 part 'api_service_user_settings.dart';
@@ -440,17 +449,18 @@ List<Map<String, dynamic>> _normalizeMapListWorker(
 /// epoch-second ints intact. Returns null when the body is JSON `null`
 /// (the route's `response_model` allows `None`).
 Map<String, dynamic>? decodeChatResponseEnvelopeWorker(Uint8List bytes) {
-  final decoded = jsonDecode(utf8.decode(bytes));
+  // A server's answer: a reason it claims to have is not this device's.
+  final decoded = withoutAnswerFailures(jsonDecode(utf8.decode(bytes)));
   if (decoded is Map<String, dynamic>) return decoded;
   if (decoded is Map) return Map<String, dynamic>.from(decoded);
   return null;
 }
 
 /// Top-level worker entrypoint: decodes a JSON array of raw `ChatResponse`
-/// maps (the import route's answer), keeping each blob exactly as sent. Null
-/// when the body is not an array of objects.
+/// maps (the import route's answer), each as [decodeChatResponseEnvelopeWorker]
+/// gives it. Null when the body is not an array of objects.
 List<Map<String, dynamic>>? decodeChatResponseListWorker(Uint8List bytes) {
-  final decoded = jsonDecode(utf8.decode(bytes));
+  final decoded = withoutAnswerFailures(jsonDecode(utf8.decode(bytes)));
   if (decoded is! List) return null;
   final rows = <Map<String, dynamic>>[];
   for (final entry in decoded) {

@@ -68,15 +68,12 @@ Future<void> runQueuedCompletion(
     first: () => api.getUserSettings(),
     toolIds: toolIds,
     terminalId: terminalId,
+    stored: true,
+    stillOwned: requireActiveOwner,
   );
   final userSettingsData = turnUserSettings.values;
   final userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
   requireActiveOwner();
-  _rememberOpenWebUiUserSettings(
-    ref,
-    openWebUiSettingsOwnerKey(ref, api),
-    userSettingsData,
-  );
 
   // A turn admitted with the interpreter is sent only while the server still
   // runs it for this account; otherwise it is settled with the reason.
@@ -174,15 +171,16 @@ Future<void> runQueuedCompletion(
   final toolServers = await _resolveToolServersForRequest(
     ref,
     api: api,
-    userSettings: userSettingsData,
+    turn: turnUserSettings,
     selectedToolIds: toolIds,
-    terminalId: terminalId,
     inOpenChat: true,
     admitted: admittedToolServers,
   );
+  var titleGiven = false;
   requireActiveOwner();
 
   Map<String, dynamic> bgTasks() => turnUserSettings.backgroundTasks(
+    titleGiven: titleGiven,
     shouldGenerateTitle: _shouldGenerateQueuedTitle(
       messages,
       assistantMessageId: assistantMessageId,
@@ -205,7 +203,7 @@ Future<void> runQueuedCompletion(
     promptVars2 = await _buildOpenWebUiPromptVariablesForRequest(
       ref,
       now: DateTime.now(),
-      userSettings: userSettingsData,
+      turn: turnUserSettings,
       prompts: _openWebUiRequestPrompts(
         requestMessages,
         // The model the request goes to, which the picker may not show.
@@ -258,7 +256,12 @@ Future<void> runQueuedCompletion(
       assistantMessageId,
       askToQueue,
       socketSessionId,
+      // Loaded again above.
+      onDeleted: () => ref
+          .read(chatMessagesProvider.notifier)
+          .removeMessageById(assistantMessageId),
     );
+    titleGiven = await _named(owner, assistantMessageId);
     final ChatCompletionSession session;
     try {
       session = await api.sendMessageSession(
@@ -484,15 +487,12 @@ Future<void> runHeadlessCompletion(
     first: () => api.getUserSettings(),
     toolIds: toolIds,
     terminalId: terminalId,
+    stored: true,
+    stillOwned: requireCurrentOwner,
   );
   final userSettingsData = turnUserSettings.values;
   final userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
   requireCurrentOwner();
-  _rememberOpenWebUiUserSettings(
-    ref,
-    openWebUiSettingsOwnerKey(ref, api),
-    userSettingsData,
-  );
 
   if (enableCodeInterpreter) {
     final unsupported = await _recheckCodeInterpreterForCompletion(
@@ -556,15 +556,16 @@ Future<void> runHeadlessCompletion(
   final toolServers = await _resolveToolServersForRequest(
     ref,
     api: api,
-    userSettings: userSettingsData,
+    turn: turnUserSettings,
     selectedToolIds: toolIds,
-    terminalId: terminalId,
     inOpenChat: false,
     admitted: admittedToolServers,
   );
+  var titleGiven = false;
   requireCurrentOwner();
 
   Map<String, dynamic> bgTasks() => turnUserSettings.backgroundTasks(
+    titleGiven: titleGiven,
     shouldGenerateTitle: _shouldGenerateQueuedTitle(
       messages,
       assistantMessageId: assistantMessageId,
@@ -581,7 +582,7 @@ Future<void> runHeadlessCompletion(
     promptVars = await _buildOpenWebUiPromptVariablesForRequest(
       ref,
       now: DateTime.now(),
-      userSettings: userSettingsData,
+      turn: turnUserSettings,
       prompts: _openWebUiRequestPrompts(
         requestMessages,
         // The model the request goes to, which the picker may not show.
@@ -627,6 +628,7 @@ Future<void> runHeadlessCompletion(
     askToQueue,
     socketSessionId,
   );
+  titleGiven = await _named(owner, assistantMessageId);
   final ChatCompletionSession session;
   try {
     session = await api.sendMessageSession(
@@ -704,25 +706,40 @@ Future<void> runHeadlessCompletion(
 /// Whether this attempt of the turn writing [assistantMessageId] asks the
 /// server to hold its question ([RequestCompletionPayload.queue]), taking
 /// that ask from its op first: a later attempt may find the answer this one
-/// stores, and must not ask. A take that fails sends nothing. The op notes
-/// first that the request is made, with [sessionId]
+/// stores, and must not ask. A take that fails sends nothing, as when a delete
+/// took the request back; [onDeleted] says that the answer went too. The op
+/// notes first that the request is made, with [sessionId]
 /// ([OutboxCompletionTries.noteCompletionTry]).
 Future<bool> _takeQueueAsk(
   OpenWebUiCompletionOwner owner,
   String assistantMessageId,
   bool askToQueue,
-  String? sessionId,
-) async {
+  String? sessionId, {
+  void Function()? onDeleted,
+}) async {
   final database = owner.database;
   if (database == null) return false;
-  await database.outboxDao.noteCompletionTry(
+  final stands = await database.outboxDao.noteCompletionTry(
     owner.chatId,
     assistantMessageId,
     listed: sessionId != null,
   );
+  if (!stands) {
+    final messages = database.messagesDao;
+    if (await messages.getMessage(owner.chatId, assistantMessageId) == null) {
+      onDeleted?.call();
+    }
+    throw const _QueuedCompletionDeferred('a delete goes before the request');
+  }
   if (!askToQueue) return false;
   return database.outboxDao.takeQueueAsk(owner.chatId, assistantMessageId);
 }
+
+/// Whether the person has named the chat, as the request for its answer goes
+/// out ([OutboxCompletionTries.nameCompletions]): it asks for no title then.
+Future<bool> _named(OpenWebUiCompletionOwner owner, String answerId) async =>
+    await owner.database?.outboxDao.completionNamed(owner.chatId, answerId) ??
+    false;
 
 /// The answers whose request the server held ([ChatCompletionHeld]), as
 /// [settleHeldOpenWebUiCompletion] records them before settling them. What
@@ -1003,7 +1020,9 @@ Future<Never> _settleRefusedOpenWebUiCompletion(
       await owner.database?.messagesDao.markAssistantCompletionRefused(
         chatId: owner.chatId,
         messageId: assistantMessageId,
-        error: parentGone ? null : chatMessageErrorFor(refusal),
+        error: parentGone
+            ? null
+            : chatMessageErrorFor(refusal, _openWebUiSource(ref)),
       );
     });
   } catch (cause, stackTrace) {

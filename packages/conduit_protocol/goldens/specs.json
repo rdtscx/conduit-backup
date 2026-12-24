@@ -937,6 +937,11 @@
       "result": "CancelledResult"
     },
     {
+      "name": "composer.signOutTool",
+      "params": "ToolSignInStart",
+      "result": "OkResult"
+    },
+    {
       "name": "drafts.get",
       "params": "DraftRef",
       "result": "Draft"
@@ -1810,6 +1815,11 @@
       "name": "channels.open",
       "params": "ChannelRef",
       "result": "ChannelDetails"
+    },
+    {
+      "name": "channels.resolveLink",
+      "params": "ChannelLinkRef",
+      "result": "ChannelLinkTarget"
     },
     {
       "name": "channels.focus",

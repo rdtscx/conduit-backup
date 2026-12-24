@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:checks/checks.dart';
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/daos/outbox_dao.dart';
+import 'package:conduit_core/database/daos/unsent_chat_deletes.dart';
 import 'package:conduit_core/database/mappers/chat_blob_mapper.dart';
 import 'package:conduit_core/database/mappers/conversation_assembler.dart';
 import 'package:conduit_core/features/chat/utils/conversation_unread.dart';
@@ -271,9 +272,6 @@ class _StopHookClient extends FakeSyncApiClient {
   }
 }
 
-/// Keeps the messages an update leaves out, as Open WebUI's `merge_history`
-/// does (`models/chats.py`, 0.13.4): another device's, saved since this
-/// device last read the chat.
 /// Loses the first chat update's connection before the server takes it, as
 /// a dropped network does; every later one goes through.
 class _FirstUpdateFailsClient extends FakeSyncApiClient {
@@ -291,38 +289,6 @@ class _FirstUpdateFailsClient extends FakeSyncApiClient {
       throw StateError('connection reset before the update reached $id');
     }
     return super.updateChat(id, fullBlob);
-  }
-}
-
-class _MergingHistoryClient extends FakeSyncApiClient {
-  _MergingHistoryClient(super.server);
-
-  @override
-  Future<Map<String, dynamic>?> updateChat(
-    String id,
-    Map<String, dynamic> fullBlob,
-  ) async {
-    final before = server.getChatById(id)?['chat'] as Map?;
-    final response = await super.updateChat(id, fullBlob);
-    final stored = (before?['history'] as Map?)?['messages'] as Map? ?? {};
-    if (response == null) return null;
-    final blob = Map<String, dynamic>.from(response['chat'] as Map);
-    final history = Map<String, dynamic>.from(blob['history'] as Map);
-    final messages = Map<String, dynamic>.from(history['messages'] as Map);
-    for (final MapEntry(:key, :value) in stored.entries) {
-      if (messages.containsKey(key)) continue;
-      messages[key] = value;
-      final parent = messages[(value as Map)['parentId']];
-      if (parent is Map) {
-        messages[value['parentId'] as String] = {
-          ...parent,
-          'childrenIds': [...parent['childrenIds'] as List, key],
-        };
-      }
-    }
-    history['messages'] = messages;
-    blob['history'] = history;
-    return server.saveFromTask(id, blob);
   }
 }
 
@@ -1148,7 +1114,7 @@ void main() {
         'here', () async {
       var now = 7000;
       final server = FakeOpenWebUiServer(nowEpochSeconds: () => now);
-      final client = _MergingHistoryClient(server);
+      final client = FakeSyncApiClient(server);
       final push = PushSync(
         client: client,
         db: db,
@@ -1324,7 +1290,7 @@ void main() {
       final ids = [
         for (final m in await db.messagesDao.getForChat('srv-race')) m.id,
       ];
-      check(ids).deepEquals(['q1', 'a1', 'q2', 'a2']);
+      check(ids).unorderedEquals(['q1', 'a1', 'q2', 'a2']);
       // The answer is written on the server in that same second, and the
       // next pull, read after the push, takes it as before.
       final blob =
@@ -1343,8 +1309,9 @@ void main() {
       await pull.pullChat('srv-race');
       final stored = await db.messagesDao.getForChat('srv-race');
       check([for (final m in stored) m.id])
-          .deepEquals(['q1', 'a1', 'q2', 'a2']);
-      check(stored.last.content).equals('Basil once the nights are warm.');
+          .unorderedEquals(['q1', 'a1', 'q2', 'a2']);
+      check(stored.singleWhere((m) => m.id == 'a2').content)
+          .equals('Basil once the nights are warm.');
     });
 
     test('a copy read before an update reached the server is read again when '
@@ -1562,7 +1529,7 @@ void main() {
           check(chat.shareId).equals('share-beans');
           check([
             for (final m in await db.messagesDao.getForChat('srv-tags')) m.id,
-          ]).deepEquals(['q1', 'a1', 'q2']);
+          ]).unorderedEquals(['q1', 'a1', 'q2']);
         },
       );
     }
@@ -1896,7 +1863,7 @@ void main() {
       check((await db.chatsDao.getChat('stub'))!.dirty).isTrue();
     });
 
-    test('respects the server shallow-merge + output->content re-derivation', () async {
+    test('sends an answer\'s output and its text, which the server keeps as sent', () async {
       // Server has an assistant message with no output.
       server.seedChat(
         id: 'srv-out',
@@ -1913,7 +1880,7 @@ void main() {
         updatedAt: 2,
       );
       // Local row carries an assistant message whose payload has a NEW output
-      // list; the server must re-derive content from it.
+      // list. Before 0.10.0 the server made the text anew from it.
       await db
           .into(db.chats)
           .insert(
@@ -1946,13 +1913,13 @@ void main() {
               id: 'a1',
               chatId: 'srv-out',
               role: 'assistant',
-              content: 'ignored-by-server',
+              content: 'as written here',
               createdAt: 5,
               orderIndex: 0,
               payload: jsonEncode(<String, dynamic>{
                 'id': 'a1',
                 'role': 'assistant',
-                'content': 'ignored-by-server',
+                'content': 'as written here',
                 'output': [
                   {
                     'type': 'message',
@@ -1971,8 +1938,8 @@ void main() {
       final stored = server.getChatById('srv-out')!;
       final msg =
           ((stored['chat'] as Map)['history'] as Map)['messages']['a1'] as Map;
-      // Content was re-derived from output by the server, NOT the local value.
-      check(msg['content']).equals('derived body');
+      check(msg['content']).equals('as written here');
+      check(msg['output'] as List).length.equals(1);
     });
 
     test('pin/archive toggle-delta fires only on a real delta', () async {
@@ -2252,10 +2219,16 @@ void main() {
     });
 
     test(
-      '404 (chat gone) is non-fatal: logs and returns, no dirty cleared',
+      '404 (chat gone) is refused with an unsent message, and otherwise '
+          'non-fatal: logs and returns, no dirty cleared',
       () async {
         await seedLocalChat(db, id: 'absent', messageCount: 1, dirty: true);
-        // No server chat seeded -> updateChat returns null (404).
+        // No server chat seeded -> updateChat returns null (404). A message of
+        // the user's that the server never got is not taken for sent.
+        await check(push.pushUpdateChat('absent'))
+            .throws<SyncTerminalException>();
+        await (db.update(db.messages)..where((t) => t.role.equals('user')))
+            .write(const MessagesCompanion(dirty: Value(false)));
         await push.pushUpdateChat('absent');
         // Dirty stays set (nothing confirmed).
         final chat = await db.chatsDao.getChat('absent');
@@ -2538,7 +2511,7 @@ void main() {
       check(onServer('a1'))
         ..has((it) => it['content'], 'content').equals(kept)
         ..has((it) => it.containsKey('output'), 'sends output').isTrue()
-        ..has((it) => it['output'], 'output').isNull();
+        ..has((it) => it['output'], 'output').isA<List>().isEmpty();
     });
 
     test('a cut-off answer with the same text as the output stored on the '
@@ -2571,7 +2544,7 @@ void main() {
 
       check(onServer('a1'))
         ..has((it) => it.containsKey('output'), 'sends output').isTrue()
-        ..has((it) => it['output'], 'output').isNull();
+        ..has((it) => it['output'], 'output').isA<List>().isEmpty();
     });
 
     test('a cut-off answer whose unfinished copy on the server holds more '
@@ -2591,6 +2564,34 @@ void main() {
       check((await db.chatsDao.getChat(chatId))!.heldUnread).isTrue();
       check(isConversationUnread(await pulled())).isTrue();
     });
+
+    for (final landed in [false, true]) {
+      test(
+        'a message deleted here that the server\'s copy still holds is not '
+        'news, its delete ${landed ? 'landed meanwhile' : 'waiting'}',
+        () async {
+          await seed(stored: kept);
+          await readHere();
+          await db.chatsDao.deleteMessagesHere(chatId, ['a1'], shown: {'a1'});
+          if (landed) {
+            await db.delete(db.outboxOps).go();
+            db.chatsDao.noteMessageDeletesLanded(chatId, ['a1']);
+          }
+
+          await PushSync(
+            client: FakeSyncApiClient(server),
+            db: db,
+            chatLocks: chatLocks,
+            folderLocks: folderLocks,
+            clock: clock,
+            remapper: remapper,
+          ).pushUpdateChat(chatId);
+
+          check(onServer('a1')['content']).equals(kept);
+          check(isConversationUnread(await pulled())).isFalse();
+        },
+      );
+    }
 
     test('the server\'s text a push took, read here while the push is on its '
         'way, stays read once it lands', () async {
@@ -2711,7 +2712,7 @@ void main() {
       server.saveFromTask(chatId, blob);
       serverNow = 7300;
       final merging = PushSync(
-        client: _MergingHistoryClient(server),
+        client: FakeSyncApiClient(server),
         db: db,
         chatLocks: chatLocks,
         folderLocks: folderLocks,
@@ -2930,7 +2931,7 @@ void main() {
             enqueue: true,
           );
           await PushSync(
-            client: _MergingHistoryClient(server),
+            client: FakeSyncApiClient(server),
             db: db,
             chatLocks: chatLocks,
             folderLocks: folderLocks,

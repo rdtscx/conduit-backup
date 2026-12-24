@@ -1588,6 +1588,16 @@
   "@customHeadersDescription": {
     "description": "Helper text explaining use-cases for custom headers."
   },
+  "savedHeadersNotSent": "Nie jest wysyłane do tego serwera i zostanie usunięte przy zapisie: {names}. Dodaj ponownie, jeśli serwer tego potrzebuje.",
+  "@savedHeadersNotSent": {
+    "description": "In the editor of a saved Hermes or Direct connection whose address was changed to another server: the names of its saved custom headers, and of a saved session token (hermesLegacySessionToken), which are not sent to the new server and are removed for good by Save. They can be typed again.",
+    "placeholders": {
+      "names": {
+        "type": "String",
+        "example": "CF-Access-Client-Id, X-Gate"
+      }
+    }
+  },
   "allowSelfSignedCertificates": "Zezwól na niezweryfikowany certyfikat",
   "@allowSelfSignedCertificates": {
     "description": "Toggle label that allows trusting self-signed TLS certificates for the configured server."
@@ -2893,6 +2903,16 @@
     "description": "Error message when LDAP is not configured on the server."
   },
   "openWebUiAppSessionsDisabled": "Ten serwer nie pozwala na logowanie z aplikacji. Administrator może to włączyć za pomocą ENABLE_BEARER_SESSIONS=true.",
+  "signInNeedsTailscale": "Logowanie przeszło do {host}, gdzie potrzebny jest Tailscale. To urządzenie nie może tego tak otworzyć w oknie logowania.",
+  "@signInNeedsTailscale": {
+    "description": "Shown in a sign-in window in place of the page, with Retry, when the sign-in was sent on to another server that goes only through Tailscale and this device's web view can't take Tailscale's rule (iOS 16, or an old Android web view). Nothing was sent to that server.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "sso.example.com"
+      }
+    }
+  },
   "webSignInNotFinished": "Logowanie nie zostało ukończone. Spróbuj ponownie.",
   "earlierSignInNotCleared": "Conduit nie mógł usunąć wcześniejszego logowania z tego urządzenia. Spróbuj ponownie lub uruchom Conduit ponownie.",
   "openWebUiPastedTokenRetired": "Ten serwer nie przyjmuje już wklejonych tokenów. Wybierz inną metodę logowania.",
@@ -2916,6 +2936,10 @@
     "description": "Loading message while the proxy login page loads."
   },
   "proxyAuthSignInAgain": "Zaloguj się ponownie przez proxy",
+  "proxySignInEnded": "Twoje logowanie do proxy wygasło.",
+  "@proxySignInEnded": {
+    "description": "Notice when the reverse proxy in front of the Open WebUI server asks for its sign-in again. The chat stays open. Its button is proxyAuthSignInAgain."
+  },
   "proxyAuthFailed": "Uwierzytelnianie przez proxy nie powiodło się",
   "@proxyAuthFailed": {
     "description": "Error message when proxy authentication fails."
@@ -3604,6 +3628,10 @@
   "channelDeleted": "Ten kanał został usunięty",
   "@channelDeleted": {
     "description": "Snackbar message when a viewed channel is deleted"
+  },
+  "channelLinkUnavailable": "Ten kanał lub ta wiadomość nie są dla Ciebie dostępne.",
+  "@channelLinkUnavailable": {
+    "description": "Notice after tapping a link to a channel or a message on the user's own server that was deleted or that their account may not see."
   },
   "searchChannels": "Szukaj kanałów…",
   "@searchChannels": {
@@ -4885,6 +4913,7 @@
   "assistantSummarizePage": "Podsumuj stronę",
   "assistantAskAboutPage": "Zapytaj o stronę",
   "shareImportInterrupted": "Importowanie udostępnionej zawartości zostało przerwane. Udostępnij pliki ponownie.",
+  "shareImportTimedOut": "Conduit nie czeka już na udostępnione pliki. Mogą jeszcze dotrzeć, więc sprawdź czat, zanim udostępnisz je ponownie.",
   "shareImportOnlyFirst": "Zaimportowano tylko pierwsze udostępnione załączniki (limit: {count}).",
   "@shareImportOnlyFirst": {
     "placeholders": {
@@ -6430,18 +6459,6 @@
   "@directConnectionHeaderNameRequired": {
     "description": "Validation error shown when a pending direct provider header has a value but no name."
   },
-  "directConnectionCredentialTransferTitle": "Użyć danych logowania z nowym serwerem?",
-  "@directConnectionCredentialTransferTitle": {
-    "description": "Title of the confirmation dialog shown before sending saved direct provider credentials to a new origin."
-  },
-  "directConnectionCredentialTransferMessage": "Spowoduje to wysłanie klucza API i pełnej mapy własnych nagłówków do nowego serwera. Kontynuuj tylko wtedy, gdy mu ufasz.",
-  "@directConnectionCredentialTransferMessage": {
-    "description": "Security warning shown before sending direct provider credentials to a new origin."
-  },
-  "directConnectionCredentialTransferConfirm": "Użyj danych logowania",
-  "@directConnectionCredentialTransferConfirm": {
-    "description": "Action that confirms sending direct provider credentials to a new origin."
-  },
   "directConnectionSaveFailed": "Nie można zapisać tego połączenia.",
   "@directConnectionSaveFailed": {
     "description": "Error shown when a direct connection profile cannot be saved."
@@ -7780,6 +7797,7 @@
     }
   },
   "chatBranchWaitForResponse": "Poczekaj, aż ta odpowiedź się zakończy.",
+  "chatBranchWaitForSend": "Wiadomość w tym czacie nie została jeszcze wysłana. Poczekaj na jej wysłanie lub anuluj ją, a potem spróbuj ponownie.",
   "chatBranchUnavailable": "Gałęzi tego czatu nie można tutaj zmieniać.",
   "chatBranchOwnerChanged": "Zalogowane konto zostało zmienione, więc nic nie zmieniono.",
   "chatBranchMessageMissing": "Ta wersja nie jest już dostępna.",
@@ -9114,6 +9132,8 @@
   "@hermesArchivedLoadError": {
     "description": "Shown in the Hermes sessions list when its archived chats could not be loaded; a Retry button follows."
   },
+  "hermesBotsLoadError": "Nie można wczytać botów.",
+  "hermesRoomsLoadError": "Nie można wczytać pokojów.",
   "hermesClarifyProgress": "Gotowe: {answered} z {total}",
   "@hermesClarifyProgress": {
     "description": "Counter on a Hermes question form: how many of its questions have an answer or were skipped, out of all of them.",
@@ -10188,6 +10208,7 @@
   "@voiceCallHermesUnavailable": {"description": "Why a voice call can't start: Hermes has no usable server URL or API key."},
   "voiceCallDirectUnavailable": "Wybrane połączenie bezpośrednie jest niedostępne.",
   "@voiceCallDirectUnavailable": {"description": "Why a voice call can't start: the chosen Direct connection is gone or turned off."},
+  "voiceCallNotAllowed": "Twoje konto nie może wykonywać połączeń głosowych na tym serwerze.",
   "voiceCallSignInRequired": "Zaloguj się, aby rozpocząć połączenie głosowe.",
   "@voiceCallSignInRequired": {"description": "Why a voice call can't start: the model needs a signed-in Open WebUI account."},
   "messageHintTextForModel": "Zapytaj {modelName}",
@@ -10561,6 +10582,146 @@
   "fileRefusalTooMuchChatPdfText": "Ten czat zawiera za dużo plików PDF lub są one za długie. Rozpocznij nowy czat i załącz te, których nadal potrzebujesz.",
   "fileRefusalAttachedElsewhere": "Hermes nie może użyć tych plików. Usuń je, a następnie załącz ponownie z tego urządzenia.",
   "fileRefusalNotRegenerated": "Opcja Wygeneruj ponownie nie może ponownie wysłać plików. Wyślij wiadomość jeszcze raz z załączonymi plikami.",
+  "answerErrorUnreachable": "Nie można połączyć się z {name}. Sprawdź połączenie i spróbuj ponownie.",
+  "@answerErrorUnreachable": {
+    "description": "Shown under an answer that failed. No answer came from the server at all. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorTimedOut": "{name} zbyt długo nie odpowiada. Spróbuj ponownie.",
+  "@answerErrorTimedOut": {
+    "description": "Shown under an answer that failed. The server took too long. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorCutOff": "Odpowiedź została przerwana przed końcem. Spróbuj ponownie.",
+  "answerErrorKeyRejected": "{name} nie przyjmuje klucza API. Sprawdź go w Ustawieniach.",
+  "@answerErrorKeyRejected": {
+    "description": "Shown under an answer that failed. The server refused the saved API key. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorSignedOut": "Nie jesteś już zalogowany w {name}. Zaloguj się i spróbuj ponownie.",
+  "@answerErrorSignedOut": {
+    "description": "Shown under an answer that failed. The sign-in to the server has ended. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorNoCredit": "Dla tego modelu nie ma już środków. Doładuj konto lub wybierz inny model.",
+  "answerErrorTooManyRequests": "{name} otrzymuje zbyt wiele żądań. Poczekaj chwilę i spróbuj ponownie.",
+  "@answerErrorTooManyRequests": {
+    "description": "Shown under an answer that failed. A rate limit, or the server is busy. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorDailyLimit": "Dzienny limit dla {name} został wykorzystany. Spróbuj później lub wybierz inny model.",
+  "@answerErrorDailyLimit": {
+    "description": "Shown under an answer that failed. Apple's daily limit is used up. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorServerProblem": "{name} ma teraz problem. Spróbuj później.",
+  "@answerErrorServerProblem": {
+    "description": "Shown under an answer that failed. The server itself failed. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorRefused": "{name} nie przyjmuje tej wiadomości. Spróbuj ponownie lub wybierz inny model.",
+  "@answerErrorRefused": {
+    "description": "Shown under an answer that failed. The server refused the message; its own words may follow on a second line. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorModelUnavailable": "Ten model nie jest dostępny w {name}. Wybierz inny model.",
+  "@answerErrorModelUnavailable": {
+    "description": "Shown under an answer that failed. The server does not have the chosen model. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorChatTooLong": "Ten czat jest za długi dla modelu. Rozpocznij nowy czat lub wybierz inny model.",
+  "answerErrorDeclined": "{name} odmawia odpowiedzi na to. Zmień wiadomość i spróbuj ponownie.",
+  "@answerErrorDeclined": {
+    "description": "Shown under an answer that failed. The model or a safety filter would not answer. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorUnreadable": "Nie udało się odczytać odpowiedzi z {name}. Spróbuj ponownie lub wybierz inny model.",
+  "@answerErrorUnreadable": {
+    "description": "Shown under an answer that failed. The answer was broken, empty or too large. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorToolServer": "Nie można użyć serwera narzędzi {name}. Sprawdź go w Ustawieniach lub wyłącz dla tego czatu.",
+  "@answerErrorToolServer": {
+    "description": "Shown under an answer that failed. {name} is the name of a tool server (MCP) the person added in Settings.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorTooManyTools": "Jest zbyt wiele narzędzi na jedną wiadomość. Wyłącz niektóre i spróbuj ponownie.",
+  "answerErrorOptionsConflict": "Tych opcji nie można używać razem. Wyłącz narzędzia, wyszukiwanie w sieci lub generowanie obrazów i spróbuj ponownie.",
+  "answerErrorAccountBlocked": "{name} na razie blokuje Twoje konto. Zapytaj osobę, która prowadzi serwer.",
+  "@answerErrorAccountBlocked": {
+    "description": "Shown under an answer that failed. The server banned the person's account for a while. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "answerErrorHermesReadOnly": "Ten czat należy do innej aplikacji Hermes, więc tutaj można go tylko czytać. Aby kontynuować, wybierz Kontynuuj w kopii.",
+  "answerErrorHermesChatGone": "Hermes nie ma już tego czatu. Aby kontynuować, rozpocznij nowy czat.",
+  "answerErrorHermesUnsure": "Możliwe, że Hermes i tak to ukończył. Sprawdź czat, zanim wyślesz to ponownie.",
+  "answerErrorHermesTooOld": "Ten Hermes jest na to za stary. Zaktualizuj Hermes i spróbuj ponownie.",
+  "answerErrorHermesSavedMessage": "Hermes zapisał Twoją wiadomość i wykona ją, gdy wróci. Nie wysyłaj jej ponownie.",
+  "answerErrorUnknown": "Coś poszło nie tak z tą odpowiedzią. Spróbuj ponownie.",
+  "answerErrorServerSays": "{name} informuje: „{words}”",
+  "@answerErrorServerSays": {
+    "description": "A second, quieter line under a failed answer: the server's own words, in the server's language, quoted. {name} is the name the person gave the connection or server, such as 'Home Ollama', or its kind, such as 'Hermes'. {words} is what the server said. Use the language's own quotation marks.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "words": {
+        "type": "String"
+      }
+    }
+  },
   "labsTitle": "Laboratorium",
   "labsArchivedChats": "Natywne zarchiwizowane czaty",
   "labsFooter": "Wypróbuj natywne wersje niektórych ekranów. Mogą się zmienić lub zniknąć. Sesje Hermes mają własną listę Archiwum.",
@@ -10683,6 +10844,7 @@
   "chatShareUnavailableTemporary": "Czat tymczasowy nie jest zapisywany, więc nie ma linku do udostępnienia.",
   "chatShareUnavailableHermes": "Czaty Hermes nie mają linków do udostępnienia.",
   "chatShareUnavailableReadOnly": "Ten czat należy do kogoś innego, więc nie możesz go udostępnić.",
+  "chatShareUnavailableUnsent": "Tego czatu nie ma jeszcze na Twoim serwerze. Udostępnisz go, gdy się tam znajdzie.",
   "chatContextNotTaken": "Ten model nie może używać notatek, wiedzy ani stron internetowych. Usuń je, aby wysłać.",
   "visualizationFallbackTitle": "Wizualizacja",
   "visualizationDrawingPreview": "Rysowanie podglądu…",
@@ -10703,6 +10865,8 @@
   "tailscaleAlwaysNotConnected": "Ten serwer ma zawsze używać Tailscale, a Tailscale nie jest połączony.",
   "tailscaleAlwaysNotInBuild": "Ten serwer ma zawsze używać Tailscale, który nie jest dołączony do tej kompilacji.",
   "tailscaleAlwaysNoRoute": "Ten serwer ma zawsze używać Tailscale, ale Tailscale nie ma trasy do jego adresu.",
+  "savedServersUnread": "Conduit nie może się połączyć, ponieważ nie udało się odczytać listy zapisanych serwerów: uruchom Conduit ponownie albo ustaw Routing Tailscale tego serwera na Tylko bezpośrednio.",
+  "webPageServersUnread": "Nie można wyświetlić tej strony, ponieważ Conduit nie mógł odczytać listy zapisanych serwerów. Uruchom Conduit ponownie.",
   "tailscaleAlwaysNote": "Conduit łączy się z tym serwerem tylko przez Tailscale. Dopóki Tailscale nie jest połączony, nie łączy się wcale.",
   "toolSignInNotSetUp": "Logowanie do tego narzędzia nie jest poprawnie skonfigurowane na serwerze. Zwróć się do administratora.",
   "toolSignInMessageSentWithout": "{tool} wymaga zalogowania, więc wiadomość została wysłana bez tego narzędzia.",
@@ -10713,5 +10877,18 @@
         "type": "String"
       }
     }
-  }
+  },
+  "toolSignInsTitle": "Logowania do narzędzi",
+  "toolSignInsDescription": "Narzędzia na tym serwerze, do których samodzielnie się zalogowano",
+  "toolSignInsNone": "Nie zalogowano się do żadnego narzędzia.",
+  "toolSignOutConfirm": "Wylogować się z {tool}? Aby znów korzystać z narzędzia, trzeba będzie się zalogować.",
+  "@toolSignOutConfirm": {
+    "description": "Asked before signing out of one tool on the Tool Sign-Ins page; the button that goes ahead says Sign Out.",
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSignOutFailed": "Nie udało się wylogować. Spróbuj ponownie."
 }

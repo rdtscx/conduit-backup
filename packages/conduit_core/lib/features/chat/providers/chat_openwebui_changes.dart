@@ -25,6 +25,15 @@ Future<void> moveOpenWebUiConversation(
       );
       if (rows == 0) missing = rawId;
     },
+    unsent: (db, rawId) async {
+      stored = db.foldersDao.folderToStore(folderId);
+      db.chatsDao.noteFolderSetHere(rawId, stored);
+      await db.chatsDao.updateEnvelopeWithOutbox(
+        rawId,
+        folderId: Value(stored),
+        enqueue: true,
+      );
+    },
     show: (chat, _) => chat.copyWith(folderId: stored),
     // One only the server holds, as its search finds, is fetched to be shown
     // in the folder: no pull looks at it again for a move.
@@ -67,6 +76,9 @@ void _requireNotOnDevice(String conversationId) {
 /// it, while the account is in charge. A request that throws stores and shows
 /// nothing.
 ///
+/// A stored chat the server does not have yet is changed by [unsent] instead,
+/// when given, and nothing is requested.
+///
 /// Gives the server's answer and the id the chat went by.
 Future<({String id, T answer})> changeOpenWebUiChatOnServer<T>(
   dynamic ref,
@@ -75,6 +87,7 @@ Future<({String id, T answer})> changeOpenWebUiChatOnServer<T>(
   Future<void> Function(String rawId)? before,
   Future<void> Function(AppDatabase database, String rawId, T answer)? store,
   void Function(String rawId, T answer)? show,
+  Future<T> Function(AppDatabase database, String rawId)? unsent,
 }) async {
   _requireNotLibreChat(conversationId);
   _requireNotOnDevice(conversationId);
@@ -86,6 +99,16 @@ Future<({String id, T answer})> changeOpenWebUiChatOnServer<T>(
         await account.send((_) async {});
         account.require();
         await before(rawId);
+      }
+      final database = account.database;
+      if (unsent != null &&
+          database != null &&
+          rawId.startsWith('local:') &&
+          await database.chatsDao.getChat(rawId) != null) {
+        account.require();
+        final answer = await unsent(database, rawId);
+        if (account.isCurrent) show?.call(rawId, answer);
+        return (id: rawId, answer: answer);
       }
       final answer = await account.send((api) async {
         try {
@@ -112,6 +135,54 @@ Future<({String id, T answer})> changeOpenWebUiChatOnServer<T>(
     return _inLockOfChat(locks, account.database, rawId, change);
   });
 }
+
+/// Deletes [messageIds] of Open WebUI chat [conversationId], and all that is
+/// [shown] as deleted, from this device, and has the outbox tell the server
+/// ([UnsentChatDeletes.deleteMessagesHere]). Gives the id the chat went by.
+/// Null, and nothing done, for a chat that is not whole on this device or not
+/// the account's own: only the server can say whether that may be.
+Future<String?> deleteOpenWebUiMessagesHere(
+  dynamic ref,
+  String conversationId,
+  List<String> messageIds, {
+  required Set<String> shown,
+}) => OpenWebUiAccountHold.during(ref, (account) async {
+  final database = account.database;
+  if (database == null) return null;
+  final chats = database.chatsDao;
+  String? title;
+  final id = await _inLockOfChat(
+    _readProvider(ref, chatLocksProvider),
+    database,
+    ChatStorageIdentity.parse(conversationId).rawId,
+    (rawId) async {
+      account.require();
+      final chat = await chats.getChat(rawId);
+      if (chat == null ||
+          !chat.bodySynced ||
+          isReadOnlySharedOwner(
+            chat.userId,
+            _readProvider(ref, currentUserProvider2)?.id,
+          )) {
+        return null;
+      }
+      await chats.deleteMessagesHere(rawId, messageIds, shown: shown);
+      title = (await chats.getChat(rawId))?.title;
+      return rawId;
+    },
+  );
+  if (id == null || !account.isCurrent) return id;
+  // Its first question names a chat not sent yet, and may be gone.
+  if (title case final title?) {
+    _readProvider(ref, conversationsProvider.notifier).showTitle(id, title);
+  }
+  if (!id.startsWith('local:')) {
+    final sync = _readProvider(ref, syncEngineProvider.notifier);
+    // The account may leave, and its database close, while this runs.
+    sync.drainNowForDatabase(database).ignore();
+  }
+  return id;
+});
 
 /// Runs [action] in the lock of the Open WebUI chat [rawId], with the id the
 /// chat has once its turn comes: its creation may have reached the server
@@ -147,6 +218,7 @@ Future<T> _changeOpenWebUiChat<T>(
   required Future<T> Function(ApiService api, String rawId) request,
   required Future<void> Function(AppDatabase db, String rawId, T answer) store,
   required Conversation Function(Conversation chat, T answer) show,
+  Future<T> Function(AppDatabase db, String rawId)? unsent,
   Future<void> Function()? afterwards,
 }) async {
   final session = _readProvider(ref, openWebUiAuthSessionEpochProvider);
@@ -159,6 +231,7 @@ Future<T> _changeOpenWebUiChat<T>(
       conversationId,
       request,
       store: store,
+      unsent: unsent,
       show: (rawId, answer) {
         // A chat of another store can have the same id.
         final scopedId = ChatStorageIdentity(

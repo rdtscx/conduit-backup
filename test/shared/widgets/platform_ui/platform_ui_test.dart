@@ -83,6 +83,36 @@ void main() {
       check(calls).equals(2);
     });
 
+    test('knows which Android tells TalkBack a field\'s name', () async {
+      const channel = MethodChannel(
+        'app.cogwheel.conduit/platform_environment',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      for (final (platform, sdkInt, names) in [
+        (TargetPlatform.android, 24, false),
+        (TargetPlatform.android, 27, false),
+        (TargetPlatform.android, 28, true),
+        // Not said: as on most devices.
+        (TargetPlatform.android, null, true),
+        (TargetPlatform.iOS, 24, true),
+      ]) {
+        PlatformUiCapabilities.resetDebugOverrides();
+        PlatformUiCapabilities.debugPlatformOverride = platform;
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async => call.method == 'sdkInt' ? sdkInt : null,
+        );
+        await PlatformUiCapabilities.initialize();
+        expect(
+          PlatformUiCapabilities.namesTextFields,
+          names,
+          reason: '$platform, $sdkInt',
+        );
+      }
+    });
+
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       test('reads the screen corner radius on ${platform.name}', () async {
         PlatformUiCapabilities.debugPlatformOverride = platform;
@@ -94,6 +124,7 @@ void main() {
         Object? reply = 55.0;
         messenger.setMockMethodCallHandler(channel, (call) async {
           if (call.method == 'isIOSAppOnMac') return false;
+          if (call.method == 'sdkInt') return 34;
           expect(call.method, 'displayCornerRadius');
           return reply;
         });
@@ -246,43 +277,57 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('toolbar icon buttons expose their semantic label', (
-    tester,
-  ) async {
-    // Disposed in finally: flutter_test checks for live handles before
-    // tear-downs run.
-    final semantics = tester.ensureSemantics();
-    try {
-      var taps = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ConduitAdaptiveAppBarIconButton(
-              icon: Icons.menu,
-              iosSymbol: 'line.3.horizontal',
-              semanticLabel: 'Sidebar',
-              onPressed: () => taps++,
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('a named toolbar icon button is one node, which tells its '
+        'keyboard focus, on ${platform.name}', (tester) async {
+      // Disposed in finally: flutter_test checks for live handles before
+      // tear-downs run.
+      final semantics = tester.ensureSemantics();
+      PlatformUiCapabilities.debugPlatformOverride = platform;
+      try {
+        var taps = 0;
+        Future<void> pump({required bool enabled}) => tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ConduitAdaptiveAppBarIconButton(
+                icon: Icons.menu,
+                iosSymbol: 'line.3.horizontal',
+                semanticLabel: 'Sidebar',
+                onPressed: enabled ? () => taps++ : null,
+              ),
             ),
           ),
-        ),
-      );
+        );
+        final button = find.semantics.byLabel('Sidebar');
 
-      expect(
-        tester.getSemantics(find.byType(ConduitAdaptiveAppBarIconButton)),
-        matchesSemantics(
-          label: 'Sidebar',
-          isButton: true,
-          hasEnabledState: true,
-          isEnabled: true,
-          hasTapAction: true,
-        ),
-      );
-      tester.semantics.tap(find.semantics.byLabel('Sidebar'));
-      expect(taps, 1);
-    } finally {
-      semantics.dispose();
-    }
-  });
+        await pump(enabled: true);
+        expect(
+          button,
+          isSemantics(
+            label: 'Sidebar',
+            isButton: true,
+            isEnabled: true,
+            isFocusable: true,
+            isFocused: false,
+            hasTapAction: true,
+          ),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        expect(button, isSemantics(isFocused: true));
+        tester.semantics.tap(button);
+        expect(taps, 1);
+
+        await pump(enabled: false);
+        expect(
+          button,
+          isSemantics(isButton: true, isEnabled: false, hasTapAction: false),
+        );
+      } finally {
+        semantics.dispose();
+      }
+    });
+  }
 
   testWidgets('iOS switch is one labelled, toggleable control', (tester) async {
     // Disposed in finally: flutter_test checks for live handles before

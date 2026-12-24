@@ -33,20 +33,18 @@ void main() {
         tailscaleAlwaysNotConnected: '',
         tailscaleAlwaysNotInBuild: '',
         tailscaleAlwaysNoRoute: '',
+        savedServersUnread: '',
         saveConflict: '',
         saveFailed: '',
         unavailable: '',
         probeMessage: (_) => '',
       );
-      Future<bool> transfer(DirectConnectionProfile _) async => true;
       final result = await switch (row['action']) {
         'connectAndSave' => editor.connectAndSave(
           messages: messages,
-          confirmCredentialTransfer: transfer,
         ),
         'save' => editor.save(
           messages: messages,
-          confirmCredentialTransfer: transfer,
         ),
         'delete' => editor.delete(
           messages: messages,
@@ -78,6 +76,7 @@ void main() {
           tailscaleAlwaysNotConnected: '',
           tailscaleAlwaysNotInBuild: '',
           tailscaleAlwaysNoRoute: '',
+          savedServersUnread: '',
           persistenceFailed: '',
           activationFailed: '',
         );
@@ -127,6 +126,7 @@ void _refusedProbes() {
     tailscaleAlwaysNotConnected: 'not connected',
     tailscaleAlwaysNotInBuild: 'not in build',
     tailscaleAlwaysNoRoute: 'no route',
+    savedServersUnread: 'list unread',
     persistenceFailed: '',
     activationFailed: '',
   );
@@ -180,6 +180,7 @@ void _refusedProbes() {
     tailscaleAlwaysNotConnected: 'not connected',
     tailscaleAlwaysNotInBuild: 'not in build',
     tailscaleAlwaysNoRoute: 'no route',
+    savedServersUnread: 'list unread',
     saveConflict: '',
     saveFailed: '',
     unavailable: '',
@@ -214,7 +215,6 @@ void _refusedProbes() {
       addTearDown(editor.close);
       await editor.testConnection(
         messages: direct,
-        confirmCredentialTransfer: (_) async => true,
       );
       expect(editor.state.attempt.message, words);
     });
@@ -293,14 +293,6 @@ class _DirectHost
   }) => false;
   @override
   bool ownerIsCurrent(DirectEditorOwner? owner) => current;
-  @override
-  bool get originChanged => false;
-  @override
-  bool get savedHasOriginBoundSecrets => false;
-  @override
-  bool get originSecretsConfirmed => false;
-  @override
-  void confirmOriginSecrets() => fail('same origin');
   @override
   Future<void> reload() async {}
   @override

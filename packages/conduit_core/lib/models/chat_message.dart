@@ -4,6 +4,10 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 // invalid_annotation_target; suppress it for this data model file.
 // ignore_for_file: invalid_annotation_target
 
+import 'package:conduit_core/models/answer_failure.dart';
+
+export 'package:conduit_core/models/answer_failure.dart';
+
 part 'chat_message.freezed.dart';
 part 'chat_message.g.dart';
 
@@ -47,7 +51,7 @@ sealed class ChatMessage with _$ChatMessage {
     List<ChatMessageVersion> versions,
     // Error information from OpenWebUI (stored separately from content)
     @JsonKey(
-      fromJson: _chatMessageErrorFromJson,
+      fromJson: chatMessageErrorFromJson,
       toJson: _chatMessageErrorToJson,
     )
     ChatMessageError? error,
@@ -132,11 +136,24 @@ abstract class ChatMessageError with _$ChatMessageError {
       includeIfNull: false,
     )
     TetherRelayFailure? relay,
+
+    /// Why the answer failed, decided where the failure arrived; null for an
+    /// answer from before Conduit kept it, or an error only [content] tells.
+    @JsonKey(
+      name: kAnswerFailureKey,
+      fromJson: AnswerFailure.fromJson,
+      toJson: _answerFailureToJson,
+      includeIfNull: false,
+    )
+    AnswerFailure? failure,
   }) = _ChatMessageError;
 
   factory ChatMessageError.fromJson(Map<String, dynamic> json) =>
       _$ChatMessageErrorFromJson(json);
 }
+
+Map<String, dynamic>? _answerFailureToJson(AnswerFailure? failure) =>
+    failure?.toJson();
 
 /// The [TetherRelayFailure] stored as [value], or null for none or one this
 /// version does not know.
@@ -144,7 +161,7 @@ TetherRelayFailure? tetherRelayFailureFromJson(Object? value) =>
     TetherRelayFailure.values.where((it) => it.name == value).firstOrNull;
 
 /// Parse ChatMessageError from various OpenWebUI formats.
-ChatMessageError? _chatMessageErrorFromJson(dynamic value) {
+ChatMessageError? chatMessageErrorFromJson(dynamic value) {
   if (value == null) return null;
 
   // Legacy format: error === true means content IS the error
@@ -158,17 +175,21 @@ ChatMessageError? _chatMessageErrorFromJson(dynamic value) {
 
   if (value is Map) {
     final relay = tetherRelayFailureFromJson(value[kTetherRelayErrorKey]);
+    // A failed relay is the exact reason, and has its own advice.
+    final failure = relay == null
+        ? AnswerFailure.fromJson(value[kAnswerFailureKey])
+        : null;
 
     // Most common: { content: "error message" }
     final content = value['content'];
     if (content is String && content.isNotEmpty) {
-      return ChatMessageError(content: content, relay: relay);
+      return ChatMessageError(content: content, relay: relay, failure: failure);
     }
 
     // Alternative: { message: "error message" }
     final message = value['message'];
     if (message is String && message.isNotEmpty) {
-      return ChatMessageError(content: message, relay: relay);
+      return ChatMessageError(content: message, relay: relay, failure: failure);
     }
 
     // Nested error: { error: { message: "..." } }
@@ -176,19 +197,23 @@ ChatMessageError? _chatMessageErrorFromJson(dynamic value) {
     if (nestedError is Map) {
       final nestedMessage = nestedError['message'];
       if (nestedMessage is String && nestedMessage.isNotEmpty) {
-        return ChatMessageError(content: nestedMessage, relay: relay);
+        return ChatMessageError(
+          content: nestedMessage,
+          relay: relay,
+          failure: failure,
+        );
       }
     }
 
     // FastAPI detail format: { detail: "..." }
     final detail = value['detail'];
     if (detail is String && detail.isNotEmpty) {
-      return ChatMessageError(content: detail, relay: relay);
+      return ChatMessageError(content: detail, relay: relay, failure: failure);
     }
 
     // If it's a map but we couldn't extract content, still return an error
     // to indicate there was an error (matches legacy error === true behavior)
-    return ChatMessageError(content: null, relay: relay);
+    return ChatMessageError(content: null, relay: relay, failure: failure);
   }
 
   return null;
@@ -203,6 +228,7 @@ Map<String, dynamic>? _chatMessageErrorToJson(ChatMessageError? error) {
     // But OpenWebUI expects a map, so return empty content
     'content': error.content ?? '',
     kTetherRelayErrorKey: ?relay?.name,
+    kAnswerFailureKey: ?error.failure?.toJson(),
   };
 }
 
@@ -231,7 +257,7 @@ abstract class ChatMessageVersion with _$ChatMessageVersion {
     Map<String, dynamic>? usage,
     // Error information preserved from the original message
     @JsonKey(
-      fromJson: _chatMessageErrorFromJson,
+      fromJson: chatMessageErrorFromJson,
       toJson: _chatMessageErrorToJson,
     )
     ChatMessageError? error,
@@ -243,6 +269,11 @@ abstract class ChatMessageVersion with _$ChatMessageVersion {
     /// Open WebUI's merged-response object (`{status, content}`) stored on
     /// this alternative, verbatim.
     @JsonKey(fromJson: _safeJsonMap) Map<String, dynamic>? merged,
+
+    /// How this device asked for the answer: its message's
+    /// `metadata['transport']`. In memory only, for a temporary chat's owner
+    /// (`temporaryChatIsTheDevices`).
+    @JsonKey(includeFromJson: false, includeToJson: false) String? transport,
   }) = _ChatMessageVersion;
 
   factory ChatMessageVersion.fromJson(Map<String, dynamic> json) =>

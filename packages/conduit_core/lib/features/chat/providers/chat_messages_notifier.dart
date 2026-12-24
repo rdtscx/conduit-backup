@@ -109,6 +109,7 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
   Object? _activeOpenWebUiApi;
   SocketService? _activeOpenWebUiSocket;
   Object? _activeOpenWebUiAuthSessionEpoch;
+  _OpenWebUiOwner _activeOpenWebUiOwner = (user: null, account: null);
   bool _activeOpenWebUiContextCoherent = false;
   bool _openWebUiContextChangedSinceConversation = false;
   int _openWebUiContextRebindGeneration = 0;
@@ -178,12 +179,9 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
       _isAppForeground = lifecycle.current?.isForeground ?? true;
       _subscriptions.add(lifecycle.changes.listen(_onLifecycleChanged));
       _captureActiveOpenWebUiContext();
-      ref.listen(appDatabaseProvider, (_, _) => _onOpenWebUiContextChanged());
-      ref.listen(apiServiceProvider, (_, _) => _onOpenWebUiContextChanged());
-      ref.listen(socketServiceProvider, (_, _) => _onOpenWebUiContextChanged());
       ref.listen(
-        openWebUiAuthSessionEpochProvider,
-        (_, _) => _onOpenWebUiContextChanged(),
+        _openWebUiContextProvider,
+        (_, next) => _onOpenWebUiContextChanged(next),
       );
       ref.listen<HermesBackendService?>(hermesApiServiceProvider, (_, next) {
         // A cold recovery is authorized and routed by the concrete Hermes
@@ -209,6 +207,7 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
         }
         _recheckEarlierAnswers();
       });
+      _followOutboxAnswers();
       _conversationListener = ref.listen(activeConversationProvider, (
         previous,
         next,
@@ -306,7 +305,7 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
         if (next != null) {
           final nextMessages = _restoreLiveTransportRunState(
             _preserveFreshLocalMessageState(
-              _withOthersRunningReply(next.messages),
+              _withRunningReplies(next.messages),
             ),
             next,
             settleOrphanedDirect: true,
@@ -391,7 +390,7 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     _configurePassiveConversationSync(activeConversation);
     _configureDbMessagesWatch(activeConversation);
     final initialMessages = _restoreLiveTransportRunState(
-      _withOthersRunningReply(activeConversation?.messages ?? const []),
+      _withRunningReplies(activeConversation?.messages ?? const []),
       activeConversation,
       settleOrphanedDirect: true,
     );
@@ -469,6 +468,7 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
       _activeOpenWebUiApi,
     );
     _activeOpenWebUiAuthSessionEpoch = _readOpenWebUiAuthSessionEpoch(ref);
+    _activeOpenWebUiOwner = _readOpenWebUiOwner(ref, _activeOpenWebUiOwner);
     _activeOpenWebUiContextCoherent = _openWebUiContextTupleIsCoherent(
       ref,
       database: _activeOpenWebUiDatabase,
@@ -477,11 +477,9 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     );
   }
 
-  void _onOpenWebUiContextChanged() {
-    final database = _readAppDatabaseOrNull(ref);
-    final api = _readApiServiceOrNull(ref);
-    final socket = _readOpenWebUiSocketForApi(ref, api);
-    final authSessionEpoch = _readOpenWebUiAuthSessionEpoch(ref);
+  void _onOpenWebUiContextChanged(_OpenWebUiContext now) {
+    final (:database, :api, socket: _, :authSessionEpoch) = now;
+    final socket = _openWebUiSocketForApi(now.socket, api);
     final coherent = _openWebUiContextTupleIsCoherent(
       ref,
       database: database,
@@ -496,7 +494,11 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
       return;
     }
     _openWebUiContextChangedSinceConversation = true;
-    _captureActiveOpenWebUiContext();
+    _activeOpenWebUiDatabase = database;
+    _activeOpenWebUiApi = api;
+    _activeOpenWebUiSocket = socket;
+    _activeOpenWebUiAuthSessionEpoch = authSessionEpoch;
+    _activeOpenWebUiContextCoherent = coherent;
     // Which answers ran no task was the earlier account's finding; the next
     // one may see its own still running.
     _answersFinishedWithoutTask.clear();
@@ -517,7 +519,7 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     _stopNonTailToolTaskMonitor();
     _teardownPassiveConversationSync();
     _cancelDbMessagesWatch();
-    state = const <ChatMessage>[];
+    state = _messagesOutsideTheStore(active);
     _finishStreamingProfile(reason: 'openwebui_context_changed');
     final generation = ++_openWebUiContextRebindGeneration;
     Future.microtask(() {
@@ -953,7 +955,7 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     ref,
     _restoreLiveHermesRunState(
       _restoreLiveDirectRunState(
-        messages,
+        shownAnswers(messages, _readApiServiceOrNull(ref)),
         conversation,
         settleOrphaned: settleOrphanedDirect,
       ),
@@ -2369,24 +2371,20 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     _syncConversationStateAfterStreamingUpdate();
   }
 
-  /// Settles this account's answers still streaming in the turn that ends
-  /// the list: the explicit stop of a whole multi-model turn. Completes once
-  /// their settled state is stored (see [settleStoppedSlotMessages]). The
-  /// server is told to stop as this runs, so they go to it only once it has
-  /// accepted.
+  /// Settles this account's answers still streaming among [stopped], those a
+  /// Stop ends ([settleStoppedSlotMessages]).
   ///
-  /// In a chat shared with Allow replies the turn can hold another person's
+  /// In a chat shared with Allow replies they can include another person's
   /// answer, even as the one shown. Only they can stop it, so it runs on and
   /// is neither settled nor stored here. This account's answers among the
   /// turn's versions stop with the chat's tasks and are finished here.
-  Future<bool> settleTrailingStreamingAnswers() {
+  Future<bool> settleAnswers(Set<String> stopped) {
     releaseAllSlotTransports();
     final userId = ref.read(currentUserProvider2)?.id;
     final ids = <String>[];
     final versions = <String>[];
-    for (var index = state.length - 1; index >= 0; index -= 1) {
-      final message = state[index];
-      if (message.role != 'assistant') break;
+    for (final message in state.reversed) {
+      if (!stopped.contains(message.id)) continue;
       if (message.isStreaming && message.isWrittenBy(userId)) {
         ids.add(message.id);
       }
@@ -2901,12 +2899,6 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
           // output of the stored row's would replace the answer's text.
           if (!settled.containsKey('output')) {
             payload.remove('output');
-            // One that shows less text is cleared by name: Open WebUI
-            // 0.13.5 keeps a stored field an update leaves out.
-            if (storedOutput != null &&
-                showsMoreTextThan(shownNow, storedNow)) {
-              payload['output'] = null;
-            }
           }
           rows.add(
             MessageRowData(
@@ -3095,7 +3087,10 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
       return;
     }
 
-    final chatError = chatMessageErrorFor(error);
+    final chatError = chatMessageErrorFor(
+      error,
+      chatReplyGoesToOpenWebUi(target) ? _openWebUiSource(ref) : null,
+    );
     if (state.last.id == target.id) {
       updateMessageById(
         target.id,
@@ -4354,6 +4349,11 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     }
   }
 
+  /// The answers that ended here and whose end waits to be stored, by store,
+  /// chat and answer, once for each write. Until it is, the stored copy still
+  /// has them running, as their request left them.
+  final List<(AppDatabase, String, String)> _endsBeingStored = [];
+
   Future<void> _writeTurnEcho({
     required AppDatabase db,
     required ChatLocks locks,
@@ -4361,9 +4361,12 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     required ChatMessage? trailingUser,
     required ChatMessage assistant,
   }) async {
+    // The one held as this was asked: another may be by the time it is written.
+    final held = _storedOnceAccepted;
+    final end = (db, chatId, assistant.id);
+    if (!assistant.isStreaming) _endsBeingStored.add(end);
     try {
       await locks.runExclusive(chatId, () async {
-        final held = _storedOnceAccepted;
         if (held?.assistantMessageId == assistant.id && !held!._storesFailure) {
           return;
         }
@@ -4383,6 +4386,8 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
         stackTrace: stackTrace,
         data: {'chatId': chatId},
       );
+    } finally {
+      if (!assistant.isStreaming) _endsBeingStored.remove(end);
     }
   }
 
@@ -4431,7 +4436,7 @@ ChatMessage _withOutputAsShown(ChatMessage answer) {
   }
   final extended = _outputContinuedWith(output, shown.substring(stored.length));
   return extended != null &&
-          _words(comparableAssistantBody(storedAnswerShows('', extended))) ==
+          _words(comparableAssistantBody(outputShows(extended) ?? '')) ==
               _words(shown)
       ? answer.copyWith(output: extended)
       : answer.copyWith(output: null);

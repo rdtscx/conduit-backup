@@ -124,6 +124,7 @@ class Conversations extends _$Conversations {
         !identical(_paginationAuthSessionEpoch, authSessionEpoch)) {
       _lastSuccessfulDatabaseProjection = null;
       _lastSuccessfulDatabaseEntries = null;
+      _deletedHere.clear();
       _paginationRepository = repository;
       _paginationIncludesOpenWebUi = includeAccountDatabase;
       _paginationAuthSessionEpoch = authSessionEpoch;
@@ -179,8 +180,9 @@ class Conversations extends _$Conversations {
     );
     _archivedCountSubscription = archivedCountSubscription;
     final subscription = listStream.listen(
-      (entries) {
+      (listed) {
         if (generation != _databaseWatchGeneration) return;
+        final entries = _withoutDeletedHere(listed);
         final activeEntries = entries
             .where(
               (located) => !located.entry.pinned && !located.entry.archived,
@@ -377,6 +379,34 @@ class Conversations extends _$Conversations {
     await Future<void>.delayed(Duration.zero);
   }
 
+  /// The chats deleted here, by scoped id, with [ChatsDao.readStatesStored]
+  /// once each was gone. Kept for as long as the account is in charge: the
+  /// list is a page, and a list without an old row can be followed by one that
+  /// has it again.
+  final Map<String, int> _deletedHere = <String, int>{};
+
+  /// [entries] without rows read before their chat was deleted here: the
+  /// merged stores' list sends the account's last rows again whenever the
+  /// on-device list changes (`_combineChatLists`). A chat stored again since,
+  /// as one restored on the server, is listed.
+  List<LocatedChatListEntry> _withoutDeletedHere(
+    List<LocatedChatListEntry> entries,
+  ) {
+    if (_deletedHere.isEmpty) return entries;
+    final old = {
+      for (final located in entries)
+        if (located.entry.readStatesStored <
+            (_deletedHere[located.scopedId] ?? 0))
+          located.scopedId,
+    };
+    return old.isEmpty
+        ? entries
+        : [
+            for (final located in entries)
+              if (!old.contains(located.scopedId)) located,
+          ];
+  }
+
   void removeConversation(String id, {bool alreadyDeleted = false}) {
     final identity = ChatStorageIdentity.parse(id);
     final current = state.asData?.value;
@@ -390,10 +420,6 @@ class Conversations extends _$Conversations {
         _replaceState(updated);
       }
     }
-    if (alreadyDeleted) {
-      ref.read(_folderConversationRefreshTickProvider.notifier).bumpIfMounted();
-      return;
-    }
     // The caller already confirmed any required remote deletion. Drop the row
     // from the database that owns it. Local-only direct chats never touch the
     // active Open WebUI database or its outbox.
@@ -402,12 +428,30 @@ class Conversations extends _$Conversations {
         isDirectLocalConversation(removedConversation) ||
         (removedConversation == null &&
             identity.storage == ChatStorageKind.directLocal);
-    final db = directLocal
+    AppDatabase? owner() => directLocal
         ? ref.read(directLocalDatabaseProvider)
         : storage == ChatStorageKind.libreChat
         ? ref.read(chatDatabaseRepositoryProvider).libreChatLocation?.database
         : ref.read(appDatabaseProvider);
     final rawId = identity.rawId;
+    if (alreadyDeleted) {
+      AppDatabase? db;
+      try {
+        db = owner();
+      } catch (_) {
+        // One that can't be read lists nothing: there is no row to leave out.
+      }
+      if (db != null) {
+        final scoped = ChatStorageIdentity(
+          rawId: rawId,
+          storage: directLocal ? ChatStorageKind.directLocal : storage,
+        );
+        _deletedHere[scoped.scopedId] = db.chatsDao.readStatesStored;
+      }
+      ref.read(_folderConversationRefreshTickProvider.notifier).bumpIfMounted();
+      return;
+    }
+    final db = owner();
     if (db == null || isTemporaryChat(rawId)) return;
     final locks = storage == ChatStorageKind.libreChat
         ? ref.read(libreChatChatLocksProvider)
@@ -1237,6 +1281,12 @@ class _FolderConversationRefreshTick extends Notifier<int> {
   }
 }
 
+/// One stream for all folders. As a value, so that a folder nobody listens to
+/// still hears it: Riverpod pauses a stream provider then.
+final _chatsBeingMovedChangesProvider = Provider(
+  (ref) => ref.watch(appDatabaseProvider)?.outboxDao.chatsBeingMovedChanges(),
+);
+
 /// Loads folder conversation summaries from the local database
 /// (CDT-RFC-001 Phase 1: per-folder server fetches are gone; pull sync keeps
 /// the rows fresh and `_folderConversationRefreshTickProvider` invalidates
@@ -1252,10 +1302,9 @@ final folderConversationSummariesProvider =
 
       // Other users' chats never enter the local sync store (they are absent
       // from `/api/v1/chats/` and must not be pushed or reconciled), so they
-      // are listed from the folder's shared-chats route:
-      //  * a folder shared TO this user is served entirely from the network;
-      //  * an owned folder unions its local rows with chats that users holding
-      //    a write grant created inside it (local wins on id).
+      // are listed from the folder's shared-chats route, beside this user's own
+      // local rows (local wins on id). A folder shared TO this user is not
+      // shown without that route's answer: it would look complete.
       final folder = ref
           .watch(foldersProvider)
           .asData
@@ -1264,6 +1313,20 @@ final folderConversationSummariesProvider =
           .firstOrNull;
       final api = ref.watch(apiServiceProvider);
       final isShared = folder?.shared ?? false;
+      final db = ref.watch(appDatabaseProvider);
+      // While a chat's move waits, its folder is the one here, whatever the
+      // server lists. Once one ends, either way, the folder is read again.
+      final outbox = api != null && folder != null ? db?.outboxDao : null;
+      final asked = outbox?.chatsBeingMoved();
+      final changes = outbox == null
+          ? null
+          : ref.watch(_chatsBeingMovedChangesProvider);
+      final moves = changes?.listen((now) async {
+        final same = const MapEquality<String, String?>()
+            .equals(now, await asked);
+        if (!same && ref.mounted) ref.invalidateSelf();
+      });
+      ref.onDispose(() => moves?.cancel());
       List<Conversation> remote = const <Conversation>[];
       if (api != null && folder != null) {
         try {
@@ -1273,8 +1336,7 @@ final folderConversationSummariesProvider =
               Conversation.fromJson(parseConversationSummary(item)),
           ];
         } catch (error, stackTrace) {
-          // An owned folder still renders its local rows; a shared one has
-          // nothing else to show.
+          // An owned folder still renders its local rows.
           DebugLogger.error(
             'shared-chats-failed',
             scope: 'folders',
@@ -1285,21 +1347,32 @@ final folderConversationSummariesProvider =
           if (isShared) rethrow;
         }
       }
-      if (isShared) return remote;
+      if (isShared && api == null) return remote;
 
-      final db = ref.watch(appDatabaseProvider);
+      final moving = await asked ?? const <String, String?>{};
       if (db == null) {
         return remote;
       }
 
       final entries = await db.chatsDao.getChatsInFolder(folderId);
-      final local = entries.map(conversationFromListEntry).toList();
+      final local = [
+        // The server lists this user's own chats there too. Only one it does
+        // not have yet, or not there, is missing.
+        for (final entry in entries)
+          if (!isShared ||
+              isTemporaryChat(entry.id) ||
+              moving.containsKey(entry.id))
+            withChatStorageProvenance(
+            conversationFromListEntry(entry),
+            ChatStorageKind.openWebUi,
+          ),
+      ];
       if (remote.isEmpty) return local;
       final localIds = {for (final c in local) c.id};
       return [
         ...local,
         for (final c in remote)
-          if (!localIds.contains(c.id)) c,
+          if (!localIds.contains(c.id) && !moving.containsKey(c.id)) c,
       ];
     });
 

@@ -1,11 +1,13 @@
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/daos/outbox_dao.dart';
 
+import 'package:conduit_core/sync/empty_answers.dart';
 import 'package:conduit_core/sync/pull_sync.dart';
 import 'package:conduit_core/sync/push_sync.dart';
 import 'package:conduit_core/sync/sync_api_client.dart';
 
 import 'package:conduit_core/sync/sync_entity_adapter.dart';
+import 'package:dio/dio.dart' show DioException;
 
 /// `sync_meta` key for the chat pull watermark (epoch SECONDS). R-09: NEVER
 /// read against the note `notes_pull_watermark` (nanoseconds).
@@ -27,7 +29,8 @@ const String kChatPullWatermarkKey = 'pull_watermark';
 /// `sync_entity_adapter.dart`). The drainer routes chat push ops through
 /// [pushOp]; the engine drives chat PULL through [PullSync.run] (not the
 /// generic `runPullFor`) so the archived/folders coupling is preserved.
-class ChatAdapter implements SyncEntityAdapter, ParkedOpRecovery {
+class ChatAdapter
+    implements SyncEntityAdapter, ParkedOpRecovery, ReadsBeforePush {
   ChatAdapter({required PullSync pull, required PushSync push})
     : _pull = pull,
       _push = push;
@@ -69,38 +72,86 @@ class ChatAdapter implements SyncEntityAdapter, ParkedOpRecovery {
 
   @override
   Future<bool> rearmRecoverable({required int nowEpochSeconds}) =>
-      _push.rearmOwnedMessageDeletes(nowEpochSeconds: nowEpochSeconds);
+      _push.retryOwnedMessageDeletes();
+
+  /// An update sends the whole history, and a question goes with the words
+  /// before it: what others wrote there comes first. One stopped, held or
+  /// already with the server is only settled here.
+  @override
+  Future<bool> readBeforePush(OutboxOp op) async =>
+      switch ((OutboxKind.fromName(op.kind), op.chatId)) {
+        (OutboxKind.requestCompletion, _) when _onlySettles(op) => false,
+        (OutboxKind.updateChat || OutboxKind.requestCompletion, final id?) =>
+          _refusedIfGone(() => _pull.readIfUnread(id)),
+        _ => false,
+      };
+
+  /// Runs [ask], in which a read may say that the chat is gone before anything
+  /// is sent: that is final, as a refused save is.
+  static Future<T> _refusedIfGone<T>(Future<T> Function() ask) async {
+    try {
+      return await ask();
+    } on DioException catch (error) {
+      if (!saysChatIsGone(error.response)) rethrow;
+      throw const SyncTerminalException(
+        statusCode: 401,
+        message: 'the chat is gone',
+      );
+    }
+  }
+
+  static bool _onlySettles(OutboxOp op) {
+    final payload = decodeOutboxPayload(op.payload);
+    return const ['stopped', 'held', 'submitted']
+        .any((mark) => payload[mark] == true);
+  }
 
   @override
   Future<void> pushOp(OutboxOp op) async {
     final kind = OutboxKind.fromName(op.kind);
     switch (kind) {
       case OutboxKind.createChat:
-        await _push.pushCreateChat(
+        final chatId = await _push.pushCreateChat(
           _requiredChatId(op, OutboxKind.createChat),
           contentHash: op.contentHash,
+          seq: op.seq,
         );
+        // Should it fail, the next op or pull reads it.
+        if (chatId != null) {
+          await _pull.readIfUnread(chatId).catchError((Object _) => false);
+        }
         break;
       case OutboxKind.updateChat:
-        await _push.pushUpdateChat(
-          _requiredChatId(op, OutboxKind.updateChat),
-          edits: ChatUpdateEdits.decode(op.payload),
-          opSeq: op.seq,
+        await _refusedIfGone(
+          () => _push.pushUpdateChat(
+            _requiredChatId(op, OutboxKind.updateChat),
+            edits: ChatUpdateEdits.decode(op.payload),
+            opSeq: op.seq,
+          ),
         );
         break;
       case OutboxKind.deleteChat:
         await _push.pushDeleteChat(_requiredChatId(op, OutboxKind.deleteChat));
         break;
       case OutboxKind.deleteMessages:
-        final ids = decodeOutboxPayload(op.payload)[kDeleteMessagesIdsKey];
-        await _push.pushDeleteMessages(
-          _requiredChatId(op, OutboxKind.deleteMessages),
-          [
-            if (ids is List)
-              for (final id in ids)
-                if (id is String) id,
-          ],
-        );
+        final chatId = _requiredChatId(op, OutboxKind.deleteMessages);
+        try {
+          await _push.pushDeleteMessages(
+            chatId,
+            deletedMessageIds(op),
+            onlyEmpty: deletesOnlyEmpty(op),
+          );
+        } on DioException catch (error) {
+          // Not final, as far as anyone can tell, so it is asked again, but not
+          // for ever: parked, it no longer holds up what the chat has to send.
+          final status = error.response?.statusCode;
+          if (op.attempts + 1 < 5 || (status != 401 && status != 403)) rethrow;
+          throw SyncTerminalException(
+            statusCode: status,
+            message: 'deleteChatMessages refused',
+            mayRecover: true,
+          );
+        }
         break;
       case OutboxKind.folderUpsert:
         final payload = decodeOutboxPayload(op.payload);

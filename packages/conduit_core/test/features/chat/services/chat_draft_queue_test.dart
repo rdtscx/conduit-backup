@@ -45,6 +45,8 @@ import 'package:riverpod/misc.dart' show Override;
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
+import '../../../support/chat_app.dart' show questionRows;
+
 class _SeededActive extends ActiveConversationNotifier {
   _SeededActive(this.initial);
 
@@ -327,11 +329,12 @@ Future<void> _seedChat(AppDatabase db, String chatId) => db
         title: chatId,
         createdAt: 1,
         updatedAt: 1,
+        userId: const Value('someone-else'),
         bodySynced: const Value(true),
       ),
     );
 
-/// One signed-in session viewing a chat whose response is still running.
+/// A session viewing a running chat, another's: the server deletes there first.
 class _Session {
   _Session._(this.container, this.db, this.api, this.engine, this._wires);
 
@@ -346,7 +349,6 @@ class _Session {
   _wires;
 
   static const chatId = 'chat-1';
-
   static Future<_Session> start({
     bool advanced = true,
     bool online = true,
@@ -506,10 +508,8 @@ class _Session {
   /// Gives anything that was going to happen the chance to.
   Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 80));
 
-  Future<List<MessageRow>> sentUserRows([String chat = chatId]) async =>
-      (await db.messagesDao.getForChat(
-        chat,
-      )).where((row) => row.role == 'user').toList();
+  Future<List<MessageRow>> sentUserRows([String chat = chatId]) =>
+      questionRows(db, chat);
 
   Future<List<OutboxOp>> completions([String chat = chatId]) async =>
       (await db.outboxDao.pendingForChat(
@@ -2460,8 +2460,8 @@ void main() {
       hold.complete();
       await pumpEventQueue();
 
-      // While it is out, a message is sent and stopped; the server has not
-      // taken that Stop yet.
+      // Meanwhile one is sent and stopped; the server has not taken that yet.
+      s.container.listen(openChatAnswersProvider, (_, _) {});
       await s.container.read(_sendOrdinaryMessage)('sent meanwhile');
       final stop = s.api.stopGate = Completer<void>();
       addTearDown(() {

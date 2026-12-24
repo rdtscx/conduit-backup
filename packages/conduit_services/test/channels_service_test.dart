@@ -90,6 +90,70 @@ void main() {
     },
   );
 
+  group('a new channel asked for without a client, by a signed-in account,',
+      () {
+    late _NewChannels api;
+    late Completer<ServerConfig?> configRead;
+    late ProviderContainer container;
+    late ChannelsService channels;
+    var back = false;
+
+    setUp(() {
+      api = _NewChannels();
+      back = false;
+      configRead = Completer<ServerConfig?>();
+      final session = Object();
+      container = ProviderContainer(
+        retry: (_, _) => null,
+        overrides: [
+          socketServiceProvider.overrideWithValue(_Socket()),
+          apiServiceProvider.overrideWith((ref) => back ? api : null),
+          activeServerProvider.overrideWith((ref) => configRead.future),
+          openWebUiAuthSessionEpochProvider.overrideWithValue(session),
+          settledActiveAccountIdProvider.overrideWith(_SettledAccount.new),
+          currentUserProvider2.overrideWithValue(null),
+          channelsListProvider.overrideWith(_Listed.new),
+          userPermissionsProvider.overrideWith(
+            (ref) async => const <String, dynamic>{},
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      channels = ChannelsService(container, events: EventBus());
+    });
+
+    Future<ChannelList> make() => channels.save(
+      const ChannelEdit(name: 'Seed swap', private: false),
+    );
+
+    test('waits for the one on its way', () async {
+      final making = make();
+      await pumpEventQueue();
+      back = true;
+      container.invalidate(apiServiceProvider);
+      configRead.complete(null);
+
+      expect((await making).channels.first.name, 'Seed swap');
+      expect(api.created, ['Seed swap']);
+    });
+
+    test('is refused for want of a connection when none comes', () async {
+      final refused = expectLater(
+        make(),
+        throwsA(
+          isA<RpcError>().having(
+            (e) => e.code,
+            'code',
+            ConduitErrorCodes.connectionFailed,
+          ),
+        ),
+      );
+      await pumpEventQueue();
+      configRead.completeError(StateError('the settings could not be read'));
+      await refused;
+    });
+  });
+
   List<ChannelPosted> posted() => <ChannelPosted>[
     for (final envelope in heard)
       if (envelope.event == ConduitEvents.channelsPosted)
@@ -223,11 +287,13 @@ void main() {
   test('the channel in front of the user is read as messages come', () async {
     await container.read(channelsListProvider.future);
     await channels.focus('c1');
+    expect(socket.emitted.where((e) => e == 'events:channel'), hasLength(1));
     socket.channel(message('c1', 'm5'));
     await settle();
     expect(unread('c1'), 0);
     expect(posted(), isEmpty);
-    expect(socket.emitted.where((e) => e == 'events:channel'), isNotEmpty);
+    // Its messages tell the server, once they are loaded and none is missing.
+    expect(socket.emitted.where((e) => e == 'events:channel'), hasLength(1));
     // Once it is not, the next one counts.
     await channels.focus(null);
     socket.channel(message('c1', 'm6'));
@@ -299,8 +365,14 @@ void main() {
     await container.read(channelsListProvider.future);
     await channels.focus('c1', window: 'w1');
     await channels.focus('c2', window: 'w2');
+    // A window that shows no channel says so, and one that is gone.
+    await channels.focus(null, window: 'w1');
+    expect(onScreen(), ['c2']);
     channels.forgetWindow('w1');
     expect(onScreen(), ['c2']);
+    await channels.focus(null, window: 'w2');
+    expect(onScreen(), isEmpty);
+    await channels.focus('c2', window: 'w2');
     channels.forgetWindow('w2');
     expect(onScreen(), isEmpty);
   });
@@ -356,6 +428,7 @@ void main() {
     expect(unread('c1'), 1);
     await channels.markRead('c1');
     expect(shown(), 9);
+    expect(unread('c1'), 0);
   });
 
   test('a list a window shows is patched with what changed', () async {
@@ -431,6 +504,7 @@ void main() {
         socketServiceProvider.overrideWithValue(socket),
         apiServiceProvider.overrideWithValue(api),
         settledActiveAccountIdProvider.overrideWith(_SettledAccount.new),
+        isAuthenticatedProvider2.overrideWithValue(true),
         openWebUiAuthSessionEpochProvider.overrideWith((ref) => account),
         currentUserProvider2.overrideWithValue(
           const User(
@@ -478,6 +552,34 @@ void main() {
     await expectLater(opening, expired);
     expect(container.read(activeChannelProvider), isNull);
     expect(socket.emitted, isEmpty);
+
+    // A clicked link: its channel goes to the window, or the refusal does.
+    Future<ChannelLinkTarget> clicked(String url) => channels.resolveLink(url);
+    expect(
+      await clicked('https://home.invalid/channels/c9?thread=m7'),
+      const ChannelLinkTarget(channelId: 'c9', threadId: 'm7'),
+    );
+    expect(
+      await clicked('https://example.com/channels/c9'),
+      const ChannelLinkTarget(),
+    );
+    api.channel = Completer<Map<String, dynamic>>();
+    final following = clicked('/channels/c9');
+    anotherAccount();
+    api.channel.complete(seedSwap);
+    await expectLater(following, expired);
+    api.refusal = 403;
+    await expectLater(
+      clicked('/channels/c9'),
+      throwsA(
+        isA<RpcError>().having(
+          (e) => e.code,
+          'code',
+          ConduitErrorCodes.notFound,
+        ),
+      ),
+    );
+    api.refusal = null;
 
     // An app's answer for the asker alone comes after the switch.
     final pressing = channels.appAction(
@@ -634,13 +736,26 @@ final class _Api extends ApiService {
   _Api() : super(serverConfig: _server, workerManager: WorkerManager());
 
   var channel = Completer<Map<String, dynamic>>();
+
+  /// The status every channel read is refused with, when set.
+  int? refusal;
   final interaction = Completer<Map<String, dynamic>>();
 
   @override
   Future<Map<String, dynamic>> getChannel(
     String channelId, {
     ApiAuthSnapshot? authSnapshot,
-  }) => channel.future;
+  }) async {
+    if (refusal case final status?) {
+      final request = RequestOptions(path: '/api/v1/channels/$channelId');
+      throw DioException.badResponse(
+        statusCode: status,
+        requestOptions: request,
+        response: Response(requestOptions: request, statusCode: status),
+      );
+    }
+    return channel.future;
+  }
 
   @override
   Future<Map<String, dynamic>?> getChannelMessage(
@@ -662,6 +777,36 @@ final class _Api extends ApiService {
     required String messageId,
     required String actionId,
   }) => interaction.future;
+}
+
+class _NewChannels extends ApiService {
+  _NewChannels()
+    : super(
+        serverConfig: const ServerConfig(
+          id: 'garden',
+          name: 'Garden',
+          url: 'https://garden.invalid',
+        ),
+        workerManager: WorkerManager(),
+      );
+
+  final created = <String>[];
+
+  @override
+  Future<Map<String, dynamic>> createChannel({
+    required String name,
+    String? type,
+    String? description,
+    bool? isPrivate,
+    Map<String, dynamic>? data,
+    Map<String, dynamic>? meta,
+    List<Map<String, dynamic>>? accessGrants,
+    List<String>? groupIds,
+    List<String>? userIds,
+  }) async {
+    created.add(name);
+    return <String, dynamic>{'id': 'made', 'name': name, 'type': type};
+  }
 }
 
 class _Listed extends ChannelsList {
@@ -706,6 +851,9 @@ class _Socket implements SocketService {
 
   @override
   bool get isConnected => true;
+
+  @override
+  String? get signedInUserId => 'me';
 
   void channel(Map<String, dynamic> event) {
     for (final handler in List.of(_channel)) {

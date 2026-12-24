@@ -526,6 +526,10 @@ abstract final class ConduitMethods {
   /// ends nothing.
   static const String composerCancelToolSignIn = 'composer.cancelToolSignIn';
 
+  /// Signs the user out of a tool with `signedIn`, on the server. Answers
+  /// once `composer.options` says so.
+  static const String composerSignOutTool = 'composer.signOutTool';
+
   // drafts.*, queue.*, mentions.*, skills.*, context.*, files.* -- what
   // the composer holds and draws on.
 
@@ -1476,6 +1480,12 @@ abstract final class ConduitMethods {
   /// Opens a channel's pane: the channel as it shows there, and what the
   /// user may do to its members. Marks it read and starts listening to it.
   static const String channelsOpen = 'channels.open';
+
+  /// The channel, and the thread in it, that a link clicked in a message
+  /// opens, for the account in charge. Only reads: opening it is
+  /// `channels.open`. Refused with `resource.notFound` when the account may
+  /// not see what the link names.
+  static const String channelsResolveLink = 'channels.resolveLink';
 
   /// The channel in front of the user now, or none: its new messages are
   /// read as they come, and it neither counts as unread nor notifies.

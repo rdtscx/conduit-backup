@@ -443,6 +443,11 @@ class ChannelSocketHandler extends _$ChannelSocketHandler {
     int generation,
   ) async {
     try {
+      final channel = channelMessagesProvider(channelId);
+      if (data case {'id': final String id, 'data': true}
+          when ref.read(channel.exists)) {
+        ref.read(channel.notifier).messageComing(id);
+      }
       final message = await _parseHydratedMessage(channelId, data, generation);
       if (message == null || !_ownsSubscription(channelId, generation)) {
         return;
@@ -453,6 +458,9 @@ class ChannelSocketHandler extends _$ChannelSocketHandler {
         (messages) => messages.prependMessage(message),
         (thread) => thread.prependMessage(message),
       );
+      if ((message.parentId ?? '').isNotEmpty && ref.read(channel.exists)) {
+        ref.read(channel.notifier).noteReply(message);
+      }
     } catch (e, st) {
       _logHydratedMessageError('prepend', channelId, data, e, st);
     }

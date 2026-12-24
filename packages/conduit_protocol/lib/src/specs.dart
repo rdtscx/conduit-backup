@@ -1056,6 +1056,12 @@ abstract final class ConduitMethodSpecs {
         params: ToolSignInCancel.fromJson,
         result: CancelledResult.fromJson,
       );
+  static const composerSignOutTool =
+      ConduitMethodSpec<ToolSignInStart, OkResult>(
+        ConduitMethods.composerSignOutTool,
+        params: ToolSignInStart.fromJson,
+        result: OkResult.fromJson,
+      );
   // drafts.*, queue.*, mentions.*, skills.*, context.*, files.*
 
   static const draftsGet = ConduitMethodSpec<DraftRef, Draft>(
@@ -2049,6 +2055,12 @@ abstract final class ConduitMethodSpecs {
     params: ChannelRef.fromJson,
     result: ChannelDetails.fromJson,
   );
+  static const channelsResolveLink =
+      ConduitMethodSpec<ChannelLinkRef, ChannelLinkTarget>(
+        ConduitMethods.channelsResolveLink,
+        params: ChannelLinkRef.fromJson,
+        result: ChannelLinkTarget.fromJson,
+      );
   static const channelsFocus = ConduitMethodSpec<ChannelFocus, OkResult>(
     ConduitMethods.channelsFocus,
     params: ChannelFocus.fromJson,
@@ -3236,6 +3248,7 @@ abstract final class ConduitMethodSpecs {
         composerBeginToolSignIn,
         composerCompleteToolSignIn,
         composerCancelToolSignIn,
+        composerSignOutTool,
         draftsGet,
         draftsSave,
         queueGet,
@@ -3411,6 +3424,7 @@ abstract final class ConduitMethodSpecs {
         channelsMarkRead,
         channelsMembers,
         channelsOpen,
+        channelsResolveLink,
         channelsFocus,
         channelsSetMuted,
         channelsMentions,

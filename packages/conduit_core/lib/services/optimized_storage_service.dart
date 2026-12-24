@@ -2320,6 +2320,7 @@ class OptimizedStorageService {
                 when browserSessionReplacement == null)
               (accountId: targetConfig.id, session: session),
           ];
+          await _forgetClearedPastedTokenUnlocked(targetConfig.id);
           return true;
         } on _StagedAuthAttemptSuperseded catch (commitError) {
           if (persistenceStarted) {
@@ -2698,6 +2699,7 @@ class OptimizedStorageService {
             rethrow;
           }
           dropped = _droppedBrowserSessions(vaultUndo);
+          await _forgetClearedPastedTokenUnlocked(candidate.id);
           return true;
         } on _StagedAuthAttemptSuperseded catch (commitError) {
           if (persistenceStarted) {
@@ -3475,7 +3477,6 @@ class OptimizedStorageService {
           for (final entry in config.customHeaders.entries)
             if (isCapturedSessionHeader(entry.key)) entry.key: entry.value,
         };
-        if (captured.isEmpty) return false;
         // Only while the account it was captured for is the one in charge:
         // a switch since, even between two signed-out accounts, keeps it.
         final activeId = _effectiveActiveServerId(
@@ -3509,7 +3510,7 @@ class OptimizedStorageService {
       );
 
   /// Records that [accountId] is [userId]'s account, once a sign-in to it
-  /// has been proved; its pasted-token fact goes with it ([_AccountFacts]).
+  /// has been proved ([_AccountFacts]).
   Future<void> bindAccountUser(String accountId, String userId) =>
       _bindAccountUser(accountId, userId);
 
@@ -4294,6 +4295,7 @@ class OptimizedStorageService {
           final merged = target.copyWith(
             isActive: true,
             userId: target.userId ?? source.userId,
+            lastSignedInWithPastedToken: source.lastSignedInWithPastedToken,
             capturedHeaders: {
               ...target.capturedHeaders,
               ...source.capturedHeaders,
@@ -5422,7 +5424,8 @@ class OptimizedStorageService {
   ///
   /// - a step fails (a delete, a vault read, the marker, the purge, or the
   ///   purge outlasting [signOutWebViewPurgeLimit]): every saved sign-in is
-  ///   cleared in this hold and the marker kept;
+  ///   cleared in this hold and the marker kept. A purge left to the next
+  ///   sign-in page ([CookieJarPort.clearBeforeNextSignIn]) counts as done;
   /// - whose the live slots are cannot be told (the saved servers or the
   ///   live token unread, the server unknown): they are deleted, as a
   ///   sign-out of the account in use deletes them, and so is [accountId]'s

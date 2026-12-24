@@ -778,15 +778,12 @@ Future<void> runComparisonCompletion(
     first: () => api.getUserSettings(),
     toolIds: toolIds,
     terminalId: terminalId,
+    stored: true,
+    stillOwned: requireOwner,
   );
   final userSettingsData = turnUserSettings.values;
   final userSystemPrompt = _extractSystemPromptFromSettings(userSettingsData);
   requireOwner();
-  _rememberOpenWebUiUserSettings(
-    ref,
-    openWebUiSettingsOwnerKey(ref, api),
-    userSettingsData,
-  );
 
   // A group admitted with the interpreter is sent only while the server still
   // runs it for every one of its models; one that cannot refuses the whole turn.
@@ -888,15 +885,16 @@ Future<void> runComparisonCompletion(
   final toolServers = await _resolveToolServersForRequest(
     ref,
     api: api,
-    userSettings: userSettingsData,
+    turn: turnUserSettings,
     selectedToolIds: toolIds,
-    terminalId: terminalId,
     inOpenChat: live,
     admitted: admittedToolServers,
   );
+  var titleGiven = false;
   requireOwner();
 
   Map<String, dynamic> bgTasks() => turnUserSettings.backgroundTasks(
+    titleGiven: titleGiven,
     shouldGenerateTitle: _shouldGenerateQueuedTitle(
       messages,
       assistantMessageId: primary.assistantMessageId,
@@ -920,7 +918,7 @@ Future<void> runComparisonCompletion(
     promptVars = await _buildOpenWebUiPromptVariablesForRequest(
       ref,
       now: DateTime.now(),
-      userSettings: userSettingsData,
+      turn: turnUserSettings,
       prompts: _openWebUiRequestPrompts(
         requestMessages,
         models: <Model?>[for (final slot in slots) modelFor(slot.model)],
@@ -978,6 +976,7 @@ Future<void> runComparisonCompletion(
         admitted: admittedToolServers,
       );
     }
+    titleGiven = await _named(owner, primary.assistantMessageId);
     final activityMark = ref.read(activeChatIdsProvider.notifier).mark() as int;
     final ChatCompletionSession session;
     try {
@@ -1035,7 +1034,7 @@ Future<void> runComparisonCompletion(
         ref,
         owner: owner,
         slotIds: slotIds,
-        error: chatMessageErrorFor(refusal),
+        error: chatMessageErrorFor(refusal, _openWebUiSource(ref)),
         live: live,
       );
       _checkSessionAfterRefusedCompletion(ref, refusal);
@@ -1337,7 +1336,7 @@ Future<Never> _rejectUnsupportedComparisonInterpreter(
     ref,
     owner: owner,
     slotIds: slotIds,
-    error: chatMessageErrorFor(error),
+    error: chatMessageErrorFor(error, _openWebUiSource(ref)),
     live: live,
   );
   throw SyncTerminalException(message: error.toString());
