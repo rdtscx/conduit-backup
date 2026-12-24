@@ -156,6 +156,18 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
 
   @override
   List<ChatMessage> build() {
+    listenSelf((previous, next) {
+      final answers = answersWithoutTool(next);
+      if (answers.isEmpty ||
+          answersWithoutTool(previous).containsAll(answers)) {
+        return;
+      }
+      // Not while this provider is being built.
+      scheduleMicrotask(() {
+        if (!ref.mounted) return;
+        unawaited(ref.read(toolsListProvider.notifier).refresh());
+      });
+    });
     if (!_initialized) {
       _initialized = true;
       final lifecycle = ref.read(appLifecycleProvider);
@@ -3050,7 +3062,11 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     _finishStreamingProfile(reason: 'cleared');
   }
 
-  void failLastStreamingAssistant(Object error, {String? assistantMessageId}) {
+  void failLastStreamingAssistant(
+    Object error, {
+    String? assistantMessageId,
+    bool persistTurn = true,
+  }) {
     if (state.isEmpty) {
       if (assistantMessageId != null) return;
       // No placeholder to mark failed, but still release any dangling
@@ -3085,7 +3101,10 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
         target.id,
         (message) => message.copyWith(error: chatError),
       );
-      finishStreaming();
+      _completeStreamingMessage(
+        releaseTransport: true,
+        persistTurn: persistTurn,
+      );
       return;
     }
     // Update by id so the error lands on the captured message even if it is no
@@ -3102,6 +3121,11 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
     // unrelated tail.
     retireObsoleteStreamingTransport(target.id);
   }
+
+  /// Nothing here stores [send]'s turn before the chat has it for good.
+  void storeOnlyOnceAccepted(ChatSendPlaceholderHandle send) =>
+      _storedOnceAccepted = send;
+  ChatSendPlaceholderHandle? _storedOnceAccepted;
 
   void setMessages(List<ChatMessage> messages) {
     final kept = {for (final message in messages) message.id};
@@ -4339,6 +4363,10 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
   }) async {
     try {
       await locks.runExclusive(chatId, () async {
+        final held = _storedOnceAccepted;
+        if (held?.assistantMessageId == assistant.id && !held!._storesFailure) {
+          return;
+        }
         await db.messagesDao.upsertLocalEchoTurn(
           chatId: chatId,
           user: trailingUser == null
