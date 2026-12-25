@@ -36,6 +36,8 @@ import 'package:conduit_core/features/direct_connections/services/model_logo_cat
 import 'package:conduit_core/features/hermes/models/hermes_model.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart'
     show hermesFastTierSelectionProvider;
+import 'package:conduit_core/features/librechat/providers/librechat_model_providers.dart'
+    show libreChatModelCatalogProvider;
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
     show libreChatSessionHandleProvider;
 import 'package:conduit_core/features/librechat/models/librechat_model.dart'
@@ -387,17 +389,16 @@ final class ModelsService {
       watchToolSignIns(_container, _announce),
       // What the composers offer beside the model: the server's answers may
       // come after a window has asked for its options.
-      _container.listen<bool>(
+      for (final switchedOn in [
         openWebUiImageGenerationSwitchedOnProvider,
-        (_, _) => _announce(),
-      ),
-      _container.listen<bool>(
+        openWebUiWebSearchSwitchedOnProvider,
         openWebUiCallsSwitchedOnProvider,
-        (_, _) => _announce(),
-      ),
+      ])
+        _container.listen<bool>(switchedOn, (_, _) => _announce()),
     ]);
     List<(String, String)>? last;
     var images = false;
+    var none = false;
     _watches.add(
       _container.listen<AsyncValue<List<core.Model>>>(modelsProvider, (
         _,
@@ -411,8 +412,14 @@ final class ModelsService {
         final previous = last;
         last = entries;
         final offered = showImageGenerationModel(models);
-        final changed = images != offered;
+        // Whether the server has none decides the default where the list of
+        // the other models stays the same.
+        final hasNone = _container
+            .read(modelsProvider.notifier)
+            .openWebUiHasNone;
+        final changed = images != offered || none != hasNone;
         images = offered;
+        none = hasNone;
         if (previous != null && (changed || !_sameEntries(previous, entries))) {
           _announce();
         }
@@ -1144,34 +1151,6 @@ final class ModelsService {
           null;
     } on Object {
       return false;
-    }
-  }
-
-  /// A coding agent selected in another chat is never a fallback.
-  Future<core.Model?> _regularDefault(
-    List<core.Model> models,
-    bool waitForLibreChat,
-  ) async {
-    final id = _defaultIdOrNull();
-    final primary = _container.read(primaryAccountKindProvider);
-    core.Model? among(List<core.Model> models) {
-      final regular = models.where((m) => !isTerminalAgentModel(m));
-      return regular.where((m) => m.id == id).firstOrNull ??
-          unpickedSendModelAmong(regular, primary);
-    }
-
-    final now = among(models);
-    if (!waitForLibreChat ||
-        now != null ||
-        primary != PrimaryAccountKind.libreChat) {
-      return now;
-    }
-    // Sends reconsider the default once the catalog arrives.
-    try {
-      await modelForUnpickedSend(_container.read);
-      return among(await _models());
-    } on Object {
-      return null;
     }
   }
 

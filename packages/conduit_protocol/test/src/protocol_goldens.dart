@@ -57,6 +57,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "codeExecution": false,
     "imageGeneration": false,
     "webSearch": false,
+    "temporaryChatsOnly": false,
     "directConnections": false,
     "mcp": false,
     "serverStt": false,
@@ -114,6 +115,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "codeExecution": false,
     "imageGeneration": false,
     "webSearch": false,
+    "temporaryChatsOnly": false,
     "directConnections": false,
     "mcp": false,
     "serverStt": true,
@@ -164,6 +166,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "codeExecution": false,
   "imageGeneration": false,
   "webSearch": false,
+  "temporaryChatsOnly": false,
   "directConnections": false,
   "mcp": false,
   "serverStt": false,
@@ -204,6 +207,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "codeExecution": true,
   "imageGeneration": true,
   "webSearch": true,
+  "temporaryChatsOnly": false,
   "directConnections": false,
   "mcp": false,
   "serverStt": false,
@@ -244,6 +248,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "codeExecution": false,
   "imageGeneration": false,
   "webSearch": false,
+  "temporaryChatsOnly": false,
   "directConnections": false,
   "mcp": false,
   "serverStt": false,
@@ -284,6 +289,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "codeExecution": false,
   "imageGeneration": false,
   "webSearch": false,
+  "temporaryChatsOnly": false,
   "directConnections": false,
   "mcp": false,
   "serverStt": false,
@@ -329,6 +335,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "codeExecution": false,
   "imageGeneration": false,
   "webSearch": false,
+  "temporaryChatsOnly": false,
   "directConnections": false,
   "mcp": false,
   "serverStt": false,
@@ -1582,6 +1589,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     }
   ],
   "localHistory": true,
+  "historyOffered": true,
   "openWebUiAvailable": true,
   "openWebUiMovedToTether": true,
   "preferred": true,
@@ -7057,6 +7065,12 @@ const Map<String, String> protocolGoldens = <String, String>{
   "chatId": "chat-7c1f0b2a"
 }''',
 
+  'chatChangeRefused': r'''
+{
+  "refusal": "moved",
+  "title": "Tide tables"
+}''',
+
   'openChat': r'''
 {
   "chatId": "chat-7c1f0b2a"
@@ -8279,6 +8293,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "codeExecution": false,
     "imageGeneration": false,
     "webSearch": false,
+    "temporaryChatsOnly": false,
     "directConnections": false,
     "mcp": false,
     "serverStt": false,
@@ -8327,6 +8342,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "codeExecution": false,
     "imageGeneration": false,
     "webSearch": false,
+    "temporaryChatsOnly": false,
     "directConnections": false,
     "mcp": false,
     "serverStt": true,
@@ -8376,6 +8392,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "codeExecution": false,
     "imageGeneration": false,
     "webSearch": false,
+    "temporaryChatsOnly": false,
     "directConnections": false,
     "mcp": false,
     "serverStt": false,
@@ -8425,6 +8442,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "codeExecution": false,
     "imageGeneration": false,
     "webSearch": false,
+    "temporaryChatsOnly": false,
     "directConnections": false,
     "mcp": false,
     "serverStt": false,

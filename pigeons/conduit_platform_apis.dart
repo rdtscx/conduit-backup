@@ -338,6 +338,7 @@ class PlatformNativeSheetOption {
     this.filterGroup,
     this.swatchesArgb,
     this.darkSwatchesArgb,
+    this.sampleLabel,
   });
 
   String id;
@@ -349,13 +350,12 @@ class PlatformNativeSheetOption {
   List<bool> ancestorHasMoreSiblings;
   bool showBranch;
   bool hasMoreSiblings;
-
   String? filterGroup;
-
-  /// Colours (ARGB) that preview the option, such as a palette's, in light
-  /// and dark appearance. Null for an ordinary option.
+  /// Colours (ARGB) that preview a palette, in light and dark appearance.
   List<int>? swatchesArgb;
   List<int>? darkSwatchesArgb;
+  /// Names the play button at the row's end; null for a row without one.
+  String? sampleLabel;
 }
 
 class PlatformNativeSheetTheme {
@@ -1987,16 +1987,16 @@ abstract class NativeChatPageHostApi {
   /// It goes once nothing is presented over it any more.
   void dismiss(bool stepAside);
 
-  /// How loud the dictation hears the person now, 0 to 10, while it
-  /// listens; sent apart from the state, at most a few times a second.
+  /// How loud the dictation hears the person, 0 to 10, a few times a second.
   void dictationLevel(int level);
 
-  /// Presents [picker] from the page, for the composer, which has checked
-  /// the chat takes what it picks: what is picked comes back as an
-  /// `attachFiles` hand-off with [token] as its `revision`, a web page's
-  /// address through `attachWebPage` with [token]. The composer takes it
-  /// only while the chat, account and model it was asked for still show.
-  /// [fileExtensions] limits the Files picker; null: any file.
+  /// Sends [text], what a dictation left in the draft, as Return would.
+  void sendDictation(String text);
+
+  /// Presents [picker] for the composer, which has checked that the chat takes
+  /// it: what is picked comes back with [token], as an `attachFiles` hand-off's
+  /// `revision` or through `attachWebPage`, and is taken only while its chat,
+  /// account and model still show. [fileExtensions], for Files; null: any.
   void presentPicker(
     PlatformNativeChatPicker picker,
     List<String>? fileExtensions,
@@ -2061,12 +2061,10 @@ abstract class UserCertificatesHostApi {
 @HostApi()
 abstract class NativeSheetHostApi {
   void setTheme(PlatformNativeSheetTheme theme);
-
   @async
   bool presentProfileMenu(PlatformNativeProfileSheetConfig config);
 
   bool dismiss();
-
   bool requestAppStoreReview();
 
   @async
@@ -2110,6 +2108,8 @@ abstract class NativeSheetHostApi {
   );
 
   bool applyDetailPatch(PlatformNativeSheetApplyDetailPatchRequest request);
+  /// What the play buttons of the open list [itemId] show; [notice]: why none plays.
+  void updateOptionSamples(String itemId, String? playingId, bool enabled, String stopLabel, String? notice);
 
   /// Closes the open page [detailId] of the native Settings sheet, going
   /// back to the page that opened it. Returns whether it was open.

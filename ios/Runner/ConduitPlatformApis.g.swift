@@ -1476,10 +1476,11 @@ struct PlatformNativeSheetOption: Hashable, CustomStringConvertible {
   var showBranch: Bool
   var hasMoreSiblings: Bool
   var filterGroup: String? = nil
-  /// Colours (ARGB) that preview the option, such as a palette's, in light
-  /// and dark appearance. Null for an ordinary option.
+  /// Colours (ARGB) that preview a palette, in light and dark appearance.
   var swatchesArgb: [Int64]? = nil
   var darkSwatchesArgb: [Int64]? = nil
+  /// Names the play button at the row's end; null for a row without one.
+  var sampleLabel: String? = nil
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -1496,6 +1497,7 @@ struct PlatformNativeSheetOption: Hashable, CustomStringConvertible {
     let filterGroup: String? = nilOrValue(pigeonVar_list[9])
     let swatchesArgb: [Int64]? = nilOrValue(pigeonVar_list[10])
     let darkSwatchesArgb: [Int64]? = nilOrValue(pigeonVar_list[11])
+    let sampleLabel: String? = nilOrValue(pigeonVar_list[12])
 
     return PlatformNativeSheetOption(
       id: id,
@@ -1509,7 +1511,8 @@ struct PlatformNativeSheetOption: Hashable, CustomStringConvertible {
       hasMoreSiblings: hasMoreSiblings,
       filterGroup: filterGroup,
       swatchesArgb: swatchesArgb,
-      darkSwatchesArgb: darkSwatchesArgb
+      darkSwatchesArgb: darkSwatchesArgb,
+      sampleLabel: sampleLabel
     )
   }
   func toList() -> [Any?] {
@@ -1526,13 +1529,14 @@ struct PlatformNativeSheetOption: Hashable, CustomStringConvertible {
       filterGroup,
       swatchesArgb,
       darkSwatchesArgb,
+      sampleLabel,
     ]
   }
   static func == (lhs: PlatformNativeSheetOption, rhs: PlatformNativeSheetOption) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return ConduitPlatformApisPigeonInternal.deepEquals(lhs.id, rhs.id) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.label, rhs.label) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.subtitle, rhs.subtitle) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.sfSymbol, rhs.sfSymbol) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.enabled, rhs.enabled) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.destructive, rhs.destructive) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.ancestorHasMoreSiblings, rhs.ancestorHasMoreSiblings) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.showBranch, rhs.showBranch) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.hasMoreSiblings, rhs.hasMoreSiblings) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.filterGroup, rhs.filterGroup) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.swatchesArgb, rhs.swatchesArgb) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.darkSwatchesArgb, rhs.darkSwatchesArgb)
+    return ConduitPlatformApisPigeonInternal.deepEquals(lhs.id, rhs.id) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.label, rhs.label) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.subtitle, rhs.subtitle) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.sfSymbol, rhs.sfSymbol) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.enabled, rhs.enabled) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.destructive, rhs.destructive) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.ancestorHasMoreSiblings, rhs.ancestorHasMoreSiblings) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.showBranch, rhs.showBranch) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.hasMoreSiblings, rhs.hasMoreSiblings) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.filterGroup, rhs.filterGroup) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.swatchesArgb, rhs.swatchesArgb) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.darkSwatchesArgb, rhs.darkSwatchesArgb) && ConduitPlatformApisPigeonInternal.deepEquals(lhs.sampleLabel, rhs.sampleLabel)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -1549,10 +1553,11 @@ struct PlatformNativeSheetOption: Hashable, CustomStringConvertible {
     ConduitPlatformApisPigeonInternal.deepHash(value: filterGroup, hasher: &hasher)
     ConduitPlatformApisPigeonInternal.deepHash(value: swatchesArgb, hasher: &hasher)
     ConduitPlatformApisPigeonInternal.deepHash(value: darkSwatchesArgb, hasher: &hasher)
+    ConduitPlatformApisPigeonInternal.deepHash(value: sampleLabel, hasher: &hasher)
   }
 
   public var description: String {
-    return "PlatformNativeSheetOption(id: \(String(describing: id)), label: \(String(describing: label)), subtitle: \(String(describing: subtitle)), sfSymbol: \(String(describing: sfSymbol)), enabled: \(String(describing: enabled)), destructive: \(String(describing: destructive)), ancestorHasMoreSiblings: \(String(describing: ancestorHasMoreSiblings)), showBranch: \(String(describing: showBranch)), hasMoreSiblings: \(String(describing: hasMoreSiblings)), filterGroup: \(String(describing: filterGroup)), swatchesArgb: \(String(describing: swatchesArgb)), darkSwatchesArgb: \(String(describing: darkSwatchesArgb)))"
+    return "PlatformNativeSheetOption(id: \(String(describing: id)), label: \(String(describing: label)), subtitle: \(String(describing: subtitle)), sfSymbol: \(String(describing: sfSymbol)), enabled: \(String(describing: enabled)), destructive: \(String(describing: destructive)), ancestorHasMoreSiblings: \(String(describing: ancestorHasMoreSiblings)), showBranch: \(String(describing: showBranch)), hasMoreSiblings: \(String(describing: hasMoreSiblings)), filterGroup: \(String(describing: filterGroup)), swatchesArgb: \(String(describing: swatchesArgb)), darkSwatchesArgb: \(String(describing: darkSwatchesArgb)), sampleLabel: \(String(describing: sampleLabel)))"
   }
 }
 
@@ -7058,15 +7063,14 @@ protocol NativeChatPageHostApi {
   /// Takes the page away: sliding out when [stepAside], at once otherwise.
   /// It goes once nothing is presented over it any more.
   func dismiss(stepAside: Bool) throws
-  /// How loud the dictation hears the person now, 0 to 10, while it
-  /// listens; sent apart from the state, at most a few times a second.
+  /// How loud the dictation hears the person, 0 to 10, a few times a second.
   func dictationLevel(level: Int64) throws
-  /// Presents [picker] from the page, for the composer, which has checked
-  /// the chat takes what it picks: what is picked comes back as an
-  /// `attachFiles` hand-off with [token] as its `revision`, a web page's
-  /// address through `attachWebPage` with [token]. The composer takes it
-  /// only while the chat, account and model it was asked for still show.
-  /// [fileExtensions] limits the Files picker; null: any file.
+  /// Sends [text], what a dictation left in the draft, as Return would.
+  func sendDictation(text: String) throws
+  /// Presents [picker] for the composer, which has checked that the chat takes
+  /// it: what is picked comes back with [token], as an `attachFiles` hand-off's
+  /// `revision` or through `attachWebPage`, and is taken only while its chat,
+  /// account and model still show. [fileExtensions], for Files; null: any.
   func presentPicker(picker: PlatformNativeChatPicker, fileExtensions: [String]?, token: Int64) throws
   /// Shows Tool settings for [targets] (what the composer lists for the
   /// chat's model, tools and filters) in the page's own sheet, over it.
@@ -7134,8 +7138,7 @@ class NativeChatPageHostApiSetup {
     } else {
       dismissChannel.setMessageHandler(nil)
     }
-    /// How loud the dictation hears the person now, 0 to 10, while it
-    /// listens; sent apart from the state, at most a few times a second.
+    /// How loud the dictation hears the person, 0 to 10, a few times a second.
     let dictationLevelChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.conduit.NativeChatPageHostApi.dictationLevel\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       dictationLevelChannel.setMessageHandler { message, reply in
@@ -7151,12 +7154,26 @@ class NativeChatPageHostApiSetup {
     } else {
       dictationLevelChannel.setMessageHandler(nil)
     }
-    /// Presents [picker] from the page, for the composer, which has checked
-    /// the chat takes what it picks: what is picked comes back as an
-    /// `attachFiles` hand-off with [token] as its `revision`, a web page's
-    /// address through `attachWebPage` with [token]. The composer takes it
-    /// only while the chat, account and model it was asked for still show.
-    /// [fileExtensions] limits the Files picker; null: any file.
+    /// Sends [text], what a dictation left in the draft, as Return would.
+    let sendDictationChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.conduit.NativeChatPageHostApi.sendDictation\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      sendDictationChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let textArg = args[0] as! String
+        do {
+          try api.sendDictation(text: textArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      sendDictationChannel.setMessageHandler(nil)
+    }
+    /// Presents [picker] for the composer, which has checked that the chat takes
+    /// it: what is picked comes back with [token], as an `attachFiles` hand-off's
+    /// `revision` or through `attachWebPage`, and is taken only while its chat,
+    /// account and model still show. [fileExtensions], for Files; null: any.
     let presentPickerChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.conduit.NativeChatPageHostApi.presentPicker\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       presentPickerChannel.setMessageHandler { message, reply in
@@ -7393,6 +7410,8 @@ protocol NativeSheetHostApi {
   func presentTextEditor(request: PlatformNativeSheetTextEditorRequest, completion: @escaping (Result<PlatformNativeSheetActionResult?, Error>) -> Void)
   func presentResultSheet(request: PlatformNativeSheetResultRequest, completion: @escaping (Result<PlatformNativeSheetActionResult?, Error>) -> Void)
   func applyDetailPatch(request: PlatformNativeSheetApplyDetailPatchRequest) throws -> Bool
+  /// What the play buttons of the open list [itemId] show; [notice]: why none plays.
+  func updateOptionSamples(itemId: String, playingId: String?, enabled: Bool, stopLabel: String, notice: String?) throws
   /// Closes the open page [detailId] of the native Settings sheet, going
   /// back to the page that opened it. Returns whether it was open.
   func closeDetail(detailId: String) throws -> Bool
@@ -7624,6 +7643,26 @@ class NativeSheetHostApiSetup {
       }
     } else {
       applyDetailPatchChannel.setMessageHandler(nil)
+    }
+    /// What the play buttons of the open list [itemId] show; [notice]: why none plays.
+    let updateOptionSamplesChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.conduit.NativeSheetHostApi.updateOptionSamples\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      updateOptionSamplesChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let itemIdArg = args[0] as! String
+        let playingIdArg: String? = nilOrValue(args[1])
+        let enabledArg = args[2] as! Bool
+        let stopLabelArg = args[3] as! String
+        let noticeArg: String? = nilOrValue(args[4])
+        do {
+          try api.updateOptionSamples(itemId: itemIdArg, playingId: playingIdArg, enabled: enabledArg, stopLabel: stopLabelArg, notice: noticeArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      updateOptionSamplesChannel.setMessageHandler(nil)
     }
     /// Closes the open page [detailId] of the native Settings sheet, going
     /// back to the page that opened it. Returns whether it was open.

@@ -8,6 +8,9 @@ import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/daos/outbox_completion_answers.dart';
 import 'package:conduit_core/database/daos/outbox_dao.dart';
+import 'package:conduit_core/database/daos/outbox_update_edits.dart'
+    show kRefusedRunsAgain;
+import 'package:conduit_core/database/daos/outbox_https_only.dart';
 import 'package:conduit_core/database/daos/outbox_tailscale_release.dart';
 import 'package:conduit_core/database/daos/outbox_timed_deferral.dart';
 import 'package:conduit_core/features/tailscale/providers/tailscale_providers.dart';
@@ -97,6 +100,10 @@ extension QueuedCompletionReason on QueuedCompletionShown {
   bool get settingsUnread =>
       (phase == QueuedCompletionPhase.failed || !isOffline) &&
       isSettingsUnreadError(lastError);
+
+  /// It waits because its server takes messages at its https address only.
+  bool get httpsOnly =>
+      phase == QueuedCompletionPhase.pending && lastError == kHttpsOnlyError;
 }
 
 /// Whether queued answer [info], replayed through [model], offers Retry
@@ -408,6 +415,7 @@ Stream<Map<String, QueuedCompletionInfo>> queuedCompletionInfoByMessage(
 /// (see [queuedCompletionDisplaysOf]): a pending op behind it shows too, as
 /// waiting for what holds it up. So does one [behind] an earlier request of the
 /// chat, whatever that one does: it goes out once that answer has ended.
+/// A refused change it waits behind [runsAgain] with a newer one of the chat.
 ///
 /// A pending op the server has accepted never shows: its answer is being
 /// written there, and Retry and Cancel are for one still to go out.
@@ -416,6 +424,7 @@ QueuedCompletionDisplay? queuedCompletionDisplayOf(
   required bool isOnline,
   OutboxOp? blockedBy,
   bool behind = false,
+  bool runsAgain = false,
 }) {
   final id = _assistantMessageIdFromPayload(op.payload);
   if (id == null) return null;
@@ -436,12 +445,15 @@ QueuedCompletionDisplay? queuedCompletionDisplayOf(
       ? (op.lastError ?? blockedBy?.lastError)
       : op.lastError;
   final parentGone = recorded == kStaleParentError;
-  final lastError = parentGone ? null : recorded;
+  final lastError = parentGone || recorded == kRefusedRunsAgain
+      ? null
+      : recorded;
   return QueuedCompletionDisplay(
     assistantMessageId: id,
     phase: phase,
     parentGone: parentGone,
     changeRefused:
+        !runsAgain &&
         blockedBy?.status == OutboxStatus.failed &&
         blockedBy?.kind != OutboxKind.requestCompletion.name,
     isOffline: lastError == 'offline' || !isOnline,
@@ -528,6 +540,15 @@ _queuedCompletionDisplayEntries(
 }) sync* {
   final stuck = <String, OutboxOp>{};
   final asked = <String>{};
+  // The last update of each chat still to be sent. It takes the refused ones
+  // before it along (`OutboxUpdateEdits.refusedUpdatesBefore`).
+  final updates = <String, int>{
+    for (final op in ops)
+      if (op.chatId case final chatId?
+          when op.kind == OutboxKind.updateChat.name &&
+              op.status != OutboxStatus.failed)
+        chatId: op.seq,
+  };
   for (final op in ops) {
     final chatId = op.chatId;
     final blocker = chatId == null ? null : stuck[chatId];
@@ -537,6 +558,9 @@ _queuedCompletionDisplayEntries(
         isOnline: isOnline,
         blockedBy: blocker,
         behind: chatId != null && !asked.add(chatId),
+        runsAgain:
+            blocker?.kind == OutboxKind.updateChat.name &&
+            (updates[chatId] ?? 0) > blocker!.seq,
       );
       // A stopped one is not sent again: nothing to retry or cancel.
       if (shown != null && !requestCompletionStopped(op.payload)) {
@@ -550,9 +574,11 @@ _queuedCompletionDisplayEntries(
     if (chatId != null &&
         chatDomain &&
         !stuck.containsKey(chatId) &&
-        op.status != OutboxStatus.inFlight &&
+        (op.status != OutboxStatus.inFlight ||
+            op.lastError == kRefusedRunsAgain) &&
         ((op.status == OutboxStatus.failed &&
                 OutboxDao.parkedOpHoldsUpLaterOps(op)) ||
+            op.lastError == kRefusedRunsAgain ||
             _queuedOpIsStuck(op, isOnline: isOnline))) {
       stuck[chatId] = op;
     }
@@ -560,8 +586,8 @@ _queuedCompletionDisplayEntries(
 }
 
 /// A pending op that genuinely waits: offline-deferred, held until
-/// Tailscale connects ([isTailscaleHeld]), refused for settings that could not
-/// be read, put off because the server does not
+/// Tailscale connects ([isTailscaleHeld]), sent on to https by a server set
+/// to http ([kHttpsOnlyError]), refused for settings that could not be read, put off because the server does not
 /// say whether it took the request (`lookForSentTurn`), stalled across
 /// [_queuedCompletionStallAttempts] attempts, or tried and failed with the
 /// connection gone since ([queuedCompletionDisplayOf]). One being sent right
@@ -571,6 +597,7 @@ bool _queuedOpIsStuck(OutboxOp op, {required bool isOnline}) =>
     op.status == OutboxStatus.pending &&
     (op.lastError == 'offline' ||
         isTailscaleHeld(op.lastError) ||
+        op.lastError == kHttpsOnlyError ||
         isSettingsUnreadError(op.lastError) ||
         (op.lastError == kTimedDeferral &&
             !requestCompletionSubmitted(op.payload)) ||
