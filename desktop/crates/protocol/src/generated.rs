@@ -301,6 +301,14 @@ pub struct AccountList {
     /// Where the LibreChat account in use stands.
     #[serde(default = "default_account_list_libre_chat_session")]
     pub libre_chat_session: LibreChatSessionPhase,
+    /// Stands for who is in charge of the chats now: the same words, the same
+    /// account in the same sign-in, or still none. Whatever a window keeps for
+    /// an account goes when they change. A server's name or address, a
+    /// connection and the other accounts don't change them, and neither does
+    /// signing in to the same LibreChat account again: it is one person's. They
+    /// mean nothing else, and are others after a new start.
+    #[serde(default)]
+    pub in_charge: String,
 }
 
 impl Default for AccountList {
@@ -313,6 +321,7 @@ impl Default for AccountList {
             primary: default_account_list_primary(),
             active_libre_chat_account_id: None,
             libre_chat_session: default_account_list_libre_chat_session(),
+            in_charge: Default::default(),
         }
     }
 }
@@ -431,12 +440,15 @@ pub struct AccountChangeResult {
 }
 
 /// Payload of `accounts.changed`: the accounts, or which one is active,
-/// changed. Fetch `accounts.list` for the rest.
+/// changed. Fetch `accounts.list` for the rest. It comes for less than another
+/// account in charge: `inCharge` (`AccountList.inCharge`) tells.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountsChanged {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_account_id: Option<String>,
+    #[serde(default)]
+    pub in_charge: String,
 }
 
 /// The column the user list is sorted by.
@@ -2416,12 +2428,18 @@ pub struct WebSignInStarted {
 }
 
 /// Params for `auth.completeWebSignIn`: the navigation the sign-in window
-/// caught, exactly as it was. Its code and state are secret: no description
-/// of it prints them.
+/// caught, exactly as it was. Its code, state and cookies are secret: no
+/// description of it prints them.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSignInCallback {
     pub callback_url: String,
+    /// The cookies the window would send to the account's address as the
+    /// callback came, by name, when it began at a sign-in proxy
+    /// (`WebSignInStart.proxyCookies`), which may have renewed them since.
+    /// Not taken for any other sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_cookies: Option<BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for WebSignInCallback {
@@ -2953,10 +2971,11 @@ pub struct AutomationDraftState {
 ///    `reasoning`, `toolCalls`, `codeInterpreter` and `details`, any number
 ///    of each; reasoning, tool calls and code-interpreter runs with nothing
 ///    between them may show as one group (`MessageBlockDto.group`);
-/// 5. `error` -- at most one;
-/// 6. `codeExecution` -- one per execution;
-/// 7. `sources` -- at most one;
-/// 8. `followUps` -- at most one, only once the answer is finished.
+/// 5. `madeArtifacts` -- at most one;
+/// 6. `error` -- at most one;
+/// 7. `codeExecution` -- one per execution;
+/// 8. `sources` -- at most one;
+/// 9. `followUps` -- at most one, only once the answer is finished.
 ///
 /// A kind this build does not know (from a newer daemon) is skipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -3045,10 +3064,27 @@ pub enum MessageBlockKind {
     /// without one). Hosts word each state themselves.
     #[serde(rename = "compaction")]
     Compaction,
+    /// The artifacts the answer made or changed with Open WebUI's
+    /// `manage_artifact` tool, which its server keeps
+    /// (`MessageBlockDto.madeArtifacts`): one chip each, which opens its page
+    /// with `embeds.artifact`. Not `ChatMessageDto.artifacts`, which are written
+    /// into the answer's text.
+    #[serde(rename = "madeArtifacts")]
+    MadeArtifacts,
     /// A value this build does not know, from a newer daemon. It decodes
     /// only: it encodes as `"unknown"`, which the daemon refuses.
     #[serde(other, rename = "unknown")]
     Unknown,
+}
+
+/// An artifact Open WebUI's server keeps, as an answer names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MadeArtifactDto {
+    pub id: String,
+    /// The model's words: plain text on one line, never markdown. May be
+    /// empty.
+    pub title: String,
 }
 
 /// What an `EmbedDto` shows.
@@ -3250,6 +3286,9 @@ pub struct MessageBlockDto {
     /// `embeds`: what the answer carries, in order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embeds: Option<Vec<EmbedDto>>,
+    /// `madeArtifacts`: in the order the answer last changed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_artifacts: Option<Vec<MadeArtifactDto>>,
     /// `changedFiles`: each changed file, in the order the tools changed
     /// them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4081,6 +4120,15 @@ pub struct CallState {
     /// was done was. False while the voice still speaks.
     #[serde(default)]
     pub answered_by_voice: bool,
+    /// In a realtime call, whether the voice kept what the user said last to
+    /// itself while the chat's model works on an earlier request, which goes
+    /// on unchanged. False while somebody speaks.
+    #[serde(default)]
+    pub model_missed_words: bool,
+    /// Whether the chat's model works on a request of a realtime call:
+    /// `calls.stopWork` stops it and no other answer, and the call goes on.
+    #[serde(default)]
+    pub can_stop_work: bool,
     /// The meter, 0 to 1: the microphone while listening, the voice while
     /// it speaks (realtime).
     #[serde(default)]
@@ -4127,6 +4175,8 @@ impl Default for CallState {
             transcript: Default::default(),
             reply: Default::default(),
             answered_by_voice: Default::default(),
+            model_missed_words: Default::default(),
+            can_stop_work: Default::default(),
             level: Default::default(),
             muted: Default::default(),
             can_pause: Default::default(),
@@ -4160,6 +4210,9 @@ pub struct CallStart {
     pub folder_id: Option<String>,
     #[serde(default)]
     pub temporary: bool,
+    /// As `SendTurn.earlierMessages`, for a call in such a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier_messages: Option<String>,
 }
 
 /// What `calls.command` asks the window to do for the call.
@@ -4666,6 +4719,10 @@ pub struct ChannelMessages {
     pub messages: Vec<ChannelMessageDto>,
     #[serde(default)]
     pub has_older: bool,
+    /// A thread's newest page: the message it hangs off, which can be older
+    /// than the channel's page. Null when it could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ChannelMessageDto>,
 }
 
 /// Params for `channels.post`.
@@ -6062,6 +6119,13 @@ pub struct ChatMessageDto {
     /// Current assistant rows only. Absent means no footer actions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<AnswerPresentationDto>,
+    /// The links in this answer are its Open WebUI server's (the core's
+    /// `answerLinksAreOpenWebUi`): one to a channel there is asked about with
+    /// `channels.resolveLink`. In any other answer a link is a web link. A
+    /// version, and an answer being written, say it for themselves
+    /// (`ChatMessageVersionDto.openWebUiLinks`, `TurnBlocks.openWebUiLinks`).
+    #[serde(default)]
+    pub open_web_ui_links: bool,
     /// Enabled question actions in menu order (edit, copy, delete). Ignore
     /// unknown ids. Absent or empty means no actions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6174,6 +6238,13 @@ pub struct ChatMessageDto {
     /// On the part owning its answer's action row: every part it acts on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_parts: Option<Vec<String>>,
+    /// On an answer: the message Regenerate, Regenerate With and Retry name
+    /// (`turns.regenerate`) to write it again whole. It is the first of its
+    /// `answerParts` after the last `serverWritten` message above it, which
+    /// stays. Null for this message itself. A comparison's column names its
+    /// own answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regenerate_from: Option<String>,
 }
 
 /// One model's column of a Compare Models answer.
@@ -6329,6 +6400,9 @@ pub struct ChatMessageVersionDto {
     /// Set when this answer failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    /// Its links, as `ChatMessageDto.openWebUiLinks`.
+    #[serde(default)]
+    pub open_web_ui_links: bool,
 }
 
 /// Reply to `chats.get`: one conversation with its transcript.
@@ -7227,30 +7301,6 @@ pub struct ChatShare {
     /// chat's. A LibreChat link opens for whoever has it.
     #[serde(default)]
     pub audience_offered: bool,
-}
-
-/// A chat the account has made a link for, in `chats.shared`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedChatDto {
-    pub chat_id: String,
-    #[serde(default)]
-    pub title: String,
-    /// The link to copy, as `ChatShare.url` builds it; null when the server
-    /// sent no share id or its address is not one a link can be made from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    /// When the link last took the chat as it was (made or updated).
-    #[serde(default)]
-    pub updated_at_ms: i64,
-}
-
-/// Reply to `chats.shared`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedChatList {
-    #[serde(default)]
-    pub chats: Vec<SharedChatDto>,
 }
 
 /// Params for `chats.setArchivedVisible`.
@@ -9096,6 +9146,69 @@ pub struct EmbedDocument {
     pub html: String,
     /// The address to load `html` at.
     pub base_url: String,
+    /// Runs in every frame before the page's own scripts
+    /// (`TailscaleWebViewProxyDto.pageScript`); empty when there is none.
+    #[serde(default)]
+    pub page_script: String,
+}
+
+/// Params for `embeds.artifact`: an artifact as an answer's block named it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactDocumentQuery {
+    pub artifact: MadeArtifactDto,
+    /// `light` or `dark`.
+    #[serde(default = "default_artifact_document_query_theme")]
+    pub theme: String,
+    /// A BCP 47 tag, such as `en` or `pt-BR`.
+    #[serde(default = "default_artifact_document_query_locale")]
+    pub locale: String,
+}
+
+fn default_artifact_document_query_theme() -> String {
+    "light".to_owned()
+}
+
+fn default_artifact_document_query_locale() -> String {
+    "en".to_owned()
+}
+
+/// Reply to `embeds.artifact`: the artifact's page, opened for this account
+/// now, and asked for anew at each tap. Shown, and never stored, logged or
+/// shared. Refused with `args.reason`: `offline`, `signedOut`, `notAllowed`,
+/// `gone`, `tooLarge` or `failed`.
+///
+/// It holds the address it was opened at and what the page saved: no description
+/// of it prints them.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactDocument {
+    /// The page, to load as a string.
+    pub html: String,
+    /// The address to load `html` at.
+    pub base_url: String,
+    /// What the web view may reach, and nothing else, unless `anySite`.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// The page may load from any site, as in Open WebUI's web client: hold the
+    /// web view to no hosts, and leave out the scripts that keep a page from
+    /// the network. Links and windows still go to the user first.
+    #[serde(default)]
+    pub any_site: bool,
+    /// The page asks for files that are not its own, on other sites or elsewhere
+    /// on the server, which it does not get: say that parts of it may be missing.
+    /// Never with `anySite`.
+    #[serde(default)]
+    pub loads_other_sites: bool,
+    /// The artifact in Open WebUI's web client, which asks for a sign-in: what
+    /// Open in Browser and sharing use.
+    pub web_address: String,
+}
+
+impl std::fmt::Debug for ArtifactDocument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ArtifactDocument(<redacted>)")
+    }
 }
 
 /// Wrapper around every notification payload.
@@ -14316,6 +14429,17 @@ pub struct ModelSection {
     pub ids: Vec<String>,
 }
 
+/// Params for `models.refresh`, for a picker that opens and for Sync Now. Its
+/// answer waits for no list: `models.changed` tells what the reading brought.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshModels {
+    /// The person asked for it (Sync Now): read now, not only once the list is
+    /// a minute old, as for a picker that opens.
+    #[serde(default)]
+    pub asked: bool,
+}
+
 /// Params for `models.setPinned`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -14757,6 +14881,9 @@ pub struct NoteDetach {
 /// `baseOps` is that page as the editor last loaded or saved it. A file
 /// the stored page gained since (a recording attached meanwhile) is kept,
 /// and a file link the user took out stays out, as the phone merges them.
+/// It and `baseTitle` are what the editor shows, not only what an answer
+/// brought: a text stored there since is kept in a conflict copy, and a new
+/// title stays unless `title` differs from `baseTitle` too.
 ///
 /// Refusals, as errors: `resource.conflict` with `reason: readOnly` when
 /// the account may no longer edit the note (the text stays in the
@@ -14788,6 +14915,8 @@ pub struct NoteSave {
     pub page_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_ops: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
 }
@@ -15655,8 +15784,11 @@ pub struct QueueState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<String>,
     /// The same reason for a UI to say in its own language, as the `args` of
-    /// a refused `turns.send` name it: `reason` (`fileRefused`), `refusal`
-    /// (which file reason) and the `name` and `limit` its sentence takes.
+    /// a refused `turns.send` name it: `reason` `fileRefused` with `refusal`
+    /// (which file reason) and the `name` and `limit` its sentence takes, or
+    /// why the chat's backend took no turn (`backend` and `reason`, `reason`
+    /// alone, or `model` alone for a model that is gone), or what to ask first
+    /// (`earlierMessagesNotSent`, `SendTurn.earlierMessages`).
     /// Null where there is none; `refusal` is for one a UI does not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal_args: Option<BTreeMap<String, String>>,
@@ -15747,6 +15879,18 @@ pub struct QueueAdd {
 pub struct QueueDraftRef {
     pub chat_id: String,
     pub draft_id: String,
+}
+
+/// Params for `queue.retry`: chat `id`'s queue.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueRetry {
+    pub id: String,
+    /// As `SendTurn.earlierMessages`: messages that wait in a temporary chat a
+    /// Direct or Apple model was asked in last, for a model of the account's.
+    /// Refused without it, they stay as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier_messages: Option<String>,
 }
 
 /// Params for `queue.removeFile`: one file of a queued draft, by its
@@ -16141,10 +16285,9 @@ pub enum ServerReachability {
 
 /// The live state of the active server, as opposed to its stored config.
 ///
-/// One call serves two screens that otherwise duplicate each other: the
-/// version gate needs `version` and `isVersionSupported`, the connection-issue
-/// page needs `reachability` and `errorCode`, and both need to know whether
-/// there is an active server at all.
+/// One call serves the notice about a newer server (`versionNotice`) and the
+/// connection-issue page (`reachability` and `errorCode`); both need to know
+/// whether there is an active server at all.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerStatus {
@@ -16163,6 +16306,12 @@ pub struct ServerStatus {
     /// than letting them through.
     #[serde(default = "default_server_status_is_version_supported")]
     pub is_version_supported: bool,
+    /// Whether to say that this server is newer than `maxSupportedVersion`:
+    /// it is, and the notice was not put away for this server and version
+    /// (`servers.dismissVersionNotice`). A notice only: the server is used all
+    /// the same.
+    #[serde(default)]
+    pub version_notice: bool,
     /// The newest server version this build is known to work with, so the
     /// warning can name it rather than saying "too new".
     pub max_supported_version: String,
@@ -16191,6 +16340,16 @@ fn default_server_status_is_version_supported() -> bool {
 
 fn default_server_status_takes_pasted_token() -> bool {
     true
+}
+
+/// Params for `servers.dismissVersionNotice`: `ServerStatus.activeServerId`
+/// and `ServerStatus.version` of the status whose notice was put away.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerVersionRef {
+    pub server_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// Why an address of a saved server cannot be used, or why it was not
@@ -17719,6 +17878,30 @@ pub struct SharedLinkChatDto {
     pub can_clone: bool,
 }
 
+/// A chat the account has made a link for, in `chats.shared`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedChatDto {
+    pub chat_id: String,
+    #[serde(default)]
+    pub title: String,
+    /// The link to copy, as `ChatShare.url` builds it; null when the server
+    /// sent no share id or its address is not one a link can be made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// When the link last took the chat as it was (made or updated).
+    #[serde(default)]
+    pub updated_at_ms: i64,
+}
+
+/// Reply to `chats.shared`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedChatList {
+    #[serde(default)]
+    pub chats: Vec<SharedChatDto>,
+}
+
 /// Where a reading is: the phone's `TtsPlaybackStatus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SpeechStatus {
@@ -18126,7 +18309,8 @@ pub enum UiRequestKind {
     /// `Cmd/Ctrl+Alt+Enter` / `Backspace`.
     #[serde(rename = "toolApproval")]
     ToolApproval,
-    /// Open WebUI asked the user a free-text question mid-turn.
+    /// Open WebUI asked the user a free-text question mid-turn. With
+    /// `detail.chatId` it is shown and answered with that chat only.
     #[serde(rename = "inputPrompt")]
     InputPrompt,
     /// An MCP server is requesting authorization for a capability.
@@ -18552,6 +18736,11 @@ pub struct TailscaleWebViewProxyDto {
     pub match_domains: Vec<String>,
     #[serde(default)]
     pub excluded_domains: Vec<String>,
+    /// Runs in every frame before the page's own scripts: it keeps a page of
+    /// a server set to Always off WebRTC, which the proxy doesn't carry.
+    /// Empty when no server is.
+    #[serde(default)]
+    pub page_script: String,
 }
 
 impl std::fmt::Debug for TailscaleWebViewProxyDto {
@@ -18570,6 +18759,7 @@ impl Default for TailscaleWebViewProxyDto {
             password: Default::default(),
             match_domains: Default::default(),
             excluded_domains: Default::default(),
+            page_script: Default::default(),
         }
     }
 }
@@ -18648,6 +18838,10 @@ pub struct TerminalAttach {
     /// another model than the chat's shows a file. Null for the scope's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
+    /// The account it is asked for: refused with `auth.sessionExpired` once
+    /// another is in use. Null for whichever is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
 }
 
 /// What a terminal's listening port opens in.
@@ -18740,6 +18934,10 @@ pub struct TerminalFileContent {
     pub name: String,
     #[serde(default = "default_terminal_file_content_content_type")]
     pub content_type: String,
+    /// The file that was read, for a download of the same one: what a
+    /// relative path names changes with the terminal's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -18821,6 +19019,10 @@ pub struct TerminalPreview {
     /// page (the core's `terminalPreviewNavigationScript`).
     #[serde(default)]
     pub scripts: Vec<String>,
+    /// The terminal the page comes from, which `url` doesn't say: what a web
+    /// view showing the preview asks `tailscale.webviewProxy` with.
+    #[serde(default)]
+    pub server: String,
 }
 
 /// Payload of `terminal.displayFile`: a model's tool asks to show a file
@@ -18833,6 +19035,10 @@ pub struct TerminalDisplayFile {
     /// For a PDF, the 1-based page to open at; null for the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<i64>,
+    /// The model whose answer shows it: a terminal made per model is its own.
+    /// Null when it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
 }
 
 /// Params for `terminal.watch`: keep `path`'s listing and the listening
@@ -18990,12 +19196,30 @@ pub struct SendTurn {
     /// (`invalidParams`).
     #[serde(default)]
     pub follow_up: bool,
+    /// In a temporary chat a Direct connection or an Apple model was asked in
+    /// last, a turn on a model of the account's is refused (`conflict`,
+    /// `earlierMessagesNotSent`), writing nothing: everything said in the chat
+    /// would go to that account's server, which has not been sent it. The
+    /// refusal's args are what to ask the person: `server`, its saved name;
+    /// `serverHost`, where another account has that name too; `model`;
+    /// `documents`, where the chat has some, whose text stays on this device;
+    /// and `onlyTemporary`, where every chat of the account is temporary.
+    ///
+    /// After a yes, the same message with this set to the refusal's
+    /// `agreement`. The chat goes on as another temporary chat, the account's:
+    /// `route.remap` names it, as does the answer. A yes holds for the chat as
+    /// it was then: one that has changed is refused again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier_messages: Option<String>,
 }
 
 /// Reply to `turns.send`.
 ///
-/// The call returns as soon as the server has accepted the request; the
-/// answer arrives as `turn.delta` events. Blocking until completion would
+/// The call returns as soon as the message will not be lost: the server has
+/// accepted the request, or the message is stored on this device and goes by
+/// itself later (offline, or once the account signs in again). The words are
+/// the chat's from then on, not to be put back to send. The answer arrives as
+/// `turn.delta` events. Blocking until completion would
 /// make a two-minute reply a two-minute RPC, and lose every token that
 /// arrived before it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -19225,6 +19449,10 @@ pub struct TurnBlocks {
     /// null when the turn has not touched it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tasks: Option<Vec<ChatTaskDto>>,
+    /// Its links, as `ChatMessageDto.openWebUiLinks`; null when the answer
+    /// can't be read any more: what was said before stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_web_ui_links: Option<bool>,
     /// Only for a session that asked for `ConduitFeatures.turnDeltaAppend`,
     /// on every frame, with `blocks` empty. `artifacts` and `tasks` stay
     /// whole.
@@ -21393,10 +21621,7 @@ pub mod methods {
     }
 
     /// Live state of the active server: capabilities, version, reachability.
-    ///
-    /// Distinct from `accounts.list`, which reports stored configuration. This
-    /// one is about what the server is doing right now, and is what the version
-    /// gate and the connection-issue page both read.
+    /// `accounts.list` reports what is stored; this asks the server.
     ///
     /// `servers.status`: no params -> ServerStatus.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -21406,6 +21631,18 @@ pub mod methods {
         const NAME: &'static str = "servers.status";
         type Params = NoParams;
         type Result = super::ServerStatus;
+    }
+
+    /// Puts `ServerStatus.versionNotice` away for one server and version.
+    ///
+    /// `servers.dismissVersionNotice`: ServerVersionRef -> OkResult.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct ServersDismissVersionNotice;
+
+    impl RpcMethod for ServersDismissVersionNotice {
+        const NAME: &'static str = "servers.dismissVersionNotice";
+        type Params = super::ServerVersionRef;
+        type Result = super::OkResult;
     }
 
     /// The current session, without a token.
@@ -23161,6 +23398,18 @@ pub mod methods {
         type Result = super::ModelList;
     }
 
+    /// Reads the lists behind `models.list` again (`RefreshModels`).
+    ///
+    /// `models.refresh`: RefreshModels -> no result.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct ModelsRefresh;
+
+    impl RpcMethod for ModelsRefresh {
+        const NAME: &'static str = "models.refresh";
+        type Params = super::RefreshModels;
+        type Result = NoResult;
+    }
+
     /// Chooses the model new turns use. Persisted with the account, so the
     /// choice survives a restart and agrees with the mobile app.
     ///
@@ -23174,8 +23423,7 @@ pub mod methods {
         type Result = super::ModelList;
     }
 
-    /// Pins a model to the top of the picker, or unpins it, in the account's
-    /// settings (as mobile's picker does).
+    /// Pins a model in the account's settings, or unpins it, as mobile does.
     ///
     /// `models.setPinned`: SetModelPinned -> ModelList.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -23238,8 +23486,7 @@ pub mod methods {
         type Result = super::ModelControlList;
     }
 
-    /// Picks an option of a model's control, or clears the pick, in the
-    /// account's Open WebUI settings.
+    /// Picks or clears an option of a model's control, for the account.
     ///
     /// `models.setControl`: SetModelControl -> ModelControlList.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -23449,7 +23696,9 @@ pub mod methods {
     }
 
     /// Signs the user out of a tool with `signedIn`, on the server. Answers
-    /// once `composer.options` says so.
+    /// once `composer.options` says so. Refused when it did not work, with
+    /// `auth.signInFailed` (`args.reason`: `notFinished`) when the server still
+    /// lists the user as signed in; the tool then stays as it was.
     ///
     /// `composer.signOutTool`: ToolSignInStart -> OkResult.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -23548,13 +23797,13 @@ pub mod methods {
 
     /// Lets a queue whose last batch was refused try again.
     ///
-    /// `queue.retry`: ChatRef -> QueueState.
+    /// `queue.retry`: QueueRetry -> QueueState.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct QueueRetry;
 
     impl RpcMethod for QueueRetry {
         const NAME: &'static str = "queue.retry";
-        type Params = super::ChatRef;
+        type Params = super::QueueRetry;
         type Result = super::QueueState;
     }
 
@@ -24414,8 +24663,7 @@ pub mod methods {
     }
 
     /// The page an embed is shown as (`EmbedDocument`). Refused
-    /// `rpc.invalidParams` for an MCP App, or for an embed with nothing to
-    /// show.
+    /// `rpc.invalidParams` for an MCP App, or an embed with nothing to show.
     ///
     /// `embeds.document`: EmbedDocumentQuery -> EmbedDocument.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -24425,6 +24673,16 @@ pub mod methods {
         const NAME: &'static str = "embeds.document";
         type Params = super::EmbedDocumentQuery;
         type Result = super::EmbedDocument;
+    }
+
+    /// `embeds.artifact`: ArtifactDocumentQuery -> ArtifactDocument.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct EmbedsArtifact;
+
+    impl RpcMethod for EmbedsArtifact {
+        const NAME: &'static str = "embeds.artifact";
+        type Params = super::ArtifactDocumentQuery;
+        type Result = super::ArtifactDocument;
     }
 
     /// A diagram's scene (`DiagramSceneDto`), with the engine the phone's
@@ -24616,7 +24874,7 @@ pub mod methods {
         type Result = super::CallState;
     }
 
-    /// Stops the answer being said and listens again.
+    /// Stops the answer being said; the request a realtime call waits for.
     ///
     /// `calls.skip`: no params -> CallState.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -24624,6 +24882,16 @@ pub mod methods {
 
     impl RpcMethod for CallsSkip {
         const NAME: &'static str = "calls.skip";
+        type Params = NoParams;
+        type Result = super::CallState;
+    }
+
+    /// `calls.stopWork`: no params -> CallState.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct CallsStopWork;
+
+    impl RpcMethod for CallsStopWork {
+        const NAME: &'static str = "calls.stopWork";
         type Params = NoParams;
         type Result = super::CallState;
     }
@@ -27762,6 +28030,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("ServerStatus"),
     },
     MethodSpec {
+        name: "servers.dismissVersionNotice",
+        params: Some("ServerVersionRef"),
+        result: Some("OkResult"),
+    },
+    MethodSpec {
         name: "auth.status",
         params: None,
         result: Some("AuthSnapshot"),
@@ -28462,6 +28735,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("ModelList"),
     },
     MethodSpec {
+        name: "models.refresh",
+        params: Some("RefreshModels"),
+        result: None,
+    },
+    MethodSpec {
         name: "models.select",
         params: Some("SelectModel"),
         result: Some("ModelList"),
@@ -28613,7 +28891,7 @@ pub const METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "queue.retry",
-        params: Some("ChatRef"),
+        params: Some("QueueRetry"),
         result: Some("QueueState"),
     },
     MethodSpec {
@@ -28962,6 +29240,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("EmbedDocument"),
     },
     MethodSpec {
+        name: "embeds.artifact",
+        params: Some("ArtifactDocumentQuery"),
+        result: Some("ArtifactDocument"),
+    },
+    MethodSpec {
         name: "diagrams.render",
         params: Some("DiagramQuery"),
         result: Some("DiagramSceneDto"),
@@ -29043,6 +29326,11 @@ pub const METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "calls.skip",
+        params: None,
+        result: Some("CallState"),
+    },
+    MethodSpec {
+        name: "calls.stopWork",
         params: None,
         result: Some("CallState"),
     },
@@ -31413,6 +31701,8 @@ pub mod conformance {
         "AppleReport",
         "AppleToolDefinition",
         "ArchivedVisibility",
+        "ArtifactDocument",
+        "ArtifactDocumentQuery",
         "ArtifactDto",
         "AttachmentAvailability",
         "AttachmentRouteDto",
@@ -31828,6 +32118,7 @@ pub mod conformance {
         "LibreChatVerify",
         "LocationCommand",
         "LocationReport",
+        "MadeArtifactDto",
         "MarkUnread",
         "McpAppContext",
         "McpAppDto",
@@ -31938,6 +32229,7 @@ pub mod conformance {
         "QueueDraftRef",
         "QueueEdit",
         "QueueFileRef",
+        "QueueRetry",
         "QueueSendNowResult",
         "QueueState",
         "QueuedAttachmentDto",
@@ -31958,6 +32250,7 @@ pub mod conformance {
         "RecordingStarted",
         "RecordingTarget",
         "RecordingTranscribe",
+        "RefreshModels",
         "RegenerateTurn",
         "ReleaseNoteBullet",
         "ReleaseNoteDto",
@@ -31994,6 +32287,7 @@ pub mod conformance {
         "ServerRef",
         "ServerStatus",
         "ServerSummary",
+        "ServerVersionRef",
         "ServerWrittenRowDto",
         "ServersChanged",
         "SetChatFlag",
@@ -32284,6 +32578,8 @@ pub mod conformance {
             "AppleReport" => roundtrip::<super::AppleReport>(json),
             "AppleToolDefinition" => roundtrip::<super::AppleToolDefinition>(json),
             "ArchivedVisibility" => roundtrip::<super::ArchivedVisibility>(json),
+            "ArtifactDocument" => roundtrip::<super::ArtifactDocument>(json),
+            "ArtifactDocumentQuery" => roundtrip::<super::ArtifactDocumentQuery>(json),
             "ArtifactDto" => roundtrip::<super::ArtifactDto>(json),
             "AttachmentAvailability" => roundtrip::<super::AttachmentAvailability>(json),
             "AttachmentRouteDto" => roundtrip::<super::AttachmentRouteDto>(json),
@@ -32703,6 +32999,7 @@ pub mod conformance {
             "LibreChatVerify" => roundtrip::<super::LibreChatVerify>(json),
             "LocationCommand" => roundtrip::<super::LocationCommand>(json),
             "LocationReport" => roundtrip::<super::LocationReport>(json),
+            "MadeArtifactDto" => roundtrip::<super::MadeArtifactDto>(json),
             "MarkUnread" => roundtrip::<super::MarkUnread>(json),
             "McpAppContext" => roundtrip::<super::McpAppContext>(json),
             "McpAppDto" => roundtrip::<super::McpAppDto>(json),
@@ -32815,6 +33112,7 @@ pub mod conformance {
             "QueueDraftRef" => roundtrip::<super::QueueDraftRef>(json),
             "QueueEdit" => roundtrip::<super::QueueEdit>(json),
             "QueueFileRef" => roundtrip::<super::QueueFileRef>(json),
+            "QueueRetry" => roundtrip::<super::QueueRetry>(json),
             "QueueSendNowResult" => roundtrip::<super::QueueSendNowResult>(json),
             "QueueState" => roundtrip::<super::QueueState>(json),
             "QueuedAttachmentDto" => roundtrip::<super::QueuedAttachmentDto>(json),
@@ -32835,6 +33133,7 @@ pub mod conformance {
             "RecordingStarted" => roundtrip::<super::RecordingStarted>(json),
             "RecordingTarget" => roundtrip::<super::RecordingTarget>(json),
             "RecordingTranscribe" => roundtrip::<super::RecordingTranscribe>(json),
+            "RefreshModels" => roundtrip::<super::RefreshModels>(json),
             "RegenerateTurn" => roundtrip::<super::RegenerateTurn>(json),
             "ReleaseNoteBullet" => roundtrip::<super::ReleaseNoteBullet>(json),
             "ReleaseNoteDto" => roundtrip::<super::ReleaseNoteDto>(json),
@@ -32871,6 +33170,7 @@ pub mod conformance {
             "ServerRef" => roundtrip::<super::ServerRef>(json),
             "ServerStatus" => roundtrip::<super::ServerStatus>(json),
             "ServerSummary" => roundtrip::<super::ServerSummary>(json),
+            "ServerVersionRef" => roundtrip::<super::ServerVersionRef>(json),
             "ServerWrittenRowDto" => roundtrip::<super::ServerWrittenRowDto>(json),
             "ServersChanged" => roundtrip::<super::ServersChanged>(json),
             "SetChatFlag" => roundtrip::<super::SetChatFlag>(json),
@@ -33068,6 +33368,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x61047fdbc0c6, // constant kMinUiFontSize
     0x2985ed73dc40, // constant negotiatedSubprotocol
     0xf3c6cae3e470, // constant redactedOutsideDart
+    0xf87a215298e1, // constant reservedMethodPrefixes
     0x68f8dc2cad75, // dto AboutInfo
     0xe5cf6c16a7e9, // dto AcceptedResult
     0x11e0c5c77d99, // dto AccessEdit
@@ -33079,7 +33380,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x0cbe958e6070, // dto AccessState
     0x38687c4836d7, // dto AccountChangeRef
     0x2d334161a660, // dto AccountChangeResult
-    0x19562cb0b463, // dto AccountList
+    0xc79a703fff57, // dto AccountList
     0xee3fa8323be5, // dto AccountRef
     0x3f417d25611d, // dto AccountSecurityDto
     0x4d2a2b43fa27, // dto AccountSettingsDto
@@ -33088,7 +33389,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xa8f35f3e8a1a, // dto AccountSummary
     0x2c5d16557e66, // dto AccountTwoStepCode
     0xcebc1e6d1cb8, // dto AccountUser
-    0x560f465d4445, // dto AccountsChanged
+    0xf26136dc5e2d, // dto AccountsChanged
     0x6c4b24e68c84, // dto AddAccount
     0x2aa387a5ef68, // dto AddMessagePair
     0xec02b9e255c9, // dto AdminAccessItem
@@ -33160,6 +33461,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x75907f8dea12, // dto AppleReport
     0x10afdc4d8fcb, // dto AppleToolDefinition
     0x0ddcf3f9a735, // dto ArchivedVisibility
+    0x95f6c3aea87a, // dto ArtifactDocument
+    0x54af3aa79eaa, // dto ArtifactDocumentQuery
     0xbac2f952ad73, // dto ArtifactDto
     0x9b630414ce12, // dto AttachmentAvailability
     0x3d495fb98a69, // dto AttachmentRouteDto
@@ -33207,8 +33510,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x69a839b4dc60, // dto CalendarWallTime
     0xc947d7b3c0e4, // dto CallCommand
     0xd1ca5c701947, // dto CallReport
-    0xd22d71c37945, // dto CallStart
-    0x811b233ad7e3, // dto CallState
+    0xc7f9cf7ac020, // dto CallStart
+    0x8c28e1992e78, // dto CallState
     0x6229e530c27d, // dto CancelledResult
     0x6302af5462a0, // dto Capabilities
     0x233aec468f67, // dto ChangedFileDto
@@ -33238,7 +33541,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x6888bc1a25b4, // dto ChannelMessageDto
     0x6ec1b9e03883, // dto ChannelMessageEdit
     0xd84f636ce5ee, // dto ChannelMessageRef
-    0x7912396faa86, // dto ChannelMessages
+    0xe231b69473c8, // dto ChannelMessages
     0x7ba84b742c65, // dto ChannelMessagesChanged
     0x05a82657761b, // dto ChannelMessagesQuery
     0x20e0853491ec, // dto ChannelMute
@@ -33268,8 +33571,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x115cd2bbfcba, // dto ChatForked
     0xa362ec6f1e1a, // dto ChatList
     0xd288bd07e677, // dto ChatMenuAbilities
-    0x3e926ef0fcbb, // dto ChatMessageDto
-    0xdab556b4882c, // dto ChatMessageVersionDto
+    0x9814f10d4214, // dto ChatMessageDto
+    0x13659068ef4a, // dto ChatMessageVersionDto
     0x7ed9e5f85103, // dto ChatOlderResult
     0x2b48781db083, // dto ChatPromptAnswer
     0x7eb2e271c557, // dto ChatPromptAnswerItem
@@ -33360,7 +33663,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x1952e91eafd0, // dto DraftSave
     0x4f31b4c1d990, // dto EditAnswer
     0x0756721a2cf9, // dto EditTurn
-    0x62f4d947aace, // dto EmbedDocument
+    0xd7f9d2c2fc75, // dto EmbedDocument
     0x4654565a69cc, // dto EmbedDocumentQuery
     0x3dd687c2c911, // dto EmbedDto
     0x40d5acceca78, // dto EventEnvelope
@@ -33575,6 +33878,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x40ecc8f20c5c, // dto LibreChatVerify
     0xef27195931f6, // dto LocationCommand
     0xc80dffb92aae, // dto LocationReport
+    0xc0098bb9f996, // dto MadeArtifactDto
     0x1563b49db164, // dto MarkUnread
     0x82b2b1d2e12b, // dto McpAppContext
     0x88e0fcae1bda, // dto McpAppDto
@@ -33609,7 +33913,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x7b0eefb814d0, // dto MergeProgress
     0x0cf1cef07a5b, // dto MergeStarted
     0x903c165da3d4, // dto MergeTurn
-    0xe5c7ef3e1ffc, // dto MessageBlockDto
+    0x3e6d7abefb12, // dto MessageBlockDto
     0x9021171d04b4, // dto MessageCopyRef
     0x2f635df5ad98, // dto MessageCopyText
     0xb430e5819542, // dto MessagePairAdded
@@ -33648,7 +33952,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x2f4b4a29dbae, // dto NoteRecordings
     0xf1df1ce7f5b0, // dto NoteRef
     0xabbdfc42705b, // dto NoteResult
-    0xba15c7b1277f, // dto NoteSave
+    0x72d6a75cc9ee, // dto NoteSave
     0xd63b95e96949, // dto NoteSummary
     0x7a9d3fdd8f87, // dto NoteTitle
     0x4ef4844b8ec7, // dto NotesChanged
@@ -33685,6 +33989,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x719a6ac36156, // dto QueueDraftRef
     0xe887a3347085, // dto QueueEdit
     0x5c4d7891dabc, // dto QueueFileRef
+    0xf914f1564f20, // dto QueueRetry
     0x6e8ea836d008, // dto QueueSendNowResult
     0x7b6026350f3f, // dto QueueState
     0x03f13ed876a7, // dto QueuedAttachmentDto
@@ -33705,6 +34010,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x77a0d4a9c73c, // dto RecordingStarted
     0x0440612bc335, // dto RecordingTarget
     0x576750058bb8, // dto RecordingTranscribe
+    0x15b55aa3d42c, // dto RefreshModels
     0xb50467801fdd, // dto RegenerateTurn
     0xfdef94f13920, // dto ReleaseNoteBullet
     0x9dee014747c9, // dto ReleaseNoteDto
@@ -33722,7 +34028,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xc5494f0a7df8, // dto SavedCredentialsResult
     0xddf54be14e5a, // dto SectionGroupDto
     0xee8a5854cb31, // dto SelectModel
-    0x38b9b23765fb, // dto SendTurn
+    0xe9abcb9d7124, // dto SendTurn
     0x2a2d9cd491b2, // dto SendTurnAccepted
     0x4900cda6eef7, // dto ServerAddressCheckRequest
     0x09ebcc6e94ef, // dto ServerAddressCheckResult
@@ -33739,8 +34045,9 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xa73633c7fcf6, // dto ServerFile
     0x3523c80c2e85, // dto ServerFileList
     0x4dd05af60b7d, // dto ServerRef
-    0xdc9b38a40bcf, // dto ServerStatus
+    0xc658b646802c, // dto ServerStatus
     0x127930320db4, // dto ServerSummary
+    0x52d8c5a35582, // dto ServerVersionRef
     0x9055f5085510, // dto ServerWrittenRowDto
     0x13b7186f2aad, // dto ServersChanged
     0xabcb9579a28d, // dto SetChatFlag
@@ -33789,23 +34096,23 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x1bf8655acbea, // dto TailscalePeerDto
     0xa6a28a568ab1, // dto TailscaleSnapshotDto
     0x1ca43c120a97, // dto TailscaleStatusDto
-    0x6ee8217708ee, // dto TailscaleWebViewProxyDto
+    0x75f666920a9d, // dto TailscaleWebViewProxyDto
     0x4b571fe81762, // dto TailscaleWebViewProxyRequest
     0x7d302c2b359c, // dto TerminalAgentDto
-    0x57b3ecc4ab22, // dto TerminalAttach
+    0x7a62b805dabb, // dto TerminalAttach
     0x293406cd56ed, // dto TerminalAttached
     0x587ed68ef7be, // dto TerminalChanged
-    0xa4babacc67f9, // dto TerminalDisplayFile
+    0x60458438364c, // dto TerminalDisplayFile
     0xd948ee6e4f8a, // dto TerminalEntry
     0x1d58786f0f6a, // dto TerminalFileAction
-    0x5c29d3ed2f10, // dto TerminalFileContent
+    0x4504f15c7ba2, // dto TerminalFileContent
     0xcbc56226716d, // dto TerminalHandleRef
     0xf58b64b647f4, // dto TerminalListing
     0x4ec48a1de5de, // dto TerminalPath
     0xe3c46244959d, // dto TerminalPort
     0x6f341bc545c1, // dto TerminalPortRef
     0xbfe789f68674, // dto TerminalPorts
-    0xd61f5d3c6bbb, // dto TerminalPreview
+    0x29b4f54234c3, // dto TerminalPreview
     0xa39aef50716f, // dto TerminalScope
     0xc06b0dcbce08, // dto TerminalSelect
     0x7cd119d5d2d5, // dto TerminalServerDto
@@ -33819,7 +34126,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x120b0c1d078f, // dto ToolSignInStart
     0x9dd41ef34a3d, // dto ToolSignInStarted
     0x61487160ed1b, // dto ToolSummary
-    0x68bcdf1b1951, // dto TurnBlocks
+    0xe4c5a977cecd, // dto TurnBlocks
     0x88c41af1414d, // dto TurnCompleted
     0xc27d3b12cefc, // dto TurnDelta
     0x844025287f40, // dto TurnFailed
@@ -33865,7 +34172,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x2a51137767d1, // dto WebSearchRegionDto
     0x491a84c4a4ca, // dto WebSearchSettings
     0x0de53fb8c378, // dto WebSearchSettingsPatch
-    0x844d51801f4c, // dto WebSignInCallback
+    0xfc8695bf8dc6, // dto WebSignInCallback
     0xb48e0f164720, // dto WebSignInCancel
     0x228c52d7c4f7, // dto WebSignInStart
     0xbb9ca6bb5269, // dto WebSignInStarted
@@ -34010,7 +34317,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xaf8a6808ed66, // enum McpAppEventKind
     0x6c1b2794e586, // enum McpAuth
     0xe4baa7910119, // enum MentionKind
-    0x342ed0fc30c0, // enum MessageBlockKind
+    0xcec97d8544ac, // enum MessageBlockKind
     0x704df1b9c615, // enum NoteRecordingState
     0x04285c3a1116, // enum NoteSection
     0x378f5a2140d8, // enum NoticeLevel
@@ -34208,6 +34515,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x898eb475f035, // method calls.resume
     0x3dfd0ac85e27, // method calls.skip
     0xb0a9a9f8d502, // method calls.start
+    0xe9acd95acbfb, // method calls.stopWork
     0x0594ce050c7a, // method channels.addMembers
     0xc10817ae2dd0, // method channels.appAction
     0x65b11a213306, // method channels.delete
@@ -34321,6 +34629,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x30c013b9ce25, // method direct.test
     0xd530aa40ea58, // method drafts.get
     0x9dea42681691, // method drafts.save
+    0x392cf0d80c18, // method embeds.artifact
     0xc7f68b3b8907, // method embeds.document
     0x5587225f061b, // method events.subscribe
     0xf28020506177, // method files.list
@@ -34476,6 +34785,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xb77420f50ccc, // method models.controls
     0xa30f7a362393, // method models.list
     0x851f1f63e23d, // method models.options
+    0xba23614d4f2e, // method models.refresh
     0x137ddd50a15a, // method models.select
     0xc5fff4048d1b, // method models.setControl
     0xbb9ac7b6039d, // method models.setFastTier
@@ -34524,7 +34834,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xd809cc594d51, // method queue.remove
     0xfc891f5389bc, // method queue.removeFile
     0x5acc06c42e64, // method queue.restore
-    0x4fe571990e43, // method queue.retry
+    0x55a9722b892b, // method queue.retry
     0x320dc86ce008, // method queue.sendNow
     0xaec6e858e574, // method recordings.append
     0x943f6082c91b, // method recordings.begin
@@ -34540,6 +34850,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xac3bf658bd32, // method servers.addresses.remove
     0x94bf731cf962, // method servers.addresses.reorder
     0x779aada036e4, // method servers.addresses.save
+    0xd8c0dcd7d2c8, // method servers.dismissVersionNotice
     0xf368fa557358, // method servers.status
     0x25a4cf5ffff0, // method servers.update
     0x29b65fe3cf6c, // method settings.about
@@ -34851,6 +35162,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x9c2fd21daa8a, // name ConduitMethods.callsResume
     0x4fd553314185, // name ConduitMethods.callsSkip
     0xf9556f7ed6e2, // name ConduitMethods.callsStart
+    0x1c9a5aa6e0c1, // name ConduitMethods.callsStopWork
     0x119bdda76579, // name ConduitMethods.capabilitiesPrefix
     0xe6a0a263d301, // name ConduitMethods.channelsAddMembers
     0x852b1601bb6d, // name ConduitMethods.channelsAppAction
@@ -34977,6 +35289,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x54d0b00d6947, // name ConduitMethods.draftsGet
     0xcf0edfe76d38, // name ConduitMethods.draftsPrefix
     0xb253f9e220bf, // name ConduitMethods.draftsSave
+    0x1b505eba9f8b, // name ConduitMethods.embedsArtifact
     0xdcef53795d97, // name ConduitMethods.embedsDocument
     0xa3c44f5aa759, // name ConduitMethods.embedsPrefix
     0x117b5e850531, // name ConduitMethods.eventsSubscribe
@@ -35148,6 +35461,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xf7256890e606, // name ConduitMethods.modelsList
     0x52fb2b3f83a0, // name ConduitMethods.modelsOptions
     0x77d39a07fda4, // name ConduitMethods.modelsPrefix
+    0x0ce1bdb4d366, // name ConduitMethods.modelsRefresh
     0x00a902ce7650, // name ConduitMethods.modelsSelect
     0x214130925faa, // name ConduitMethods.modelsSetControl
     0xfc7a887848e8, // name ConduitMethods.modelsSetFastTier
@@ -35218,6 +35532,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xed593c321ff8, // name ConduitMethods.serversAddressesRemove
     0x7032e6af0bc8, // name ConduitMethods.serversAddressesReorder
     0x6c463157a5e6, // name ConduitMethods.serversAddressesSave
+    0xb1cf5939989c, // name ConduitMethods.serversDismissVersionNotice
     0x2a78c5321a1c, // name ConduitMethods.serversPrefix
     0x752dae552af1, // name ConduitMethods.serversStatus
     0x561e046f7da2, // name ConduitMethods.serversUpdate

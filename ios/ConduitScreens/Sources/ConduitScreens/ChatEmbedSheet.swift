@@ -21,7 +21,7 @@ public final class EmbedDocuments {
   private let current: () -> (chatId: String?, conversation: Int)
   private let accounts: AccountChanges
   private var watching: AnyObject?
-  /// Any account change (another account, a session gone), heard while the
+  /// Another account in charge, or a session gone, heard while the
   /// sheet is up: the page it shows was the earlier account's.
   var onAccountsChanged: (() -> Void)?
 
@@ -29,9 +29,7 @@ public final class EmbedDocuments {
     self.client = client
     self.current = current
     accounts = AccountChanges(client)
-    watching = client?.watch { [weak self] event in
-      if case .event(_, .success(.accountsChanged)) = event { self?.onAccountsChanged?() }
-    }
+    watching = AccountChanges(client) { [weak self] in self?.onAccountsChanged?() }
   }
 
   public func document(_ embed: EmbedDto) async -> Outcome {
@@ -154,14 +152,14 @@ struct EmbedLoad: Equatable {
     shown = .failed(failure)
   }
 
-  /// Retry: true when the web view starts again now; false when the core is
-  /// to be asked again (`hasDocument` is false) or the device is offline.
-  mutating func retry() -> Bool {
+  /// Retry asks the core again: what the page may do (`pageScript`) is as
+  /// old as the document.
+  mutating func retry() {
     shown = .loading
+    hasDocument = false
     started = false
     answered = false
     heard = false
-    return start()
   }
 }
 
@@ -361,13 +359,8 @@ enum EmbedAddress {
     }
 
     private func retried() {
-      if load.retry() {
-        startPage()
-      } else if !load.hasDocument {
-        ask()
-      } else {
-        show()
-      }
+      load.retry()
+      ask()
     }
 
     /// The page, from the core.
@@ -402,6 +395,11 @@ enum EmbedAddress {
       // The host gives a store of its own the web views' Tailscale rule.
       configuration.websiteDataStore = .nonPersistent()
       configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+      if !document.pageScript.isEmpty {
+        configuration.userContentController.addUserScript(
+          WKUserScript(
+            source: document.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+      }
       let web = WKWebView(frame: view.bounds, configuration: configuration)
       web.navigationDelegate = self
       web.uiDelegate = self
@@ -449,7 +447,8 @@ enum EmbedAddress {
       // not the core's page around it.
       let frame = action.targetFrame ?? action.sourceFrame
       switch EmbedPolicy.navigation(
-        target, frameUrl: frame.request.url?.absoluteString, linkActivated: action.navigationType == .linkActivated)
+        target, frameUrl: frame.request.url?.absoluteString, linkActivated: action.navigationType == .linkActivated,
+        isForMainFrame: action.targetFrame?.isMainFrame ?? false)
       {
       case .allow: decisionHandler(.allow)
       case .cancel: decisionHandler(.cancel)

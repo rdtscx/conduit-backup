@@ -5,10 +5,12 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:conduit/shared/widgets/held_web_view.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'package:conduit_core/features/direct_connections/models/direct_mcp_app.dart';
 import 'package:conduit_core/features/direct_connections/services/direct_mcp_apps_protocol.dart';
+import 'package:conduit_core/features/web_embed/web_view_host_rules.dart';
 
 typedef DirectMcpAppMessageHandler = FutureOr<void> Function(
   DirectMcpAppInboundMessage message,
@@ -101,10 +103,16 @@ final class _DirectMcpAppViewState extends State<DirectMcpAppView> {
   @override
   Widget build(BuildContext context) {
     if (!kDebugMode) return const SizedBox.shrink();
+    return HeldWebViewTurn(
+      key: ValueKey((widget.serverId, widget.generation, _session)),
+      builder: (_, loading) => _webView(loading),
+    );
+  }
+
+  Widget _webView(VoidCallback loading) {
     final session = _session;
     final origin = _documentUrl.origin;
     return InAppWebView(
-      key: ValueKey((widget.serverId, widget.generation, session)),
       initialData: InAppWebViewInitialData(
         data: directMcpAppContainedHtml(widget.html, widget.resourcePolicy),
         baseUrl: WebUri(_documentUrl.toString()),
@@ -116,8 +124,16 @@ final class _DirectMcpAppViewState extends State<DirectMcpAppView> {
           forMainFrameOnly: true,
           allowedOriginRules: {origin},
         ),
+        heldNetworkScript(),
       ]),
-      initialSettings: directMcpAppWebViewSettings(origin),
+      initialSettings: directMcpAppWebViewSettings(
+        origin,
+        hosts: [
+          ...widget.resourcePolicy.connectDomains,
+          ...widget.resourcePolicy.resourceDomains,
+        ],
+        frameHosts: widget.resourcePolicy.frameDomains,
+      ),
       onWebViewCreated: (controller) {
         if (session != _session) return;
         _controller = controller;
@@ -147,6 +163,7 @@ final class _DirectMcpAppViewState extends State<DirectMcpAppView> {
       onLoadStart: (_, url) {
         if (url?.uriValue == _documentUrl) {
           _initialNavigationAllowed = false;
+          loading();
         }
       },
       shouldOverrideUrlLoading: (_, action) async {
@@ -250,8 +267,19 @@ final class _DirectMcpAppViewState extends State<DirectMcpAppView> {
   }
 }
 
-InAppWebViewSettings directMcpAppWebViewSettings(String origin) =>
+/// The settings of a view that shows an app's or a model's page, held to
+/// [hosts] and [frameHosts] ([heldContentBlockers]). It goes with
+/// [heldNetworkScript].
+InAppWebViewSettings directMcpAppWebViewSettings(
+  String origin, {
+  Iterable<String> hosts = const [],
+  Iterable<String> frameHosts = const [],
+}) =>
     InAppWebViewSettings(
+      contentBlockers: heldContentBlockers(
+        hosts: hosts,
+        frameHosts: frameHosts,
+      ),
       javaScriptEnabled: true,
       javaScriptCanOpenWindowsAutomatically: false,
       supportMultipleWindows: false,
@@ -321,22 +349,8 @@ String directMcpAppContainedHtml(
 String _cspDirective(String name, List<String> domains) =>
     domains.isEmpty ? "$name 'none'" : '$name ${domains.join(' ')}';
 
-bool directMcpAppNetworkRequestAllowed(Uri? target, List<String> allowlist) {
-  if (target == null || target.userInfo.isNotEmpty) return false;
-  return allowlist.any((allowed) {
-    final wildcard = allowed.contains('://*.');
-    final parsed = Uri.tryParse(
-      wildcard ? allowed.replaceFirst('://*.', '://wildcard.') : allowed,
-    );
-    if (parsed == null) return false;
-    if (target.scheme != parsed.scheme || target.port != parsed.port) {
-      return false;
-    }
-    if (!wildcard) return target.host == parsed.host;
-    final suffix = parsed.host.substring('wildcard'.length);
-    return target.host.endsWith(suffix) && target.host.length > suffix.length;
-  });
-}
+bool directMcpAppNetworkRequestAllowed(Uri? target, List<String> allowlist) =>
+    target != null && declaredHostsAllow(allowlist, target);
 
 bool directMcpAppBridgeMessageAllowed(
   JavaScriptHandlerFunctionData data, {

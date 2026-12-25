@@ -13,6 +13,8 @@
 //!   `assets/chartjs.min.js`), never loaded from a CDN.
 //! * Every navigation away from the document is refused, and so are new
 //!   windows.
+//! * The web view is held to no host at all ([`super::held_page`]); in the
+//!   browser (Open in Browser) only the policy and the script hold.
 //!
 //! The window's toolbar names what it previews and, under that, the chat it
 //! came from (a window subtitle), and offers Copy Code, Save… (the block as
@@ -20,6 +22,8 @@
 //! sandboxed page, written to a temporary file).
 
 use gpui_kit::{App, Window};
+
+use super::held_page::NETWORK_SCRIPT;
 
 /// mermaid 12.2.0, pinned by its SHA-256 in `assets/preview/README.md`.
 /// The inline diagram renderer ([`super::diagram`]) uses this copy too.
@@ -33,7 +37,7 @@ pub(crate) static CHART_JS: &str = include_str!("../../../../../../assets/chartj
 pub const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; \
     style-src 'unsafe-inline'; img-src data: blob:; font-src data:; \
     media-src data: blob:; frame-src 'self' about:; child-src 'self' about:; \
-    connect-src 'none'; form-action 'none'; base-uri 'none'";
+    connect-src 'none'; form-action 'none'; base-uri about:";
 
 /// What a code block previews as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,8 +164,49 @@ fn page(theme: &PreviewTheme, head: &str, body: &str) -> String {
          .wrap{{padding:20px;box-sizing:border-box;min-height:100%;display:flex;\
          align-items:center;justify-content:center}}\
          .error{{color:#d33;white-space:pre-wrap;font:13px ui-monospace,monospace}}</style>\
-         {head}</head><body>{body}</body></html>"
+         <script>{NETWORK_SCRIPT}</script>{head}</head><body>{body}</body></html>"
     )
+}
+
+/// `html` with [`NETWORK_SCRIPT`] before anything of its own: only a doctype
+/// it starts with stays first.
+fn held_frame(html: &str) -> String {
+    let start = html.trim_start();
+    let doctype = start
+        .get(..9)
+        .is_some_and(|s| s.eq_ignore_ascii_case("<!doctype"));
+    let at = match start.find('>') {
+        Some(end) if doctype => html.len() - start.len() + end + 1,
+        _ => 0,
+    };
+    format!(
+        "{}<script>{NETWORK_SCRIPT}</script>{}",
+        &html[..at],
+        &html[at..]
+    )
+}
+
+/// Goes first in a page shown in a `srcdoc` frame. The frame's base is the
+/// blank page around it, so a link to `#end` would put an empty page in this
+/// one's place; with its own address as the base, the browser follows and
+/// scrolls such a link itself, once the page's own handlers are through. A link
+/// to nothing or to a blank page would still empty it: with a `#`, one leads to
+/// the top and the other nowhere ([`own_document`]). The address counts, however
+/// the link writes it.
+const PART_LINKS_HEAD: &str = "<base href=\"about:srcdoc\"><script>\
+addEventListener('click',(e)=>{\
+const a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;\
+let to=a.getAttribute('href').trim();\
+if(to)try{to=new URL(to).href;}catch(_){return;}\
+if(/^(about:(blank|srcdoc))?$/.test(to))a.setAttribute('href',to+'#');},true);</script>";
+
+/// Whether a page made here may go to `url`: its own document and its frame's,
+/// at exactly their addresses. Any other `about:` address (`about:blank#end`,
+/// `about:blank?x`, `about:BLANK`) is an empty page in the frame's place.
+pub fn own_document(url: &str) -> bool {
+    matches!(url, "about:blank" | "about:srcdoc")
+        || url.starts_with("about:srcdoc#")
+        || url.starts_with("data:")
 }
 
 /// `snippet` placed at the start of `html`'s head: after `<head>` when it
@@ -207,11 +252,12 @@ pub fn preview_document(kind: PreviewKind, code: &str, theme: &PreviewTheme) -> 
                 bg = theme.background,
                 fg = theme.text,
             );
+            head.push_str(PART_LINKS_HEAD);
             // Chart.js is offered to pages that use it (its CDN is blocked).
             if code.contains("Chart") || code.contains("chart.js") {
                 head.push_str(&format!("<script>{}</script>", script_safe(CHART_JS)));
             }
-            let inner = into_head(code, &head);
+            let inner = held_frame(&into_head(code, &head));
             page(
                 theme,
                 "",
@@ -310,7 +356,8 @@ pub fn js_string(value: &str) -> String {
 
 /// What an embedded page tells its host, from every frame (the phone's
 /// `webEmbedAllFrameBootstrapScript`): its height, and a link the user
-/// clicked, which opens in the browser rather than in the frame. The
+/// clicked, which opens in the browser rather than in the frame, unless it
+/// leads to a part of this very page. The
 /// height is the content's, measured from the body: the document's own
 /// scroll height is never less than the frame, so an embed could grow but
 /// never shrink to a short page.
@@ -328,7 +375,8 @@ else{go();}}\
 setTimeout(report,0);setTimeout(report,250);setTimeout(report,1000);\
 addEventListener('click',(e)=>{if(!e.isTrusted||parent===window)return;\
 const a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;\
-const url=a.href;if(!/^https?:/i.test(url))return;e.preventDefault();\
+const url=a.href;if(!/^https?:/i.test(url))return;\
+if(url.includes('#')&&url.split('#')[0]===location.href.split('#')[0])return;e.preventDefault();\
 parent.postMessage({type:'conduit-open-link',url},'*');},true);})();";
 
 /// The host page's half: what the embed's frame posts goes on to the app
@@ -365,6 +413,7 @@ pub fn embed_document(source: &str, args_text: &str, theme: &PreviewTheme) -> St
             js_string(args_text)
         ));
     }
+    head.push_str(PART_LINKS_HEAD);
     head.push_str(&format!("<script>{EMBED_FRAME_SCRIPT}</script>"));
     if source.contains("Chart") || source.contains("chart.js") {
         head.push_str(&format!("<script>{}</script>", script_safe(CHART_JS)));
@@ -734,6 +783,7 @@ mod macos {
     };
     use gpui_webview::WebView;
 
+    use super::super::held_page::{self, HeldPage};
     use super::PreviewKind;
     use crate::l10n::ActiveL10n as _;
 
@@ -753,6 +803,10 @@ mod macos {
     struct PreviewWindow {
         opened: Opened,
         webview: Entity<WebView>,
+        page: HeldPage<held_page::Web>,
+        /// Its content rules can't be set: no page is shown.
+        refused: bool,
+        _held: Option<Task<()>>,
         /// Copy Code just ran: its button shows a check for a moment.
         copied: bool,
         /// Saving failed: said in the toolbar.
@@ -827,7 +881,7 @@ mod macos {
                 let now = super::PreviewTheme::from_theme(cx.conduit());
                 if &now != loaded {
                     let html = super::preview_document(self.opened.kind, &self.opened.code, &now);
-                    let _ = self.webview.read(cx).raw().load_html(&html);
+                    self.page.load(&html);
                     self.opened.html = html;
                     self.theme = Some(now);
                 }
@@ -949,7 +1003,23 @@ mod macos {
                         .child(div().flex_1().min_w_0().child(heading))
                         .child(toolbar),
                 )
-                .child(div().flex_1().min_h_0().child(self.webview.clone()))
+                .child(if self.refused {
+                    div()
+                        .id("preview-refused")
+                        .role(Role::Status)
+                        .flex_1()
+                        .p(px(20.))
+                        .text_size(px(m.body))
+                        .text_color(r.text_subtle)
+                        .child(SharedString::from(l10n.desktop_embed_load_failed()))
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.webview.clone())
+                        .into_any_element()
+                })
         }
     }
 
@@ -977,11 +1047,9 @@ mod macos {
                 .with_incognito(true)
                 .with_devtools(false)
                 .with_background_color(bg)
-                .with_html(html)
+                .with_initialization_script_for_main_only(held_page::frame_scripts(), false)
                 // Only the document itself (and its about:srcdoc frame).
-                .with_navigation_handler(|url: String| {
-                    url.starts_with("about:") || url.starts_with("data:")
-                })
+                .with_navigation_handler(|url: String| super::own_document(&url))
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny);
             let webview = cx.new(|cx| {
                 let webview = WebView::build(builder, window, cx)
@@ -989,9 +1057,28 @@ mod macos {
                 crate::shell::web_media::guard(webview.raw());
                 webview
             });
-            cx.new(|_| PreviewWindow {
+            let page = held_page::hold(webview.read(cx).raw(), &held_page::host_rules(&[], &[]));
+            page.load(&html);
+            let refused = page.refused();
+            cx.new(|cx| PreviewWindow {
                 opened,
                 webview,
+                page,
+                refused: false,
+                _held: refused.map(|refused| {
+                    cx.spawn(async move |this: WeakEntity<PreviewWindow>, cx| {
+                        if refused.await.is_ok() {
+                            this.update(cx, |s, cx| {
+                                s.refused = true;
+                                // Out of the tree alone, it would stay where
+                                // it was last drawn, over the words.
+                                s.webview.update(cx, |view, _| view.hide());
+                                cx.notify();
+                            })
+                            .ok();
+                        }
+                    })
+                }),
                 copied: false,
                 save_failed: false,
                 browser_failed: false,
@@ -1145,6 +1232,37 @@ mod tests {
             &PreviewTheme::plain(true),
         );
         assert!(chart.contains("Chart.js v4"));
+    }
+
+    /// `#end` in a `srcdoc` frame leads to the blank page around it, unless
+    /// the page's base is its own address; and the frame may not go there.
+    #[test]
+    fn a_link_to_a_part_of_a_page_never_takes_the_pages_place() {
+        for (url, may) in [
+            ("about:blank", true),
+            ("about:srcdoc", true),
+            ("about:srcdoc#end", true),
+            ("data:text/html,x", true),
+            ("about:blank#end", false),
+            ("about:blank#", false),
+            ("about:BLANK", false),
+            ("about:blank?x", false),
+            ("about:blank/", false),
+            ("about:srcdoc?x", false),
+            ("https://tides.example/#end", false),
+        ] {
+            assert_eq!(own_document(url), may, "{url}");
+        }
+        let theme = PreviewTheme::plain(false);
+        let source = "<a href=\"#end\">End</a>";
+        for page in [
+            preview_document(PreviewKind::Html, source, &theme),
+            embed_document(source, "", &theme),
+        ] {
+            assert!(page.contains(&escape_html(PART_LINKS_HEAD)));
+            // Without this the browser ignores the base.
+            assert!(page.contains("base-uri about:"));
+        }
     }
 
     #[test]

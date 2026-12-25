@@ -3,8 +3,22 @@ import 'dart:io';
 
 import 'package:checks/checks.dart';
 import 'package:conduit_core/features/web_embed/html_file_page.dart';
+import 'package:conduit_core/features/web_embed/html_tags.dart';
+import 'package:conduit_core/features/web_embed/page_scripts.dart';
 import 'package:conduit_core/features/web_embed/web_embed_document.dart';
 import 'package:test/test.dart';
+
+import '../../support/composed_page.dart';
+import '../../support/run_node.dart';
+
+/// What each tap of `blocked_links.js` does under [script], or null without
+/// node to run it.
+Map<String, dynamic>? _tapped(String script) {
+  final fixture = File('test/fixtures/web_embed/blocked_links.js')
+      .readAsStringSync();
+  return runNode('const linksScript = ${jsonEncode(script)};\n$fixture')
+      as Map<String, dynamic>?;
+}
 
 void main() {
   test('a file is HTML by its name or its type', () {
@@ -31,6 +45,8 @@ void main() {
       ('<link href="https://fonts.example/a" rel="preload stylesheet">', true),
       ('<img alt="Pier" src="pier.png">', true),
       ('<img srcset="pier.png 2x">', true),
+      ('<img srcset="data:image/png;base64,AA== 1x, pier.png 2x">', true),
+      ('<img srcset="data:image/png;base64,AA== 1x, #pier 2.5x,">', false),
       ('<iframe src="https://map.example/"></iframe>', true),
       ('<video poster="pier.png"></video>', true),
       ('<style>body{background:url( "https://a.example/b.png")}</style>', true),
@@ -60,6 +76,8 @@ void main() {
       ('<a href="https://harbour.example/">Harbour</a>', false),
       ('<link rel="canonical" href="https://harbour.example/">', false),
       ('<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>', false),
+      ('<svg><use href="icons.svg#a"/></svg>', true),
+      ('<svg><use xlink:href="https://cdn.example/i.svg#a"/></svg>', true),
       ('<img src="data:image/png;base64,AAAA"><img src="">', false),
       ('<!-- <img src="pier.png"> --><p>Tides</p>', false),
       ('<script>const row = \'<img src="x.png">\';</script>', false),
@@ -69,6 +87,42 @@ void main() {
       ('<img src="pier.png"', false),
     ]) {
       check(because: html, htmlFileLoadsOtherFiles(html)).equals(loads);
+    }
+  });
+
+  test("a page beside its server's files says when it loads others", () {
+    final folder = Uri.parse('http://chat.example/ui/view/a1/');
+    for (final (html, others) in [
+      ('<script src="https://cdn.example/chart.js"></script>', true),
+      ('<link rel="stylesheet" href="//cdn.example/a.css">', true),
+      ('<script>fetch("https://tides.example/now")</script>', true),
+      ('<script src="assets/app.js"></script><img src="./a b.png">', false),
+      ('<script>fetch("data.json?x=/ui")</script>', false),
+      ('<a href="https://tides.example">Tides</a>', false),
+      ('<img src="http://chat.example:80/ui/view/a1/x.png">', false),
+      ('<img src="//CHAT.example/ui/view/a1/x.png">', false),
+      ('<img src="http://chat.example:808/ui/view/a1/x.png">', true),
+      ('<img src="https&#58;//cdn.example/x.png">', true),
+      ('<img src="&#x2f;&sol;cdn.example/x.png">', true),
+      // On its own server, and not its own.
+      ('<link rel="stylesheet" href="/style.css">', true),
+      ('<style>b{background:url(/static/x.png)}</style>', true),
+      ('<img src="../a2/x.png">', true),
+      ('<img src="assets/../x.png">', false),
+      ('<img src="/ui/view/a1/x.png">', false),
+      ('<img src="http://chat.example/ui/view/a10/x.png">', true),
+      // As a browser reads an address.
+      ('<img src="assets/\n../../x.png">', true),
+      ('<img src="http://chat.example/ui/\tview/\r\na1/x.png">', false),
+      (r'<img src="\\cdn.example/x.png">', true),
+      (r'<img src="assets\..\x.png">', false),
+      ('<img src="%2e%2E/a2/x.png">', true),
+      ('<img src="assets/%2e%2e/x.png">', false),
+    ]) {
+      check(
+        because: html,
+        htmlPageLoadsOtherSites(html, folder: folder),
+      ).equals(others);
     }
   });
 
@@ -91,6 +145,108 @@ void main() {
       final html = start + unit * (length ~/ unit.length);
       check(because: '$start$unit', htmlFileLoadsOtherFiles(html)).isFalse();
     }
+    check(
+      htmlPageLoadsOtherSites(
+        '<style>${'url(a' * (length ~/ 5)}',
+        folder: Uri.parse('https://chat.example/view/a1/'),
+      ),
+    ).isFalse();
+  });
+
+  test('a page runs its own script elements and handlers, and no other '
+      'script, its text as written', () {
+    const html =
+        '<!doctype html><head><SCRIPT nonce="own">a()</SCRIPT></head>'
+        '<script>const text = "</scripture><script>";</script>'
+        '<xmp><script>shown()</script></xmp><!-- x --!><script>b()</script>'
+        '<iframe srcdoc="<script>c()</script>"></iframe>';
+    final page = ComposedPage(htmlFilePage(html).document);
+    expect(page.sandbox, {'allow-scripts', 'allow-forms', 'allow-popups'});
+    page.expectOnlyItsScripts();
+    expect(page.frame, html);
+  });
+
+  test("a page's tags are those a browser reads", () {
+    for (final (html, tags) in [
+      ('<script>"</scripture><script>"</script><b>', 'script b'),
+      ('<script>"</scriptx><script>"</script ><b>', 'script b'),
+      ('<style></styles><i></style/><b>', 'style b'),
+      ('<!--><b>', 'b'),
+      ('<!---><b>', 'b'),
+      ('<!----><b>', 'b'),
+      ('<!-- a --!><b>', 'b'),
+      ('<!--!><b> --><i>', 'i'),
+      ('<!-- a -- > <i> --><b>', 'b'),
+      ('<!-- <b>', ''),
+      ('<xmp><i></xmp><b>', 'xmp b'),
+      ('<iframe><i></iframe><b>', 'iframe b'),
+      ('<noembed><i></noembed><b>', 'noembed b'),
+      ('<noframes><i></noframes><b>', 'noframes b'),
+      ('<noscript><i></noscript><b>', 'noscript b'),
+      ('<TEXTAREA><i></textarea><b>', 'textarea b'),
+      ('<b><plaintext></plaintext><i>', 'b'),
+      ('<b title="<i>">', 'b'),
+    ]) {
+      check(
+        because: html,
+        [for (final tag in htmlTags(html)) tag.name].join(' '),
+      ).equals(tags);
+    }
+  });
+
+  test('every script element of a page has the nonce before it runs, in the '
+      'page and in the frames it writes', () {
+    String marked(String protocol) => '''
+globalThis.location = {protocol: '$protocol'};
+const text = [];
+const node = (localName, more) => ({
+  localName, ...more, setAttribute(name, value) { this[name] = value; },
+});
+const holding = (...scripts) => ({querySelectorAll: () => scripts});
+globalThis.Document = class {
+  createElement(localName) { return node(localName); }
+  createElementNS(_, localName) { return node(localName); }
+  write(...of) { text.push(...of); }
+  writeln(...of) { text.push(...of); }
+};
+globalThis.document = new Document();
+const inFragment = node('script'), inTemplate = node('script');
+globalThis.Range = class {
+  createContextualFragment() { return holding(inFragment); }
+};
+globalThis.HTMLTemplateElement = class {
+  get content() { return holding(inTemplate); }
+};
+let read = () => {};
+globalThis.MutationObserver = class {
+  constructor(run) { read = run; }
+  observe() {}
+};
+(0, eval)(${jsonEncode(pageScriptNoncesScript)});
+const seen = [node('script', {nonce: 'own'}), node('p')];
+const inTree = node('script');
+read([{addedNodes: seen}, {addedNodes: [
+  node('div', {shadowRoot: holding(inTree)})]}]);
+new Range().createContextualFragment('');
+new HTMLTemplateElement().content;
+document.write('<scr', 'ipt>a()</script><SCRIPT/src="b.js"><scripture>');
+console.log(JSON.stringify([
+  ...seen, inTree, inFragment, inTemplate, document.createElement('script'),
+  document.createElementNS('', 'script'), document.createElement('p'),
+].map((node) => node.nonce ?? '-').concat(text)));''';
+    final own = runNode(marked('about:'));
+    if (own == null) return;
+    check(own as List).deepEquals([
+      'conduit', '-', 'conduit', 'conduit', 'conduit', 'conduit', 'conduit',
+      '-', //
+      '<script nonce=conduit >a()</script>'
+          '<SCRIPT nonce=conduit /src="b.js"><scripture>',
+    ]);
+    // A site shown in a frame.
+    check(runNode(marked('https:')) as List).deepEquals([
+      'own', '-', '-', '-', '-', '-', '-', '-', //
+      '<scr', 'ipt>a()</script><SCRIPT/src="b.js"><scripture>',
+    ]);
   });
 
   test('a file whose words are an address is no page of that site', () {
@@ -105,23 +261,9 @@ void main() {
 
   test('a tapped link scrolls in the page, asks for a window or does nothing, '
       'and never leaves the page', () {
-    final fixture = File(
-      'test/fixtures/web_embed/blocked_links.js',
-    ).readAsStringSync();
-    final ProcessResult run;
-    try {
-      run = Process.runSync('node', [
-        '-e',
-        'const linksScript = ${jsonEncode(webEmbedBlockedLinksScript)};\n$fixture',
-      ]);
-    } on ProcessException {
-      // CI has node: missing there, the test must not go quiet.
-      if (Platform.environment['CI'] == 'true') rethrow;
-      markTestSkipped('node, which runs the page, is not on the PATH');
-      return;
-    }
-    check(because: '${run.stderr}', run.exitCode).equals(0);
-    check(jsonDecode('${run.stdout}') as Map<String, dynamic>).deepEquals({
+    final did = _tapped(webEmbedBlockedLinksScript);
+    if (did == null) return;
+    check(did).deepEquals({
       'part': 'hash #end, scroll end',
       'anchor by name': 'hash #old, scroll old',
       'encoded': 'hash #caf%C3%A9, scroll café',
@@ -140,12 +282,64 @@ void main() {
       'data': '',
       'blob': '',
       'about': '',
-      // The page's own code, and no link at all.
-      'script': 'left',
+      'script': 'run show("a b") conduit',
+      'script in capitals': 'run go() conduit',
+      'in an open shadow tree': 'hash #end, scroll end',
+      'in a closed one': 'open https://harbour.example/tides _blank',
+      // No link at all.
       'no link': 'left',
       'cancelled': '',
       'kept from the window': 'hash #end, scroll end',
       'kept, then cancelled': '',
+      'kept by cancelBubble': 'hash #end, scroll end',
+      'never ended, then beside a link': 'left',
+      'not bubbling': 'hash #end, scroll end',
+      'not bubbling, inside the link': 'left',
+      'another made while handled':
+          'open https://harbour.example/tides _blank, hash #end, scroll end',
     });
+  });
+
+  test('in a page with the network, a link to a part of it scrolls there, and '
+      'any other is left to the web view', () {
+    String script(String start) {
+      final page = webEmbedPage(
+        '$start<p id="end">End</p>',
+        network: WebEmbedNetwork.allowed,
+      )!;
+      final frame = ComposedPage(page).frame;
+      // A doctype stays first: the page is laid out as written.
+      check(frame).startsWith('$start<script>');
+      return RegExp(
+        '<script>(.*?)</script><p id="end">',
+        dotAll: true,
+      ).firstMatch(frame)![1]!;
+    }
+
+    script('<!-- Tides --> <!-- of-a--day -->\n<!DOCTYPE html>');
+    final did = _tapped(script('<!doctype html>'));
+    if (did == null) return;
+    check(did).deepEquals({
+      for (final name in did.keys) name: 'left',
+      'part': 'hash #end, scroll end',
+      'anchor by name': 'hash #old, scroll old',
+      'encoded': 'hash #caf%C3%A9, scroll café',
+      'badly encoded': 'hash #%E0%A4%A',
+      'top': 'hash #, scroll top',
+      'no such part': 'hash #nowhere',
+      'cancelled': '',
+      'kept from the window': 'hash #end, scroll end',
+      'kept, then cancelled': '',
+      'in an open shadow tree': 'hash #end, scroll end',
+      'kept by cancelBubble': 'hash #end, scroll end',
+      'not bubbling': 'hash #end, scroll end',
+      'another made while handled': 'left, hash #end, scroll end',
+    });
+  });
+
+  test('a page that starts with many comments takes no longer to read', () {
+    check(leadingDoctype.hasMatch('${'<!-- a -->' * 5000}<p>')).isFalse();
+    check(leadingDoctype.hasMatch('<!--${'-a' * 500000}--><!doctype a>'))
+        .isTrue();
   });
 }

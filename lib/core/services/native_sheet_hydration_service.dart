@@ -468,9 +468,13 @@ class NativeSheetHydrationService {
     return applied;
   }
 
+  /// The models for a picker that opens. It shows these for as long as it is
+  /// open: what a fresh read brings is there the next time, so no row moves
+  /// under a finger.
   Future<List<Model>> loadModels({bool refreshOnError = true}) async {
     final modelsAsync = _ref.read(modelsProvider);
     if (modelsAsync.hasValue) {
+      unawaited(_ref.read(modelsProvider.notifier).readAgain());
       return modelsAsync.requireValue;
     }
     if (modelsAsync.hasError && refreshOnError) {
@@ -653,7 +657,7 @@ class NativeSheetHydrationService {
       final logoBytes = Map.fromIterables(logoIds, rendered);
       if (!context.mounted) return null;
 
-      final modelOptions = [
+      final listedOptions = [
         ...leadingOptions,
         ...orderedModels.map((model) {
           if (isHermesModel(model)) {
@@ -715,6 +719,10 @@ class NativeSheetHydrationService {
       // those rows use initials until Dart progressively supplies bytes.
       final bridge = NativeSheetBridge.instance;
       final avatarHydrator = _ref.read(nativeSheetAvatarBytesHydratorProvider);
+      final modelOptions = avatarHydrator.withFetchedAvatars(
+        api: api,
+        options: listedOptions,
+      );
       final nativePresentationOptions = avatarHydrator
           .prepareForNativePresentation(api: api, options: modelOptions);
       final activeHydrationGeneration = _modelSelectorHydration.begin();

@@ -1029,8 +1029,7 @@ Model? _listedModel(dynamic ref, String id) {
 /// The model regenerating [answer], the answer to [question], in the open
 /// chat runs on, as [regenerateMessage] picks it: a comparison column's
 /// ([_comparisonTargetIn]), else the one selected now. A column whose model
-/// can no longer be found ([_listedModel]) throws
-/// [ChatBackendNotReady.modelUnavailable].
+/// can no longer be found ([_listedModel]) throws [whyModelIsGone].
 Model? regenerationModelFor(
   dynamic ref, {
   required ChatMessage question,
@@ -1045,8 +1044,8 @@ Model? regenerationModelFor(
   );
   if (target == null) return ref.read(selectedModelProvider) as Model?;
   return _listedModel(ref, target.modelId) ??
-      (throw const ChatBackendNotReadyException(
-        ChatBackendNotReady.modelUnavailable,
+      (throw ChatBackendNotReadyException(
+        whyModelIsGone(ref, target.modelId),
       ));
 }
 
@@ -1064,7 +1063,7 @@ Model? regenerationModelFor(
 /// id it does not know.
 bool modelCanRegenerateIn(Conversation? conversation, Model model) {
   if (conversation == null) return true;
-  if (isNativeHermesConversation(conversation)) return true;
+  if (isNativeHermesConversation(conversation)) return !isLibreChatModel(model);
   if (isLibreChatConversation(conversation)) return isLibreChatModel(model);
   return !isHermesModel(model) && !isLibreChatModel(model);
 }
@@ -1093,6 +1092,8 @@ Future<void> regenerateMessage(
   bool hermesPromptNeverSent = false,
   void Function()? requireWanted,
   String? comparisonAnswerId,
+  void Function(ChatSendPlaceholderHandle handle)?
+  onAssistantPlaceholderCreated,
 }) async {
   final conversationAtRegenerationStart =
       ref.read(activeConversationProvider) as Conversation?;
@@ -1199,19 +1200,12 @@ Future<void> regenerateMessage(
       ChatBackendNotReady.directChatOtherModel,
     );
   }
-  // A LibreChat model answers only in a LibreChat chat (or starts one), as
-  // a send does; no other backend knows its id.
-  if (!reviewerMode &&
-      isLibreChatModel(selectedModel) &&
-      !usesLibreChatTransportForRegeneration(
-        activeConversation,
-        selectedModel,
-      )) {
-    throw StateError('A LibreChat model can only continue a LibreChat chat.');
-  }
+  requireEarlierMessagesSent(ref);
   if (!reviewerMode &&
       !modelCanRegenerateIn(activeConversation, selectedModel)) {
-    throw StateError('That model cannot answer in this chat.');
+    throw const ChatBackendNotReadyException(
+      ChatBackendNotReady.modelCannotAnswer,
+    );
   }
   if (!reviewerMode &&
       usesHermesTransportForRegeneration(
@@ -1442,6 +1436,7 @@ Future<void> regenerateMessage(
       regenerationAttemptId: regenerationAttemptId,
     );
     regenerationPlaceholder = regenerationPlaceholderForAttempt;
+    onAssistantPlaceholderCreated?.call(regenerationPlaceholderForAttempt);
     bool ownsLiveRegenerationPlaceholder() {
       try {
         final activeChatId = activeOpenWebUiChatIdForMutation(
@@ -1685,6 +1680,7 @@ Future<void> regenerateMessage(
       );
       // Use transport-aware session dispatch
       final ChatCompletionSession session;
+      regenerationPlaceholderForAttempt._beginStoring();
       try {
         session = await api!.sendMessageSession(
           messages: requestMessages,
@@ -1732,6 +1728,7 @@ Future<void> regenerateMessage(
         // by a server not known to read what it names, fails as any
         // regeneration does, and keeps that answer here.
         if (earlierHolds == null) rethrow;
+        regenerationPlaceholderForAttempt.accepted = true;
         await settleHeldOpenWebUiCompletion(
           ref,
           api: api,
@@ -1743,6 +1740,7 @@ Future<void> regenerateMessage(
         return;
       }
       submittedSession = session;
+      regenerationPlaceholderForAttempt.accepted = true;
 
       // Stop/replacement can race the completion POST itself. The request may
       // now own a remote task, but it must never attach that task to a row the

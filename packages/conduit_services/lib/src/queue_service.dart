@@ -38,11 +38,34 @@ extension TurnsQueue on TurnsService {
     return state.copyWith(answering: facts.answering, stop: facts.stop);
   }
 
+  /// `queue.add`: [queueAdd], its context judged for the model the message
+  /// will go to ([_shownModel]), whichever wrote the running answer. Only
+  /// judged: the scope keeps the running answer's model until the batch goes.
+  Future<QueueState> queueAddToShown(QueueAdd request) async {
+    if (request.openChat || request.context.isEmpty) return queueAdd(request);
+    final account = AccountScope.capture(_container);
+    Model? shown;
+    try {
+      shown = await _shownModel(_queueSession(request.chatId));
+    } on Exception catch (error) {
+      // The batch asks again when it goes, and is refused then with the
+      // reason; its context is judged by the last answer's model till then.
+      DebugLogger.warning(
+        'queue-model-unknown',
+        scope: 'daemon/turns',
+        data: {'error': error.runtimeType.toString()},
+      );
+    }
+    account.require('the message is queued');
+    return queueAdd(request, model: shown);
+  }
+
   /// Queues what the composer holds behind [QueueAdd.chatId]'s running
   /// answer, as mobile's Queue does: its files and context go with it.
   /// With [QueueAdd.openChat], those are the app composer's tray, as the
-  /// page showed it.
-  QueueState queueAdd(QueueAdd request) {
+  /// page showed it. [model] is the model the message goes to when that is
+  /// not the scope's.
+  QueueState queueAdd(QueueAdd request, {Model? model}) {
     // The app composer's tray is the open chat's only files and context,
     // named or not: files of the request's own would be left behind.
     if ((request.shownTray != null && !request.openChat) ||
@@ -83,7 +106,7 @@ extension TurnsQueue on TurnsService {
       context.add(contextFromDto(attachment));
     }
     try {
-      return _enqueue(session, request);
+      return _enqueue(session, request, model: model);
     } on RpcError {
       tray.clearAll();
       context.clear();
@@ -146,11 +169,14 @@ extension TurnsQueue on TurnsService {
 
   /// Queues [request]'s words with what [session]'s tray holds, which the
   /// core takes for the draft.
-  QueueState _enqueue(_ChatSession session, QueueAdd request) {
+  QueueState _enqueue(_ChatSession session, QueueAdd request, {Model? model}) {
     final queue = session.scope.container.read(chatDraftQueueProvider.notifier);
     final QueuedChatDraft? draft;
     try {
-      draft = queue.enqueue(composerWireText(request.text, request.mentions));
+      draft = queue.enqueue(
+        composerWireText(request.text, request.mentions),
+        model: model,
+      );
     } on ChatContextNotTakenException {
       // As a send carrying it is refused.
       throw TurnsService._contextNotOffered;
@@ -277,12 +303,22 @@ extension TurnsQueue on TurnsService {
     );
   }
 
-  QueueState queueRetry(String chatId) {
-    final session = _queueSession(chatId);
-    session.scope.container
-        .read(chatDraftQueueProvider.notifier)
-        .retryAdmission();
-    return _publishQueue(session, force: true);
+  Future<QueueState> queueRetry(QueueRetry request) async {
+    final session = _queueSession(request.id);
+    final scope = session.scope.container;
+    session.holds++;
+    try {
+      if (scope.read(selectedModelProvider) case final model?
+          when earlierMessagesNotSent(scope) != null) {
+        await _agreedToEarlier(session, model, request.earlierMessages);
+      }
+      if (!session.scope.isDisposed) {
+        scope.read(chatDraftQueueProvider.notifier).retryAdmission();
+      }
+      return _publishQueue(session, force: true);
+    } finally {
+      _release(session);
+    }
   }
 
   _ChatSession _queueSession(String chatId) {
@@ -343,6 +379,7 @@ extension TurnsQueue on TurnsService {
     );
     final queue = scope.read(activeChatDraftQueueProvider);
     if (queue == null) return busy;
+    final unsaid = queue.admissionFailed ? earlierMessagesNotSent(scope) : null;
     final held = scope.read(queuedDraftAttachmentsProvider);
     return busy.copyWith(
       drafts: <QueuedDraftDto>[
@@ -403,9 +440,16 @@ extension TurnsQueue on TurnsService {
       },
       admissionFailed: queue.admissionFailed,
       refusal: queue.admissionFailed ? queue.refusal : null,
-      refusalArgs: switch (queue.fileRefusal) {
-        final refusal? when queue.admissionFailed => OpenChatSend.fileRefused(
+      refusalArgs: switch (queue) {
+        _ when unsaid != null =>
+          _notAgreed(unsaid).args,
+        ChatDraftQueue(admissionFailed: false) => null,
+        ChatDraftQueue(fileRefusal: final refusal?) => OpenChatSend.fileRefused(
           refusal,
+        ).args,
+        ChatDraftQueue(backendRefusal: final reason?) => backendRefusal(
+          reason,
+          model: '',
         ).args,
         _ => null,
       },
@@ -492,11 +536,12 @@ extension TurnsQueue on TurnsService {
           // waits for all of it, without holding admission, so words said
           // meanwhile can still talk over that answer.
           await _untilQuiet(session, waitedOut: waitedOut);
+          final shown = await _shownModel(session);
           try {
             await _run(
               session,
               account: account,
-              modelId: model.id,
+              modelId: (shown ?? model).id,
               userMessageId: null,
               onAdmitted: () async {
                 if (!session.scope.isDisposed &&
@@ -511,6 +556,12 @@ extension TurnsQueue on TurnsService {
                 if (!session.scope.isDisposed &&
                     scope.read(chatDraftQueueProvider.notifier).holdsNow()) {
                   throw const _QueueHeld();
+                }
+                // Only now: a turn that went before this one had its own.
+                if (shown != null &&
+                    !session.scope.isDisposed &&
+                    scope.read(selectedModelProvider)?.id != shown.id) {
+                  _choose(scope, shown, keepContext: true);
                 }
               },
               start: (onPlaceholder) => _sendBatch(
@@ -540,6 +591,28 @@ extension TurnsQueue on TurnsService {
       }
     }());
     return sent.future;
+  }
+
+  /// The model [session]'s window shows now; null in the app's open chat,
+  /// whose own selection is the one shown. Throws when it cannot be told, with
+  /// the reason the queue keeps where there is one: the batch is refused then,
+  /// and never goes to another model than the one shown.
+  Future<Model?> _shownModel(_ChatSession session) async {
+    final chatId = session.chatId;
+    final modelNow = this.modelNow;
+    if (session.root || chatId == null || modelNow == null) return null;
+    try {
+      final id = await modelNow(chatId);
+      final last = session.scope.isDisposed
+          ? null
+          : session.scope.container.read(selectedModelProvider);
+      return last?.id == id ? last : await _resolveModel(id);
+    } on RpcError catch (error) {
+      if (backendRefusalReason(error) case final reason?) {
+        throw ChatBackendNotReadyException(reason);
+      }
+      rethrow;
+    }
   }
 
   /// The batch's send, once admitted while the chat is quiet.
@@ -609,8 +682,7 @@ extension _QueuedAnswers on TurnsService {
   Future<QueuedCompletionInfo> _queuedInfo(
     _ChatSession session,
     String messageId,
-  ) async =>
-      await _queuedInfoOrNull(session, messageId) ?? _throwNotQueued();
+  ) async => await _queuedInfoOrNull(session, messageId) ?? _throwNotQueued();
 
   Never _throwNotQueued() => throw const RpcError(
     code: ConduitErrorCodes.notFound,

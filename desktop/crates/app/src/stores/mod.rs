@@ -74,13 +74,14 @@ pub mod tasks;
 pub mod toasts;
 pub mod ui_requests;
 
-use conduit_protocol::{Event, NoticeLevel, events};
+use conduit_protocol::{Event, NoticeLevel, RefreshModels, events, methods};
 use gpui_kit::{App, AppContext as _, Entity};
 
 use accounts::{AccountsEvent, AccountsStore};
 use areas::AreasStore;
 use chat_list::ChatListStore;
 use connection::{ConnectionEvent, ConnectionStore};
+use navigation::Area;
 use navigation::NavigationStore;
 use palette::PaletteStore;
 use router::RouterStore;
@@ -88,6 +89,8 @@ use sections::SectionsStore;
 use session::{SessionEvent, SessionStore};
 use toasts::ToastStore;
 use ui_requests::UiRequestsStore;
+
+use crate::views::sidebar_model::AreaHint;
 
 /// A stamp for a read's answer (or a store forgetting one), in one order
 /// across the stores: which of two stores' answers is the newer.
@@ -320,12 +323,14 @@ impl Stores {
         stores
     }
 
-    fn on_connection(&self, event: &ConnectionEvent, cx: &mut App) {
+    pub(crate) fn on_connection(&self, event: &ConnectionEvent, cx: &mut App) {
         match event {
             ConnectionEvent::Connected { handshake, request } => {
                 self.ui_requests.update(cx, |u, cx| u.reset(cx));
                 self.router.update(cx, |r, _| r.reset());
                 let request = request.clone();
+                let process = self.connection.read(cx).process();
+                self.accounts.update(cx, |a, _| a.on_daemon(process));
                 self.session
                     .update(cx, |s, cx| s.on_connected(handshake, request, cx));
             }
@@ -350,6 +355,12 @@ impl Stores {
         });
         self.areas.update(cx, |a, cx| a.refresh_all(cx));
         self.hermes_rooms.update(cx, |h, cx| h.refresh(cx));
+        // The models too, behind the lists shown (`models.changed`).
+        let rpc = self.connection.read(cx).rpc();
+        let read = rpc.call::<methods::ModelsRefresh>(&RefreshModels { asked: true });
+        cx.background_spawn(read).detach();
+        // Of what had failed, somebody waits for these reads.
+        self.look_at_hermes(cx);
     }
 
     /// The network came back, or the machine woke: every list whose last
@@ -370,6 +381,32 @@ impl Stores {
         }
     }
 
+    /// The sidebar shows Hermes's side anew, or its window comes to the
+    /// front: what of its lists could not be read is read once more. Nothing
+    /// else tells that the gateway is back.
+    pub fn look_at_hermes(&self, cx: &mut App) {
+        self.areas
+            .update(cx, |a, cx| a.read_failed_hermes_again(true, cx));
+        self.hermes_rooms
+            .update(cx, |h, cx| h.read_failed_lists_again(true, cx));
+    }
+
+    /// Try Again on `area`'s message `hint`. Of Hermes's lists, what failed
+    /// and isn't being read already: a healthy one is left alone.
+    pub fn try_area_again(&self, area: Area, hint: AreaHint, cx: &mut App) {
+        match (area, hint) {
+            // The conversations' message speaks for the bots and rooms.
+            (Area::Hermes, AreaHint::Failed) => self.look_at_hermes(cx),
+            (Area::Hermes, AreaHint::BotsFailed | AreaHint::RoomsFailed) => self
+                .hermes_rooms
+                .update(cx, |h, cx| h.read_failed_lists_again(true, cx)),
+            (Area::Hermes, _) => self
+                .areas
+                .update(cx, |a, cx| a.read_failed_hermes_again(true, cx)),
+            _ => self.areas.update(cx, |a, cx| a.refresh(area, cx)),
+        }
+    }
+
     /// A chat's id moved (`route.remap`): what shows it follows, the page
     /// noted as the Hermes connection's with it, and the reads on their way.
     pub(crate) fn on_route_remap(&self, from: String, to: String, cx: &mut App) {
@@ -383,8 +420,11 @@ impl Stores {
 
     fn on_event(&self, event: &Event, cx: &mut App) {
         match event {
-            Event::AccountsChanged(_) => {
-                self.accounts.update(cx, |a, cx| a.refresh(cx));
+            Event::AccountsChanged(changed) => {
+                self.accounts.update(cx, |a, cx| {
+                    a.told_active(changed.active_account_id.as_deref(), cx);
+                    a.refresh(cx);
+                });
                 // A session read still on its way holds the list from before
                 // the change: it starts over, so it never adopts that list.
                 self.session.update(cx, |s, cx| s.refresh(cx));
@@ -443,7 +483,7 @@ impl Stores {
 
 #[cfg(test)]
 pub(crate) mod event_tests {
-    use conduit_protocol::{AccountsChanged, methods};
+    use conduit_protocol::AccountsChanged;
     use gpui_kit::TestAppContext;
 
     use super::*;
@@ -526,6 +566,7 @@ pub(crate) mod event_tests {
             stores.on_event(
                 &Event::AccountsChanged(AccountsChanged {
                     active_account_id: Some("b".into()),
+                    ..Default::default()
                 }),
                 cx,
             )

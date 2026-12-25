@@ -132,6 +132,8 @@ pub struct AreasStore {
     hidden_out: bool,
     /// A `hermes.sessions` read is out.
     hermes_out: bool,
+    /// Somebody asked for the one that is out, or for one it replaced.
+    hermes_asked: bool,
 }
 
 impl AreasStore {
@@ -358,6 +360,7 @@ impl AreasStore {
             Area::Hermes => {
                 self.hermes = None;
                 self.hermes_out = false;
+                self.hermes_asked = false;
                 self.hermes_hidden = None;
                 self.hermes_hidden_known.clear();
                 self.hermes_unread_here.clear();
@@ -394,13 +397,40 @@ impl AreasStore {
     /// read failed are read once more (Hidden Chats with them). A list
     /// that did not fail, or whose read is still out, is left alone.
     pub fn read_failed_again(&mut self, cx: &mut Context<Self>) {
-        let mut failed = self.failed.clone();
-        // The Archived row's own failure comes in a list that was read.
-        if self.hermes.as_ref().is_some_and(|h| h.archived_failed) && !self.hermes_out {
-            failed.insert(Area::Hermes);
+        for area in self.failed.clone() {
+            if area != Area::Hermes {
+                self.read_list(area, cx);
+            }
         }
-        for area in failed {
-            self.read_list(area, cx);
+        self.read_failed_hermes_again(false, cx);
+    }
+
+    /// The Archived row's own failure, which comes in a list that was read.
+    fn archived_failed(&self) -> bool {
+        self.hermes.as_ref().is_some_and(|h| h.archived_failed)
+    }
+
+    /// Whether Hermes's conversations, and the archived ones with them, are
+    /// being read because somebody asked: neither's failure shows then. One
+    /// read by itself (an event, the network's return) leaves it on screen,
+    /// or it would come and go with each.
+    pub fn hermes_asked(&self) -> bool {
+        self.hermes_out && self.hermes_asked
+    }
+
+    /// Hermes's conversations are read once more when they, or the archived
+    /// ones, could not be, and Hidden Chats when those could not, unless a
+    /// read of them is out. `asked`: by somebody, who then waits for the
+    /// one that is out too.
+    pub fn read_failed_hermes_again(&mut self, asked: bool, cx: &mut Context<Self>) {
+        if self.archived_failed() || self.failed.contains(&Area::Hermes) {
+            if !self.hermes_out {
+                self.read_list(Area::Hermes, cx);
+            }
+            if asked && self.hermes_out && !self.hermes_asked {
+                self.hermes_asked = true;
+                self.changed(cx);
+            }
         }
         if matches!(self.hermes_hidden, Some(Err(_))) && !self.hidden_out {
             self.refresh_hermes_hidden(cx);
@@ -423,7 +453,8 @@ impl AreasStore {
         let Some(rpc) = self.rpc.clone() else {
             return;
         };
-        if self.failed.remove(&area) {
+        // Hermes's stays until the answer ([`Self::hermes_asked`]).
+        if area != Area::Hermes && self.failed.remove(&area) {
             self.changed(cx);
         }
         let generation = self.generation;
@@ -477,12 +508,14 @@ impl AreasStore {
                     this.update(cx, |s, cx| {
                         // The read kept is the only one that can answer.
                         s.hermes_out = false;
+                        s.hermes_asked = false;
                         if s.generation == generation {
                             s.hermes_answers = (super::answered_now(), result.is_ok());
                             match result {
                                 Ok(mut sessions) => {
                                     s.hold_marking(&mut sessions);
                                     s.hermes = Some(sessions);
+                                    s.failed.remove(&Area::Hermes);
                                 }
                                 Err(e) => {
                                     log::warn!("hermes.sessions: {e}");
@@ -962,6 +995,7 @@ mod tests {
     }
 
     use crate::stores::event_tests::{offline_then_online, over_network, unreachable};
+    use crate::views::sidebar_model::AreaHint;
 
     fn sessions(titles: &[&str]) -> HermesSessions {
         HermesSessions {
@@ -1174,6 +1208,7 @@ mod tests {
             2,
             "Sync Now did not read Hermes's list again"
         );
+        assert!(daemon.calls::<methods::ModelsRefresh>()[0]["asked"] == true);
         stores.areas.read_with(cx, |a, _| {
             assert!(a.failed.is_empty(), "Hermes's list still reads as failed");
             assert_eq!(a.hermes.as_ref().map(|h| h.sessions.len()), Some(1));
@@ -1292,6 +1327,43 @@ mod tests {
             assert_eq!(hidden, ["Quiet notes"]);
         });
         assert_eq!(daemon.calls::<methods::HermesSessions>().len(), 1);
+    }
+
+    /// Try Again on Hermes's message, and its lists looked at anew, read
+    /// failed Hidden Chats too, and leave those that were read alone.
+    #[gpui_kit::test]
+    fn trying_hermes_again_reads_failed_hidden_chats_too(cx: &mut TestAppContext) {
+        for looked_at in [false, true] {
+            let daemon = FakeDaemon::new();
+            daemon.once::<methods::HermesSessions>(Err(unreachable()));
+            daemon.returns::<methods::HermesSessions>(sessions(&["Kite repairs"]));
+            daemon.once::<methods::HermesHiddenList>(Err(unreachable()));
+            daemon.returns::<methods::HermesHiddenList>(sessions(&["Quiet notes"]));
+            let (stores, _scratch) = over_network(&daemon, cx);
+            stores.areas.update(cx, |a, cx| {
+                a.set_wanted(&[Area::Hermes], cx);
+                a.refresh_hermes_hidden(cx);
+            });
+            cx.run_until_parked();
+
+            for _ in 0..2 {
+                cx.update(|cx| match looked_at {
+                    true => stores.look_at_hermes(cx),
+                    false => stores.try_area_again(Area::Hermes, AreaHint::Failed, cx),
+                });
+                cx.run_until_parked();
+                stores.areas.read_with(cx, |a, _| {
+                    assert!(a.failed.is_empty());
+                    assert!(
+                        matches!(&a.hermes_hidden, Some(Ok(list)) if list.len() == 1),
+                        "{:?}",
+                        a.hermes_hidden
+                    );
+                });
+                assert_eq!(daemon.calls::<methods::HermesSessions>().len(), 2);
+                assert_eq!(daemon.calls::<methods::HermesHiddenList>().len(), 2);
+            }
+        }
     }
 
     /// The machine woke (and the network monitor said nothing): what

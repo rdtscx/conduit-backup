@@ -12,6 +12,7 @@ extension _ChatsServiceMessage on ChatsService {
     Map<String, Model> models = const <String, Model>{},
     QueuedCompletionDto? queued,
     List<String>? answerParts,
+    String? regenerateFrom,
     Map<String, AnswerState> states = const <String, AnswerState>{},
     required Set<String> written,
     required List<core.ChatSourceReference> carriedHere,
@@ -41,6 +42,7 @@ extension _ChatsServiceMessage on ChatsService {
       id: message.id,
       role: message.role,
       answerParts: answerParts,
+      regenerateFrom: regenerateFrom,
       content: message.content,
       timestampMs: message.timestamp.millisecondsSinceEpoch,
       model: message.model,
@@ -83,6 +85,11 @@ extension _ChatsServiceMessage on ChatsService {
             errorCode: version.error == null
                 ? null
                 : ConduitErrorCodes.serverError,
+            openWebUiLinks: answerLinksAreOpenWebUi(
+              conversation,
+              message,
+              versionIndex: index,
+            ),
           ),
       ],
       sources: chatSourceDtos([...message.sources, ...carriedHere]),
@@ -127,6 +134,8 @@ extension _ChatsServiceMessage on ChatsService {
       siblingIds: siblingIdsOf(message, parent),
       queued: assistant ? queued : null,
       held: message.isHeldByServer,
+      openWebUiLinks:
+          assistant && answerLinksAreOpenWebUi(conversation, message),
     );
   }
 

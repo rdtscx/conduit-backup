@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:conduit_core/features/mcp_apps/mcp_app_document.dart';
+import 'package:conduit_core/features/artifacts/artifact_opener.dart';
+import 'package:conduit_core/features/artifacts/made_artifact.dart';
 import 'package:conduit_core/features/mcp_apps/mcp_app_host.dart';
+import 'package:conduit_core/features/mcp_apps/mcp_app_host_page.dart';
 import 'package:conduit_core/features/mcp_apps/openwebui_mcp_app.dart';
 import 'package:conduit_core/features/web_embed/web_embed_document.dart';
+import 'package:conduit_core/features/tailscale/providers/tailscale_providers.dart'
+    show tailscaleRouterProvider;
+import 'package:conduit_core/features/tailscale/services/tailscale_page_script.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/api_service.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
@@ -199,12 +204,28 @@ final class McpAppsService {
     });
     return McpAppSession(
       appId: appId,
-      document: mcpAppPageDocument(resource),
+      document: hostPage(app, resource, dark: request.theme == 'dark'),
       connectDomains: resource.declaredDomains('connectDomains'),
       resourceDomains: resource.declaredDomains('resourceDomains'),
       frameDomains: resource.declaredDomains('frameDomains'),
     );
   }
+
+  /// The page the window loads. It posts the app's messages to the web view's
+  /// message handler `conduitHost`, from its main frame, and takes the host's
+  /// with `conduitDeliver`: the names the window uses too
+  /// (`test/fixtures/mcp_apps/desktop_page.json` in the core).
+  static String hostPage(
+    OpenWebUiMcpApp app,
+    OpenWebUiMcpAppResource resource, {
+    required bool dark,
+  }) => mcpAppHostPage(
+    resource,
+    title: app.toolName,
+    bridge: '(m) => window.webkit.messageHandlers.conduitHost.postMessage(m)',
+    deliverName: 'conduitDeliver',
+    dark: dark,
+  );
 
   /// `mcpApps.message`: one message the page posted.
   Future<OkResult> message(McpAppMessage request) async {
@@ -280,7 +301,63 @@ final class McpAppsService {
         debugMessage: 'the web views have no Tailscale rule for this embed',
       );
     }
-    return EmbedDocument(html: page, baseUrl: webEmbedBaseUrl(source));
+    return EmbedDocument(
+      html: page,
+      baseUrl: webEmbedBaseUrl(source),
+      pageScript: tailscalePageScript(
+        _container.read(tailscaleRouterProvider),
+        page: remote,
+      ),
+    );
+  }
+
+  /// `embeds.artifact`: the page of an artifact the server keeps, opened for
+  /// the account in use.
+  Future<ArtifactDocument> openArtifact(ArtifactDocumentQuery request) async {
+    final api = _container.read(apiServiceProvider);
+    final session = _container.read(openWebUiAuthSessionEpochProvider);
+    try {
+      final page = await _container.read(openArtifactProvider)(
+        MadeArtifact(id: request.artifact.id, title: request.artifact.title),
+        dark: request.theme == 'dark',
+        language: request.locale,
+      );
+      final ready = embedReady ?? ([_]) async => true;
+      if (!await ready(Uri.parse(page.hosts.single))) {
+        throw const ArtifactRefusedException(ArtifactRefusal.offline);
+      }
+      // One that may load from any site may also ask for a host the rule is for.
+      // Not asked alone: where no rule can be set, that is no reason to refuse.
+      if (page.anySite && !await ready()) {
+        throw const ArtifactRefusedException(ArtifactRefusal.failed);
+      }
+      if (!identical(api, _container.read(apiServiceProvider)) ||
+          !identical(
+            session,
+            _container.read(openWebUiAuthSessionEpochProvider),
+          )) {
+        throw const ArtifactRefusedException(ArtifactRefusal.signedOut);
+      }
+      return ArtifactDocument(
+        html: page.document,
+        baseUrl: page.baseUrl,
+        hosts: page.hosts,
+        anySite: page.anySite,
+        loadsOtherSites: page.loadsOtherSites,
+        webAddress: '${page.webAddress}',
+      );
+    } on ArtifactRefusedException catch (refused) {
+      throw RpcError(
+        code: switch (refused.reason) {
+          ArtifactRefusal.offline => ConduitErrorCodes.offline,
+          ArtifactRefusal.signedOut => ConduitErrorCodes.unauthenticated,
+          ArtifactRefusal.gone => ConduitErrorCodes.notFound,
+          _ => ConduitErrorCodes.serverError,
+        },
+        args: <String, String>{'reason': refused.reason.name},
+        debugMessage: 'the artifact was not opened',
+      );
+    }
   }
 
   /// `mcpApps.close`: the app hears it is going, then its host stops.

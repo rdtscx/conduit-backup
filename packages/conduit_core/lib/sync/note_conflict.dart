@@ -12,8 +12,10 @@
 ///     pushed; the server title is discarded), no conflict copy ever for title.
 ///   * DATA: a remote bump (`server.updatedAt > base`) with locally-dirty data
 ///     on a canonical note is treated as a CONCURRENT DATA EDIT → conflict copy
-///     (keep both). A conflict-copy note does not fork again; its local data
-///     remains dirty and wins on the next push.
+///     (keep both), unless the text there is known not to be what changed
+///     ([NoteMergeLocal.textKept]). Then the local data remains dirty and wins
+///     on the next push. A conflict copy is a note like any other here: until
+///     the server has it, it has no base, and nothing to conflict with.
 library;
 
 /// What [resolveNoteMerge] decided for the canonical row + whether a conflict
@@ -42,7 +44,7 @@ class NoteMergeLocal {
     required this.dirtyTitle,
     required this.dirtyData,
     required this.dirtyPinned,
-    this.isConflictCopy = false,
+    this.textKept = false,
   });
 
   /// Merge base (nanoseconds); null = never synced.
@@ -51,7 +53,10 @@ class NoteMergeLocal {
   final bool dirtyTitle;
   final bool dirtyData;
   final bool dirtyPinned;
-  final bool isConflictCopy;
+
+  /// The server's bump left the text edited here alone, or was our own save:
+  /// the dirty data is no concurrent edit.
+  final bool textKept;
 }
 
 /// The resolved write plan for the CANONICAL row, plus the conflict-copy flag.
@@ -73,8 +78,8 @@ class NoteMergeDecision {
   final bool takeServerTitle;
 
   /// Canonical row should adopt the server data (else keep local data). False
-  /// only when an existing conflict-copy note has dirty local data and should
-  /// not spawn another copy.
+  /// only when the row has dirty local data that the server's bump doesn't
+  /// touch.
   final bool takeServerData;
 
   /// A new `local:` conflict-copy note carrying the LOCAL data must be inserted
@@ -176,16 +181,17 @@ NoteMergeDecision resolveNoteMerge({
   // TITLE: dirty-local wins (scalar replace, no conflict copy); else server.
   final takeServerTitle = !local.dirtyTitle;
   // DATA: clean-local -> take server. dirty-local + remote bump normally
-  // spawns a conflict copy. A conflict copy is already the preserved fork, so
-  // do not fork again; keep its local data dirty and let push win.
-  final spawnConflictCopy = local.dirtyData && !local.isConflictCopy;
-  final takeServerData = !(local.dirtyData && local.isConflictCopy);
+  // spawns a conflict copy. There is nothing to fork where the text there is
+  // still the one this edit was made from: it stays dirty and the push wins.
+  final keepsData = local.dirtyData && local.textKept;
+  final spawnConflictCopy = local.dirtyData && !keepsData;
+  final takeServerData = !keepsData;
 
   // Canonical dirty after merge: data is now clean (server adopted or copied
-  // out) except for conflict copies, where local data stays dirty and no second
-  // copy is spawned. Title stays dirty iff the local title won.
+  // out) except where the local data is kept, which stays dirty. Title stays
+  // dirty iff the local title won.
   final canonicalDirtyTitle = local.dirtyTitle;
-  final canonicalDirtyData = local.dirtyData && local.isConflictCopy;
+  final canonicalDirtyData = keepsData;
 
   return NoteMergeDecision(
     kind: NoteMergeKind.fieldLww,
@@ -194,10 +200,10 @@ NoteMergeDecision resolveNoteMerge({
     spawnConflictCopy: spawnConflictCopy,
     canonicalDirtyTitle: canonicalDirtyTitle,
     canonicalDirtyData: canonicalDirtyData,
-    // Conflict copies with dirty data keep their local body, but the remote
-    // bump has still been observed. Advance the base so repeated overlap pulls
-    // do not rewrite the same dirty conflict copy until its push resolves.
-    advanceServerUpdatedAt: takeServerData || local.isConflictCopy,
+    // Kept local data stays, but the remote bump has still been observed.
+    // Advance the base so repeated overlap pulls do not rewrite the same dirty
+    // row until its push resolves.
+    advanceServerUpdatedAt: true,
     mustPush: canonicalDirtyTitle || canonicalDirtyData || local.dirtyPinned,
   );
 }

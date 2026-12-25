@@ -4,6 +4,9 @@
 /// [WebEmbedNetwork.blocked]; its text is untrusted.
 library;
 
+import 'dart:math' show min;
+
+import 'html_tags.dart';
 import 'web_embed_document.dart';
 
 /// The longest text drawn as a page. A chart exported with its library inside
@@ -42,115 +45,76 @@ final _htmlName = RegExp(r'\.html?$', caseSensitive: false);
 /// Read by its markup alone: what a script puts together is not seen. The
 /// time grows with the length alone, whatever the text holds: it may be long,
 /// and written to be slow to read.
-bool htmlFileLoadsOtherFiles(String html) {
-  var at = 0;
-  while (true) {
-    at = html.indexOf('<', at);
-    if (at < 0) return false;
-    if (html.startsWith('<!--', at)) {
-      at = html.indexOf('-->', at + 2);
-      if (at < 0) return false;
-      continue;
+bool htmlFileLoadsOtherFiles(String html) => _loads(html, _isOutside);
+
+/// As [htmlFileLoadsOtherFiles], for a page whose own files are under [folder]
+/// and beside it: whether it loads something that is not among them, of another
+/// site or elsewhere on its own.
+bool htmlPageLoadsOtherSites(String html, {required Uri folder}) =>
+    _loadsAt(html, folder, own: false);
+
+/// Whether such a page loads any of its own files.
+bool htmlPageLoadsOwnFiles(String html, {required Uri folder}) =>
+    _loadsAt(html, folder, own: true);
+
+bool _loadsAt(String html, Uri folder, {required bool own}) {
+  // Where the address read last ends. What looks like one inside it is none,
+  // and reading each of those to its end could take for ever.
+  var last = '';
+  var past = 0;
+  return _loads(html, (text, at) {
+    if (!_isOutside(text, at) || identical(text, last) && at < past) {
+      return false;
     }
-    at++;
-    if (at >= html.length || !_isLetter(html.codeUnitAt(at))) continue;
-    final (:name, :attributes, :end) = _readTag(html, at);
-    // Never closed: no tag, and nothing comes after it.
-    if (end == null) return false;
-    if (_tagLoads(name, attributes)) return true;
-    at = end;
-    final closing = _textUntil[name];
-    if (closing == null) continue;
-    at = closing.allMatches(html, end).firstOrNull?.start ?? html.length;
-    if (name == 'style' && _styleLoads(html.substring(end, at)) ||
-        name == 'script' &&
-            _scriptLoads(
-              html.substring(end, at),
-              module: attributes['type']?.toLowerCase() == 'module',
-            )) {
-      return true;
-    }
-  }
+    final ahead = text.substring(at, min(at + _longestAddress, text.length));
+    final end = ahead.indexOf(_addressEnd);
+    final words = end < 0 ? ahead : ahead.substring(0, end);
+    last = text;
+    past = at + words.length;
+    final address = Uri.tryParse(words.replaceAll(_leftOut, ''));
+    return address != null &&
+        _isUnder(folder, folder.resolveUri(address)) == own;
+  });
 }
 
-/// Elements that hold text up to their own closing tag, not markup.
-final _textUntil = {
-  for (final name in ['script', 'style', 'textarea', 'title', 'noscript'])
-    name: RegExp('</$name', caseSensitive: false),
-};
+bool _isUnder(Uri folder, Uri target) =>
+    target.scheme == folder.scheme &&
+    target.host == folder.host &&
+    target.port == folder.port &&
+    target.path.startsWith(folder.path);
 
-const _attributesRead = {
-  'src', 'srcset', 'poster', 'data', 'href', 'xlink:href', //
-  'rel', 'style', 'type',
-};
-const _longestAttributeRead = 10;
+const _longestAddress = 4096;
+final _addressEnd = RegExp('["\'`) \\f]');
+// A browser reads an address as if these were not in it.
+final _leftOut = RegExp(r'[\t\n\r]');
 
-/// The tag whose name begins at [at], as a browser reads one: a `>` inside a
-/// quoted value does not close it. `end` is after its `>`, null without one.
-({String name, Map<String, String> attributes, int? end}) _readTag(
-  String html,
-  int at,
+/// Whether the address in a text at a place is one that is asked about.
+typedef _AsksFor = bool Function(String text, int at);
+
+bool _loads(String html, _AsksFor asks) => htmlTags(html).any(
+  (tag) =>
+      _tagLoads(tag.name, tag.attributes, asks) ||
+      tag.name == 'style' && _styleLoads(tag.text, asks) ||
+      tag.name == 'script' &&
+          _scriptLoads(
+            tag.text,
+            asks,
+            module: tag.attributes['type']?.toLowerCase() == 'module',
+          ),
+);
+
+bool _tagLoads(
+  String name,
+  Map<String, String> attributes,
+  _AsksFor asks,
 ) {
-  int skip(int from, bool Function(int unit) over) {
-    var i = from;
-    while (i < html.length && over(html.codeUnitAt(i))) {
-      i++;
-    }
-    return i;
+  if (_styleLoads(attributes['style'] ?? '', asks)) return true;
+  if (const {'img', 'source'}.contains(name) &&
+      (attributes['srcset'] ?? '')
+          .split(RegExp(r'\s+'))
+          .any((word) => !_srcsetSize.hasMatch(word) && asks(word, 0))) {
+    return true;
   }
-
-  bool inName(int unit) => !_isSpace(unit) && unit != _slash && unit != _close;
-  var i = skip(at, inName);
-  final name = html.substring(at, i).toLowerCase();
-  final attributes = <String, String>{};
-  while (true) {
-    i = skip(i, (unit) => _isSpace(unit) || unit == _slash);
-    if (i >= html.length) break;
-    if (html.codeUnitAt(i) == _close) {
-      return (name: name, attributes: attributes, end: i + 1);
-    }
-    final start = i;
-    // A `=` that begins a name belongs to it.
-    i = skip(i + 1, (unit) => inName(unit) && unit != _equals);
-    final attribute = i - start > _longestAttributeRead
-        ? ''
-        : html.substring(start, i).toLowerCase();
-    i = skip(i, _isSpace);
-    if (i >= html.length || html.codeUnitAt(i) != _equals) continue;
-    i = skip(i + 1, _isSpace);
-    if (i >= html.length) break;
-    final quote = html[i];
-    final int from;
-    final int to;
-    if (quote == '"' || quote == "'") {
-      from = i + 1;
-      to = html.indexOf(quote, from);
-      if (to < 0) break;
-      i = to + 1;
-    } else {
-      from = i;
-      to = i = skip(i, (unit) => !_isSpace(unit) && unit != _close);
-    }
-    if (_attributesRead.contains(attribute)) {
-      attributes.putIfAbsent(attribute, () => html.substring(from, to).trim());
-    }
-  }
-  return (name: name, attributes: attributes, end: null);
-}
-
-const _slash = 0x2F;
-const _close = 0x3E;
-const _equals = 0x3D;
-
-bool _isSpace(int unit) => unit == 0x20 || unit >= 0x09 && unit <= 0x0D;
-
-bool _isLetter(int unit) {
-  final lower = unit | 0x20;
-  return lower >= 0x61 && lower <= 0x7A;
-}
-
-bool _tagLoads(String name, Map<String, String> attributes) {
-  if (_styleLoads(attributes['style'] ?? '')) return true;
   if (name == 'link' &&
       !(attributes['rel'] ?? '')
           .toLowerCase()
@@ -160,25 +124,25 @@ bool _tagLoads(String name, Map<String, String> attributes) {
   }
   final loading = switch (name) {
     'script' || 'img' || 'iframe' || 'embed' || 'source' || 'track' ||
-    'audio' || 'input' => const ['src', 'srcset'],
+    'audio' || 'input' => const ['src'],
     'video' => const ['src', 'poster'],
     'link' => const ['href'],
     'object' => const ['data'],
-    'image' => const ['href', 'xlink:href'],
+    'image' || 'use' => const ['href', 'xlink:href'],
     _ => const <String>[],
   };
-  return loading.any((key) => _isOutside(attributes[key] ?? '', 0));
+  return loading.any((key) => asks(attributes[key] ?? '', 0));
 }
 
-bool _styleLoads(String css) => _styleAddress.allMatches(css).any((match) {
+bool _styleLoads(String css, _AsksFor asks) => _styleAddress.allMatches(css).any((match) {
   final at = match.end;
   final quoted = at < css.length && (css[at] == '"' || css[at] == "'");
-  return _isOutside(css, quoted ? at + 1 : at);
+  return asks(css, quoted ? at + 1 : at);
 });
 
 /// `from` and an `import` without brackets mean a file only in a [module]:
 /// elsewhere they are words like any other.
-bool _scriptLoads(String script, {required bool module}) =>
+bool _scriptLoads(String script, _AsksFor asks, {required bool module}) =>
     _scriptAddress.allMatches(script).any((match) {
       final called = match[2] != null;
       final loads = switch (match[1]!) {
@@ -186,7 +150,7 @@ bool _scriptLoads(String script, {required bool module}) =>
         'import' => module || called,
         _ => called,
       };
-      return loads && _isOutside(script, match.end);
+      return loads && asks(script, match.end);
     });
 
 /// Whether the address at [at] is outside the file. One that a script fills
@@ -194,6 +158,8 @@ bool _scriptLoads(String script, {required bool module}) =>
 bool _isOutside(String text, int at) =>
     at < text.length && _notOutside.matchAsPrefix(text, at) == null;
 
+// Beside an address: how wide or dense its picture is.
+final _srcsetSize = RegExp(r'^[\d.]+[wxh],?$|^,$');
 final _styleAddress = RegExp(r'(?:url\(|@import\b)\s*', caseSensitive: false);
 final _scriptAddress = RegExp(
   '\\b(import|from|fetch|importScripts)\\s*(?:(\\()\\s*)?["\'`]',

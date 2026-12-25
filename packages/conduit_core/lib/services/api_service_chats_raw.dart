@@ -6,11 +6,6 @@ mixin _ChatsRawApi on _ApiServiceBase {
   // and discards the blob/epoch ints the sync engine needs. All three are
   // read-only GETs through the existing Dio instance, so ApiAuthInterceptor
   // bearer/custom-header behavior applies unchanged.
-  //
-  // TODO(CDT-RFC-001 §7.2, §3.iii): Phase 2 push needs a generic
-  // `updateChat(id, blob)` that always sends the complete `rowsToBlob`
-  // reconstruction, never a partial dict (the server shallow-merges
-  // top-level keys).
 
   /// GET `/api/v1/chats/?page={page}&include_pinned={..}&include_folders={..}`
   ///
@@ -313,6 +308,13 @@ mixin _ChatsRawApi on _ApiServiceBase {
       }
       rethrow;
     }
+  }
+
+  /// [ServerVersionCompat.keepsAnswersLeftOut] of the server, reading its
+  /// version when no read has told it.
+  Future<bool> keepsAnswersLeftOut() async {
+    await _readServerVersionIfUnknown();
+    return _keepsAnswersLeftOut;
   }
 
   /// GET `/api/tasks/chat/{id}` (`/api/v1/chats/{id}/runs` from Open WebUI

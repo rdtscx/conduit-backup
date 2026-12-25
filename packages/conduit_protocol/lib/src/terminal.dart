@@ -78,6 +78,10 @@ abstract class TerminalAttach with _$TerminalAttach {
     /// The model a terminal made per model is opened for, as when a reply of
     /// another model than the chat's shows a file. Null for the scope's own.
     String? modelId,
+
+    /// The account it is asked for: refused with `auth.sessionExpired` once
+    /// another is in use. Null for whichever is.
+    String? accountId,
   }) = _TerminalAttach;
 
   factory TerminalAttach.fromJson(Map<String, dynamic> json) =>
@@ -166,6 +170,10 @@ abstract class TerminalFileContent with _$TerminalFileContent {
   const factory TerminalFileContent({
     required String name,
     @Default('application/octet-stream') String contentType,
+
+    /// The file that was read, for a download of the same one: what a
+    /// relative path names changes with the terminal's folder.
+    String? path,
     String? text,
     String? base64,
   }) = _TerminalFileContent;
@@ -243,6 +251,10 @@ abstract class TerminalPreview with _$TerminalPreview {
     /// Scripts a web view showing the preview runs at the start of each
     /// page (the core's `terminalPreviewNavigationScript`).
     @Default(<String>[]) List<String> scripts,
+
+    /// The terminal the page comes from, which [url] doesn't say: what a web
+    /// view showing the preview asks `tailscale.webviewProxy` with.
+    @Default('') String server,
   }) = _TerminalPreview;
 
   factory TerminalPreview.fromJson(Map<String, dynamic> json) =>
@@ -259,6 +271,10 @@ abstract class TerminalDisplayFile with _$TerminalDisplayFile {
 
     /// For a PDF, the 1-based page to open at; null for the first.
     int? page,
+
+    /// The model whose answer shows it: a terminal made per model is its own.
+    /// Null when it is not known.
+    String? modelId,
   }) = _TerminalDisplayFile;
 
   factory TerminalDisplayFile.fromJson(Map<String, dynamic> json) =>

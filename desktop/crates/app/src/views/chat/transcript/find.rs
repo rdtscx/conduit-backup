@@ -456,6 +456,7 @@ mod tests {
 
     fn message(id: &str, role: &str, content: &str) -> ChatMessageDto {
         ChatMessageDto {
+            open_web_ui_links: false,
             context_summary: None,
             artifacts: vec![],
             sibling_ids: vec![],
@@ -494,6 +495,7 @@ mod tests {
             server_rows: vec![],
             server_written: None,
             answer_parts: None,
+            regenerate_from: None,
             hidden: false,
         }
     }
@@ -934,6 +936,7 @@ mod tests {
             store.update(cx, |s, cx| {
                 s.on_event(
                     &Event::TurnBlocks(TurnBlocks {
+                        open_web_ui_links: None,
                         artifacts: vec![],
                         chat_id: "c1".into(),
                         message_id: "a1".into(),

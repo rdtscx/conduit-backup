@@ -75,7 +75,9 @@ Future<void> _sendMessageInternal(
     );
   }
   if (isLibreChatConversation(libreChatActive)) {
-    throw StateError('A LibreChat chat continues only with a LibreChat model.');
+    throw const ChatBackendNotReadyException(
+      ChatBackendNotReady.modelCannotAnswer,
+    );
   }
   final conversationAtSendStart =
       ref.read(activeConversationProvider) as Conversation?;
@@ -237,6 +239,7 @@ Future<void> _sendMessageInternal(
       ChatBackendNotReady.directChatOtherModel,
     );
   }
+  requireEarlierMessagesSent(ref);
 
   if (!usesHermes && directRoute == null) {
     _refuseDeviceDocuments(attachments, sentStates);
@@ -444,8 +447,10 @@ Future<void> _sendMessageInternal(
             // Kept here: the helper's post-commit auth fence may throw
             // instead of returning the owner, whose lease must still go.
             owner = resolvedOwner;
+            sendHandle.accepted = true;
             return true;
           },
+          beforeStoring: sendHandle._beginStoring,
           sourceApi: directSourceApi,
           sourceAuthSnapshot: directSourceAuthSnapshot,
           sourceAuthSessionEpoch: directSourceAuthSessionEpoch,
@@ -679,7 +684,7 @@ Future<void> _sendMessageInternal(
         reasoningEffort: reasoningEffortAtSendStart,
         voiceContext: voice?.spokenContext,
         voiceCall: isVoiceMode || voice != null,
-        onRunStarting: onTurnStarted,
+        onRunStarting: sendHandle._runStarting(onTurnStarted),
       );
     } catch (error) {
       final visible = hermesOwner.isActive(ref)
@@ -755,6 +760,7 @@ Future<void> _sendMessageInternal(
           }
           return rebound;
         },
+        beforeStoring: sendHandle._beginStoring,
         sourceApi: directSourceApi,
         sourceAuthSnapshot: directSourceAuthSnapshot,
         sourceAuthSessionEpoch: directSourceAuthSessionEpoch,
@@ -876,7 +882,7 @@ Future<void> _sendMessageInternal(
             preparedDirectDocuments?.ephemeralFilePartsByAttachmentId ??
             const <String, DirectFilePart>{},
         sendHandle: sendHandle,
-        onRunStarting: onTurnStarted,
+        onRunStarting: sendHandle._runStarting(onTurnStarted),
       );
       if (_isDirectConversationOwnerActive(ref, runOwner) &&
           identical(ref.read(contextAttachmentsProvider), contextAttachments)) {
@@ -1055,14 +1061,12 @@ Future<void> _sendMessageInternal(
         final fileInfo = await api.getFileInfo(fileId);
         final fileName = fileInfo['filename'] ?? fileInfo['name'] ?? 'file';
         final fileSize = fileInfo['size'] ?? fileInfo['meta']?['size'];
-        final contentType =
-            fileInfo['meta']?['content_type'] ?? fileInfo['content_type'] ?? '';
+        final contentType = openWebUiFileContentType(fileInfo);
         final collectionName =
             fileInfo['meta']?['collection_name'] ?? fileInfo['collection_name'];
 
         // Determine type: 'image' for image content types, 'file' for others
-        // .toString() for safety against malformed API responses returning non-String
-        final isImage = contentType.toString().startsWith('image/');
+        final isImage = contentType.startsWith('image/');
         final filePayload = <String, dynamic>{
           'type': isImage ? 'image' : 'file',
           'id': fileId,
@@ -1594,6 +1598,7 @@ Future<void> _sendMessageInternal(
         admitted: admittedToolServers,
       );
       final ChatCompletionSession session;
+      sendHandle._beginStoring();
       try {
         session = await api.sendMessageSession(
           messages: requestMessages,

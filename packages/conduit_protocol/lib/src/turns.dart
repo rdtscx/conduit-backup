@@ -105,6 +105,21 @@ abstract class SendTurn with _$SendTurn {
     /// [context], [knowledge] or [compareModels], nor without [openChat]
     /// (`invalidParams`).
     @Default(false) bool followUp,
+
+    /// In a temporary chat a Direct connection or an Apple model was asked in
+    /// last, a turn on a model of the account's is refused (`conflict`,
+    /// `earlierMessagesNotSent`), writing nothing: everything said in the chat
+    /// would go to that account's server, which has not been sent it. The
+    /// refusal's args are what to ask the person: `server`, its saved name;
+    /// `serverHost`, where another account has that name too; `model`;
+    /// `documents`, where the chat has some, whose text stays on this device;
+    /// and `onlyTemporary`, where every chat of the account is temporary.
+    ///
+    /// After a yes, the same message with this set to the refusal's
+    /// `agreement`. The chat goes on as another temporary chat, the account's:
+    /// `route.remap` names it, as does the answer. A yes holds for the chat as
+    /// it was then: one that has changed is refused again.
+    String? earlierMessages,
   }) = _SendTurn;
 
   factory SendTurn.fromJson(Map<String, dynamic> json) =>
@@ -113,8 +128,11 @@ abstract class SendTurn with _$SendTurn {
 
 /// Reply to `turns.send`.
 ///
-/// The call returns as soon as the server has accepted the request; the
-/// answer arrives as `turn.delta` events. Blocking until completion would
+/// The call returns as soon as the message will not be lost: the server has
+/// accepted the request, or the message is stored on this device and goes by
+/// itself later (offline, or once the account signs in again). The words are
+/// the chat's from then on, not to be put back to send. The answer arrives as
+/// `turn.delta` events. Blocking until completion would
 /// make a two-minute reply a two-minute RPC, and lose every token that
 /// arrived before it.
 @freezed
@@ -380,6 +398,10 @@ abstract class TurnBlocks with _$TurnBlocks {
     /// The chat's task checklist as the turn left it ([ChatDetail.tasks]);
     /// null when the turn has not touched it.
     List<ChatTaskDto>? tasks,
+
+    /// Its links, as [ChatMessageDto.openWebUiLinks]; null when the answer
+    /// can't be read any more: what was said before stands.
+    bool? openWebUiLinks,
 
     /// Only for a session that asked for [ConduitFeatures.turnDeltaAppend],
     /// on every frame, with [blocks] empty. [artifacts] and [tasks] stay

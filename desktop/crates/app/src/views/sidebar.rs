@@ -65,6 +65,7 @@ use conduit_components::theme::{ConduitTheme, SidebarStyle, with_alpha};
 use conduit_components::views::focus::{SelectionExt as _, on_selection, selection_fill};
 use conduit_components::views::kit::{Button, ClickHandler, IconButton, bare_input};
 use conduit_components::views::model::{Account, Backend, ChatRow, SyncState};
+use conduit_components::views::overlays::card_marker;
 use conduit_components::views::palette::{find_words, match_highlight};
 use conduit_components::views::primitives::{TreePlace, heading_turn};
 use conduit_components::views::sidebar::{
@@ -178,8 +179,10 @@ use crate::views::forms::host_of;
 use crate::views::privacy;
 use conduit_components::views::focus::ControlExt as _;
 
+mod area_hint;
 mod folder_empty;
 mod hermes_footer;
+use area_hint::area_hint_text;
 pub use hermes_footer::hermes_caption;
 
 /// A chat-row command, from the context menu or a hover button.
@@ -320,7 +323,7 @@ impl Render for DraggedChat {
                             .shadow(conduit_components::views::kit::overlay_shadow(&t))
                             // Whole over the list's faded ends.
                             .relative()
-                            .child(conduit_components::views::overlays::overlay_marker())
+                            .child(card_marker(t.row_radius()))
                             .child(
                                 div()
                                     .flex()
@@ -358,6 +361,8 @@ impl Render for DraggedChat {
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(r.primary_foreground)
+                                // A point around it is left out too.
+                                .child(card_marker(px(10.)))
                                 .child(SharedString::from(count.to_string())),
                         )
                     }),
@@ -1491,7 +1496,8 @@ impl SidebarView {
             chats
         } else {
             let lists = self.stores.areas.read(cx);
-            let failed: Vec<Area> = lists.failed.iter().copied().collect();
+            let mut failed: Vec<Area> = lists.failed.iter().copied().collect();
+            failed.retain(|&area| area != Area::Hermes || !lists.hermes_asked());
             let hermes_rooms = self.stores.hermes_rooms.read(cx);
             let admin = self.stores.hermes_admin.read(cx);
             let connection = admin.active().map(|c| c.name.clone());
@@ -1504,10 +1510,13 @@ impl SidebarView {
                 notes: lists.notes.as_deref(),
                 channels: lists.channels.as_deref(),
                 hermes: lists.hermes.as_ref(),
+                hermes_asked: lists.hermes_asked(),
                 hermes_connection: connection.as_deref().map(|name| (name, connections)),
                 failed: &failed,
                 bots: hermes_rooms.bot_list(),
                 rooms: hermes_rooms.rooms.as_ref(),
+                bots_failed: hermes_rooms.bots_missing(),
+                rooms_failed: hermes_rooms.rooms_missing(),
                 collapsed: sections.collapsed_keys(),
                 hermes_archived: self.hermes_archived(cx),
                 hermes_links: self.areas(cx).contains(&Area::Chats),
@@ -2291,8 +2300,8 @@ impl SidebarView {
             }
             SidebarItem::AreaHint { area, hint } => {
                 let text = area_hint_text(*area, *hint, &l);
-                let retry = matches!(hint, AreaHint::Failed | AreaHint::ArchivedFailed);
-                let area = *area;
+                let retry = !matches!(hint, AreaHint::Loading | AreaHint::Empty);
+                let (area, hint) = (*area, *hint);
                 div()
                     .id(ElementId::Name(
                         format!("hint-{}-{}", area.id(), format!("{hint:?}").to_lowercase()).into(),
@@ -2310,7 +2319,7 @@ impl SidebarView {
                     .child(div().flex_1().min_w_0().truncate().child(text))
                     // As the phone's archived row: Try Again.
                     .when(retry, |d| {
-                        let areas = self.stores.areas.downgrade();
+                        let stores = self.stores.clone();
                         d.child(
                             conduit_components::views::kit::Button::new(
                                 ElementId::Name(format!("retry-{}", area.id()).into()),
@@ -2318,7 +2327,7 @@ impl SidebarView {
                             )
                             .ghost()
                             .on_click(Rc::new(move |_, _, cx| {
-                                let _ = areas.update(cx, |a, cx| a.refresh(area, cx));
+                                stores.try_area_again(area, hint, cx);
                             })),
                         )
                     })
@@ -6611,22 +6620,6 @@ pub fn area_item_id(item: &AreaItem) -> String {
         AreaItem::TerminalServers => "terminal".into(),
         AreaItem::Calendar => "calendar".into(),
         AreaItem::Automations => "automations".into(),
-    }
-}
-
-/// What an area says instead of rows.
-fn area_hint_text(area: Area, hint: AreaHint, l: &L10n) -> String {
-    match (area, hint) {
-        (_, AreaHint::Loading) => l.loading_short(),
-        (Area::Notes, AreaHint::Empty) => l.no_notes_yet(),
-        (Area::Channels, AreaHint::Empty) => l.channel_empty_state(),
-        (Area::Hermes, AreaHint::Empty) => l.hermes_no_conversations_message(),
-        (_, AreaHint::Empty) => l.terminal_no_servers_configured(),
-        (Area::Notes, AreaHint::Failed) => l.failed_to_load_notes(),
-        (Area::Channels, AreaHint::Failed) => l.channel_load_error(),
-        (Area::Hermes, AreaHint::Failed) => l.desktop_hermes_sessions_failed(),
-        (_, AreaHint::Failed) => l.desktop_action_failed(),
-        (_, AreaHint::ArchivedFailed) => l.hermes_archived_load_error(),
     }
 }
 

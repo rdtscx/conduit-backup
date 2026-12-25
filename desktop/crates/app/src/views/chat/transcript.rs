@@ -43,12 +43,13 @@ use std::collections::{HashMap, HashSet};
 use conduit_components::ActiveConduitTheme as _;
 
 use conduit_components::motion::{self, Chase, specs};
+use conduit_components::views::overlays::{Overlay, card_marker, note_overlay, popover_marker};
 use conduit_protocol::ChatSourceDto;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, FollowMode,
     FontWeight, ListAlignment, ListState, PathBuilder, Pixels, Point, Role, SharedString,
-    Subscription, Window, anchored, canvas, deferred, div, list, point, px,
+    Subscription, Window, anchored, canvas, deferred, div, list, point, px, size,
 };
 
 use super::CitationTarget;
@@ -289,7 +290,20 @@ pub(crate) fn popover_tail(
 ) -> AnyElement {
     let half = px(TAIL_HEIGHT);
     canvas(
-        |_, _, _| {},
+        move |bounds, window, cx| {
+            let at = if up {
+                bounds.top()
+            } else {
+                bounds.bottom() - half
+            };
+            let tail = Bounds::new(point(bounds.left() + x - half, at), size(half * 2., half));
+            let tail = Overlay {
+                bounds: tail,
+                radius: px(0.),
+                popover: true,
+            };
+            note_overlay(tail, window, cx);
+        },
         move |bounds, _, window, _| {
             let o = bounds.origin;
             let (base_y, tip_y) = if up {
@@ -1220,6 +1234,7 @@ impl Transcript {
                     div()
                         .debug_selector(|| "scroll-to-bottom".into())
                         .opacity(shown)
+                        .child(card_marker(px(100.)))
                         .child(
                             conduit_components::views::primitives::GlassButton::new(
                                 "scroll-to-bottom",
@@ -1492,6 +1507,7 @@ impl Transcript {
             .border_color(r.border_strong)
             .bg(r.overlay)
             .shadow(conduit_components::views::kit::overlay_shadow(&t))
+            .child(popover_marker(t.overlay_radius()))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.citation_preview_hovered = *hovered;
                 if *hovered {
@@ -1729,6 +1745,7 @@ impl Transcript {
             .border_color(r.border_strong)
             .bg(r.overlay)
             .shadow(conduit_components::views::kit::overlay_shadow(&t))
+            .child(popover_marker(t.overlay_radius()))
             .on_mouse_down_out(move |_, _, cx| {
                 let _ = close.update(cx, |t, cx| t.close_row_popover(cx));
             })
@@ -2070,17 +2087,19 @@ impl Render for Transcript {
                 .flex()
                 .justify_center()
                 .child(
-                    conduit_components::views::kit::Button::new(
-                        "load-older",
-                        l10n.desktop_load_older_messages(),
-                    )
-                    .disabled(loading_older)
-                    .on_click(std::rc::Rc::new({
-                        let weak = cx.entity().downgrade();
-                        move |_, _, cx| {
-                            let _ = weak.update(cx, |t, cx| t.load_older(cx));
-                        }
-                    })),
+                    div().child(card_marker(t.control_radius())).child(
+                        conduit_components::views::kit::Button::new(
+                            "load-older",
+                            l10n.desktop_load_older_messages(),
+                        )
+                        .disabled(loading_older)
+                        .on_click(std::rc::Rc::new({
+                            let weak = cx.entity().downgrade();
+                            move |_, _, cx| {
+                                let _ = weak.update(cx, |t, cx| t.load_older(cx));
+                            }
+                        })),
+                    ),
                 )
         });
         let popover = self.citation_popover(window, cx);
@@ -2123,7 +2142,14 @@ impl Render for Transcript {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(
+            .child(super::inline_web::clear_of(
+                // Without a header the inset is only the first row's margin.
+                if self.top_inset > TOP_INSET {
+                    self.top_inset
+                } else {
+                    0.
+                },
+                self.composer_room.clone(),
                 list(
                     self.list.clone(),
                     cx.processor(|this, ix, _, cx| this.render_row(ix, cx)),
@@ -2131,7 +2157,7 @@ impl Render for Transcript {
                 .size_full()
                 .pt(px(self.top_inset))
                 .pb(px(self.bottom_inset())),
-            )
+            ))
             // Earlier messages slide under the toolbar through a fade (a
             // floating header draws its own, taller one).
             .when(self.painted_fades, |d| {
@@ -2240,6 +2266,18 @@ mod tests {
     use crate::views::chat::rows::{self, RowSink};
 
     const VIEWPORT: f32 = 400.;
+    fn blocks_event(id: &str, blocks: Vec<MessageBlockDto>) -> Event {
+        Event::TurnBlocks(TurnBlocks {
+            chat_id: "c1".into(),
+            message_id: id.into(),
+            blocks,
+            artifacts: vec![],
+            tasks: None,
+            open_web_ui_links: None,
+            change: None,
+        })
+    }
+
     /// A message with only what these tests set: every other field as the
     /// wire leaves it out.
     fn message(id: &str, role: &str, content: &str) -> ChatMessageDto {
@@ -2965,19 +3003,7 @@ mod tests {
             markdown: Some("The new answer.".into()),
             ..empty_block(MessageBlockKind::Text)
         }];
-        store.update(cx, |s, cx| {
-            s.on_event(
-                &Event::TurnBlocks(TurnBlocks {
-                    artifacts: vec![],
-                    chat_id: "c1".into(),
-                    message_id: "a2".into(),
-                    blocks,
-                    tasks: None,
-                    change: None,
-                }),
-                cx,
-            )
-        });
+        store.update(cx, |s, cx| s.on_event(&blocks_event("a2", blocks), cx));
         draw(&transcript, cx);
         let mut heights = vec![height(&list, 1)];
         for _ in 0..14 {
@@ -3093,19 +3119,7 @@ mod tests {
         });
         check(cx);
         for n in 1..=3 {
-            store.update(cx, |s, cx| {
-                s.on_event(
-                    &Event::TurnBlocks(TurnBlocks {
-                        artifacts: vec![],
-                        chat_id: "c1".into(),
-                        message_id: "a2".into(),
-                        blocks: snapshot(n),
-                        tasks: None,
-                        change: None,
-                    }),
-                    cx,
-                )
-            });
+            store.update(cx, |s, cx| s.on_event(&blocks_event("a2", snapshot(n)), cx));
             cx.run_until_parked();
             for _ in 0..6 {
                 check(cx);
@@ -3120,6 +3134,7 @@ mod tests {
             ..message("a2", "assistant", "New line 1.")
         };
         new.versions = vec![conduit_protocol::ChatMessageVersionDto {
+            open_web_ui_links: false,
             artifacts: vec![],
             slot: None,
             merged: None,
@@ -3492,19 +3507,7 @@ mod tests {
             markdown: Some(streamed_text(lines)),
             ..empty_block(MessageBlockKind::Text)
         }];
-        store.update(cx, |s, cx| {
-            s.on_event(
-                &Event::TurnBlocks(TurnBlocks {
-                    artifacts: vec![],
-                    chat_id: "c1".into(),
-                    message_id: id.into(),
-                    blocks,
-                    tasks: None,
-                    change: None,
-                }),
-                cx,
-            )
-        });
+        store.update(cx, |s, cx| s.on_event(&blocks_event(id, blocks), cx));
     }
 
     /// The text [`stream`] sends for `lines` paragraphs.
@@ -4134,17 +4137,13 @@ mod tests {
                 .join("\n\n");
             store.update(cx, |s, cx| {
                 s.on_event(
-                    &Event::TurnBlocks(TurnBlocks {
-                        artifacts: vec![],
-                        chat_id: "c1".into(),
-                        message_id: "a2".into(),
-                        blocks: vec![MessageBlockDto {
+                    &blocks_event(
+                        "a2",
+                        vec![MessageBlockDto {
                             markdown: Some(text),
                             ..empty_block(MessageBlockKind::Text)
                         }],
-                        tasks: None,
-                        change: None,
-                    }),
+                    ),
                     cx,
                 )
             });
@@ -4787,6 +4786,7 @@ mod tests {
             },
         ];
         done.versions = vec![conduit_protocol::ChatMessageVersionDto {
+            open_web_ui_links: false,
             artifacts: vec![],
             slot: Some(1),
             merged: None,

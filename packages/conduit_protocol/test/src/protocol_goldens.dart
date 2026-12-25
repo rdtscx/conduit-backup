@@ -782,7 +782,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "addingAccount": true,
   "libreChatAccounts": [],
   "primary": "openWebUi",
-  "libreChatSession": "none"
+  "libreChatSession": "none",
+  "inCharge": ""
 }''',
 
   'addAccount': r'''
@@ -836,13 +837,15 @@ const Map<String, String> protocolGoldens = <String, String>{
     "addingAccount": false,
     "libreChatAccounts": [],
     "primary": "openWebUi",
-    "libreChatSession": "none"
+    "libreChatSession": "none",
+    "inCharge": ""
   }
 }''',
 
   'accountsChanged': r'''
 {
-  "activeAccountId": "7c1f0b2a-5e3d-4a9c-8b7e-1d2f3a4b5c6d"
+  "activeAccountId": "7c1f0b2a-5e3d-4a9c-8b7e-1d2f3a4b5c6d",
+  "inCharge": "c3d4"
 }''',
 
   'authSnapshotSignedOut': r'''
@@ -1013,7 +1016,10 @@ const Map<String, String> protocolGoldens = <String, String>{
 
   'webSignInCallback': r'''
 {
-  "callbackUrl": "http://127.0.0.1:52817/?code=not-a-real-code&state=not-a-real-state"
+  "callbackUrl": "http://127.0.0.1:52817/?code=not-a-real-code&state=not-a-real-state",
+  "proxyCookies": {
+    "oauth2_proxy": "opaque-session-value"
+  }
 }''',
 
   'webSignInCancel': r'''
@@ -1143,6 +1149,26 @@ const Map<String, String> protocolGoldens = <String, String>{
   "temporary": false,
   "openChat": false,
   "followUp": false
+}''',
+
+  'sendTurnAgreed': r'''
+{
+  "chatId": "local:harbour",
+  "text": "And the tide?",
+  "toolIds": [],
+  "knowledge": [],
+  "webSearch": false,
+  "imageGeneration": false,
+  "codeInterpreter": false,
+  "fileIds": [],
+  "context": [],
+  "mentions": [],
+  "filterIds": [],
+  "compareModels": [],
+  "temporary": false,
+  "openChat": false,
+  "followUp": false,
+  "earlierMessages": "account local:harbour msg-1"
 }''',
 
   'sendTurnInOpenChat': r'''
@@ -1360,7 +1386,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "content": "Read the DAO",
       "status": "pending"
     }
-  ]
+  ],
+  "openWebUiLinks": true
 }''',
 
   'artifactDto': r'''
@@ -2001,7 +2028,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "localhost",
     "127.0.0.1",
     "::1"
-  ]
+  ],
+  "pageScript": ""
 }''',
 
   'settingsValueFlag': r'''
@@ -2453,6 +2481,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "insert": "Sow peas"
     }
   ],
+  "baseTitle": "Garden",
   "accountId": "account-1"
 }''',
 
@@ -2661,7 +2690,21 @@ const Map<String, String> protocolGoldens = <String, String>{
       "files": []
     }
   ],
-  "hasOlder": true
+  "hasOlder": true,
+  "parent": {
+    "id": "m1",
+    "channelId": "c1",
+    "content": "",
+    "pinned": false,
+    "replyCount": 0,
+    "createdAtMs": 0,
+    "reactions": [],
+    "mine": false,
+    "senderKey": "",
+    "senderKind": "user",
+    "display": "",
+    "files": []
+  }
 }''',
 
   'channelPost': r'''
@@ -3762,7 +3805,8 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "serverId": "t1",
   "scopeId": "c1",
-  "modelId": "m1"
+  "modelId": "m1",
+  "accountId": "a1"
 }''',
 
   'terminalAttached': r'''
@@ -3804,6 +3848,7 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "name": "logo.png",
   "contentType": "image/png",
+  "path": "/srv/logo.png",
   "text": "hello",
   "base64": "iVBORw0K"
 }''',
@@ -3848,7 +3893,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "url": "http://127.0.0.1:41234/k1",
   "scripts": [
     "addEventListener(1)"
-  ]
+  ],
+  "server": "https://terminal.example.com"
 }''',
 
   'hermesSettings': r'''
@@ -5923,7 +5969,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   ],
   "primary": "libreChat",
   "activeLibreChatAccountId": "librechat:0f9d1c2e4b6a4d8f9a1b2c3d4e5f6071",
-  "libreChatSession": "signedIn"
+  "libreChatSession": "signedIn",
+  "inCharge": ""
 }''',
 
   'libreChatAccountSummary': r'''
@@ -6055,7 +6102,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "addingAccount": false,
     "libreChatAccounts": [],
     "primary": "openWebUi",
-    "libreChatSession": "none"
+    "libreChatSession": "none",
+    "inCharge": ""
   }
 }''',
 
@@ -6254,7 +6302,8 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "chatId": "c1",
   "path": "/home/user/guide.pdf",
-  "page": 3
+  "page": 3,
+  "modelId": "nova"
 }''',
 
   'terminalWatch': r'''
@@ -7120,7 +7169,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     }
   ],
   "artifacts": [],
-  "streaming": false
+  "streaming": false,
+  "openWebUiLinks": true
 }''',
 
   'messageBlockText': r'''
@@ -7930,12 +7980,42 @@ const Map<String, String> protocolGoldens = <String, String>{
   "foldersEnabled": true
 }''',
 
+  'chatMessageAnswerParts': r'''
+{
+  "id": "msg-a3",
+  "role": "assistant",
+  "content": "There are 12 markers.",
+  "timestampMs": 1758412800000,
+  "openWebUiLinks": false,
+  "streaming": false,
+  "versions": [],
+  "sources": [],
+  "files": [],
+  "blocks": [],
+  "artifacts": [],
+  "parentId": "msg-a2",
+  "retryWithoutEffort": false,
+  "comparison": [],
+  "mergeableIds": [],
+  "siblingIds": [],
+  "held": false,
+  "serverRows": [],
+  "hidden": false,
+  "answerParts": [
+    "msg-a1",
+    "msg-a2",
+    "msg-a3"
+  ],
+  "regenerateFrom": "msg-a2"
+}''',
+
   'chatMessageServerWritten': r'''
 {
   "id": "msg-s1",
   "role": "user",
   "content": "[ASYNC SUBAGENT COMPLETE - deleg_ab12cd34]",
   "timestampMs": 1758412800000,
+  "openWebUiLinks": false,
   "streaming": false,
   "versions": [],
   "sources": [],
@@ -8010,6 +8090,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "timestampMs": 1758412800000,
   "model": "gpt-4o",
   "modelName": "GPT-4o",
+  "openWebUiLinks": false,
   "streaming": true,
   "versions": [],
   "sources": [
@@ -8101,6 +8182,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "role": "user",
       "content": "How does the outbox order writes?",
       "timestampMs": 1758412700000,
+      "openWebUiLinks": false,
       "questionActions": [
         "copy"
       ],
@@ -8310,6 +8392,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   },
   "reachability": "unknown",
   "isVersionSupported": true,
+  "versionNotice": false,
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
   "errorArgs": {}
@@ -8360,6 +8443,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "reachability": "reachable",
   "version": "0.11.3",
   "isVersionSupported": true,
+  "versionNotice": false,
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
   "errorArgs": {}
@@ -8409,6 +8493,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   },
   "reachability": "unreachable",
   "isVersionSupported": true,
+  "versionNotice": false,
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
   "errorCode": "net.connectionFailed",
@@ -8460,9 +8545,16 @@ const Map<String, String> protocolGoldens = <String, String>{
   "reachability": "reachable",
   "version": "0.99.0",
   "isVersionSupported": false,
+  "versionNotice": true,
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
   "errorArgs": {}
+}''',
+
+  'serverVersionRef': r'''
+{
+  "serverId": "7c1f0b2a-5e3d-4a9c-8b7e-1d2f3a4b5c6d",
+  "version": "99.0.0"
 }''',
 
   'appPreferencesDefault': r'''
@@ -8601,6 +8693,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "role": "user",
       "content": "Earlier question",
       "timestampMs": 1758412700000,
+      "openWebUiLinks": false,
       "streaming": false,
       "versions": [],
       "sources": [],
@@ -9484,7 +9577,36 @@ const Map<String, String> protocolGoldens = <String, String>{
   'embedDocument': r'''
 {
   "html": "<!DOCTYPE html><iframe srcdoc='&lt;p&gt;Tides&lt;/p&gt;'></iframe>",
-  "baseUrl": "https://embed.conduit.local/"
+  "baseUrl": "https://embed.conduit.local/",
+  "pageScript": ""
+}''',
+
+  'madeArtifact': r'''
+{
+  "id": "artifact-1",
+  "title": "Gift card"
+}''',
+
+  'artifactDocumentQuery': r'''
+{
+  "artifact": {
+    "id": "artifact-1",
+    "title": "Gift card"
+  },
+  "theme": "dark",
+  "locale": "de"
+}''',
+
+  'artifactDocument': r'''
+{
+  "html": "<!doctype html><p>Gift card</p>",
+  "baseUrl": "https://embed.conduit.local/",
+  "hosts": [
+    "https://chat.example.com"
+  ],
+  "anySite": true,
+  "loadsOtherSites": true,
+  "webAddress": "https://chat.example.com/artifacts/artifact-1"
 }''',
 
   'queuedCompletion': r'''
@@ -10328,6 +10450,11 @@ const Map<String, String> protocolGoldens = <String, String>{
   ]
 }''',
 
+  'refreshModels': r'''
+{
+  "asked": true
+}''',
+
   'setModelPinned': r'''
 {
   "id": "fake-model",
@@ -10611,6 +10738,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     ],
     "moreActionIds": []
   },
+  "openWebUiLinks": true,
   "streaming": false,
   "versions": [
     {
@@ -10622,7 +10750,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "blocks": [],
       "artifacts": [],
       "slot": 1,
-      "streaming": true
+      "streaming": true,
+      "openWebUiLinks": false
     }
   ],
   "sources": [],
@@ -10688,7 +10817,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "slot": 1,
   "merged": "Merged.",
   "streaming": false,
-  "errorCode": "rpc.serverError"
+  "errorCode": "rpc.serverError",
+  "openWebUiLinks": false
 }''',
 
   'chatAbilities': r'''
@@ -12145,6 +12275,17 @@ const Map<String, String> protocolGoldens = <String, String>{
   ]
 }''',
 
+  'messageBlockMadeArtifacts': r'''
+{
+  "kind": "madeArtifacts",
+  "madeArtifacts": [
+    {
+      "id": "artifact-1",
+      "title": "Gift card"
+    }
+  ]
+}''',
+
   'hermesError': r'''
 {
   "kind": "rateLimit",
@@ -12252,6 +12393,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "transcript": "When does the tide turn",
   "reply": "",
   "answeredByVoice": false,
+  "modelMissedWords": false,
+  "canStopWork": false,
   "level": 0.5,
   "muted": false,
   "canPause": true,
@@ -12272,6 +12415,28 @@ const Map<String, String> protocolGoldens = <String, String>{
   "transcript": "Is the harbour note there",
   "reply": "Yes, it is.",
   "answeredByVoice": true,
+  "modelMissedWords": false,
+  "canStopWork": false,
+  "level": 0.0,
+  "muted": false,
+  "canPause": true,
+  "canResume": false,
+  "noticeCount": 0
+}''',
+
+  'callStateModelMissedWords': r'''
+{
+  "phase": "sending",
+  "call": 4,
+  "mode": "realtime",
+  "chatId": "chat-harbour",
+  "modelId": "fake-model",
+  "modelName": "Kestrel 8B",
+  "transcript": "No, stop",
+  "reply": "",
+  "answeredByVoice": false,
+  "modelMissedWords": true,
+  "canStopWork": true,
   "level": 0.0,
   "muted": false,
   "canPause": true,
@@ -12286,6 +12451,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "transcript": "",
   "reply": "",
   "answeredByVoice": false,
+  "modelMissedWords": false,
+  "canStopWork": false,
   "level": 0.0,
   "muted": false,
   "canPause": false,
@@ -12303,6 +12470,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "transcript": "",
   "reply": "",
   "answeredByVoice": false,
+  "modelMissedWords": false,
+  "canStopWork": false,
   "level": 0.0,
   "muted": false,
   "canPause": false,
@@ -12319,6 +12488,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "transcript": "",
   "reply": "",
   "answeredByVoice": false,
+  "modelMissedWords": false,
+  "canStopWork": false,
   "level": 0.0,
   "muted": false,
   "canPause": false,
@@ -12330,6 +12501,19 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "chatId": "chat-harbour",
   "temporary": false
+}''',
+
+  'queueRetryAgreed': r'''
+{
+  "id": "local:harbour",
+  "earlierMessages": "account local:harbour msg-1"
+}''',
+
+  'callStartAgreed': r'''
+{
+  "chatId": "local:harbour",
+  "temporary": false,
+  "earlierMessages": "account local:harbour msg-1"
 }''',
 
   'callStartNew': r'''

@@ -73,6 +73,10 @@ pub struct SidePane {
     /// The document it holds (a hash): it loads again only when this
     /// changes.
     loaded: Option<u64>,
+    /// The document that is not shown, as its web view could not be held to
+    /// what it may reach.
+    refused: Option<u64>,
+    _held: Option<Task<()>>,
     copied: bool,
     /// What a Save… that failed saved (kind and text): said while the
     /// pane shows that very thing.
@@ -114,6 +118,8 @@ impl SidePane {
             block_checked: None,
             web: None,
             loaded: None,
+            refused: None,
+            _held: None,
             copied: false,
             save_failed: None,
             resizing: false,
@@ -164,6 +170,8 @@ impl SidePane {
     fn drop_page(&mut self) {
         self.web = None;
         self.loaded = None;
+        self.refused = None;
+        self._held = None;
     }
 
     /// An answer streaming in the chat shown here completed an artifact:
@@ -383,9 +391,12 @@ impl SidePane {
                 doc
             }
         };
+        if self.refused == Some(hash) {
+            return None;
+        }
         match &self.web {
             Some(web) if self.loaded != Some(hash) => {
-                let _ = web.webview().load_html(&document);
+                web.load(&document);
                 self.loaded = Some(hash);
             }
             Some(_) => {}
@@ -399,14 +410,26 @@ impl SidePane {
                     .with_incognito(true)
                     .with_devtools(false)
                     .with_background_color(bg)
-                    .with_html(document.as_str())
                     // Only the document itself (and its about:srcdoc frame).
-                    .with_navigation_handler(|url: String| {
-                        url.starts_with("about:") || url.starts_with("data:")
-                    })
+                    .with_navigation_handler(|url: String| preview::own_document(&url))
                     .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny);
-                self.web = InlineWebView::new(builder, window);
+                self.web = InlineWebView::held(builder, window, &[], &[]);
                 self.loaded = self.web.as_ref().map(|_| hash);
+                if let Some(web) = &self.web {
+                    web.load(&document);
+                    self._held = web.refused().map(|refused| {
+                        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+                            if refused.await.is_ok() {
+                                this.update(cx, |s, cx| {
+                                    s.refused = s.loaded.take();
+                                    s.web = None;
+                                    cx.notify();
+                                })
+                                .ok();
+                            }
+                        })
+                    });
+                }
             }
         }
         self.web.clone()
@@ -589,7 +612,17 @@ impl SidePane {
         let body: AnyElement = match &shown {
             Some(shown) if !covered => match self.page(shown, window, cx) {
                 Some(web) => inline_web_fill(web),
-                None => div().size_full().into_any_element(),
+                None => div()
+                    .id("side-pane-refused")
+                    .role(Role::Status)
+                    .size_full()
+                    .p(px(20.))
+                    .text_size(px(m.body))
+                    .text_color(r.text_subtle)
+                    .when(self.refused.is_some(), |d| {
+                        d.child(SharedString::from(l10n.desktop_embed_load_failed()))
+                    })
+                    .into_any_element(),
             },
             Some(_) => div().size_full().into_any_element(),
             None => {
@@ -812,6 +845,7 @@ mod tests {
     /// An answer streaming in `chat` with `n` artifacts so far.
     fn frame(chat: &str, n: usize) -> Event {
         Event::TurnBlocks(TurnBlocks {
+            open_web_ui_links: None,
             chat_id: chat.into(),
             message_id: format!("{chat}-answer"),
             blocks: vec![],
@@ -1156,6 +1190,7 @@ mod tests {
         store.update(cx, |s, cx| {
             s.on_event(
                 &Event::TurnBlocks(TurnBlocks {
+                    open_web_ui_links: None,
                     chat_id: "c1".into(),
                     message_id: "a2".into(),
                     blocks: vec![text],
@@ -1223,6 +1258,7 @@ mod tests {
         store.update(cx, |s, cx| {
             s.on_event(
                 &Event::TurnBlocks(TurnBlocks {
+                    open_web_ui_links: None,
                     chat_id: "c1".into(),
                     message_id: "a2".into(),
                     blocks: vec![text],
@@ -1314,6 +1350,7 @@ mod tests {
     /// An answer `id` streaming with these pages.
     fn frame_of(id: &str, pages: Vec<&str>) -> Event {
         Event::TurnBlocks(TurnBlocks {
+            open_web_ui_links: None,
             chat_id: "c1".into(),
             message_id: id.into(),
             blocks: vec![],
@@ -1371,6 +1408,7 @@ mod tests {
         store.update(vcx, |s, cx| {
             s.on_event(
                 &Event::TurnBlocks(TurnBlocks {
+                    open_web_ui_links: None,
                     chat_id: "c1".into(),
                     message_id: "a2".into(),
                     blocks: vec![],

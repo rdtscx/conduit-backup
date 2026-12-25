@@ -4,6 +4,7 @@ import 'package:meta/meta.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/database/app_database.dart';
+import 'package:conduit_core/database/daos/outbox_timed_deferral.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/database/fts/fts_ddl.dart' show kFtsBuiltKey;
 import 'package:conduit_core/models/conversation.dart';
@@ -39,12 +40,14 @@ import 'package:conduit_core/sync/refused_chat_changes.dart';
 import 'package:conduit_core/sync/request_completion_runner_provider.dart';
 import 'package:conduit_core/sync/search_index_build.dart';
 import 'package:conduit_core/auth/proxy_sign_in_needed.dart';
+import 'package:conduit_core/sync/server_print.dart' show messagePrintsOn;
 import 'package:conduit_core/sync/sync_api_client.dart';
 import 'package:conduit_core/sync/sync_entity_adapter.dart';
 
 export 'package:conduit_core/sync/sync_status.dart';
 
 part 'sync_engine.g.dart';
+part 'sync_engine_notes.dart';
 
 /// Debounce window for [SyncEngine.requestPull] (RFC §7.6).
 const Duration kSyncPullDebounce = Duration(milliseconds: 300);
@@ -509,6 +512,12 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     }
   });
 
+  /// Makes every op that waits out a retry due, for the drain that follows.
+  Future<void> makeWaitingDue() => _whileOpen(() async {
+    if (!_refreshBoundDependencies() || _inert) return;
+    await _ensureDrainer()?.resetBackoff();
+  });
+
   /// Inbuilt Tailscale is ready: what its refusal put off goes now, and
   /// nothing else's delay is cut short.
   Future<void> drainAfterTailscaleReady() => _whileOpen(() async {
@@ -582,14 +591,24 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
   @override
   Future<void> drainOutbox() => _drainOutbox();
 
-  Future<void> _drainOutbox({bool retries = true, bool freed = false}) =>
+  Future<void> sendRestingNotes() => _sendRestingNotes(ref);
+
+  Future<void> _drainOutbox({
+    bool retries = true,
+    bool freed = false,
+    bool woken = false,
+  }) =>
       _whileOpen(() async {
         if (!_refreshBoundDependencies() || _inert) return;
         await _migrateLegacyTaskQueueIfNeeded();
         final drainer = _ensureDrainer();
         if (drainer == null) return;
         try {
-          await drainer.drain(retries: retries, freed: freed);
+          await drainer.drain(
+            retries: retries,
+            freed: freed,
+            woken: woken,
+          );
         } finally {
           _clearStaleDrainerIfIdle(drainer);
         }
@@ -676,7 +695,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
         debugLabel: 'pull.assembleConversation',
       ),
       rowsParseOffload: (response) => workerManager.schedule(
-        parseChatRowsWorker,
+        parsePulledChatWorker,
         response,
         debugLabel: 'pull.normalizeChatRows',
       ),
@@ -727,6 +746,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
       clock: clock,
       remapper: remapper,
       folderIdNow: folderIdNow,
+      printsOffload: messagePrintsOn(() => ref.read(workerManagerProvider)),
     );
   }
 
@@ -795,17 +815,6 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     );
   }
 
-  /// Engine-internal: a [NoteAdapter] for the generic note PULL driver
-  /// (`runPullFor`). A fresh instance per cycle is fine — the adapter is
-  /// stateless over its injected pull/push/locks; the locks + remapper that
-  /// carry cross-cycle state are the shared engine-owned singletons.
-  NoteAdapter? _buildNoteAdapterForPull(int sessionEpoch) {
-    final notePull = _buildNotePullSync(sessionEpoch: sessionEpoch);
-    final notePush = _buildNotePushSync();
-    if (notePull == null || notePush == null) return null;
-    return NoteAdapter(pull: notePull, push: notePush);
-  }
-
   /// Engine-internal: the entity adapters that partition the outbox kinds: the
   /// drainer routes each op to its owning adapter's `pushOp`. Null when any
   /// dependency is missing.
@@ -843,9 +852,11 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     ];
   }
 
-  Future<bool> _serverAnswers() async =>
+  Future<bool> _serverAnswers({bool refused = true}) async =>
       ref.mounted &&
-      await ref.read(proxySignInNeededProvider.notifier).serverAnswers();
+      await ref
+          .read(proxySignInNeededProvider.notifier)
+          .serverAnswers(refused: refused);
 
   /// Engine-internal: the engine's SINGLE outbox drainer, cached per notifier
   /// instance (db identity, like [_remapper]) so both drain entry points share
@@ -889,7 +900,8 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     final wake = _outboxWake = OutboxWake(
       clock: clock,
       gate: OutboxRetryGate(() => ref),
-      drain: ({required retries}) => _drainOutbox(retries: retries).ignore(),
+      drain: ({required retries}) =>
+          _drainOutbox(retries: retries, woken: true).ignore(),
     );
     late final OutboxDrainer drainer;
     return _drainer = drainer = OutboxDrainer(

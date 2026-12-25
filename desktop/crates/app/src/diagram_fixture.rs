@@ -60,6 +60,7 @@ fn chat_value() -> Value {
                 format!("Show me part {} of the harbour's week.", i / 2)
             };
             ChatMessageDto {
+                open_web_ui_links: false,
                 context_summary: None,
                 sibling_ids: vec![],
                 parent_id: None,
@@ -94,6 +95,7 @@ fn chat_value() -> Value {
                 server_rows: vec![],
                 server_written: None,
                 answer_parts: None,
+                regenerate_from: None,
                 hidden: false,
             }
         })

@@ -334,6 +334,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   ),
   'accountsChanged': const AccountsChanged(
     activeAccountId: '7c1f0b2a-5e3d-4a9c-8b7e-1d2f3a4b5c6d',
+    inCharge: 'c3d4',
   ),
   'authSnapshotSignedOut': const AuthSnapshot(phase: AuthPhase.unauthenticated),
   'authSnapshotSignedOutNotice': const AuthSnapshot(
@@ -420,6 +421,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'webSignInCallback': const WebSignInCallback(
     callbackUrl:
         'http://127.0.0.1:52817/?code=not-a-real-code&state=not-a-real-state',
+    proxyCookies: <String, String>{'oauth2_proxy': 'opaque-session-value'},
   ),
   'webSignInCancel': const WebSignInCancel(
     callbackPrefix: 'http://127.0.0.1:52817',
@@ -482,6 +484,11 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'sendTurnCompare': const SendTurn(
     text: 'Which is faster?',
     compareModels: <String>['gpt-4o', 'llama3.2:1b'],
+  ),
+  'sendTurnAgreed': const SendTurn(
+    chatId: 'local:harbour',
+    text: 'And the tide?',
+    earlierMessages: 'account local:harbour msg-1',
   ),
   'sendTurnInOpenChat': const SendTurn(
     text: 'What changed since yesterday?',
@@ -589,6 +596,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
       ArtifactDto(kind: ArtifactKindDto.svg, content: '<svg></svg>'),
     ],
     tasks: <ChatTaskDto>[ChatTaskDto(id: '1', content: 'Read the DAO')],
+    openWebUiLinks: true,
   ),
   'artifactDto': const ArtifactDto(
     kind: ArtifactKindDto.html,
@@ -922,6 +930,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     baseOps: <Map<String, dynamic>>[
       <String, dynamic>{'insert': 'Sow peas'},
     ],
+    baseTitle: 'Garden',
     accountId: 'account-1',
   ),
   'noteDetailPaged': const NoteDetail(
@@ -1278,6 +1287,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     serverId: 't1',
     scopeId: 'c1',
     modelId: 'm1',
+    accountId: 'a1',
   ),
   'terminalAttached': const TerminalAttached(
     handle: 'h1',
@@ -1302,6 +1312,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'terminalFileContent': const TerminalFileContent(
     name: 'logo.png',
     contentType: 'image/png',
+    path: '/srv/logo.png',
     text: 'hello',
     base64: 'iVBORw0K',
   ),
@@ -1320,6 +1331,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'terminalPreview': const TerminalPreview(
     url: 'http://127.0.0.1:41234/k1',
     scripts: <String>['addEventListener(1)'],
+    server: 'https://terminal.example.com',
   ),
   'hermesSettings': const HermesSettings(
     enabled: true,
@@ -2475,6 +2487,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     chatId: 'c1',
     path: '/home/user/guide.pdf',
     page: 3,
+    modelId: 'nova',
   ),
   'terminalWatch': const TerminalWatch(handle: 'h1', path: '/home/ada/'),
   'terminalWatching': const TerminalWatching(live: true),
@@ -2739,6 +2752,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     timestampMs: 1758412800000,
     model: 'llama3.2:1b',
     modelName: 'Llama 3.2 1B',
+    openWebUiLinks: true,
     blocks: <MessageBlockDto>[
       MessageBlockDto(
         kind: MessageBlockKind.text,
@@ -3203,7 +3217,12 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     reachability: ServerReachability.reachable,
     version: '0.99.0',
     isVersionSupported: false,
+    versionNotice: true,
     maxSupportedVersion: '0.11.3',
+  ),
+  'serverVersionRef': const ServerVersionRef(
+    serverId: '7c1f0b2a-5e3d-4a9c-8b7e-1d2f3a4b5c6d',
+    version: '99.0.0',
   ),
   'appPreferencesDefault': const AppPreferences(),
   'appPreferencesFull': const AppPreferences(
@@ -3655,6 +3674,20 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'embedDocument': const EmbedDocument(
     html: "<!DOCTYPE html><iframe srcdoc='&lt;p&gt;Tides&lt;/p&gt;'></iframe>",
     baseUrl: 'https://embed.conduit.local/',
+  ),
+  'madeArtifact': const MadeArtifactDto(id: 'artifact-1', title: 'Gift card'),
+  'artifactDocumentQuery': const ArtifactDocumentQuery(
+    artifact: MadeArtifactDto(id: 'artifact-1', title: 'Gift card'),
+    theme: 'dark',
+    locale: 'de',
+  ),
+  'artifactDocument': const ArtifactDocument(
+    html: '<!doctype html><p>Gift card</p>',
+    baseUrl: 'https://embed.conduit.local/',
+    hosts: ['https://chat.example.com'],
+    anySite: true,
+    loadsOtherSites: true,
+    webAddress: 'https://chat.example.com/artifacts/artifact-1',
   ),
   'queuedCompletion': const QueuedCompletionDto(
     failed: true,
@@ -4108,6 +4141,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     defaultId: 'fake-model',
   ),
   'modelSection': const ModelSection(label: 'Agents', ids: <String>['agent-1']),
+  'refreshModels': const RefreshModels(asked: true),
   'setModelPinned': const SetModelPinned(
     id: 'fake-model',
     pinned: true,
@@ -4222,6 +4256,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     slot: 0,
     merged: 'Two coats, a day apart.',
     retryWithoutEffort: true,
+    openWebUiLinks: true,
     usage: ChatUsageDto(
       totalTokens: 15,
       contextLength: 8192,
@@ -5001,6 +5036,12 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     kind: MessageBlockKind.changedFiles,
     changedFiles: <ChangedFileDto>[ChangedFileDto(path: 'pier.md', added: 1)],
   ),
+  'messageBlockMadeArtifacts': const MessageBlockDto(
+    kind: MessageBlockKind.madeArtifacts,
+    madeArtifacts: <MadeArtifactDto>[
+      MadeArtifactDto(id: 'artifact-1', title: 'Gift card'),
+    ],
+  ),
   'hermesError': const HermesErrorDto(
     kind: 'rateLimit',
     message: 'The provider is rate limiting this key.',
@@ -5092,6 +5133,18 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     answeredByVoice: true,
     canPause: true,
   ),
+  'callStateModelMissedWords': const CallState(
+    phase: CallPhase.sending,
+    call: 4,
+    mode: CallMode.realtime,
+    chatId: 'chat-harbour',
+    modelId: 'fake-model',
+    modelName: 'Kestrel 8B',
+    transcript: 'No, stop',
+    modelMissedWords: true,
+    canStopWork: true,
+    canPause: true,
+  ),
   'callStateError': const CallState(
     phase: CallPhase.error,
     call: 3,
@@ -5107,6 +5160,14 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   ),
   'callStateIdle': const CallState(),
   'callStart': const CallStart(chatId: 'chat-harbour'),
+  'queueRetryAgreed': const QueueRetry(
+    id: 'local:harbour',
+    earlierMessages: 'account local:harbour msg-1',
+  ),
+  'callStartAgreed': const CallStart(
+    chatId: 'local:harbour',
+    earlierMessages: 'account local:harbour msg-1',
+  ),
   'callStartNew': const CallStart(
     model: 'fake-model',
     folderId: 'folder-tides',

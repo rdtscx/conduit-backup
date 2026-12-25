@@ -40,7 +40,10 @@ Model? _pickIn(ChatModelRead read, Conversation? chat) {
   return chat == null && directBindingOf(pick) == null ? null : pick;
 }
 
-String _savedModelId(Conversation? chat) => chat?.model?.trim() ?? '';
+/// A shared chat's is its owner's: nothing is sent there, and the next chat
+/// keeps the model selected.
+String _savedModelId(Conversation? chat) =>
+    isSharedLinkChatId(chat?.id) ? '' : chat?.model?.trim() ?? '';
 
 /// Whether the open chat's saved model, or a pick made in it (or in a new
 /// chat), says what is selected, rather than an automatic choice.
@@ -69,6 +72,22 @@ Model? _knownIn(ChatModelRead read, Conversation? chat) {
       ? shown
       : null;
 }
+
+/// Whether [model] is the one the open chat was saved with or that was picked
+/// in it, a new chat's too, or a chat that is open has none yet. A new chat
+/// with no pick is on none: what is selected is still the last chat's.
+bool openChatIsOn(ChatModelRead read, Model? model) {
+  final chat = read(activeConversationProvider);
+  final known =
+      read(isManualModelSelectionProvider.notifier).pickIn(chat) ??
+      _knownIn(read, chat);
+  final id = known?.id ?? _savedModelId(chat);
+  return id.isEmpty ? chat != null : id == model?.id;
+}
+
+/// Whether [chat]'s own model is gone, whatever takes its place.
+bool chatModelIsGone(ChatModelRead read, Conversation? chat) =>
+    chatModelNow(read, chat, standIn: (model: null)) is NoModel;
 
 /// The model [chat] uses (null: a new chat): the one picked in it, else the
 /// one it was saved with, while its backend offers it. Once gone, the default
@@ -179,7 +198,9 @@ ChatModel? offeredNow(
       if (agent != null &&
           identical(read(chatPicksSessionProvider), opening) &&
           read(activeConversationProvider)?.id == chat?.id &&
-          _pickIn(read, chat) == null) {
+          _pickIn(read, chat) == null &&
+          !read(terminalChoiceProvider)
+              .isByHand(read(selectedTerminalIdProvider))) {
         read(selectedTerminalIdProvider.notifier).set(agentTerminal);
       }
       return agent;
@@ -261,10 +282,32 @@ ChatModel? offeredNow(
     read,
     id,
     () async {
-      final all = await api.getModels(includeHidden: true);
-      return all.where((m) => m.id == id).firstOrNull;
+      Model? among(List<Model> all) => all.where((m) => m.id == id).firstOrNull;
+      final models = read(modelsProvider.notifier);
+      final justRead = await models.serverModelsJustRead();
+      if (justRead != null) {
+        final model = among(justRead);
+        // One shown there but not listed: the list is newer than that answer.
+        if (model != null && model.isHidden) return model;
+      }
+      // It may have been added since. Asked once for each list just read.
+      final answers = read(_modelAnswersProvider);
+      final past = (id, 'past the list');
+      final readAt = justRead == null ? null : models.serverListReadAt;
+      if (answers[past] case (:final listed?, answer: final Future<Model?> told)
+          when listed == readAt) {
+        return told;
+      }
+      final asked = api.getModels(includeHidden: true).then(among);
+      answers[past] = (listed: readAt, answer: asked);
+      try {
+        return await asked;
+      } catch (_) {
+        if (identical(answers[past]?.answer, asked)) answers.remove(past);
+        rethrow;
+      }
     },
-    listed: listed,
+    listed: (listed, read(modelsProvider.notifier).serverListReadAt),
     shown: shown,
   );
 }
@@ -307,10 +350,10 @@ final _directConnectionsReadProvider = Provider<Future<void> Function()>((ref) {
 });
 
 /// What backends answered, by the question put to them: a [Model], null for
-/// none, or a future while they are asked. It stands while the list it was
-/// asked past ([_answer]) does. Another server or account starts over.
+/// none, or a future while they are asked. It stands while the lists it was
+/// asked past ([_answer]) do. Another server or account starts over.
 final _modelAnswersProvider =
-    Provider<Map<Object, ({List<Model>? listed, Object? answer})>>((ref) {
+    Provider<Map<Object, ({Object? listed, Object? answer})>>((ref) {
       ref.watch(apiServiceProvider);
       return {};
     });
@@ -319,21 +362,33 @@ ChatModel? _answer(
   ChatModelRead read,
   Object question,
   Future<Model?> Function() ask, {
-  List<Model>? listed,
+  Object? listed,
   Model? shown,
 }) {
   final answers = read(_modelAnswersProvider);
   final last = answers[question];
-  final known = last != null && identical(last.listed, listed) ? last : null;
+  final known = last != null && last.listed == listed ? last : null;
   if (known != null && known.answer == null) return null;
   if (known?.answer case final Model model) return UsesModel(model);
   return FindingModel(() {
     if (known?.answer case final Future<void> running) return running;
-    final asking = () async {
+    late final Future<void> asking;
+    // Asked again since, about a newer list, or the agent's terminal left: that
+    // one's answer counts.
+    bool isLatest() => identical(answers[question]?.answer, asking);
+    asking = () async {
       try {
-        answers[question] = (listed: listed, answer: await ask());
+        final answer = await ask();
+        if (isLatest()) answers[question] = (listed: listed, answer: answer);
       } catch (_) {
-        answers.remove(question);
+        // Nobody can say: what was known past an older list still stands.
+        if (isLatest()) {
+          if (last == null || last.answer is Future) {
+            answers.remove(question);
+          } else {
+            answers[question] = (listed: listed, answer: last.answer);
+          }
+        }
         rethrow;
       }
     }();
@@ -546,7 +601,7 @@ ChatBackendNotReady _whyNoModel(dynamic ref, Conversation? chat) =>
             openChatDecides: true,
           )
         : null) ??
-    ChatBackendNotReady.modelUnavailable;
+    whyModelIsGone(ref, _savedModelId(chat));
 
 /// Has the selection show what the open chat uses. A gone model keeps its
 /// name while it is shown; none takes its place. [relisted] says the lists
@@ -604,7 +659,8 @@ void showChatModel(
 /// for ([chatTurnModel]), then whether its backend can take the turn
 /// ([requireChatBackendReady]), and the chat's model once more. Throws
 /// [ChatBackendNotReadyException] for a backend that cannot take the turn,
-/// and [StateError] when the chat, an account or the model changed while it
+/// [EarlierMessagesNotSent] where the person has to be asked first, and
+/// [StateError] when the chat, an account or the model changed while it
 /// waited, or it is no longer [wanted]: then no gateway is switched to and the
 /// selection stays. [temporary] is what the message was sent as
 /// ([ChatSendOwner]); null reads the switch.
@@ -627,5 +683,9 @@ Future<void>? prepareChatTurnBackend(
   final ready = model is Future<Model?>
       ? model.then<void>((_) => _requireAnsweringBackendReady(ref, temporary))
       : _requireAnsweringBackendReady(ref, temporary);
-  return ready?.then((_) => ask());
+  if (ready == null) {
+    requireEarlierMessagesSent(ref);
+    return null;
+  }
+  return ready.then((_) => ask()).then((_) => requireEarlierMessagesSent(ref));
 }

@@ -10,6 +10,26 @@ use crate::l10n::L10n;
 use crate::stores::navigation::AreaItem;
 use crate::views::channels::ChannelPane;
 
+/// Opens the thread under message `thread` in channel `id`, the item just
+/// selected: its pane is made here if it isn't drawn yet, so nothing waits
+/// for it to be.
+pub fn open_thread(
+    pane: &mut AreaPane,
+    id: &str,
+    thread: String,
+    window: &mut Window,
+    cx: &mut Context<AreaPane>,
+) {
+    let item = AreaItem::Channel(id.to_string());
+    if pane.stores.navigation.read(cx).selected_item() != Some(&item) {
+        return;
+    }
+    sync(pane, Some(&item), window, cx);
+    if let Some(view) = &pane.channel {
+        view.update(cx, |p, cx| p.open_thread(thread, window, cx));
+    }
+}
+
 /// Keeps the area pane's channel pane on the channel shown (`item`), or
 /// closes it.
 pub fn sync(
@@ -26,12 +46,14 @@ pub fn sync(
     if current == wanted {
         return;
     }
-    if let Some(old) = pane.channel.take() {
-        old.update(cx, |p, cx| p.close(cx));
-    }
+    close(pane, cx);
     if let Some(id) = wanted {
         let stores = pane.stores.clone();
-        let view = cx.new(|cx| ChannelPane::new(stores, id, window, cx));
+        let account = active_account(pane, cx);
+        let view = match pane.channel_words.take(account, &id) {
+            Some(words) => cx.new(|cx| ChannelPane::with(stores, id, words, window, cx)),
+            None => cx.new(|cx| ChannelPane::new(stores, id, window, cx)),
+        };
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
         pane.channel = Some(view);
     }
@@ -48,8 +70,52 @@ pub fn on_navigation(pane: &mut AreaPane, cx: &mut Context<AreaPane>) {
         .channel
         .as_ref()
         .is_some_and(|c| Some(&c.read(cx).channel_id) == selected.as_ref());
-    if !keep && let Some(old) = pane.channel.take() {
-        old.update(cx, |p, cx| p.close(cx));
+    if !keep {
+        close(pane, cx);
+    }
+}
+
+/// The channel shown goes; what is written in it stays in the window.
+fn close(pane: &mut AreaPane, cx: &mut Context<AreaPane>) {
+    let Some(old) = pane.channel.take() else {
+        return;
+    };
+    old.update(cx, |p, cx| p.close(cx));
+    let (id, words) = {
+        let old = old.read(cx);
+        (old.channel_id.clone(), old.words.clone())
+    };
+    let active = active_account(pane, cx);
+    pane.channel_words.keep(id, words, active.as_deref(), cx);
+}
+
+fn active_account(pane: &AreaPane, cx: &App) -> Option<String> {
+    pane.stores.accounts.read(cx).active().map(|a| a.id.clone())
+}
+
+/// The accounts changed: see [`KeptWords::follow_accounts`]. Not while their
+/// list is read again, which names nobody.
+pub fn follow_accounts(pane: &mut AreaPane, cx: &mut Context<AreaPane>) {
+    let accounts = pane.stores.accounts.read(cx);
+    if accounts.known_scope().is_none() {
+        return;
+    }
+    let listed = accounts.accounts().to_vec();
+    let active = active_account(pane, cx);
+    pane.channel_words
+        .follow_accounts(active.as_deref(), &listed, cx);
+    // The one shown, too: signing in to the same account as somebody else
+    // leaves the selection where it is.
+    if let Some(shown) = pane.channel.clone()
+        && !shown
+            .read(cx)
+            .words
+            .clone()
+            .update(cx, |w, _| w.stays(&listed))
+    {
+        shown.update(cx, |p, cx| p.close(cx));
+        pane.channel = None;
+        cx.notify();
     }
 }
 
@@ -86,5 +152,65 @@ pub fn pane(area: &AreaPane, id: &str, title: &str, t: &ConduitTheme, l: &L10n) 
             .child(view.clone())
             .into_any_element(),
         None => super::placeholder(&AreaItem::Channel(id.to_string()), title, t, l),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use conduit_protocol::methods;
+
+    use super::*;
+    use crate::stores::layout::LayoutStore;
+    use crate::views::sheet::bench::bench;
+
+    /// A link's thread opens in its channel, whether the channel is shown
+    /// already or not, and goes with it: whatever is opened next has none.
+    #[gpui_kit::test]
+    fn a_links_thread_opens_in_its_channel(cx: &mut gpui_kit::TestAppContext) {
+        let (daemon, stores, vcx) = bench(cx);
+        let temp = crate::temp_dir_for_test();
+        let layout = vcx.new(|_| LayoutStore::load(temp.path().join("layout.json")));
+        let s = stores.clone();
+        let (area, vcx) =
+            vcx.add_window_view(move |window, cx| AreaPane::new(s, layout, window, cx));
+        let show = |selection: Option<&str>, vcx: &mut gpui_kit::VisualTestContext| {
+            stores.navigation.update(vcx, |n, cx| match selection {
+                Some(id) => n.open_item(AreaItem::Channel(id.into()), cx),
+                None => n.open("chat-a", cx),
+            });
+        };
+        let thread = |channel: &str, thread: &str, vcx: &mut gpui_kit::VisualTestContext| {
+            vcx.update(|window, cx| {
+                area.update(cx, |p, cx| {
+                    open_thread(p, channel, thread.into(), window, cx)
+                })
+            });
+            vcx.run_until_parked();
+        };
+        let threads = || -> Vec<(String, String)> {
+            daemon
+                .calls::<methods::ChannelsMessages>()
+                .iter()
+                .filter_map(|c| {
+                    let thread = c["parentId"].as_str()?;
+                    Some((c["channelId"].as_str()?.into(), thread.into()))
+                })
+                .collect()
+        };
+        show(Some("c1"), vcx);
+        thread("c1", "m7", vcx);
+        assert_eq!(threads(), [("c1".into(), "m7".into())]);
+        thread("c1", "m8", vcx);
+        assert_eq!(threads().last(), Some(&("c1".into(), "m8".into())));
+
+        // Another channel, or a chat, was opened before the thread could be;
+        // the channel itself later opens without it.
+        for next in [Some("c2"), None] {
+            show(next, vcx);
+            thread("c1", "m9", vcx);
+            show(Some("c1"), vcx);
+            vcx.run_until_parked();
+            assert_eq!(threads().len(), 2, "{next:?}");
+        }
     }
 }

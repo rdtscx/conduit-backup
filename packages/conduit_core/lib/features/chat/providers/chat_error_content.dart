@@ -48,7 +48,7 @@ ChatMessageError chatMessageErrorFor(
 /// the chat, account or connection it was asked for changed meanwhile, or
 /// its model is not one its chat sends with. Its placeholder ends with
 /// [kMessageNotSentMessage].
-final class ChatSendNotSent extends StateError {
+class ChatSendNotSent extends StateError {
   ChatSendNotSent(super.message);
 }
 
@@ -70,9 +70,17 @@ String chatErrorContentForException(Object e) =>
 String? _ownErrorText(Object e) {
   if (e is ChatSendNotSent) return kMessageNotSentMessage;
   if (e is ChatSettingsUnread) return kSettingsUnreadMessage;
-  if (e is ChatBackendNotReadyException &&
-      e.reason == ChatBackendNotReady.directChatOtherModel) {
-    return kDirectChatOtherModelMessage;
+  if (e is ChatBackendNotReadyException) {
+    final text = switch (e.reason) {
+      ChatBackendNotReady.directChatOtherModel => kDirectChatOtherModelMessage,
+      ChatBackendNotReady.tailscaleNotConnected =>
+        kTailscaleNotConnectedMessage,
+      ChatBackendNotReady.tailscaleNotInBuild => kTailscaleNotInBuildMessage,
+      ChatBackendNotReady.tailscaleNoRoute => kTailscaleNoRouteMessage,
+      ChatBackendNotReady.savedServersUnread => kSavedServersUnreadMessage,
+      _ => null,
+    };
+    if (text != null) return text;
   }
   if (tailscaleAlwaysRefusalMessage(e) case final refused?) return refused;
   if (e is _DirectConversationOwnerUnavailable) {

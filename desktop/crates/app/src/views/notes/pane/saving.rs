@@ -15,6 +15,7 @@ impl NotePane {
             }
             return;
         }
+        self.written_at = Some(cx.background_executor().now());
         if self.save != SaveState::Saving {
             self.save = SaveState::Edited;
         }
@@ -84,6 +85,7 @@ impl NotePane {
             markdown: None,
             page_id: Some(self.page_id.clone()),
             base_ops: Some(self.base_ops.clone()),
+            base_title: Some(self.saved_title.clone()),
             account_id: self.opened_under.clone(),
         });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -102,7 +104,7 @@ impl NotePane {
         cx: &mut Context<Self>,
     ) {
         self.saving_rev = None;
-        self.last_own_save = Some(Instant::now());
+        self.last_own_save = Some(cx.background_executor().now());
         match result {
             Ok(detail) => {
                 self.saves_landed += 1;
@@ -112,7 +114,6 @@ impl NotePane {
                 self.follow_id(&detail.summary.id, cx);
                 self.saved_ops = ops;
                 self.saved_title = title;
-                self.base_ops = detail.ops.clone();
                 // Files the stored page gained meanwhile (a recording
                 // attached) show as cards, as the phone's editor puts them
                 // in: those the save kept that it did not send.
@@ -128,6 +129,7 @@ impl NotePane {
                     .filter_map(|b| b.file_link())
                     .filter(|f| !sent.contains(&f.id))
                     .collect();
+                self.base_ops = with_files(&self.saved_ops, &gained);
                 self.detail = Some(detail);
                 self.playable_changed(cx);
                 self.save = SaveState::Saved;
@@ -345,6 +347,7 @@ impl NotePane {
             markdown: None,
             page_id: None,
             base_ops: None,
+            base_title: None,
             account_id: self.opened_under.clone(),
         });
         let stores = self.stores.clone();

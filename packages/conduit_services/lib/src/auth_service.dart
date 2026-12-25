@@ -897,6 +897,7 @@ final class AuthService {
     try {
       final committed = await _manager.completeOpenWebUiWebSignIn(
         params.callbackUrl,
+        proxyCookies: params.proxyCookies,
       );
       if (!committed) throw _signInAgain();
     } on OpenWebUiWebSignInException catch (error) {
@@ -1131,7 +1132,9 @@ final class AuthService {
               failure == SignInFailure.openWebUiSessionEnded ||
               failure == SignInFailure.openWebUiAppSessionsDisabled ||
               failure == SignInFailure.openWebUiSignInTooOld ||
-              failure == SignInFailure.accountArchived =>
+              failure == SignInFailure.accountArchived ||
+              failure == SignInFailure.twoStepRequired ||
+              failure == SignInFailure.accountPendingApproval =>
         _signInFailureCode(failure),
       _ => ConduitErrorCodes.invalidCredentials,
     },

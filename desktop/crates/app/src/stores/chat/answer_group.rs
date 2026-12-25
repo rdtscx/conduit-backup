@@ -3,10 +3,10 @@
 //! server wrote), as the daemon places it (`ChatMessageDto.answerParts`,
 //! the core's grouping), and what the chat's commands act on.
 
-use conduit_protocol::{ChatMessageDto, MessageBlockDto, MessageBlockKind};
+use conduit_protocol::{AnswerPresentationDto, ChatMessageDto, MessageBlockDto, MessageBlockKind};
 use gpui_kit::{AppContext as _, Context, Task};
 
-use super::{ChatStore, LiveTurn, Row};
+use super::{ChatStore, CompareColumn, LiveTurn, Row, RowItem};
 
 /// Where an answer row sits in its answer.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,6 +25,35 @@ pub enum AnswerGroup {
     },
     /// An earlier part: no row of its own, `owner`'s acts on it.
     Part { owner: String },
+}
+
+/// Whether an answer may be run again: the core lists Regenerate or Retry
+/// among its actions, disabled where the chat can't just now, which the
+/// window knows sooner. A copy without actions, as the live one is, goes by
+/// its error: not one that leaves open whether its turn did the work (the
+/// core's `turnMayHaveRun`).
+fn may_run_again(answer: Option<&AnswerPresentationDto>, blocks: &[MessageBlockDto]) -> bool {
+    match answer {
+        Some(answer) => answer
+            .footer_actions
+            .iter()
+            .any(|a| matches!(a.id.as_str(), "regenerate" | "retry")),
+        None => !blocks.iter().any(|b| {
+            b.kind == MessageBlockKind::Error && b.r#type.as_deref() == Some("failure.hermesUnsure")
+        }),
+    }
+}
+
+impl CompareColumn {
+    /// Whether this column's answer may be run again: the current one is the
+    /// message of `row`; another has no actions of its own ([`may_run_again`]).
+    pub fn runs_again(&self, row: &RowItem) -> bool {
+        if self.current {
+            row.runs_again
+        } else {
+            may_run_again(None, &self.blocks)
+        }
+    }
 }
 
 impl AnswerGroup {
@@ -171,11 +200,90 @@ impl ChatStore {
         Some((id, self.answer_group(Row::Stored(i))))
     }
 
-    /// The message Chat › Regenerate names: the newest answer's first part,
-    /// so an answer of several messages is answered again whole.
+    /// Whether the answer of `row` may be run again ([`may_run_again`]): the
+    /// message's newest, whichever version is drawn, as running it again asks
+    /// its question again. Not a live one whose own end was not heard: its
+    /// stored copy says how it ended.
+    pub(super) fn runs_again(&self, row: Row) -> bool {
+        match row {
+            Row::Stored(i) => self
+                .messages()
+                .get(i)
+                .is_some_and(|m| may_run_again(m.answer.as_ref(), &m.blocks)),
+            Row::Live => self
+                .live
+                .as_ref()
+                .is_some_and(|l| !l.missed && may_run_again(None, &l.display_blocks())),
+            Row::Pending | Row::Waiting => false,
+        }
+    }
+
+    /// The message Chat › Regenerate names for the newest answer
+    /// ([`Self::written_again_from`]). That is the live one until its stored copy is fetched, not the one before it. None
+    /// while the chat can't, or for one that is not run again.
     pub fn last_answer_to_regenerate(&self) -> Option<String> {
-        let (id, group) = self.newest_answer()?;
-        Some(group.parts().first().cloned().unwrap_or(id))
+        if !self.can_branch() {
+            return None;
+        }
+        let (row, id) = match &self.live {
+            Some(live) => (Row::Live, live.message_id.clone()),
+            None => {
+                let messages = self.messages();
+                let i = messages.iter().rposition(|m| m.role == "assistant")?;
+                (Row::Stored(i), messages[i].id.clone())
+            }
+        };
+        if !self.runs_again(row) {
+            return None;
+        }
+        Some(self.written_again_from(&id))
+    }
+
+    /// The stored messages after the one a regenerate replaces, to the end of
+    /// their answer: the new one takes the place of them all.
+    pub(super) fn superseded(&self) -> std::ops::Range<usize> {
+        let messages = self.messages();
+        let at = |id: &str| messages.iter().position(|m| m.id == id);
+        self.live
+            .as_ref()
+            .and_then(|live| live.replaces.as_deref())
+            .and_then(|old| {
+                let parts = self.parts_with(old)?;
+                Some(at(old)? + 1..at(parts.last()?)? + 1)
+            })
+            .unwrap_or_default()
+    }
+
+    /// The parts of the answer of several messages `part` belongs to.
+    fn parts_with(&self, part: &str) -> Option<&[String]> {
+        self.messages()
+            .iter()
+            .filter_map(|m| m.answer_parts.as_deref())
+            .find(|parts| parts.iter().any(|p| p == part))
+    }
+
+    /// The message a Regenerate or Retry of answer `id` names, as the daemon
+    /// says: the first of its answer after the last one the server wrote.
+    fn written_again_from(&self, id: &str) -> String {
+        self.messages()
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.regenerate_from.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    /// Runs the answer `part` belongs to again whole, from where the daemon
+    /// says ([`Self::written_again_from`]), so that none of the earlier ones
+    /// is left above the new one.
+    pub fn regenerate_whole(&mut self, part: &str, model: Option<String>, cx: &mut Context<Self>) {
+        let from = self.written_again_from(part);
+        self.regenerate(&from, model, cx);
+    }
+
+    /// [`Self::regenerate_whole`], with the reasoning effort back to automatic.
+    pub fn regenerate_whole_without_effort(&mut self, part: &str, cx: &mut Context<Self>) {
+        let from = self.written_again_from(part);
+        self.regenerate_with(&from, None, true, cx);
     }
 
     /// Answer `parts`' words as stored, part by part (`messages.answerText`,

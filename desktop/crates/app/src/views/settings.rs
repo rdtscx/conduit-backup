@@ -956,6 +956,12 @@ impl SettingsView {
             {
                 p.update(cx, |p, cx| p.shown(cx));
             }
+            // The server's tools may have changed since Chat last showed.
+            if tab == Tab::Chats
+                && let Some(p) = &self.chats
+            {
+                p.update(cx, |p, cx| p.shown(cx));
+            }
         }
     }
 
@@ -3462,24 +3468,7 @@ fn search_terms(tab: Tab, l: &L10n) -> Vec<String> {
             l.desktop_text_direction(),
         ],
         Tab::Language => vec![l.app_language()],
-        Tab::Chats => vec![
-            l.chat_settings(),
-            l.quick_actions_description(),
-            l.message_actions_title(),
-            l.prompt_overrides_title(),
-            l.desktop_remote_content(),
-            l.desktop_auto_generation_section(),
-            l.desktop_scrolling_section(),
-            l.desktop_default_parameters(),
-            l.advanced_features(),
-            l.message_actions_automatic(),
-            l.computer_title(),
-            l.show_composer_notes_button(),
-            l.send_on_enter(),
-            l.citation_show_titles(),
-            l.show_model_name_in_composer(),
-            l.temporary_chat_by_default(),
-        ],
+        Tab::Chats => chats::search_terms(l),
         Tab::Audio => vec![
             l.audio_settings_title(),
             l.voice_call_mode_title(),
@@ -4721,6 +4710,7 @@ mod redesign_tests {
         let held = daemon.hold::<methods::DataConnection>();
         let changed = ConnectionEvent::Daemon(Box::new(Event::AccountsChanged(AccountsChanged {
             active_account_id: Some("acct-2".into()),
+            ..Default::default()
         })));
         cx.update(|cx| {
             stores

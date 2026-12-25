@@ -10,13 +10,18 @@
 //! * **A page by its address:** the page in a sandboxed frame; it may load
 //!   what it needs, as on the phone. Nothing else is reachable.
 //! * **An MCP App:** the daemon reads the page through the server's app RPC
-//!   and hosts its bridge (`mcpApps.*`); the page carries the server's
-//!   content security policy. Its messages go to the daemon over wry's IPC,
-//!   and the daemon's come back as `mcpApps.event` (through the chat's
+//!   and hosts its bridge (`mcpApps.*`); the page is a host page with the
+//!   app in a sandboxed frame, under the server's content security policy.
+//!   Its messages go to the daemon through [`super::web_guard`], and the
+//!   daemon's come back as `mcpApps.event` (through the chat's
 //!   store), with its height (100–1600 pt) and its start. Tool calls and
 //!   links it asks for are confirmed on the approvals card. An app that
 //!   does not start in 30 s, or that the server refuses, says so, with
 //!   Retry.
+//!
+//! A page not shown by its address is held to the hosts it may reach
+//! ([`super::held_page`]): none for a tool's HTML, an app's the ones it
+//! declared.
 //!
 //! Every web view is incognito, has no developer tools, refuses new
 //! windows and every navigation but its own page's. Its page loads only
@@ -34,8 +39,8 @@ use conduit_components::assets::{IconName, icon};
 use conduit_components::theme::ConduitTheme;
 use conduit_components::views::kit::Button;
 use conduit_protocol::{
-    EmbedDto, EmbedKind, McpAppEvent, McpAppEventKind, McpAppMessage, McpAppOpen, McpAppRef,
-    methods,
+    EmbedDto, EmbedKind, McpAppContext, McpAppEvent, McpAppEventKind, McpAppMessage, McpAppOpen,
+    McpAppRef, methods,
 };
 use futures::StreamExt as _;
 use gpui_kit::prelude::*;
@@ -44,6 +49,7 @@ use gpui_kit::{
     Subscription, WeakEntity, Window, div, px,
 };
 
+use super::held_page::frame_may_show;
 use super::inline_web::{InlineWebView, inline_web};
 use super::preview::{self, EMBED_DEFAULT_HEIGHT, EMBED_MAX_HEIGHT, EMBED_MIN_HEIGHT};
 use crate::l10n::ActiveL10n as _;
@@ -63,6 +69,41 @@ enum State {
     Loading,
     Open,
     Failed(String),
+}
+
+/// A theme as an app's host names it.
+fn theme_name(dark: bool) -> &'static str {
+    if dark { "dark" } else { "light" }
+}
+
+/// What an embed's page may reach.
+enum Reach {
+    /// Any host: the page shown by this address.
+    Network(String),
+    /// These, and sites from `frames` in frames; none at first.
+    Hosts {
+        hosts: Vec<String>,
+        frames: Vec<String>,
+    },
+}
+
+impl Reach {
+    /// The address it is shown by; empty for a page with none.
+    fn target(&self) -> &str {
+        match self {
+            Self::Network(address) => address,
+            Self::Hosts { .. } => "",
+        }
+    }
+}
+
+impl Default for Reach {
+    fn default() -> Self {
+        Self::Hosts {
+            hosts: vec![],
+            frames: vec![],
+        }
+    }
 }
 
 /// What the page sent over IPC.
@@ -91,51 +132,18 @@ pub fn page_message(body: &str) -> Option<PageMessage> {
     }
 }
 
-/// The script an MCP App's page starts with. The page is its web view's top
-/// document, so the script gives it a stand-in `window.parent` (an app takes
-/// a page that is its own parent to have no host): what the app posts there
-/// goes to Conduit over IPC, and the host's messages arrive as `message`
-/// events from that parent, through `deliver`. `window.top` cannot be
-/// replaced, so protocol messages posted to the page itself go too. Popups,
-/// forms, workers and device access are refused, as in a sandboxed frame (the
-/// phone's `mcpAppBridgeScript`).
-pub fn app_bridge_script(deliver: &str) -> String {
-    format!(
-        "(()=>{{'use strict';\
-const native=window.postMessage.bind(window);\
-const isProtocol=(m)=>m&&typeof m==='object'&&m.jsonrpc==='2.0';\
-const send=(m)=>{{let p;try{{p=JSON.stringify(m);}}catch(_){{return;}}{post};}};\
-const host=Object.freeze({{postMessage:(m)=>{{if(isProtocol(m))send(m);}}}});\
-Object.defineProperty(window,'parent',{{value:host,writable:true,enumerable:true,configurable:true}});\
-window.postMessage=(m,...rest)=>{{if(isProtocol(m))send(m);else native(m,...rest);}};\
-Object.defineProperty(window,{deliver},{{value:(payload)=>{{let data;\
-try{{data=JSON.parse(payload);}}catch(_){{return;}}\
-const event=new MessageEvent('message',{{data,origin:location.origin}});\
-Object.defineProperty(event,'source',{{value:host}});\
-window.dispatchEvent(event);}},\
-writable:false,configurable:false}});\
-window.open=()=>null;\
-addEventListener('submit',(e)=>{{e.preventDefault();}},true);\
-const denied=()=>Promise.reject(new DOMException('Denied','NotAllowedError'));\
-const replace=(o,n,v)=>{{try{{Object.defineProperty(o,n,{{value:v,configurable:false}});}}catch(_){{}}}};\
-if(navigator.serviceWorker)replace(navigator.serviceWorker,'register',denied);\
-if(navigator.clipboard){{replace(navigator.clipboard,'read',denied);replace(navigator.clipboard,'readText',denied);}}\
-if(navigator.mediaDevices)replace(navigator.mediaDevices,'getUserMedia',denied);\
-if(navigator.geolocation){{replace(navigator.geolocation,'getCurrentPosition',(_,e)=>e&&e({{code:1}}));\
-replace(navigator.geolocation,'watchPosition',(_,e)=>{{e&&e({{code:1}});return 0;}});}}}})();",
-        deliver = preview::js_string(deliver),
-        post = super::web_guard::post_script("p"),
-    )
-}
-
 /// Whether `new` shows another version of the answer than `old`: its embeds
 /// start closed, one with the same page too. Not an answer that gains a
-/// version, whose old one keeps its own while it leaves.
+/// version, whose old one keeps its own while it leaves. Nor one written
+/// again: it is counted as the newest version from the start, and shows the
+/// old one until its first words.
 pub(super) fn switched_version(
     old: &crate::stores::chat::RowItem,
     new: &crate::stores::chat::RowItem,
 ) -> bool {
-    matches!((old.version, new.version), (Some((from, had)), Some((to, has))) if from != to && had == has)
+    old.stored
+        && new.stored
+        && matches!((old.version, new.version), (Some((from, had)), Some((to, has))) if from != to && had == has)
 }
 
 pub struct EmbedView {
@@ -157,9 +165,12 @@ pub struct EmbedView {
     app_id: Option<String>,
     /// The app finished its handshake.
     started: bool,
-    /// Where the host's messages go in the page.
-    deliver: String,
+    /// The app was last told of a dark theme (first as it opens).
+    dark: bool,
+    _theme: Subscription,
     _page: Option<gpui_kit::Task<()>>,
+    /// Waits for word that the page's content rules can't be set.
+    _held: Option<gpui_kit::Task<()>>,
     /// The Tailscale rule asked for before the page loads.
     _rule: Option<gpui_kit::Task<()>>,
     /// Keeps the open view's Tailscale rule current.
@@ -197,8 +208,10 @@ impl EmbedView {
             guard: None,
             app_id: None,
             started: false,
-            deliver: format!("__conduitDeliver{}", uuid_like()),
+            dark: false,
+            _theme: cx.observe_global::<ConduitTheme>(|this, cx| this.tell_theme(cx)),
             _page: None,
+            _held: None,
             _rule: None,
             #[cfg(target_os = "macos")]
             _follow: None,
@@ -223,6 +236,7 @@ impl EmbedView {
             self._follow = None;
         }
         self.view = None;
+        self._held = None;
         self._rule = None;
     }
 
@@ -318,8 +332,7 @@ impl EmbedView {
             // Its own page and frame; a remote page may go where the web
             // takes it inside its frame, as on the phone.
             .with_navigation_handler(move |url: String| {
-                url.starts_with("about:")
-                    || url.starts_with("data:")
+                preview::own_document(&url)
                     || (remote && (url.starts_with("https://") || url.starts_with("http://")))
             });
         if remote {
@@ -330,17 +343,21 @@ impl EmbedView {
             );
         }
         self.height = EMBED_DEFAULT_HEIGHT;
-        let target = if remote { source } else { String::new() };
-        self.show(builder, document, target, window, cx);
+        let reach = if remote {
+            Reach::Network(source)
+        } else {
+            Reach::default()
+        };
+        self.show(builder, document, reach, window, cx);
     }
 
-    /// Asks for the Tailscale rule for `target` (a page by its address;
-    /// empty for a page with none), then [`Self::show_with`].
+    /// Asks for the Tailscale rule for the page `reach` shows (by its
+    /// address, if it has one), then [`Self::show_with`].
     fn show(
         &mut self,
         builder: wry::WebViewBuilder<'static>,
         document: String,
-        target: String,
+        reach: Reach,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -351,15 +368,14 @@ impl EmbedView {
             cx.notify();
             let this = cx.entity().downgrade();
             let handle = window.window_handle();
-            let asked = target.clone();
             let asking = tailscale_proxy::with_current_rule(
-                target.clone(),
+                reach.target().to_string(),
                 None,
                 cx,
                 move |rule, cx| {
                     let _ = handle.update(cx, |_, window, cx| {
                         this.update(cx, |s, cx| {
-                            s.show_with(builder, &document, &asked, rule, window, cx)
+                            s.show_with(builder, &document, &reach, rule, window, cx)
                         })
                     });
                     gpui_kit::Task::ready(Ok(()))
@@ -376,7 +392,7 @@ impl EmbedView {
             ));
             return;
         }
-        self.show_with(builder, &document, &target, None, window, cx);
+        self.show_with(builder, &document, &reach, None, window, cx);
     }
 
     /// The embed could not be shown: an app the daemon started for it ends
@@ -391,17 +407,19 @@ impl EmbedView {
     /// `document` in it; its top document's messages go to
     /// [`Self::on_page`] through the app's own handler (see
     /// [`super::web_guard`]); no wry IPC handler, which takes every frame's.
-    /// A page at `target` that the rule refuses is not loaded, and neither
-    /// is anything when the rule could not be attached.
+    /// A page by its address that the rule refuses is not loaded, and neither
+    /// is anything when the rule could not be attached, or the content rules
+    /// that hold it to `reach` could not be set.
     fn show_with(
         &mut self,
         builder: wry::WebViewBuilder<'static>,
         document: &str,
-        target: &str,
+        reach: &Reach,
         rule: Option<conduit_protocol::TailscaleWebViewProxyDto>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let target = reach.target();
         #[cfg(target_os = "macos")]
         use crate::shell::sso::tailscale_proxy;
         #[cfg(target_os = "macos")]
@@ -422,7 +440,11 @@ impl EmbedView {
             return;
         }
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<String>();
-        match InlineWebView::new(builder, window) {
+        let view = match reach {
+            Reach::Network(_) => InlineWebView::new(builder, window),
+            Reach::Hosts { hosts, frames } => InlineWebView::held(builder, window, hosts, frames),
+        };
+        match view {
             Some(view) => {
                 #[cfg(target_os = "macos")]
                 {
@@ -433,7 +455,7 @@ impl EmbedView {
                     self.guard = super::web_guard::guard(view.webview(), move |body| {
                         let _ = tx.unbounded_send(body);
                     });
-                    let _ = view.webview().load_html(document);
+                    view.load(document);
                     self.follow_rule(target.to_string(), cx);
                 }
                 #[cfg(not(target_os = "macos"))]
@@ -441,6 +463,19 @@ impl EmbedView {
                     drop(tx);
                     let _ = (document, target, rule);
                 }
+                self._held = view.refused().map(|refused| {
+                    cx.spawn(
+                        async move |this: WeakEntity<Self>, cx: &mut gpui_kit::AsyncApp| {
+                            if refused.await.is_ok() {
+                                let _ = this.update(cx, |s, cx| {
+                                    s.drop_view();
+                                    s._page = None;
+                                    s.failed(cx);
+                                });
+                            }
+                        },
+                    )
+                });
                 self.view = Some(view);
                 self.state = State::Open;
                 self._page = Some(cx.spawn_in(
@@ -540,18 +575,14 @@ impl EmbedView {
         let (Some(app), Some(store)) = (self.embed.app.clone(), self.store.upgrade()) else {
             return;
         };
-        let t = cx.conduit();
+        self.dark = cx.conduit().dark;
         let call = store
             .read(cx)
             .rpc()
             .call::<methods::McpAppsOpen>(&McpAppOpen {
                 chat_id: store.read(cx).chat_id().to_string(),
                 app,
-                theme: if t.dark {
-                    "dark".into()
-                } else {
-                    "light".into()
-                },
+                theme: theme_name(self.dark).into(),
                 locale: cx.l10n().locale().to_string(),
                 width: 0.,
             });
@@ -587,15 +618,38 @@ impl EmbedView {
         cx: &mut Context<Self>,
     ) {
         self.app_id = Some(session.app_id.clone());
+        // It may have changed while the page was on its way.
+        self.tell_theme(cx);
+        let frames = session.frame_domains.clone();
         let builder = self
             .builder(cx)
-            .with_initialization_script_for_main_only(app_bridge_script(&self.deliver), true)
-            // The page is loaded once and never navigates; its links go
-            // through the bridge (confirmed first).
-            .with_navigation_handler(|url: String| {
-                url.starts_with("about:") || url.starts_with("data:")
-            });
-        self.show(builder, session.document, String::new(), window, cx);
+            // The host page has no ground: the app stands on the chat's, which
+            // a theme it follows goes with. WebKit's own is white.
+            .with_transparent(true)
+            // The page is loaded once and never navigates, and the app's
+            // links go through the host (confirmed first): only frames do.
+            .with_navigation_handler(move |url: String| frame_may_show(&url, &frames));
+        let reach = Reach::Hosts {
+            hosts: [session.connect_domains, session.resource_domains].concat(),
+            frames: session.frame_domains,
+        };
+        self.show(builder, session.document, reach, window, cx);
+    }
+
+    /// Tells the running app of the window's theme, when it is another than
+    /// the app was told last.
+    fn tell_theme(&mut self, cx: &mut Context<Self>) {
+        let dark = cx.conduit().dark;
+        let (Some(app_id), Some(rpc)) = (&self.app_id, &self.rpc) else {
+            return;
+        };
+        if std::mem::replace(&mut self.dark, dark) != dark {
+            drop(rpc.call::<methods::McpAppsContext>(&McpAppContext {
+                app_id: app_id.clone(),
+                theme: Some(theme_name(dark).into()),
+                width: None,
+            }));
+        }
     }
 
     fn app_event(&mut self, event: &McpAppEvent, cx: &mut Context<Self>) {
@@ -609,7 +663,7 @@ impl EmbedView {
                     {
                         let _ = view.webview().evaluate_script(&format!(
                             "{}({});",
-                            self.deliver,
+                            super::web_guard::APP_DELIVER,
                             preview::js_string(message)
                         ));
                     }
@@ -814,19 +868,6 @@ impl Render for EmbedView {
     }
 }
 
-/// A name no page can guess, for the app's delivery function.
-fn uuid_like() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u128(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default(),
-    );
-    format!("{:016x}", h.finish())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -847,39 +888,6 @@ mod tests {
             None
         );
         assert_eq!(page_message("not json"), None);
-    }
-
-    #[test]
-    fn the_app_bridge_hands_json_rpc_to_the_host_only() {
-        let script = app_bridge_script("__conduitDeliverab12");
-        assert!(script.contains("m.jsonrpc==='2.0'"));
-        assert!(script.contains("messageHandlers.conduitHost.postMessage(p)"));
-        assert!(script.contains("\"__conduitDeliverab12\""));
-        assert!(script.contains("window.open=()=>null"));
-    }
-
-    /// #1817: an app that starts only inside a host starts, with its own
-    /// result (the phone's bridge runs the same page).
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn an_app_that_starts_only_inside_a_host_starts() {
-        let page = format!(
-            "const bridgeScript = {}; const deliverName = 'deliver';\n{}",
-            preview::js_string(&app_bridge_script("deliver")),
-            include_str!(
-                "../../../../../../packages/conduit_core/test/fixtures/mcp_apps/parent_widget.js"
-            ),
-        );
-        let run = std::process::Command::new("/usr/bin/osascript")
-            .args(["-l", "JavaScript", "-e", &page])
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&run.stdout).trim(),
-            "crate 7 | ui/initialize, ui/notifications/initialized",
-            "{}",
-            String::from_utf8_lossy(&run.stderr)
-        );
     }
 
     /// #1863: an embed loads nothing before the daemon's Tailscale rule is
@@ -905,6 +913,7 @@ mod tests {
         let l10n = cx.update(|cx| cx.l10n().clone());
         let page = "https://board.tailnet-example.test/view";
         let refusing = TailscaleWebViewProxyDto {
+            page_script: String::new(),
             enabled: true,
             host: "127.0.0.1".into(),
             port: 1,
@@ -1028,6 +1037,82 @@ mod tests {
             assert_eq!(v.failure(), Some(l10n.desktop_embed_load_failed().as_str()));
         });
         assert_eq!(daemon.calls::<methods::McpAppsClose>().len(), 1);
+    }
+
+    /// The window turns dark or light: a running app is told once per change,
+    /// one still on its way as soon as it runs, and a closed one never.
+    #[gpui_kit::test]
+    fn an_app_is_told_of_each_change_of_the_theme(cx: &mut gpui_kit::TestAppContext) {
+        use std::rc::Rc;
+
+        use conduit_components::theme::{ConduitTheme, DesignPrefs, install};
+        use gpui_kit::AppContext as _;
+
+        use crate::stores::chat::{ChatStore, Subscribe};
+        use crate::stores::rpc::fake::FakeDaemon;
+
+        cx.update(crate::views::test_globals);
+        let turn = |dark: bool, cx: &mut gpui_kit::App| {
+            let accent = gpui_kit::black();
+            install(
+                ConduitTheme::new("conduit", dark, DesignPrefs::default(), accent),
+                cx,
+            )
+        };
+        cx.update(|cx| turn(false, cx));
+        let daemon = FakeDaemon::new();
+        daemon.on::<methods::McpAppsOpen>(|_| {
+            Ok(serde_json::json!({"appId": "app-1", "document": "<p>Synthetic app</p>"}))
+        });
+        daemon.on::<methods::McpAppsClose>(|_| Ok(serde_json::json!({"ok": true})));
+        daemon.on::<methods::McpAppsContext>(|_| Ok(serde_json::json!({"ok": true})));
+        let subscribe: Subscribe = Rc::new(|_, _| {});
+        let rpc = daemon.rpc();
+        let store = cx.new(|cx| ChatStore::new(rpc, subscribe, "c1".into(), cx));
+        let embed: EmbedDto = serde_json::from_value(serde_json::json!({
+            "kind": "mcpApp",
+            "app": {"serverId": "s1", "toolName": "board", "binding": "ui://board"},
+        }))
+        .unwrap();
+        let weak = store.downgrade();
+        let (view, vcx) =
+            cx.add_window_view(move |_, cx| EmbedView::new("e0.0".into(), embed, true, weak, cx));
+        let told = || -> Vec<String> {
+            let calls = daemon.calls::<methods::McpAppsContext>();
+            assert!(calls.iter().all(|c| c["appId"] == "app-1"));
+            let theme = |c: &serde_json::Value| c["theme"].as_str().unwrap().to_string();
+            calls.iter().map(theme).collect()
+        };
+        // Not running: nothing to tell.
+        vcx.update(|_, cx| turn(true, cx));
+        vcx.update(|_, cx| turn(false, cx));
+        vcx.run_until_parked();
+        assert!(told().is_empty());
+
+        // It turns dark while the page is on its way.
+        let opening = daemon.hold::<methods::McpAppsOpen>();
+        view.update_in(vcx, |v, window, cx| v.open(window, cx));
+        vcx.update(|_, cx| turn(true, cx));
+        vcx.run_until_parked();
+        assert!(told().is_empty());
+        opening.release();
+        vcx.run_until_parked();
+        assert_eq!(told(), ["dark"]);
+        assert_eq!(daemon.calls::<methods::McpAppsOpen>()[0]["theme"], "light");
+
+        // Running (a test window has no web view, so the view above ended).
+        view.update(vcx, |v, _| v.app_id = Some("app-1".into()));
+        vcx.update(|_, cx| turn(true, cx));
+        vcx.run_until_parked();
+        assert_eq!(told(), ["dark"], "the same theme again is no change");
+        vcx.update(|_, cx| turn(false, cx));
+        vcx.run_until_parked();
+        assert_eq!(told(), ["dark", "light"]);
+
+        view.update(vcx, |v, cx| v.close(cx));
+        vcx.update(|_, cx| turn(true, cx));
+        vcx.run_until_parked();
+        assert_eq!(told(), ["dark", "light"], "closed");
     }
 
     #[gpui_kit::test]

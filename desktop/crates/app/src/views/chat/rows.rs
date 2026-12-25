@@ -42,6 +42,7 @@ use gpui_kit::{
 use super::actions::{MessageAction, RowCommand, RowContext, RunRowCommand};
 use super::blocks::{ACTIVITY_GAP, error_text, file_list, spinner};
 use super::lazy_chunk::ChunkPlace;
+use super::markdown::chat_text_of;
 use super::pace::Pace;
 use crate::l10n::ActiveL10n as _;
 use crate::stores::chat::{AnswerGroup, ChatStore, Role as MessageRole, RowItem, shows};
@@ -367,18 +368,13 @@ impl AnswerActions {
             .map(|b| error_text(b, l10n));
         let ab = &flags.abilities;
         let stored = item.stored && !item.streaming;
+        let again = super::actions::runs_again(flags, item);
         let mut available = vec![];
-        if error.is_none() {
-            available.push(A::Copy);
-            // The main window's: its bar follows the reading.
-            if pane && !item.streaming && !whole_markdown(item).trim().is_empty() {
-                available.push(A::ReadAloud);
-            }
-            if flags.can_regenerate() {
-                available.push(A::Regenerate);
-            }
+        available.extend(super::column_read::offered(item, pane));
+        if error.is_none() && again {
+            available.push(A::Regenerate);
         }
-        if item.retry_without_effort && flags.can_regenerate() {
+        if item.retry_without_effort && again {
             available.push(A::RetryWithoutEffort);
         }
         let mergeable = item.columns.len() > 1 && item.mergeable.len() > 1;
@@ -444,7 +440,7 @@ impl AnswerActions {
         Self {
             available,
             rate: error.is_none() && flags.can_branch && current && !flags.hermes,
-            regenerate_with: error.is_none() && flags.can_regenerate() && !flags.hermes,
+            regenerate_with: error.is_none() && again && !flags.hermes,
             copy_markdown: error.is_none() || !whole_markdown(item).is_empty(),
             copy_error: error,
         }
@@ -598,7 +594,7 @@ fn announce_version(step: Option<crate::stores::chat::VersionStep>, cx: &mut App
     }
 }
 
-fn copy_text(text: &str, pane: &RowSink, cx: &mut App) {
+pub(super) fn copy_text(text: &str, pane: &RowSink, cx: &mut App) {
     take_copy_turn(cx);
     write_copy(text, pane, cx);
 }
@@ -777,6 +773,8 @@ struct ColumnOf {
     versions: Vec<String>,
     /// Where the answer shown stands among them: `(n, N)`.
     version: (usize, usize),
+    /// One of the row's answers is still being written: its own actions wait.
+    row_writes: bool,
 }
 
 /// The least width a Compare Models column is drawn at side by side; with
@@ -1353,6 +1351,7 @@ impl AssistantRow {
         let md = item.merged.clone().unwrap_or_default();
         let state = (!md.trim().is_empty()).then(|| self.text_state("merged", &md, window, cx));
         let title = l10n.chat_merged_response_title();
+        let server = item.open_web_ui_links;
         div()
             .id(ElementId::Name(format!("merged-{key}").into()))
             .role(Role::Group)
@@ -1391,7 +1390,7 @@ impl AssistantRow {
                     .text_size(px(m.body))
                     .line_height(relative(m.leading))
                     .text_color(r.text)
-                    .child(super::markdown::chat_text(&state, key.clone().into()))
+                    .child(chat_text_of(&state, key.clone().into(), server))
             }))
             .into_any_element()
     }
@@ -1439,9 +1438,11 @@ impl AssistantRow {
                 role: MessageRole::Assistant,
                 text: col.text.clone(),
                 blocks: col.blocks.clone(),
+                open_web_ui_links: col.open_web_ui_links,
                 model: col.model.clone(),
                 streaming: col.streaming,
                 stored: item.stored,
+                runs_again: col.runs_again(item),
                 ..Default::default()
             };
             let mut flags = self.flags.clone();
@@ -1451,6 +1452,7 @@ impl AssistantRow {
                 message: item.key.clone(),
                 versions: col.versions.clone(),
                 version: col.version,
+                row_writes: item.streaming,
             };
             let view = match self.compare.iter().find(|(id, _)| *id == col.answer_id) {
                 Some((_, view)) => {
@@ -1652,7 +1654,6 @@ impl AssistantRow {
                 })
                 .into_any_element();
         }
-        let copy = item.text.clone();
         let ColumnOffer {
             continues,
             retries,
@@ -1661,7 +1662,6 @@ impl AssistantRow {
             ..
         } = offer;
         let (store, message, answer) = (host.store.clone(), of.message.clone(), key.clone());
-        let pane = host.pane.clone();
         let (shown, total) = of.version;
         let pager = pager.then(|| {
             let step = |delta: isize| -> Option<String> {
@@ -1712,22 +1712,13 @@ impl AssistantRow {
                 ))
         });
         row.children(pager)
-            // The current answer's Copy is the row's own, under the columns.
-            .when(!of.current, |d| {
-                d.child(
-                    small_action(
-                        format!("copy-{key}"),
-                        IconName::Copy,
-                        l10n.desktop_copy_answer().into(),
-                        false,
-                        &t,
-                    )
-                    .tooltip(l10n.copy())
-                    .on_click(std::rc::Rc::new(move |_, _, cx| {
-                        copy_text(&copy, &pane, cx)
-                    })),
-                )
-            })
+            .children(super::column_read::buttons(
+                &host,
+                item,
+                of.current && !of.row_writes,
+                self.flags.reading.as_deref() == Some(key.as_str()),
+                cx,
+            ))
             // Rate This Answer… on every answer of the row: the sheet reads
             // what the server holds for this one.
             .when(rates, |d| {
@@ -3814,7 +3805,7 @@ impl ColumnOffer {
                     .blocks
                     .iter()
                     .any(|b| b.kind == MessageBlockKind::Error),
-            retries: !of.current && branch && flags.can_regenerate(),
+            retries: !of.current && branch && super::actions::runs_again(flags, item),
             continues: !of.current && branch,
         }
     }
@@ -3962,6 +3953,7 @@ mod activity_tests {
             group_hovered: false,
             turn_running: false,
             server_written: false,
+            runs_again: true,
             context_summary: None,
             usage: None,
             merged: None,
@@ -3974,22 +3966,10 @@ mod activity_tests {
             role: MessageRole::Assistant,
             text: text.into(),
             blocks,
-            files: vec![],
-            sources: vec![],
-            model: None,
-            model_name: None,
-            timestamp_ms: None,
-            streaming: false,
-            rating: None,
-            version: None,
             stored: true,
             last_answer: true,
             continuable: true,
-            stale: false,
-            queued: None,
-            held: false,
-            editing: false,
-            code_runs: 0,
+            ..Default::default()
         }
     }
 
@@ -4191,6 +4171,7 @@ mod activity_tests {
                 message: "a1".into(),
                 versions: vec!["b0".into(), "b1".into()],
                 version: (2, 2),
+                row_writes: false,
             };
             assert_eq!(ColumnOffer::of(&shared, &item, &of), ColumnOffer::default());
         }
@@ -4209,11 +4190,9 @@ mod activity_tests {
             message: "a1".into(),
             versions: vec!["b0".into(), "b1".into()],
             version: (2, 2),
+            row_writes: false,
         };
-        let stored = RowItem {
-            stored: true,
-            ..Default::default()
-        };
+        let stored = answer(vec![], "");
         assert_eq!(
             ColumnOffer::of(&mine, &stored, &other),
             ColumnOffer {
@@ -4416,6 +4395,7 @@ pub mod rhythm {
     pub const AFTER_LIST: f32 = TURN_GAP - QUESTION_TOP - 6.;
 }
 
+mod again;
 mod hover;
 
 #[cfg(test)]

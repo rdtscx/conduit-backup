@@ -8,6 +8,7 @@ use conduit_protocol::{ModelList, QueueState};
 use crate::l10n::L10n;
 use crate::stores::chat::ChatAction;
 use crate::stores::composer::find_model;
+use crate::views::words::tailscale_always_words;
 
 /// The send's refusal `args`: a comparison the core refused names its
 /// models (`models`, ids) as the picker does, from `models`; files held for
@@ -19,6 +20,9 @@ pub fn send_failure_text(
     models: Option<&ModelList>,
     l10n: &L10n,
 ) -> String {
+    if let Some(text) = tailscale_always_words(args, l10n) {
+        return text;
+    }
     let reason = args.get("reason").map(String::as_str);
     let named = || model_names(args.get("models").map(String::as_str), models, l10n);
     match reason {
@@ -69,6 +73,9 @@ fn not_ready_text(reason: Option<&str>, l10n: &L10n) -> Option<String> {
         "hermesAwaitsSignIn" => l10n.chat_backend_sign_in_required("Hermes"),
         "hermesNotConfigured" => l10n.chat_backend_hermes_not_set_up(),
         "hermesTurnedOff" => l10n.chat_backend_hermes_turned_off(),
+        "directChatOtherModel" => l10n.chat_stays_on_device_needs_direct_model(),
+        "modelCannotAnswer" => l10n.chat_model_cannot_answer(),
+        "modelsUnread" => l10n.error_message(),
         _ => return None,
     })
 }
@@ -90,7 +97,7 @@ pub fn action_failure_text(
         (_, Some("fileRefused")) => file_refusal_text(args, l10n),
         (_, Some("settingsUnread")) => Some(l10n.settings_unread()),
         (_, None) if args.contains_key("model") => Some(l10n.chat_backend_model_unavailable()),
-        _ => not_ready_text(reason, l10n),
+        _ => tailscale_always_words(args, l10n).or_else(|| not_ready_text(reason, l10n)),
     }
     .unwrap_or_else(|| super::failure_text(action, reason, l10n))
 }
@@ -101,8 +108,11 @@ pub fn queue_refusal_text(queue: &QueueState, l10n: &L10n) -> String {
     queue
         .refusal_args
         .as_ref()
-        .filter(|args| args.get("reason").map(String::as_str) == Some("fileRefused"))
-        .and_then(|args| file_refusal_text(args, l10n))
+        .and_then(|args| match args.get("reason").map(String::as_str) {
+            Some("fileRefused") => file_refusal_text(args, l10n),
+            None if args.contains_key("model") => Some(l10n.chat_backend_model_unavailable()),
+            reason => tailscale_always_words(args, l10n).or_else(|| not_ready_text(reason, l10n)),
+        })
         .or_else(|| queue.refusal.clone())
         .unwrap_or_else(|| l10n.queued_drafts_send_failed())
 }
@@ -200,6 +210,46 @@ mod tests {
         assert_eq!(said("laterOn"), l10n.desktop_action_failed());
     }
 
+    /// A chat kept on this computer, asked to go on with a server's model.
+    #[test]
+    fn a_chat_kept_here_says_which_models_it_takes() {
+        let l10n = L10n::new("en");
+        let reason = "directChatOtherModel";
+        let args = BTreeMap::from([("reason".to_string(), reason.to_string())]);
+        for action in [ChatAction::Send, ChatAction::Edit, ChatAction::Regenerate] {
+            assert_eq!(
+                action_failure_text(action, Some(reason), &args, None, &l10n),
+                l10n.chat_stays_on_device_needs_direct_model(),
+                "{action:?}"
+            );
+        }
+    }
+
+    /// The core's shared cases: the window has words for every reason.
+    #[test]
+    fn the_core_shared_backend_refusal_cases() {
+        use crate::shared_cases::{cases, verdict};
+        const FILE: &str = "transcript/backend_refusals.json";
+        let l10n = L10n::new("en");
+        let results = cases(FILE)
+            .iter()
+            .map(|case| {
+                let args: BTreeMap<String, String> =
+                    serde_json::from_value(case.take(&["args"])["args"].clone()).unwrap();
+                let reason = args.get("reason").map(String::as_str);
+                let said = if reason.is_some() {
+                    tailscale_always_words(&args, &l10n).or_else(|| not_ready_text(reason, &l10n))
+                } else {
+                    let said = send_failure_text(&args, None, &l10n);
+                    (said == l10n.chat_backend_model_unavailable()).then_some(said)
+                };
+                let said = said.map(|_| ()).ok_or_else(|| "has no words".to_string());
+                (case.name.clone(), said)
+            })
+            .collect();
+        verdict(FILE, results, &[]);
+    }
+
     /// An answer that stopped retrying for the same reason says it in its
     /// banner, in place of the general words.
     #[test]
@@ -282,5 +332,14 @@ mod tests {
             "Sent as text"
         );
         assert_eq!(said(&[("reason", "aLaterKind")]), "Sent as text");
+        assert_eq!(
+            said(&[("reason", "directChatOtherModel")]),
+            l10n.chat_stays_on_device_needs_direct_model()
+        );
+        assert_eq!(said(&[("reason", "modelsUnread")]), l10n.error_message());
+        assert_eq!(
+            said(&[("model", "")]),
+            l10n.chat_backend_model_unavailable()
+        );
     }
 }

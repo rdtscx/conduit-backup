@@ -32,6 +32,7 @@ use gpui_kit::{
 
 use crate::l10n::ActiveL10n as _;
 use crate::stores::Stores;
+use crate::stores::accounts::UploadAccounts;
 use crate::stores::chat::{CHAT_EVENTS, ChatStore, ChatStoreEvent, PendingMessage, Subscribe};
 use crate::stores::composer::{ComposerEvent, ComposerPrefs, ComposerStore};
 use crate::stores::connection::ConnectionEvent;
@@ -129,7 +130,9 @@ impl QuickAskView {
         // Settings › Chat's choices (Send with Enter, quick pills, Save as
         // Note), kept as they change.
         let prefs = ComposerPrefs::from_settings(stores.app_settings.read(cx).settings());
+        let accounts = UploadAccounts::now(stores.accounts.read(cx));
         composer_store.update(cx, |c, cx| {
+            c.accounts = accounts;
             c.set_prefs(prefs, cx);
             // Quick Ask's chats are ordinary chats, not temporary ones.
             c.saves_without_draft = true;
@@ -226,6 +229,7 @@ impl QuickAskView {
                     | ChatComposerEvent::SaveAsNote(_)
                     | ChatComposerEvent::MessagePair(_)
                     | ChatComposerEvent::EditLastMessage
+                    | ChatComposerEvent::OutsideEmptied
                     | ChatComposerEvent::CompareModels => {}
                     // A call goes on in the main window, in a new chat.
                     ChatComposerEvent::StartCall => {
@@ -238,6 +242,7 @@ impl QuickAskView {
                     }
                 },
             ),
+            crate::stores::composer::tool_sign_in::follow_sign_outs(&composer_store, cx),
             cx.subscribe(&composer_store, |this, store, event, cx| {
                 let l10n = cx.l10n().clone();
                 let about = super::chat::composer::composer_notice_about(store.entity_id(), event);
@@ -311,6 +316,12 @@ impl QuickAskView {
             .map(|c| c.store.read(cx).chat_id().to_string())
     }
 
+    /// The chat the panel shows on screen.
+    pub fn shown_chat_id(&self, cx: &App) -> Option<String> {
+        self.chat_id(cx)
+            .filter(|_| self.shown && self.window_visible)
+    }
+
     /// Whether the account is set up (Quick Ask can ask).
     pub fn ready(&self, cx: &App) -> bool {
         self.stores.session.read(cx).route(cx) == Route::Main
@@ -348,9 +359,7 @@ impl QuickAskView {
     /// changed (a first message's chat gets its id as it is saved): the core
     /// reads each change of its stored copy while it shows.
     fn report_shown(&mut self, cx: &mut Context<Self>) {
-        let shown = self
-            .chat_id(cx)
-            .filter(|_| self.shown && self.window_visible);
+        let shown = self.shown_chat_id(cx);
         let rpc = self.stores.connection.read(cx).rpc();
         self.shown_report
             .report(shown, &rpc, cx, |panel| &mut panel.shown_report);
@@ -401,7 +410,11 @@ impl QuickAskView {
     /// the daemon now answers for the new account.
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear(window, cx);
-        self.composer_store.update(cx, |c, cx| c.reset(cx));
+        let accounts = UploadAccounts::now(self.stores.accounts.read(cx));
+        self.composer_store.update(cx, |c, cx| {
+            c.reset(cx);
+            c.accounts = accounts;
+        });
         self.composer.update(cx, |c, cx| c.forget_account(cx));
     }
 
@@ -500,7 +513,7 @@ impl QuickAskView {
                     event.as_ref(),
                     Event::ModelsChanged | Event::AccountsChanged(_)
                 ) {
-                    self.composer_store.update(cx, |c, cx| c.refresh_models(cx));
+                    self.composer_store.update(cx, |c, cx| c.models_changed(cx));
                 }
                 if let Some(chat) = &self.chat {
                     chat.store.update(cx, |s, cx| s.on_event(event, cx));
@@ -540,7 +553,7 @@ impl QuickAskView {
         });
     }
 
-    fn open_chat(
+    pub(super) fn open_chat(
         &mut self,
         id: String,
         window: &mut Window,

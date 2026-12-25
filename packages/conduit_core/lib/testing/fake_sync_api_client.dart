@@ -290,6 +290,12 @@ class FakeSyncApiClient implements SyncApiClient {
   /// Chat ids whose stop fails, as when the connection drops.
   final Set<String> failChatStopIds = <String>{};
 
+  /// Whether the server is one that keeps what a save leaves out.
+  bool keepsLeftOut = true;
+
+  @override
+  Future<bool> keepsAnswersLeftOut() async => keepsLeftOut;
+
   @override
   Future<List<String>> getChatTaskIds(String chatId) async {
     await Future<void>.delayed(Duration.zero);
@@ -544,8 +550,8 @@ class FakeSyncApiClient implements SyncApiClient {
       return server.updateNote(id, patch);
     } on FakeOpenWebUiHttpException catch (e) {
       // The production client turns a refused body into this, as ApiService
-      // does for a 400/422 from the update route.
-      if (e.statusCode == 400 || e.statusCode == 422) {
+      // does for a 400/409/422 from the update route.
+      if (const {400, 409, 422}.contains(e.statusCode)) {
         throw SyncRejectedException(statusCode: e.statusCode, detail: e.detail);
       }
       rethrow;

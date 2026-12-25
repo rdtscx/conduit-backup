@@ -171,6 +171,7 @@ final class NotesService {
       if (row != null && row.deleted) return null;
       if (row != null && (row.dirtyTitle || row.dirtyData || row.dirtyPinned)) {
         account.require('note $id was read');
+        sendOpenedCopy(_container, row);
         return _detail(
           Note.fromJson(noteRowToServer(row)),
           access,
@@ -355,7 +356,7 @@ final class NotesService {
       );
     }
     final id = await db.notesDao.resolveNoteRemapTarget(noteId);
-    await _container.read(noteLocksProvider).runExclusive(id, () async {
+    Future<void> write() => db.transaction(() async {
       final row = await db.notesDao.getNote(id);
       account.require('note attachments were changed');
       if (row == null || row.deleted) {
@@ -373,6 +374,7 @@ final class NotesService {
         enqueue: true,
       );
     });
+    await _container.read(noteLocksProvider).runExclusive(id, write);
     // Pushed now; a failure leaves the operation queued for the next try.
     unawaited(
       _container
@@ -466,6 +468,12 @@ final class NotesService {
     final base = request.baseOps == null
         ? null
         : markdownFromQuillOps(request.baseOps!);
+    // A rename: the text as the editor was given it is no edit, however its
+    // Markdown is written.
+    final untouched =
+        base != null &&
+        request.markdown == null &&
+        (markdown == base || _rewritten(markdown) == _rewritten(base));
     final Note? saved;
     try {
       saved = await persistNoteUpdate(
@@ -475,11 +483,11 @@ final class NotesService {
         api: _container.read(apiServiceProvider),
         db: db,
         title: title,
-        data: noteContentData(markdown),
+        data: untouched ? const {} : noteContentData(markdown),
         // Read inside the note lock: a file link the stored page gained
         // since the editor loaded it is kept, and one the user took out
         // stays out.
-        dataFrom: base == null
+        dataFrom: base == null || untouched
             ? null
             : (existing) => noteContentData(
                 mergeNoteFileLinks(
@@ -489,6 +497,13 @@ final class NotesService {
                 ),
               ),
         pageId: pageId,
+        seen: base == null
+            ? null
+            : NoteSeen(
+                title: request.baseTitle ?? existing.title,
+                text: base,
+                shown: _rewritten,
+              ),
       );
     } on NoteWriteDeniedException {
       throw RpcError(
@@ -512,6 +527,10 @@ final class NotesService {
     if (row != null && !row.deleted) throw _saveFailed(creating: false);
     return _recover(id, title: title, markdown: markdown, access: access);
   }
+
+  /// [markdown] as an editor that was given it writes it.
+  static String _rewritten(String markdown) =>
+      markdownFromQuillOps(quillOpsFromMarkdown(markdown));
 
   /// Keeps the draft of [id], which the server deleted, as a new note.
   Future<NoteDetail> _recover(

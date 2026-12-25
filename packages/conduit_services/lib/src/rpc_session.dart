@@ -453,6 +453,10 @@ class RpcSession {
       (r) => _requireServers().reorder(r),
     );
     _on(ConduitMethodSpecs.serversStatus, (_) => _requireServers().status());
+    _on(
+      ConduitMethodSpecs.serversDismissVersionNotice,
+      (r) => _requireServers().dismissVersionNotice(r),
+    );
   }
 
   void _registerAuth() {
@@ -1179,19 +1183,23 @@ class RpcSession {
       ConduitMethodSpecs.embedsDocument,
       (r) => _need(_mcpApps).embedDocument(r),
     );
+    _on(
+      ConduitMethodSpecs.embedsArtifact,
+      (r) => _need(_mcpApps).openArtifact(r),
+    );
     // diagrams.*: pure, one layout service for every session in the process.
     _on(ConduitMethodSpecs.diagramsRender, _diagrams.render);
 
     // queue.*: messages queued behind a running answer.
     _on(ConduitMethodSpecs.queueGet, (r) => _requireTurns().queueRead(r.id));
-    _on(ConduitMethodSpecs.queueAdd, (r) => _requireTurns().queueAdd(r));
+    _on(ConduitMethodSpecs.queueAdd, (r) => _requireTurns().queueAddToShown(r));
     _on(ConduitMethodSpecs.queueEdit, (r) => _requireTurns().queueEdit(r));
     _on(ConduitMethodSpecs.queueRemove, (r) => _requireTurns().queueRemove(r));
     _on(
       ConduitMethodSpecs.queueSendNow,
       (r) => _requireTurns().queueSendNow(r),
     );
-    _on(ConduitMethodSpecs.queueRetry, (r) => _requireTurns().queueRetry(r.id));
+    _on(ConduitMethodSpecs.queueRetry, (r) => _requireTurns().queueRetry(r));
     _on(
       ConduitMethodSpecs.queueRestore,
       (r) => _requireTurns().queueRestore(r),
@@ -1576,9 +1584,9 @@ class RpcSession {
     );
     _on(
       ConduitMethodSpecs.hermesJobsStop,
-      (p) => _need(
-        _hermesAdmin,
-      ).stopJob(p.id, run: p.run, connection: p.connection),
+      (p) =>
+          _need(_hermesAdmin)
+              .stopJob(p.id, run: p.run, connection: p.connection),
     );
     _on(
       ConduitMethodSpecs.hermesJobsDelivery,
@@ -1840,6 +1848,7 @@ class RpcSession {
     _on(ConduitMethodSpecs.callsResume, (_) => _need(_calls).resume());
     _on(ConduitMethodSpecs.callsMute, (_) => _need(_calls).mute());
     _on(ConduitMethodSpecs.callsSkip, (_) => _need(_calls).skip());
+    _on(ConduitMethodSpecs.callsStopWork, (_) => _need(_calls).stopWork());
     _on(ConduitMethodSpecs.callsReport, (p) async {
       _need(_services().callsReports).report(p);
       return const OkResult(ok: true);
@@ -2100,6 +2109,7 @@ class RpcSession {
     _on(ConduitMethodSpecs.promptsList, (_) => _requirePrompts().list());
     _on(ConduitMethodSpecs.promptsRender, (r) => _requirePrompts().render(r));
     _on(ConduitMethodSpecs.modelsList, (q) => _requireModels().list(q));
+    _on(ConduitMethodSpecs.modelsRefresh, (r) => _requireModels().refresh(r));
     _on(
       ConduitMethodSpecs.modelsSelect,
       (r) => _requireModels().select(

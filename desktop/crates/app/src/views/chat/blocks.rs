@@ -41,11 +41,13 @@ use gpui_kit::{
 
 use super::code_runs::run_part;
 use super::lazy_chunk::LazyChunk;
+use super::left_out::says_left_out;
 use super::markdown::{
-    chat_answer_text, chat_text, decode_data_image, stable_chunks, streaming_cut,
+    chat_answer_text, chat_text_of, decode_data_image, stable_chunks, streaming_cut,
 };
 use super::pace::Pace;
 use super::rows::AssistantRow;
+use super::terminal_file_chip::terminal_file_chips;
 use crate::l10n::{ActiveL10n as _, L10n};
 use crate::stores::files::{
     FileRef, OpenWith, file_image_state, open_attachment, retry_file_image,
@@ -290,7 +292,10 @@ pub fn block_header(block: &MessageBlockDto, l10n: &L10n, t: &ConduitTheme) -> O
             }
             super::hermes_blocks::changed_files_title(files.len(), l10n)
         }
-        MessageBlockKind::Files => crate::stores::files::drawn_files(block)
+        MessageBlockKind::Files => block
+            .files
+            .as_deref()
+            .unwrap_or_default()
             .iter()
             .map(|f| f.name.trim().to_string())
             .filter(|n| !n.is_empty())
@@ -300,6 +305,7 @@ pub fn block_header(block: &MessageBlockDto, l10n: &L10n, t: &ConduitTheme) -> O
         | MessageBlockKind::Embeds
         | MessageBlockKind::Sources
         | MessageBlockKind::FollowUps
+        | MessageBlockKind::MadeArtifacts
         | MessageBlockKind::Unknown => return None,
     };
     let words = words.trim().to_string();
@@ -543,13 +549,14 @@ pub(super) fn embed_ids(blocks: &[MessageBlockDto]) -> std::collections::HashSet
 impl AssistantRow {
     /// The one fix a Hermes failure's card offers here: the first of the
     /// daemon's that this chat can perform, with what pressing it does.
-    fn hermes_error_action(
+    pub(super) fn hermes_error_action(
         &self,
         error: &conduit_protocol::HermesErrorDto,
         key: &str,
         l10n: &L10n,
         cx: &App,
     ) -> Option<(String, super::hermes_blocks::Run)> {
+        let again = super::actions::runs_again(&self.flags, &self.item) && !self.item.streaming;
         let idle = !self.item.streaming;
         let store = self.host.store.clone();
         let pane = self.host.pane.clone();
@@ -559,18 +566,18 @@ impl AssistantRow {
                 continue;
             };
             let run: super::hermes_blocks::Run = match action.as_str() {
-                "retry" if idle && self.flags.can_branch => {
+                "retry" if again => {
                     let (store, key) = (store.clone(), key.clone());
                     std::rc::Rc::new(move |_, cx| {
-                        let _ = store.update(cx, |s, cx| s.regenerate(&key, None, cx));
+                        let _ = store.update(cx, |s, cx| s.regenerate_whole(&key, None, cx));
                     })
                 }
-                "switchModel" if idle && self.flags.can_branch => {
+                "switchModel" if again => {
                     let model = error.switch_to.as_ref()?.model_id.clone();
                     let (store, key) = (store.clone(), key.clone());
                     std::rc::Rc::new(move |_, cx| {
-                        let _ =
-                            store.update(cx, |s, cx| s.regenerate(&key, Some(model.clone()), cx));
+                        let model = Some(model.clone());
+                        let _ = store.update(cx, |s, cx| s.regenerate_whole(&key, model, cx));
                     })
                 }
                 "continueReply" if idle && self.flags.can_follow_up => {
@@ -840,6 +847,7 @@ impl AssistantRow {
         let r = t.roles;
         let m = t.metrics;
         let key = self.item.key.clone();
+        let server = self.item.open_web_ui_links;
         // Run on its code blocks goes to this row's chat store (the pane's).
         let host = self.host.store.entity_id();
         Some(match block.kind {
@@ -871,7 +879,7 @@ impl AssistantRow {
                     let md = if held { self.held(&state_key, md) } else { md };
                     let state = self.text_state(&state_key, md, window, cx);
                     vec![
-                        chat_answer_text(&state, key.clone().into(), part(state_key), live)
+                        chat_answer_text(&state, key.clone().into(), server, part(state_key), live)
                             .into_any_element(),
                     ]
                 } else {
@@ -892,6 +900,7 @@ impl AssistantRow {
                                 return chat_answer_text(
                                     &state,
                                     key.clone().into(),
+                                    server,
                                     part(state_key),
                                     tail,
                                 )
@@ -902,7 +911,7 @@ impl AssistantRow {
                                 let (state, key, part) =
                                     (state.clone(), key.clone(), part(state_key));
                                 move || {
-                                    chat_answer_text(&state, key.into(), part, tail)
+                                    chat_answer_text(&state, key.into(), server, part, tail)
                                         .into_any_element()
                                 }
                             };
@@ -934,7 +943,7 @@ impl AssistantRow {
                     .flatten()
                     .map(|b| {
                         let state = self.text_state(&format!("reasoning{ordinal}"), &b, window, cx);
-                        chat_text(&state, key.clone().into())
+                        chat_text_of(&state, key.clone().into(), server)
                     });
                 // No gap: the space above the body opens with it (reveal).
                 div()
@@ -1063,7 +1072,7 @@ impl AssistantRow {
                         .text_size(px(m.body))
                         .line_height(relative(m.leading))
                         .text_color(r.text)
-                        .child(chat_text(&state, key.clone().into()))
+                        .child(chat_text_of(&state, key.clone().into(), server))
                 });
                 div()
                     .id(ElementId::Name(format!("alert-{key}-{i}").into()))
@@ -1176,7 +1185,7 @@ impl AssistantRow {
                     .flatten()
                     .map(|o| {
                         let state = self.text_state(&format!("output{ordinal}"), &o, window, cx);
-                        chat_text(&state, key.clone().into())
+                        chat_text_of(&state, key.clone().into(), server)
                     });
                 let title = code_title(block, &l10n);
                 let body = div()
@@ -1341,7 +1350,7 @@ impl AssistantRow {
                         let state = self.text_state(&format!("details{ordinal}"), &b, window, cx);
                         div()
                             .text_size(px(m.control))
-                            .child(chat_text(&state, key.clone().into()))
+                            .child(chat_text_of(&state, key.clone().into(), server))
                             .into_any_element()
                     });
                 let pending = block.pending == Some(true);
@@ -1443,9 +1452,7 @@ impl AssistantRow {
                     )
                     // The way out: ask for the answer again, in place (the
                     // failed one stays as an earlier version).
-                    .when(self.flags.can_regenerate() && !self.item.streaming, |d| {
-                        let store = self.host.store.clone();
-                        let regen = key.clone();
+                    .when_some(self.run_again(), |d, run| {
                         d.child(
                             div().flex_none().mt(px(-3.)).mb(px(-3.)).child(
                                 Button::new(
@@ -1453,12 +1460,7 @@ impl AssistantRow {
                                     l10n.retry(),
                                 )
                                 .icon(IconName::RotateCcw)
-                                .on_click(std::rc::Rc::new(
-                                    move |_, _, cx| {
-                                        let _ = store
-                                            .update(cx, |s, cx| s.regenerate(&regen, None, cx));
-                                    },
-                                )),
+                                .on_click(std::rc::Rc::new(move |_, window, cx| run(window, cx))),
                             ),
                         )
                     })
@@ -1466,6 +1468,7 @@ impl AssistantRow {
             }
             MessageBlockKind::Status => {
                 let line = status_line(block, &l10n)?;
+                let whole = says_left_out(block);
                 let pending = block.pending == Some(true);
                 let x = format!("x{i}");
                 let expanded = self.shows(&x, cx);
@@ -1564,7 +1567,8 @@ impl AssistantRow {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .h(px(ACTIVITY_ROW))
+                            .min_h(px(ACTIVITY_ROW))
+                            .when(!whole, |d| d.h(px(ACTIVITY_ROW)))
                             .text_size(px(DISCLOSURE_TEXT))
                             .text_color(r.text_subtle)
                             .when(can_open, |d| d.cursor_pointer())
@@ -1575,7 +1579,7 @@ impl AssistantRow {
                                     r.text_subtle,
                                 ))
                             })
-                            .child(SharedString::from(line))
+                            .child(div().min_w_0().child(SharedString::from(line)))
                             .when(can_open, |d| d.child(self.chevron_for(&x, &t, cx)))
                             .on_click(cx.listener({
                                 let x = x.clone();
@@ -1590,7 +1594,7 @@ impl AssistantRow {
                     .into_any_element()
             }
             MessageBlockKind::Files => {
-                let files = crate::stores::files::drawn_files(block);
+                let files = block.files.clone().unwrap_or_default();
                 if files.is_empty() {
                     return None;
                 }
@@ -1598,7 +1602,10 @@ impl AssistantRow {
                     .into_any_element()
             }
             // Drawn by the row itself.
-            MessageBlockKind::Sources | MessageBlockKind::FollowUps | MessageBlockKind::Unknown => {
+            MessageBlockKind::Sources
+            | MessageBlockKind::FollowUps
+            | MessageBlockKind::MadeArtifacts
+            | MessageBlockKind::Unknown => {
                 return None;
             }
         })
@@ -1781,7 +1788,7 @@ impl AssistantRow {
         .into_any_element()
     }
 
-    /// Images inline, other files as chips.
+    /// Images inline, other files as chips, a terminal's after them.
     pub(super) fn files(
         &self,
         i: usize,
@@ -1791,15 +1798,10 @@ impl AssistantRow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        file_list(
-            &format!("{}-{i}", self.item.key),
-            files,
-            self.host.server_id.as_deref(),
-            l10n,
-            t,
-            window,
-            cx,
-        )
+        let id = format!("{}-{i}", self.item.key);
+        let shown = terminal_file_chips(&id, files, &self.host, l10n, t);
+        let server = self.host.server_id.as_deref();
+        file_list(&id, files, server, l10n, t, window, cx).children(shown)
     }
 }
 
@@ -1915,6 +1917,10 @@ pub fn file_list(
     let images: Vec<crate::views::image_viewer::ViewerImage> =
         gallery.iter().map(|(_, i)| i.clone()).collect();
     for (n, f) in files.iter().enumerate() {
+        // Drawn by the row, which knows the chat to open it for.
+        if f.terminal.is_some() {
+            continue;
+        }
         let file_ref = match (server_id, &f.id) {
             (Some(s), Some(id)) => Some(FileRef {
                 server_id: s.to_string(),

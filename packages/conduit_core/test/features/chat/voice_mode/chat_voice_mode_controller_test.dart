@@ -7,11 +7,14 @@ import 'package:clock/clock.dart';
 import 'package:conduit_core/auth/auth_state_manager.dart';
 import 'package:conduit_core/auth/openwebui_account_owner_marker.dart';
 import 'package:conduit_core/database/account_storage_isolation.dart';
+import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/features/chat/models/chat_context_attachment.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
+import 'package:conduit_core/features/chat/realtime_call/bridge_call_host.dart';
+import 'package:conduit_core/features/chat/realtime_call/chat_bridge_call_host.dart';
 import 'package:conduit_core/features/chat/realtime_call/realtime_bridge_transport.dart';
 import 'package:conduit_core/features/chat/realtime_call/realtime_call_availability.dart';
 import 'package:conduit_core/features/chat/realtime_call/realtime_call_ports.dart';
@@ -61,6 +64,7 @@ import '../../../support/on_fake_time.dart';
 import '../../../support/openwebui_session_tokens.dart';
 
 part 'chat_voice_mode_account_cases.dart';
+part 'chat_voice_mode_account_end_cases.dart';
 part 'chat_voice_mode_echo_cases.dart';
 part 'chat_voice_mode_filler_cases.dart';
 part 'chat_voice_mode_pause_cases.dart';
@@ -1971,6 +1975,7 @@ void main() {
   _replyEchoTests();
   _fillerSoundTests();
   group('the account a call is in', _accountCases);
+  group('a call that should end', _accountEndCases);
   _pauseTests();
 
   for (final (:bargeIn, :serverRecorder, :voiceChat) in const [
@@ -3183,6 +3188,7 @@ void main() {
     });
 
     ProviderContainer realtimeContainer({
+      bool sends = false,
       bool offersRealtime = true,
       VoiceCallKitPort? callKit,
       Future<void>? routeFound,
@@ -3203,6 +3209,13 @@ void main() {
             _FakeChatVoiceAudioSessionCoordinator(),
           ),
           realtimePcmAudioFactoryProvider.overrideWithValue(() => audio),
+          // What is handed to the chat stays under way.
+          if (sends)
+            chatVoiceSendProvider.overrideWithValue((
+              ref, text, {
+              toolIds, contextAttachments, isVoiceMode = false,
+              voice, onAssistantPlaceholderCreated,
+            }) => Completer<void>().future),
           realtimeCallRouteResolverProvider.overrideWithValue((
             _, {
             newChat = false,
@@ -3327,6 +3340,63 @@ void main() {
       },
     );
     }
+
+    test('a realtime call says what its model missed, and stops its work on '
+        'request', () async {
+      final container = realtimeContainer(sends: true);
+      final controller = container.read(
+        chatVoiceModeControllerProvider.notifier,
+      );
+      await controller.start(
+        startNewConversation: false,
+        admittedModel: _model,
+      );
+      ChatVoiceModeSnapshot shown() =>
+          container.read(chatVoiceModeControllerProvider);
+      Future<void> says(String item, {required bool passesOn}) async {
+        for (final event in [
+          {
+            'type': 'conversation.item.input_audio_transcription.completed',
+            'item_id': item,
+            'transcript': item,
+          },
+          {
+            'type': 'response.created',
+            'response': {'id': 'r-$item', 'metadata': {'input_item_id': item}},
+          },
+          if (passesOn)
+            {
+              'type': 'response.output_item.done',
+              'response_id': 'r-$item',
+              'item': {
+                'type': 'function_call', 'status': 'completed',
+                'name': 'generate_chat_completion',
+                'call_id': 'call-$item', 'arguments': '{"request":"x"}',
+              },
+            },
+          {
+            'type': 'response.done',
+            'response': {'id': 'r-$item', 'status': 'completed'},
+          },
+        ]) {
+          bridge.inbox.add(event);
+        }
+        await pumpEventQueue();
+      }
+
+      await says('Clean up my notes', passesOn: true);
+      check(shown().canStopWork).isTrue();
+      check(shown().modelMissedWords).isFalse();
+      await says('No, stop', passesOn: false);
+      check(shown().modelMissedWords).isTrue();
+
+      await controller.stopWork();
+      await pumpEventQueue();
+      check(shown().isActive).isTrue();
+      check(shown().canStopWork).isFalse();
+      check(shown().modelMissedWords).isFalse();
+      await controller.stop();
+    });
 
     test(
       'a realtime call follows its own chat and ends when another opens',

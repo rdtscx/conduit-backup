@@ -6,11 +6,11 @@ part of 'chat_providers.dart';
 extension _ChatMessagesAdoption on ChatMessagesNotifier {
   /// What stays of [conversation] as the client, the socket or the session is
   /// replaced. The store brings back a chat the server has; one without a
-  /// server's id is not followed there, and a temporary one is kept nowhere
-  /// else, so its messages stay for as long as the client sends to the same
-  /// account, on whatever address, with the same user signed in. The user
-  /// alone is not enough: a server restored from another's backup has its
-  /// ids. The replaced client's answers have ended.
+  /// server's id is not followed there, and a temporary one, or one opened
+  /// from its link, is kept nowhere else, so its messages stay for as long as
+  /// the client sends to the same account, on whatever address, with the same
+  /// user signed in. The user alone is not enough: a server restored from
+  /// another's backup has its ids. The replaced client's answers have ended.
   List<ChatMessage> _messagesOutsideTheStore(Conversation? conversation) {
     final before = _activeOpenWebUiOwner;
     final now = _readOpenWebUiOwner(_ref, before);
@@ -19,7 +19,7 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
     // The open chat is still the one it was: a change to its settings is
     // none to its messages.
     _openWebUiContextChangedSinceConversation = false;
-    if (!isTemporaryChat(conversation?.id)) return const [];
+    if (!isChatIdOnlyHere(conversation?.id)) return const [];
     return [
       for (final message in _messages)
         message.isStreaming ? message.copyWith(isStreaming: false) : message,
@@ -114,6 +114,34 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
       );
     }
   }
+
+  /// Keeps the open [chat]'s settings as they are stored: a sync can change
+  /// them alone. A save here stores first and then shows, so whatever this
+  /// tells late is followed by the newer ones.
+  StreamSubscription<Object?> _watchStoredSettings(
+    Conversation chat,
+    AppDatabase db,
+    OpenWebUiCompletionOwner owner,
+  ) => watchStoredChatParams(db, chat.id).listen(
+    (stored) {
+      final active = _ref.read(activeConversationProvider);
+      if (stored == null ||
+          !isSameStoredConversation(active, chat) ||
+          activeOpenWebUiChatIdForMutation(_ref, owner) == null ||
+          const DeepCollectionEquality().equals(active!.chatParams, stored)) {
+        return;
+      }
+      _ref
+          .read(activeConversationProvider.notifier)
+          .set(active.copyWith(chatParams: stored));
+    },
+    onError: (Object error, StackTrace stackTrace) => DebugLogger.error(
+      'settings-watch-failed',
+      scope: 'chat/providers',
+      error: error,
+      stackTrace: stackTrace,
+    ),
+  );
 
   /// Whether the transcript ends in turn state that is still only local, and
   /// that a stored copy would wrongly replace:
@@ -448,23 +476,24 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
 
   /// [copy] with each answer that ended here as it is shown, where the copy
   /// still has it running only because its end waits to be stored
-  /// ([_endsBeingStored]). A comparison is taken as stored: the copy holds the
+  /// ([_endsBeingStored]), or was stopped here. A comparison is taken as stored: the copy holds the
   /// other answers as versions, which on screen are messages of their own.
   List<ChatMessage> _withEndsShownHere(List<ChatMessage> copy) {
-    if (_endsBeingStored.isEmpty) return copy;
     final db = _maybeDatabase();
     final chatId = _ref.read(activeConversationProvider)?.id;
     if (db == null || chatId == null) return copy;
     final ended = {
       for (final message in _messages)
         if (!message.isStreaming &&
-            _endsBeingStored.contains((db, chatId, message.id)))
+            (_endsBeingStored.contains((db, chatId, message.id)) ||
+                message.metadata?[kSettledHereMetadataKey] == true))
           message.id: message,
     };
+    if (ended.isEmpty) return copy;
     return [
       for (final message in copy)
         if (ended[message.id] case final shown?
-            when message.isStreaming &&
+            when answerRuns(message, AnswerState.written) &&
                 message.versions.every(
                   (version) => shown.versions.any((v) => v.id == version.id),
                 ))
@@ -870,6 +899,7 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
       return false;
     }
     if (serverMessage.metadata?['responseDone'] == true ||
+        serverMessage.metadata?[kSettledHereMetadataKey] == true ||
         serverMessage.error != null) {
       return false;
     }

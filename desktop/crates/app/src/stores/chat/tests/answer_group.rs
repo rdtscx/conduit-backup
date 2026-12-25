@@ -8,6 +8,11 @@ fn owning(mut m: ChatMessageDto, parts: &[&str]) -> ChatMessageDto {
     m
 }
 
+fn starting_at(mut m: ChatMessageDto, first: &str) -> ChatMessageDto {
+    m.regenerate_from = Some(first.into());
+    m
+}
+
 /// A Hermes turn of three messages after an earlier answer, as the daemon
 /// sends it: each answer's row is its last part's.
 fn chat_with_a_turn_of_three() -> Vec<ChatMessageDto> {
@@ -16,10 +21,13 @@ fn chat_with_a_turn_of_three() -> Vec<ChatMessageDto> {
         owning(message("a0", "assistant", "It is."), &["a0"]),
         message("q1", "user", "Plot the tide."),
         message("a1", "assistant", "Reading the gauge."),
-        message("a2", "assistant", "High water at noon."),
-        owning(
-            message("a3", "assistant", "Low water at six."),
-            &["a1", "a2", "a3"],
+        starting_at(message("a2", "assistant", "High water at noon."), "a1"),
+        starting_at(
+            owning(
+                message("a3", "assistant", "Low water at six."),
+                &["a1", "a2", "a3"],
+            ),
+            "a1",
         ),
     ]
 }
@@ -116,6 +124,184 @@ fn copy_last_answer_and_regenerate_take_the_whole_newest_answer(cx: &mut TestApp
         // Read Aloud names the part that owns the row: every part is read.
         assert_eq!(s.last_answer_id().as_deref(), Some("a3"));
     });
+}
+
+/// With a report the server wrote in the newest answer, only the reply to it is
+/// written again, as the daemon says: by Chat > Regenerate and by the row's own
+/// commands.
+#[gpui_kit::test]
+fn regenerate_keeps_a_report_inside_the_answer(cx: &mut TestAppContext) {
+    use crate::views::chat::actions::{RowCommand, RowContext, run};
+    let daemon = FakeDaemon::new();
+    let mut messages = chat_with_a_turn_of_three();
+    messages[5].regenerate_from = None;
+    let mut report = message("s1", "user", "Gauge read.");
+    report.server_written = Some(conduit_protocol::ServerWrittenKind::Subagent);
+    messages.insert(5, report);
+    daemon.returns::<methods::ChatsGet>(chat("c1", messages));
+    daemon.on::<methods::TurnsRegenerate>(|_| {
+        Err(conduit_daemon::RpcError::new(
+            conduit_protocol::ErrorCode::Conflict,
+        ))
+    });
+    let (store, _) = open(&daemon, "c1", cx);
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.last_answer_to_regenerate().as_deref(), Some("a3"));
+    });
+    let parts = item(&store, 6, cx).group.parts().to_vec();
+    assert_eq!(parts, ["a1", "a2", "a3"]);
+    let vcx = cx.add_empty_window();
+    for command in [
+        RowCommand::Regenerate(None),
+        RowCommand::Regenerate(Some("other".into())),
+        RowCommand::RetryWithoutEffort,
+    ] {
+        let ctx = RowContext {
+            store: store.downgrade(),
+            pane: None,
+            key: "a3".into(),
+            target: "a3".into(),
+            parts: parts.clone(),
+            mergeable: Vec::new(),
+            position: Default::default(),
+        };
+        vcx.update(|window, cx| run(ctx, command, window, cx));
+        vcx.run_until_parked();
+    }
+    let asked = daemon.calls::<methods::TurnsRegenerate>();
+    let ids: Vec<_> = asked.iter().map(|a| a["messageId"].as_str()).collect();
+    assert_eq!(ids, [Some("a3"); 3]);
+}
+
+/// The actions the daemon lists for an answer (`answer.footerActions`),
+/// none of them possible right now.
+fn listed(ids: &[&str]) -> conduit_protocol::AnswerPresentationDto {
+    let actions: Vec<_> = ids
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "enabled": false, "showsStop": false}))
+        .collect();
+    serde_json::from_value(serde_json::json!({"canRegenerate": false, "footerActions": actions}))
+        .unwrap()
+}
+
+/// The core says whether an answer may be run again: by its action, also
+/// where that is off for the moment. A copy without actions goes by its error.
+#[gpui_kit::test]
+fn an_answer_is_run_again_only_where_the_core_lists_it(cx: &mut TestAppContext) {
+    for (name, actions, error, again) in [
+        ("listed", Some(listed(&["copy", "retry"])), None, Some("a1")),
+        ("not listed", Some(listed(&["copy"])), None, None),
+        (
+            "no actions",
+            None,
+            Some("failure.serverProblem"),
+            Some("a1"),
+        ),
+        ("may have run", None, Some("failure.hermesUnsure"), None),
+    ] {
+        let daemon = FakeDaemon::new();
+        let mut messages = chat_with_a_turn_of_three();
+        let newest = messages.last_mut().unwrap();
+        newest.answer = actions;
+        if let Some(kind) = error {
+            let mut error = empty_block(MessageBlockKind::Error);
+            error.r#type = Some(kind.into());
+            newest.blocks.push(error);
+        }
+        daemon.returns::<methods::ChatsGet>(chat("c1", messages));
+        let (store, _) = open(&daemon, "c1", cx);
+
+        assert_eq!(item(&store, 5, cx).runs_again, again.is_some(), "{name}");
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.last_answer_to_regenerate().as_deref(), again, "{name}");
+        });
+    }
+}
+
+/// Until the copy with a failed answer is fetched, only the live row has it:
+/// Regenerate goes by that one, never by the answer before it.
+#[gpui_kit::test]
+fn a_failed_answer_not_fetched_yet_is_the_one_regenerate_names(cx: &mut TestAppContext) {
+    for (kind, again) in [
+        ("failure.hermesUnsure", None),
+        ("failure.serverProblem", Some("a2")),
+    ] {
+        let daemon = FakeDaemon::new();
+        let before = vec![
+            message("u1", "user", "Is the harbour open?"),
+            message("a1", "assistant", "It is."),
+        ];
+        daemon.returns::<methods::ChatsGet>(chat("c1", before));
+        let (store, _) = open(&daemon, "c1", cx);
+        let _fetch = daemon.hold::<methods::ChatsGet>();
+        store.update(cx, |s, cx| s.on_event(&turn_started("a2", &[]), cx));
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.last_answer_to_regenerate(), None, "still answering");
+        });
+        store.update(cx, |s, cx| {
+            let Event::TurnFailed(mut failed) = turn_failed("a2", "") else {
+                unreachable!()
+            };
+            failed.args.insert("type".into(), kind.into());
+            s.on_event(&Event::TurnFailed(failed), cx);
+        });
+        cx.run_until_parked();
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.last_answer_to_regenerate().as_deref(), again, "{kind}");
+            assert_eq!(s.item(Row::Live).unwrap().runs_again, again.is_some());
+        });
+    }
+}
+
+/// `turn.failed` was lost and only `turn.finished` ends the answer: why it
+/// failed is not known, so it is not run again until its stored copy says.
+#[gpui_kit::test]
+fn an_answer_that_ended_unheard_waits_for_its_stored_copy(cx: &mut TestAppContext) {
+    for (kind, again) in [
+        ("failure.hermesUnsure", None),
+        ("failure.serverProblem", Some("a2")),
+    ] {
+        let daemon = FakeDaemon::new();
+        let before = vec![
+            message("u1", "user", "Is the harbour open?"),
+            message("a1", "assistant", "It is."),
+        ];
+        daemon.returns::<methods::ChatsGet>(chat("c1", before.clone()));
+        let (store, _) = open(&daemon, "c1", cx);
+        let mut failed = message("a2", "assistant", "");
+        failed.error_code = Some("server.error".into());
+        let mut error = empty_block(MessageBlockKind::Error);
+        error.r#type = Some(kind.into());
+        failed.blocks.push(error);
+        let asked = message("u2", "user", "Plot the tide.");
+        let stored = before.into_iter().chain([asked, failed]).collect();
+        daemon.returns::<methods::ChatsGet>(chat("c1", stored));
+        let fetch = daemon.hold::<methods::ChatsGet>();
+        store.update(cx, |s, cx| {
+            s.on_event(&turn_started("a2", &[]), cx);
+            s.on_event(
+                &Event::TurnFinished(TurnFinished {
+                    chat_id: "c1".into(),
+                    message_id: "a2".into(),
+                    ok: false,
+                    code: Some("server.error".into()),
+                    queued: false,
+                    held: false,
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        store.read_with(cx, |s, _| {
+            assert!(!s.item(Row::Live).unwrap().runs_again, "{kind}: unheard");
+            assert_eq!(s.last_answer_to_regenerate(), None, "{kind}: unheard");
+        });
+        fetch.release();
+        cx.run_until_parked();
+        store.read_with(cx, |s, _| {
+            assert_eq!(s.last_answer_to_regenerate().as_deref(), again, "{kind}");
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -429,4 +615,90 @@ fn an_older_page_moves_a_held_owners_row_over_every_part(cx: &mut TestAppContext
         item(&store, 3, cx).group,
         AnswerGroup::Part { owner: "a4".into() }
     );
+}
+
+/// While an answer of several messages is written again, by Retry in its error
+/// or by Regenerate, the messages it replaces are not drawn below the new one:
+/// back if the request is refused, gone once the new answer is stored. Those
+/// before where it starts from stay.
+#[gpui_kit::test]
+fn the_parts_an_answer_replaces_go_while_it_is_written(cx: &mut TestAppContext) {
+    let whole = ["q0", "a0", "q1", "a1", "a2", "a3"];
+    for (under, live, during) in [
+        (None, "a1", vec!["q0", "a0", "q1", "live"]),
+        (Some("a1"), "a2", vec!["q0", "a0", "q1", "a1", "s1", "live"]),
+    ] {
+        for refused in [true, false] {
+            let daemon = FakeDaemon::new();
+            let mut messages = chat_with_a_turn_of_three();
+            let mut before = whole.to_vec();
+            if let Some(under) = under {
+                let at = messages.iter().position(|m| m.id == under).unwrap() + 1;
+                let mut report = message("s1", "user", "Gauge read.");
+                report.server_written = Some(conduit_protocol::ServerWrittenKind::Subagent);
+                messages.insert(at, report);
+                before.insert(at, "s1");
+                messages[at + 1].regenerate_from = None;
+                messages[at + 2].regenerate_from = Some("a2".into());
+            }
+            daemon.returns::<methods::ChatsGet>(chat("c1", messages.clone()));
+            daemon.on::<methods::TurnsRegenerate>(move |_| {
+                if refused {
+                    return Err(conduit_daemon::RpcError::new(
+                        conduit_protocol::ErrorCode::Conflict,
+                    ));
+                }
+                Ok(serde_json::json!({
+                    "chatId": "c1", "userMessageId": "q1", "assistantMessageId": "b1",
+                }))
+            });
+            let asked = daemon.hold::<methods::TurnsRegenerate>();
+            let (store, _) = open(&daemon, "c1", cx);
+            let drawn = |cx: &mut TestAppContext| {
+                store.read_with(cx, |s, _| {
+                    let id = |row: &Row| match row {
+                        Row::Stored(i) => s.messages()[*i].id.clone(),
+                        _ => "live".to_string(),
+                    };
+                    s.rows().iter().map(id).collect::<Vec<_>>()
+                })
+            };
+            assert_eq!(drawn(cx), before);
+
+            store.update(cx, |s, cx| s.regenerate_whole("a3", None, cx));
+            assert_eq!(drawn(cx), during, "as it is asked");
+            asked.release();
+            cx.run_until_parked();
+            if refused {
+                assert_eq!(drawn(cx), before, "refused");
+                continue;
+            }
+            store.update(cx, |s, cx| {
+                s.on_event(&turn_started("b1", &[]), cx);
+                s.on_event(&blocks("c1", "b1", vec![text_block("Anew")]), cx);
+            });
+            assert_eq!(drawn(cx), during, "as it is written");
+            let at = messages.iter().position(|m| m.id == live).unwrap();
+            messages.truncate(at);
+            messages.push(message("b1", "assistant", "Anew"));
+            daemon.returns::<methods::ChatsGet>(chat("c1", messages));
+            store.update(cx, |s, cx| {
+                s.on_event(
+                    &Event::TurnFinished(TurnFinished {
+                        chat_id: "c1".into(),
+                        message_id: "b1".into(),
+                        ok: true,
+                        code: None,
+                        queued: false,
+                        held: false,
+                    }),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            let mut after = during.clone();
+            *after.last_mut().unwrap() = "b1";
+            assert_eq!(drawn(cx), after, "once it is stored");
+        }
+    }
 }

@@ -640,15 +640,16 @@ String _openWebUiDirectWireModelId(_ResolvedDirectRoute route) {
 }
 
 /// Whose a new chat would be with [model] answering its first message: where
-/// a new Direct chat is kept decides it ([_directSyncPreference]).
-ChatOwner newChatOwner(dynamic ref, Model? model) {
+/// a new Direct chat is kept decides it ([_directSyncPreference]). [temporary]
+/// says whether the chat is; null reads the open page's switch.
+ChatOwner newChatOwner(dynamic ref, Model? model, {bool? temporary}) {
   final libreChat =
       ref.read(primaryAccountKindProvider) == PrimaryAccountKind.libreChat;
   if (model != null && isHermesModel(model)) return ChatOwner.device;
   final direct = directBindingOf(model);
   if (direct != null && direct.source == DirectModelSource.device) {
     return !libreChat &&
-            ref.read(temporaryChatEnabledProvider) != true &&
+            (temporary ?? ref.read(temporaryChatEnabledProvider)) != true &&
             _directSyncPreference(ref) ==
                 DirectChatSyncPreference.syncWithOpenWebUiWhenAvailable
         ? ChatOwner.openWebUi
@@ -799,4 +800,56 @@ Future<String?> directCompletionChatTitle(
     );
     return null;
   }
+}
+
+DirectToolApprovalHandle _autoApprovedWebTool(
+  String callId,
+  DirectToolDefinition definition,
+  Map<String, dynamic> arguments,
+) {
+  // Turning web search on is the consent; asking again per query would make
+  // the tool unusable, and a fetch is limited to URLs already in the turn.
+  return DirectToolApprovalHandle(
+    request: DirectToolApprovalRequest(
+      id: '$kOnDeviceWebToolServerId/$callId',
+      serverName: definition.serverName,
+      toolName: definition.displayName,
+      callId: callId,
+      argumentsJson: jsonEncode(arguments),
+    ),
+    decision: Future.value(DirectToolApprovalDecision.allowOnce),
+    requiresUserDecision: false,
+  );
+}
+
+/// Adds on-device web tools to [mcpRuntime], or stands them up alone.
+DirectToolRuntime _withOnDeviceWebTools(
+  DirectToolRuntime? mcpRuntime,
+  OnDeviceWebToolSession webTools,
+) {
+  bool isWebTool(DirectToolDefinition definition) =>
+      definition.serverId == kOnDeviceWebToolServerId &&
+      OnDeviceWebToolSession.handles(definition.name);
+  return DirectToolRuntime(
+    definitions: [...?mcpRuntime?.definitions, ...webTools.definitions],
+    requestApproval: (callId, definition, arguments) {
+      if (isWebTool(definition)) {
+        return _autoApprovedWebTool(callId, definition, arguments);
+      }
+      return mcpRuntime!.requestApproval(callId, definition, arguments);
+    },
+    execute: (name, arguments) {
+      // MCP tools are namespaced `mcp_<id>_<tool>`, so the bare web tool
+      // names can't collide with them.
+      if (OnDeviceWebToolSession.handles(name)) {
+        return webTools.execute(name, arguments);
+      }
+      if (mcpRuntime == null) {
+        throw const DirectProviderException.unreadable(
+          'The model requested an unavailable local tool.',
+        );
+      }
+      return mcpRuntime.execute(name, arguments);
+    },
+  );
 }

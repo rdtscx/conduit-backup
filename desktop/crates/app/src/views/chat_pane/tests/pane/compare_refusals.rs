@@ -23,6 +23,14 @@ fn cases(l10n: &crate::l10n::L10n) -> Vec<(conduit_daemon::RpcError, String)> {
         refusal("invalidParams", &[("reason", reason), ("models", models)])
     };
     vec![
+        // A Direct connection on Always, whose models can't be read.
+        (
+            refusal(
+                "net.tailscaleNotConnected",
+                &[("reason", "off"), ("routing", "always")],
+            ),
+            l10n.tailscale_always_not_connected(),
+        ),
         (
             compare("unavailable", r#"["k"]"#),
             l10n.chat_compare_error_unavailable(),
@@ -270,11 +278,8 @@ fn a_regenerate_a_file_stopped_says_why(cx: &mut TestAppContext) {
         // A model that is there, but not for this chat, is not gone.
         (
             ChatAction::Regenerate,
-            refusal(
-                "unsupported",
-                &[("model", "k"), ("reason", "modelCannotAnswer")],
-            ),
-            l10n.desktop_action_failed(),
+            refusal("unsupported", &[("reason", "modelCannotAnswer")]),
+            l10n.chat_model_cannot_answer(),
         ),
         (
             ChatAction::Fork,

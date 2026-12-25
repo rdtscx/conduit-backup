@@ -1228,6 +1228,36 @@ abstract base class CoreStrings {
   ///
   /// Why a voice call can't start: whoever runs the Open WebUI server has switched calls off for this account. Also shown in CarPlay, so keep it short.
   String get voiceCallNotAllowed;
+
+  /// The model didn't get {name} from earlier in the chat.
+  ///
+  /// Shown quietly at an answer. An attachment from earlier in the chat was left out of what the model was sent for this answer, because it no longer fit or is no longer on this device. {name} is the file's name.
+  String attachmentLeftOut(Object name);
+
+  /// {count, plural, one{The model didn't get 1 attachment from earlier in the chat.} other{The model didn't get {count} attachments from earlier in the chat.}}
+  ///
+  /// Shown quietly at an answer. Attachments from earlier in the chat, perhaps all of one message, were left out of what the model was sent for this answer, because they no longer fit or are no longer on this device. {count} is how many.
+  String attachmentsLeftOut(int count);
+
+  /// Changes here aren't saved, and the page can't use your tools. Open it in a browser for that.
+  ///
+  /// Shown once under a page (an artifact a model made, such as a tracker) when that page tries to save something or to use one of the user's tools, which it can't in this app yet.
+  String get artifactNoChanges;
+
+  /// Some of this page's files couldn't be loaded here, so parts of it may be missing.
+  ///
+  /// Shown under a page (an artifact a model made) when files that belong to it can't be loaded, for example because the server is behind a proxy with a sign-in of its own.
+  String get artifactMissingFiles;
+
+  /// This page tried to go to another address, which it can't do here. Open it in a browser for that.
+  ///
+  /// Shown under a page (an artifact a model made) after a script of it tried to go to another address. The page starts again.
+  String get artifactLeft;
+
+  /// This page couldn't be opened.
+  ///
+  /// Shown after a tap on a page a model made (an artifact) that couldn't be opened, for a reason not known.
+  String get artifactNotOpened;
 }
 
 final class _CoreStringsEn extends CoreStrings {
@@ -1952,6 +1982,24 @@ final class _CoreStringsEn extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Your account can\'t make voice calls on this server.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'The model didn\'t get $name from earlier in the chat.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'The model didn\'t get 1 attachment from earlier in the chat.', other: 'The model didn\'t get $count attachments from earlier in the chat.');
+
+  @override
+  String get artifactNoChanges => 'Changes here aren\'t saved, and the page can\'t use your tools. Open it in a browser for that.';
+
+  @override
+  String get artifactMissingFiles => 'Some of this page\'s files couldn\'t be loaded here, so parts of it may be missing.';
+
+  @override
+  String get artifactLeft => 'This page tried to go to another address, which it can\'t do here. Open it in a browser for that.';
+
+  @override
+  String get artifactNotOpened => 'This page couldn\'t be opened.';
 }
 
 final class _CoreStringsCs extends CoreStrings {
@@ -2676,6 +2724,24 @@ final class _CoreStringsCs extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Váš účet nemůže na tomto serveru zahajovat hlasové hovory.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'Model nedostal soubor $name, který byl v chatu dříve.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'Model nedostal 1 dřívější přílohu z tohoto chatu.', few: 'Model nedostal $count dřívější přílohy z tohoto chatu.', many: 'Model nedostal $count dřívější přílohy z tohoto chatu.', other: 'Model nedostal $count dřívějších příloh z tohoto chatu.');
+
+  @override
+  String get artifactNoChanges => 'Změny se tady neukládají a stránka nemůže používat vaše nástroje. K tomu ji otevřete v prohlížeči.';
+
+  @override
+  String get artifactMissingFiles => 'Některé soubory této stránky se zde nepodařilo načíst, takže některé části mohou chybět.';
+
+  @override
+  String get artifactLeft => 'Tato stránka chtěla přejít na jinou adresu, což zde není možné. K tomu ji otevřete v prohlížeči.';
+
+  @override
+  String get artifactNotOpened => 'Tuto stránku se nepodařilo otevřít.';
 }
 
 final class _CoreStringsDe extends CoreStrings {
@@ -3400,6 +3466,24 @@ final class _CoreStringsDe extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Dein Konto darf auf diesem Server keine Sprachanrufe starten.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'Das Modell hat $name von weiter oben im Chat nicht erhalten.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'Das Modell hat 1 Anhang von weiter oben im Chat nicht erhalten.', other: 'Das Modell hat $count Anhänge von weiter oben im Chat nicht erhalten.');
+
+  @override
+  String get artifactNoChanges => 'Änderungen hier werden nicht gespeichert, und die Seite kann deine Tools nicht verwenden. Öffne sie dafür in einem Browser.';
+
+  @override
+  String get artifactMissingFiles => 'Einige Dateien dieser Seite konnten hier nicht geladen werden, daher können Teile fehlen.';
+
+  @override
+  String get artifactLeft => 'Diese Seite wollte zu einer anderen Adresse wechseln, was hier nicht möglich ist. Öffne sie dafür in einem Browser.';
+
+  @override
+  String get artifactNotOpened => 'Diese Seite konnte nicht geöffnet werden.';
 }
 
 final class _CoreStringsEs extends CoreStrings {
@@ -4124,6 +4208,24 @@ final class _CoreStringsEs extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Tu cuenta no puede hacer llamadas de voz en este servidor.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'El modelo no recibió $name, enviado antes en el chat.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'El modelo no recibió 1 archivo adjunto enviado antes en el chat.', many: 'El modelo no recibió $count archivos adjuntos enviados antes en el chat.', other: 'El modelo no recibió $count archivos adjuntos enviados antes en el chat.');
+
+  @override
+  String get artifactNoChanges => 'Los cambios que hagas aquí no se guardan y la página no puede usar tus herramientas. Para eso, ábrela en un navegador.';
+
+  @override
+  String get artifactMissingFiles => 'Algunos archivos de esta página no se pudieron cargar aquí, así que pueden faltar partes.';
+
+  @override
+  String get artifactLeft => 'Esta página intentó ir a otra dirección, algo que no puede hacer aquí. Para eso, ábrela en un navegador.';
+
+  @override
+  String get artifactNotOpened => 'No se pudo abrir esta página.';
 }
 
 final class _CoreStringsFr extends CoreStrings {
@@ -4848,6 +4950,24 @@ final class _CoreStringsFr extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Votre compte ne peut pas passer d\'appels vocaux sur ce serveur.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'Le modèle n\'a pas reçu $name, joint plus tôt dans le chat.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'Le modèle n\'a pas reçu $count pièce jointe ajoutée plus tôt dans le chat.', many: 'Le modèle n\'a pas reçu $count pièces jointes ajoutées plus tôt dans le chat.', other: 'Le modèle n\'a pas reçu $count pièces jointes ajoutées plus tôt dans le chat.');
+
+  @override
+  String get artifactNoChanges => 'Les modifications faites ici ne sont pas enregistrées et la page ne peut pas utiliser vos outils. Pour cela, ouvrez-la dans un navigateur.';
+
+  @override
+  String get artifactMissingFiles => 'Certains fichiers de cette page n\'ont pas pu être chargés ici : des parties peuvent manquer.';
+
+  @override
+  String get artifactLeft => 'Cette page a essayé d\'aller à une autre adresse, ce qui n\'est pas possible ici. Pour cela, ouvrez-la dans un navigateur.';
+
+  @override
+  String get artifactNotOpened => 'Impossible d\'ouvrir cette page.';
 }
 
 final class _CoreStringsIt extends CoreStrings {
@@ -5572,6 +5692,24 @@ final class _CoreStringsIt extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Il tuo account non può fare chiamate vocali su questo server.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'Il modello non ha ricevuto $name, inviato in precedenza nella chat.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'Il modello non ha ricevuto 1 allegato inviato in precedenza nella chat.', many: 'Il modello non ha ricevuto $count allegati inviati in precedenza nella chat.', other: 'Il modello non ha ricevuto $count allegati inviati in precedenza nella chat.');
+
+  @override
+  String get artifactNoChanges => 'Le modifiche fatte qui non vengono salvate e la pagina non può usare i tuoi strumenti. Per farlo, aprila in un browser.';
+
+  @override
+  String get artifactMissingFiles => 'Non è stato possibile caricare qui alcuni file di questa pagina, quindi alcune parti potrebbero mancare.';
+
+  @override
+  String get artifactLeft => 'Questa pagina ha provato ad andare a un altro indirizzo, cosa che qui non è possibile. Per farlo, aprila in un browser.';
+
+  @override
+  String get artifactNotOpened => 'Impossibile aprire questa pagina.';
 }
 
 final class _CoreStringsJa extends CoreStrings {
@@ -6296,6 +6434,24 @@ final class _CoreStringsJa extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'このサーバーでは、お使いのアカウントで音声通話はできません。';
+
+  @override
+  String attachmentLeftOut(Object name) => 'このチャットの前のほうにある $name はモデルに送られませんでした。';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, other: 'このチャットの前のほうにある添付ファイル $count 件はモデルに送られませんでした。');
+
+  @override
+  String get artifactNoChanges => 'ここでの変更は保存されず、このページはツールを使えません。必要な場合はブラウザで開いてください。';
+
+  @override
+  String get artifactMissingFiles => 'このページの一部のファイルをここで読み込めなかったため、一部が表示されないことがあります。';
+
+  @override
+  String get artifactLeft => 'このページは別のアドレスに移動しようとしましたが、ここではできません。必要な場合はブラウザで開いてください。';
+
+  @override
+  String get artifactNotOpened => 'このページを開けませんでした。';
 }
 
 final class _CoreStringsKo extends CoreStrings {
@@ -7020,6 +7176,24 @@ final class _CoreStringsKo extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => '이 서버에서는 회원님의 계정으로 음성 통화를 할 수 없습니다.';
+
+  @override
+  String attachmentLeftOut(Object name) => '이 채팅의 앞부분에 있는 $name 파일은 모델에 전달되지 않았습니다.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, other: '이 채팅의 앞부분에 있는 첨부 파일 $count개는 모델에 전달되지 않았습니다.');
+
+  @override
+  String get artifactNoChanges => '여기서 변경한 내용은 저장되지 않으며 페이지가 도구를 사용할 수 없습니다. 필요하면 브라우저에서 여세요.';
+
+  @override
+  String get artifactMissingFiles => '이 페이지의 일부 파일을 여기서 불러올 수 없어 일부가 보이지 않을 수 있습니다.';
+
+  @override
+  String get artifactLeft => '이 페이지가 다른 주소로 이동하려 했지만 여기서는 할 수 없습니다. 필요하면 브라우저에서 여세요.';
+
+  @override
+  String get artifactNotOpened => '이 페이지를 열 수 없습니다.';
 }
 
 final class _CoreStringsNl extends CoreStrings {
@@ -7744,6 +7918,24 @@ final class _CoreStringsNl extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Je account kan op deze server geen spraakoproepen starten.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'Het model heeft $name van eerder in de chat niet gekregen.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'Het model heeft 1 bijlage van eerder in de chat niet gekregen.', other: 'Het model heeft $count bijlagen van eerder in de chat niet gekregen.');
+
+  @override
+  String get artifactNoChanges => 'Wijzigingen hier worden niet opgeslagen en de pagina kan je tools niet gebruiken. Open de pagina daarvoor in een browser.';
+
+  @override
+  String get artifactMissingFiles => 'Sommige bestanden van deze pagina konden hier niet worden geladen, dus er kunnen delen ontbreken.';
+
+  @override
+  String get artifactLeft => 'Deze pagina probeerde naar een ander adres te gaan, wat hier niet kan. Open de pagina daarvoor in een browser.';
+
+  @override
+  String get artifactNotOpened => 'Deze pagina kon niet worden geopend.';
 }
 
 final class _CoreStringsPl extends CoreStrings {
@@ -8468,6 +8660,24 @@ final class _CoreStringsPl extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Twoje konto nie może wykonywać połączeń głosowych na tym serwerze.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'Model nie otrzymał pliku $name, wysłanego wcześniej na czacie.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'Model nie otrzymał 1 załącznika wysłanego wcześniej na czacie.', few: 'Model nie otrzymał $count załączników wysłanych wcześniej na czacie.', many: 'Model nie otrzymał $count załączników wysłanych wcześniej na czacie.', other: 'Model nie otrzymał $count załącznika wysłanego wcześniej na czacie.');
+
+  @override
+  String get artifactNoChanges => 'Zmiany wprowadzone tutaj nie są zapisywane, a strona nie może używać Twoich narzędzi. Aby to zrobić, otwórz ją w przeglądarce.';
+
+  @override
+  String get artifactMissingFiles => 'Nie udało się tu wczytać niektórych plików tej strony, więc może brakować niektórych części.';
+
+  @override
+  String get artifactLeft => 'Ta strona próbowała przejść pod inny adres, co tutaj nie jest możliwe. W tym celu otwórz ją w przeglądarce.';
+
+  @override
+  String get artifactNotOpened => 'Nie udało się otworzyć tej strony.';
 }
 
 final class _CoreStringsRu extends CoreStrings {
@@ -9192,6 +9402,24 @@ final class _CoreStringsRu extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Ваша учётная запись не может совершать голосовые звонки на этом сервере.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'Модель не получила файл $name, отправленный ранее в чате.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'Модель не получила $count вложение, отправленное ранее в чате.', few: 'Модель не получила $count вложения, отправленные ранее в чате.', many: 'Модель не получила $count вложений, отправленных ранее в чате.', other: 'Модель не получила $count вложения, отправленного ранее в чате.');
+
+  @override
+  String get artifactNoChanges => 'Изменения здесь не сохраняются, и страница не может использовать ваши инструменты. Для этого откройте её в браузере.';
+
+  @override
+  String get artifactMissingFiles => 'Некоторые файлы этой страницы не удалось загрузить здесь, поэтому некоторых частей может не хватать.';
+
+  @override
+  String get artifactLeft => 'Эта страница пыталась перейти по другому адресу, что здесь невозможно. Для этого откройте её в браузере.';
+
+  @override
+  String get artifactNotOpened => 'Не удалось открыть эту страницу.';
 }
 
 final class _CoreStringsSk extends CoreStrings {
@@ -9916,6 +10144,24 @@ final class _CoreStringsSk extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => 'Váš účet nemôže na tomto serveri začínať hlasové hovory.';
+
+  @override
+  String attachmentLeftOut(Object name) => 'Model nedostal súbor $name, ktorý bol v chate skôr.';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, one: 'Model nedostal 1 skoršiu prílohu z tohto chatu.', few: 'Model nedostal $count skoršie prílohy z tohto chatu.', many: 'Model nedostal $count skoršej prílohy z tohto chatu.', other: 'Model nedostal $count skorších príloh z tohto chatu.');
+
+  @override
+  String get artifactNoChanges => 'Zmeny sa tu neukladajú a stránka nemôže používať vaše nástroje. Na to ju otvorte v prehliadači.';
+
+  @override
+  String get artifactMissingFiles => 'Niektoré súbory tejto stránky sa tu nepodarilo načítať, takže niektoré časti môžu chýbať.';
+
+  @override
+  String get artifactLeft => 'Táto stránka chcela prejsť na inú adresu, čo tu nie je možné. Na to ju otvorte v prehliadači.';
+
+  @override
+  String get artifactNotOpened => 'Túto stránku sa nepodarilo otvoriť.';
 }
 
 final class _CoreStringsZh extends CoreStrings {
@@ -10640,6 +10886,24 @@ final class _CoreStringsZh extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => '你的账号无法在此服务器上进行语音通话。';
+
+  @override
+  String attachmentLeftOut(Object name) => '模型未收到此聊天前面的 $name。';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, other: '模型未收到此聊天前面的 $count 个附件。');
+
+  @override
+  String get artifactNoChanges => '在此处所做的更改不会保存，页面也无法使用你的工具。如需这些功能，请在浏览器中打开。';
+
+  @override
+  String get artifactMissingFiles => '此页面的部分文件无法在此处加载，因此部分内容可能缺失。';
+
+  @override
+  String get artifactLeft => '此页面尝试转到其他地址，但在此处无法这样做。如需前往，请在浏览器中打开。';
+
+  @override
+  String get artifactNotOpened => '无法打开此页面。';
 }
 
 final class _CoreStringsZhHant extends CoreStrings {
@@ -11364,4 +11628,22 @@ final class _CoreStringsZhHant extends CoreStrings {
 
   @override
   String get voiceCallNotAllowed => '你的帳號無法在此伺服器上進行語音通話。';
+
+  @override
+  String attachmentLeftOut(Object name) => '模型未收到此聊天前面的 $name。';
+
+  @override
+  String attachmentsLeftOut(int count) => intl.Intl.pluralLogic(count, locale: localeName, other: '模型未收到此聊天前面的 $count 個附件。');
+
+  @override
+  String get artifactNoChanges => '在此處所做的變更不會儲存，頁面也無法使用你的工具。如需這些功能，請在瀏覽器中開啟。';
+
+  @override
+  String get artifactMissingFiles => '此頁面的部分檔案無法在此處載入，因此部分內容可能缺漏。';
+
+  @override
+  String get artifactLeft => '此頁面嘗試前往其他網址，但在此處無法這麼做。如需前往，請在瀏覽器中開啟。';
+
+  @override
+  String get artifactNotOpened => '無法開啟此頁面。';
 }

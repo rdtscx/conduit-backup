@@ -589,10 +589,14 @@ final terminalSidebarPanelProvider =
     );
 
 final class TerminalFileRequest {
-  const TerminalFileRequest(this.path, {this.page});
+  const TerminalFileRequest(this.path, {this.page, this.modelId});
 
   final String path;
   final int? page;
+
+  /// The model its answer was asked of, whose machine it is on. Null when
+  /// it is not known, never an empty name.
+  final String? modelId;
 }
 
 class TerminalDisplayFileNotifier extends Notifier<TerminalFileRequest?> {
@@ -603,20 +607,25 @@ class TerminalDisplayFileNotifier extends Notifier<TerminalFileRequest?> {
     return null;
   }
 
-  void show(String path, {int? page}) {
+  void show(String path, {int? page, String? modelId}) {
     state = TerminalFileRequest(
       path,
       page: page != null && page > 0 ? page : null,
+      modelId: (modelId ?? '').trim().isEmpty ? null : modelId,
     );
   }
 
-  void handleEvent(String type, Map<String, dynamic> data) {
+  void handleEvent(
+    String type,
+    Map<String, dynamic> data, {
+    String? modelId,
+  }) {
     final path = data['path'] is String ? (data['path'] as String).trim() : '';
     if (type == 'terminal:display_file') {
       if (path.isEmpty) return;
       final rawPage = data['page'];
       final page = rawPage is int ? rawPage : int.tryParse('$rawPage');
-      show(path, page: page);
+      show(path, page: page, modelId: modelId);
     } else if (type == 'terminal:write_file' ||
         type == 'terminal:replace_file_content' ||
         type == 'terminal:run_command') {

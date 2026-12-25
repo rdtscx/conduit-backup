@@ -10,13 +10,18 @@
 //! scripted smoke pass in [`smoke`]; off the Mac, `--smoke <file>` runs the
 //! capture-free one in [`smoke_pass`].
 //!
-//! The test harness is behind the `harness` feature, which dev and test
-//! builds turn on (`crates/app/run.sh`, `perf.sh`, `hc-capture.sh`, and
-//! `cargo test` through the crate's dev-dependency on itself) and release
-//! bundles leave off (`packaging/macos/bundle.sh`): the `--e2e` passes
+//! The test harness is behind the `harness` feature, which dev builds turn on
+//! (`crates/app/run.sh`, `perf.sh`, `hc-capture.sh`), tests are started with
+//! (`--features conduit-desktop/harness`) and release bundles leave off
+//! (`packaging/macos/bundle.sh`): the `--e2e` passes
 //! ([`e2e`]), the screenshot and motion capture (`--capture`, `capture`),
 //! `--probe`, and the `--fixture` runs over canned data. A build without
 //! it refuses those flags.
+
+#[cfg(all(test, not(feature = "harness")))]
+compile_error!(
+    "Conduit's tests need the test harness: add `--features conduit-desktop/harness` to this cargo command"
+);
 
 pub mod actions;
 #[cfg(all(target_os = "macos", feature = "harness"))]
@@ -59,6 +64,8 @@ pub mod web_media_fixture;
 pub mod windows;
 #[cfg(all(target_os = "macos", feature = "harness"))]
 pub mod workspace_fixture;
+#[cfg_attr(not(target_os = "linux"), cfg(test))]
+mod xwayland;
 
 use std::path::PathBuf;
 
@@ -329,18 +336,6 @@ pub fn smoke_file(args: &[String]) -> Result<Option<String>, &'static str> {
     }
 }
 
-/// Whether to leave Wayland for XWayland: the session has both (`DISPLAY`
-/// and `WAYLAND_DISPLAY` set), and `CONDUIT_WAYLAND` isn't `1`.
-#[cfg_attr(not(target_os = "linux"), cfg(test))]
-fn prefer_xwayland(
-    display: Option<&std::ffi::OsStr>,
-    wayland: Option<&std::ffi::OsStr>,
-    keep_wayland: Option<&std::ffi::OsStr>,
-) -> bool {
-    let set = |value: Option<&std::ffi::OsStr>| value.is_some_and(|v| !v.is_empty());
-    set(display) && set(wayland) && keep_wayland != Some(std::ffi::OsStr::new("1"))
-}
-
 /// A folder of a test's own, removed when the returned guard drops. Bind
 /// the guard to a name (never `_`, which drops it at once) and keep it for
 /// as long as anything in the test uses the folder.
@@ -583,20 +578,6 @@ fn claim_instance(
 pub static HARNESS_MARKER: &[u8; 35] = b"conduit-desktop: test harness build";
 
 pub fn run() {
-    // D2: the web views embed only in X11 windows, so on Linux the app runs
-    // on XWayland where the session has it, however it was started (a run
-    // script, a registered `conduit://` link, the desktop entry), before
-    // GPUI picks its backend. `CONDUIT_WAYLAND=1` keeps Wayland's windows.
-    #[cfg(target_os = "linux")]
-    if prefer_xwayland(
-        std::env::var_os("DISPLAY").as_deref(),
-        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
-        std::env::var_os("CONDUIT_WAYLAND").as_deref(),
-    ) {
-        // SAFETY: the process's first step, before any thread that could
-        // read the environment starts.
-        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
-    }
     // Read natively: a file's name need not be UTF-8 (std::env::args
     // would panic on it). Options are read as text.
     let args_os: Vec<std::ffi::OsString> = std::env::args_os().collect();
@@ -699,6 +680,17 @@ pub fn run() {
             }
             None => (vec![], None),
         };
+    // D2: the web views embed only in X11 windows, so on Linux the app runs
+    // on XWayland where the session has it, however it was started (a run
+    // script, a registered `conduit://` link, the desktop entry), before
+    // GPUI picks its backend. `CONDUIT_WAYLAND=1` keeps Wayland's windows.
+    // A launch that only handed over has ended by now: it needs no display.
+    #[cfg(target_os = "linux")]
+    // SAFETY: the only other threads are the claim's runtime, with nothing
+    // to do before `instance.serve`.
+    unsafe {
+        xwayland::enter()
+    };
     shell::logger::install(&app_paths.logs);
     log::info!(
         "Conduit Desktop {VERSION} ({flavor:?}), userData {}",
@@ -1213,8 +1205,9 @@ pub(crate) fn close_window(w: AnyWindowHandle, cx: &mut App) {
         close_admin(|_| {}, cx);
         return;
     }
-    // Settings runs its should-close cleanup too (remove_window runs none).
+    // These run their should-close cleanup too (remove_window runs none).
     views::settings::window_chrome::closing_window(w, cx);
+    windows::closing_setup(w, cx);
     let _ = w.update(cx, |_, window, _| window.remove_window());
 }
 
@@ -1884,17 +1877,6 @@ mod harness_profile_tests {
              2027-01-15T08:00:00Z something holds this profile\n"
         );
         assert!(!logs.path().join("conduit-desktop.log").exists());
-    }
-
-    #[test]
-    fn linux_prefers_xwayland_unless_asked_not_to() {
-        let os = |v: &'static str| Some(std::ffi::OsStr::new(v));
-        assert!(prefer_xwayland(os(":0"), os("wayland-0"), None));
-        assert!(prefer_xwayland(os(":0"), os("wayland-0"), os("0")));
-        assert!(!prefer_xwayland(os(":0"), os("wayland-0"), os("1")));
-        assert!(!prefer_xwayland(None, os("wayland-0"), None), "no X server");
-        assert!(!prefer_xwayland(os(""), os("wayland-0"), None));
-        assert!(!prefer_xwayland(os(":0"), None, None), "X11 already");
     }
 
     /// A pass or probe an OS doesn't run is refused there before anything

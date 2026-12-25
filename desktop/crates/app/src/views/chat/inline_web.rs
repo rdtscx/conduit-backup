@@ -5,8 +5,11 @@
 //! each inline web view lives in a clipping container (`clipsToBounds`), a
 //! subview of the window's content view, which every frame that draws it
 //! is set to the part of its place that shows (the transcript's content
-//! mask), with the web view offset inside it. It never covers the toolbar
-//! or the composer, which lie outside that mask.
+//! mask), with the web view offset inside it. What GPUI draws over the
+//! transcript, the toolbar and the composer, lies under it all the same: a
+//! view ends at them ([`clear_of`]). What floats over the chat (the model
+//! picker, a popover) keeps its place too: the view leaves it out
+//! ([`super::page_holes`]).
 //!
 //! A frame that does not draw it (scrolled out of the virtualized list, or
 //! another pane shown) must hide it, or it would stay where it last was.
@@ -19,13 +22,19 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use futures::channel::oneshot;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, HitboxBehavior, Pixels, Window, canvas, div, px};
+
+#[cfg(target_os = "macos")]
+use super::held_page::HeldPage;
 
 /// The windows' frame counts and the inline views drawn in them.
 #[derive(Default)]
 struct Frames {
     count: u64,
+    /// Where a view may show now, inside [`clear_of`].
+    room: Option<Bounds<Pixels>>,
     views: Vec<Weak<InlineWebView>>,
 }
 
@@ -40,11 +49,29 @@ fn window_key(window: &Window) -> u64 {
 /// Opens a frame of `window`: put first in its root.
 pub fn frame_start() -> AnyElement {
     canvas(
-        |_, window, _| {
+        |_, window, cx| {
             let key = window_key(window);
             FRAMES.with(|f| f.borrow_mut().entry(key).or_default().count += 1);
+            // The last frame's, where nobody took them.
+            conduit_components::views::overlays::take_overlays(window, cx);
         },
-        |_, _, _, _| {},
+        // The first thing painted, so everything is laid out by now, and
+        // what floats over the window is noted.
+        |_, _, window, cx| {
+            let over = conduit_components::views::overlays::overlays(window, cx);
+            let key = window_key(window);
+            FRAMES.with(|f| {
+                let frames = f.borrow();
+                let Some(frame) = frames.get(&key) else {
+                    return;
+                };
+                for view in frame.views.iter().filter_map(Weak::upgrade) {
+                    if view.seen.get() == frame.count {
+                        view.leave_out(&over);
+                    }
+                }
+            });
+        },
     )
     .absolute()
     .size_0()
@@ -86,17 +113,82 @@ pub fn frame_end() -> AnyElement {
 pub struct InlineWebView {
     #[cfg(target_os = "macos")]
     inner: mac::Inner,
+    /// What holds its pages to the hosts they may reach ([`Self::held`]).
+    #[cfg(target_os = "macos")]
+    page: Option<HeldPage<super::held_page::Web>>,
     seen: Cell<u64>,
     shown: Cell<bool>,
 }
 
 impl InlineWebView {
-    /// Builds `builder` as a web view in `window`, hidden until drawn.
+    /// [`Self::new`] for a page someone else wrote, which reaches only
+    /// `hosts` (and shows `frame_hosts` in frames): [`super::held_page`].
+    /// `builder` must have no page; it is given to [`Self::load`].
+    #[cfg(target_os = "macos")]
+    pub fn held(
+        builder: wry::WebViewBuilder,
+        window: &Window,
+        hosts: &[String],
+        frame_hosts: &[String],
+    ) -> Option<Rc<Self>> {
+        use super::held_page;
+        let builder =
+            builder.with_initialization_script_for_main_only(held_page::frame_scripts(), false);
+        let inner = mac::Inner::new(builder, window)?;
+        let page = match &inner.content {
+            mac::Content::Web(web) => {
+                held_page::hold(web, &held_page::host_rules(hosts, frame_hosts))
+            }
+            mac::Content::View(_) => return None,
+        };
+        Some(Rc::new(Self {
+            inner,
+            page: Some(page),
+            seen: Cell::new(0),
+            shown: Cell::new(false),
+        }))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn held(
+        _: wry::WebViewBuilder,
+        _: &Window,
+        _: &[String],
+        _: &[String],
+    ) -> Option<Rc<Self>> {
+        None
+    }
+
+    /// Loads `html`; a [`Self::held`] one once its rules are set.
+    pub fn load(&self, html: &str) {
+        #[cfg(target_os = "macos")]
+        match &self.page {
+            Some(page) => page.load(html),
+            None => {
+                let _ = self.webview().load_html(html);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = html;
+    }
+
+    /// Answers when a [`Self::held`] one's rules can't be set, so that no
+    /// page is shown.
+    pub fn refused(&self) -> Option<oneshot::Receiver<()>> {
+        #[cfg(target_os = "macos")]
+        return self.page.as_ref()?.refused();
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
+    /// Builds `builder` as a web view in `window`, hidden until drawn. For a
+    /// page that may use the network; any other is [`Self::held`].
     #[cfg(target_os = "macos")]
     pub fn new(builder: wry::WebViewBuilder, window: &Window) -> Option<Rc<Self>> {
         let inner = mac::Inner::new(builder, window)?;
         Some(Rc::new(Self {
             inner,
+            page: None,
             seen: Cell::new(0),
             shown: Cell::new(false),
         }))
@@ -115,6 +207,7 @@ impl InlineWebView {
         let inner = mac::Inner::player(path, window)?;
         Some(Rc::new(Self {
             inner,
+            page: None,
             seen: Cell::new(0),
             shown: Cell::new(false),
         }))
@@ -158,6 +251,14 @@ impl InlineWebView {
         }
     }
 
+    /// Leaves out of the view what `over` lies on.
+    fn leave_out(&self, over: &[conduit_components::views::overlays::Overlay]) {
+        #[cfg(target_os = "macos")]
+        self.inner.leave_out(over);
+        #[cfg(not(target_os = "macos"))]
+        let _ = over;
+    }
+
     /// Puts the view at `document` (window coordinates), showing only the
     /// part inside `clip`.
     fn place(&self, document: Bounds<Pixels>, clip: Bounds<Pixels>) {
@@ -173,6 +274,45 @@ impl InlineWebView {
             self.inner.set_hidden(false);
         }
     }
+}
+
+/// `content`, whose web views end at what floats over it: `top` points of its
+/// upper edge and `bottom` of its lower one (as last measured). Everything
+/// else in it runs under both.
+pub fn clear_of(top: f32, bottom: Rc<Cell<f32>>, content: impl IntoElement) -> AnyElement {
+    let set = |room: Option<Bounds<Pixels>>, window: &Window| {
+        let key = window_key(window);
+        FRAMES.with(|f| f.borrow_mut().entry(key).or_default().room = room);
+    };
+    div()
+        .size_full()
+        .child(
+            canvas(
+                move |mut bounds, window, _| {
+                    bounds.origin.y += px(top);
+                    bounds.size.height -= px(top + bottom.get());
+                    set(Some(bounds), window);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .child(content)
+        .child(
+            canvas(move |_, window, _| set(None, window), |_, _, _, _| {})
+                .absolute()
+                .size_0(),
+        )
+        .into_any_element()
+}
+
+/// The part of `window` a view drawn now may show in.
+fn free(window: &Window) -> Bounds<Pixels> {
+    let mask = window.content_mask().bounds;
+    let key = window_key(window);
+    let room = FRAMES.with(|f| f.borrow().get(&key).and_then(|frame| frame.room));
+    room.map_or(mask, |room| mask.intersect(&room))
 }
 
 /// The element that shows `view` in its place: as wide as its parent and
@@ -211,7 +351,7 @@ fn placed(view: Rc<InlineWebView>) -> AnyElement {
                         frame.count
                     });
                     placed.seen.set(count);
-                    let clip = window.content_mask().bounds;
+                    let clip = free(window);
                     placed.place(bounds, clip);
                     // The native view takes the clicks over its part; GPUI
                     // content under it must not.
@@ -231,6 +371,7 @@ mod mac {
     use std::ffi::c_void;
     use std::ptr::NonNull;
 
+    use conduit_components::views::overlays::Overlay;
     use gpui_kit::{Bounds, Pixels, Window};
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
@@ -240,6 +381,8 @@ mod mac {
         AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
     };
 
+    use crate::views::chat::page_holes::{Clip, holes};
+
     pub enum Content {
         Web(wry::WebView),
         /// A native view (the video player).
@@ -248,8 +391,10 @@ mod mac {
 
     pub struct Inner {
         pub content: Content,
-        container: Retained<NSView>,
+        container: Retained<Clip>,
         parent: Retained<NSView>,
+        /// The part of the window the container is at.
+        visible: std::cell::Cell<Bounds<Pixels>>,
     }
 
     #[link(name = "AVKit", kind = "framework")]
@@ -257,7 +402,7 @@ mod mac {
     #[link(name = "AVFoundation", kind = "framework")]
     unsafe extern "C" {}
 
-    fn parts(window: &Window) -> Option<(MainThreadMarker, Retained<NSView>, Retained<NSView>)> {
+    fn parts(window: &Window) -> Option<(MainThreadMarker, Retained<NSView>, Retained<Clip>)> {
         let mtm = MainThreadMarker::new()?;
         let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
         else {
@@ -266,10 +411,7 @@ mod mac {
         // SAFETY: GPUI's content view, alive as long as its window.
         let parent: Retained<NSView> =
             unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>())? };
-        let container = NSView::initWithFrame(
-            mtm.alloc::<NSView>(),
-            NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.)),
-        );
+        let container = Clip::new(mtm);
         container.setWantsLayer(true);
         container.setClipsToBounds(true);
         container.setHidden(true);
@@ -307,6 +449,7 @@ mod mac {
                 content: Content::Web(webview),
                 container,
                 parent,
+                visible: Default::default(),
             })
         }
 
@@ -338,6 +481,7 @@ mod mac {
                 content: Content::View(view),
                 container,
                 parent,
+                visible: Default::default(),
             })
         }
 
@@ -374,7 +518,14 @@ mod mac {
             self.container.setHidden(hidden);
         }
 
+        pub fn leave_out(&self, over: &[Overlay]) {
+            let popover = over.iter().any(|overlay| overlay.popover);
+            self.container
+                .leave_out(holes(self.visible.get(), over), popover);
+        }
+
         pub fn place(&self, document: Bounds<Pixels>, visible: Bounds<Pixels>) {
+            self.visible.set(visible);
             let f = |p: Pixels| f64::from(f32::from(p));
             let parent_height = self.parent.frame().size.height;
             let y = if self.parent.isFlipped() {
@@ -415,6 +566,163 @@ mod mac {
         fn drop(&mut self) {
             self.pause();
             self.container.removeFromSuperview();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_components::views::overlays::{Overlay, card_marker, overlays};
+    use gpui_kit::{Context, Render, TestAppContext, point, size};
+
+    type Seen = Rc<RefCell<Vec<Bounds<Pixels>>>>;
+
+    struct Page(Seen);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let view = || {
+                let seen = self.0.clone();
+                canvas(
+                    move |_, window, _| seen.borrow_mut().push(free(window)),
+                    |_, _, _, _| {},
+                )
+                .size_full()
+            };
+            div()
+                .w(px(300.))
+                .h(px(400.))
+                .relative()
+                .overflow_hidden()
+                .child(clear_of(48., Rc::new(Cell::new(90.)), view()))
+                .child(div().absolute().size_full().child(view()))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_view_ends_at_what_floats_over_its_place_and_only_there(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let seen = Seen::default();
+        let (_, cx) = cx.add_window_view(|_, _| Page(seen.clone()));
+        cx.run_until_parked();
+        let at =
+            |y: f32, height: f32| Bounds::new(point(px(0.), px(y)), size(px(300.), px(height)));
+        let seen = seen.borrow();
+        assert_eq!(seen[seen.len() - 2..], [at(48., 262.), at(0., 400.)]);
+    }
+
+    type Draw = Box<dyn Fn(&mut App) -> AnyElement>;
+    /// A place kept free: its height, where that is fixed, and its radius.
+    type Kept = (Option<Pixels>, Pixels);
+
+    struct Floating(Rc<RefCell<Vec<Overlay>>>, Draw);
+
+    impl Render for Floating {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let seen = self.0.clone();
+            div()
+                .size_full()
+                .relative()
+                .child(frame_start())
+                .child(canvas(
+                    |_, _, _| {},
+                    move |_, _, window, cx| *seen.borrow_mut() = overlays(window, cx),
+                ))
+                .child((self.1)(cx))
+        }
+    }
+
+    /// A popover is laid out after the page it lies over, and is known all
+    /// the same before the frame is painted; the last frame's is forgotten.
+    #[gpui_kit::test]
+    fn what_floats_over_a_window_is_known_as_it_is_painted(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let seen = Rc::default();
+        let draw: Draw = Box::new(|_| {
+            gpui_kit::deferred(
+                div()
+                    .absolute()
+                    .top(px(20.))
+                    .left(px(30.))
+                    .w(px(80.))
+                    .h(px(40.))
+                    .border_1()
+                    .child(card_marker(px(12.))),
+            )
+            .into_any_element()
+        });
+        let (view, cx) = cx.add_window_view(|_, _| Floating(Rc::clone(&seen), draw));
+        for _ in 0..2 {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let card = Overlay {
+            bounds: Bounds::new(point(px(30.), px(20.)), size(px(80.), px(40.))),
+            radius: px(12.),
+            popover: false,
+        };
+        assert_eq!(*seen.borrow(), [card]);
+    }
+
+    /// What the window itself draws over a chat keeps its place over a page,
+    /// with its own corners.
+    #[gpui_kit::test]
+    fn banners_tooltips_and_a_dragged_chat_keep_their_place(cx: &mut TestAppContext) {
+        use crate::views::{sidebar::DraggedChat, status};
+        use conduit_components::{ActiveConduitTheme as _, views::focus::Tip};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::views::test_globals(cx);
+        });
+        let row = cx.update(|cx| {
+            let t = cx.conduit();
+            (px(t.metrics.row_height), t.row_radius())
+        });
+        let cases: [(Draw, Vec<Kept>); 4] = [
+            (
+                Box::new(|cx| status::reconnect_banner("Waiting".into(), cx).into_any_element()),
+                vec![(Some(px(28.)), px(14.))],
+            ),
+            (
+                Box::new(|cx| status::offline_banner("Offline".into(), cx).into_any_element()),
+                vec![(None, px(14.))],
+            ),
+            (
+                Box::new(|cx| {
+                    let (label, shortcut) = ("New Chat".into(), None);
+                    cx.new(|_| Tip { label, shortcut }).into_any_element()
+                }),
+                vec![(None, px(5.))],
+            ),
+            (
+                Box::new(|cx| {
+                    cx.new(|_| DraggedChat {
+                        chat_id: "a".into(),
+                        title: "Garden".into(),
+                        folder_id: None,
+                        chat_ids: vec!["a".into(), "b".into()],
+                        grab: point(px(0.), px(0.)),
+                    })
+                    .into_any_element()
+                }),
+                // The row, and how many chats move.
+                vec![(Some(row.0), row.1), (Some(px(20.)), px(10.))],
+            ),
+        ];
+        for (at, (draw, expected)) in cases.into_iter().enumerate() {
+            let seen: Rc<RefCell<Vec<Overlay>>> = Rc::default();
+            let (_, cx) = cx.add_window_view(|_, _| Floating(Rc::clone(&seen), draw));
+            cx.run_until_parked();
+            let seen = seen.borrow();
+            assert_eq!(seen.len(), expected.len(), "case {at}: {seen:?}");
+            for (overlay, (height, radius)) in seen.iter().zip(expected) {
+                assert_eq!(overlay.radius, radius, "case {at}");
+                assert!(overlay.bounds.size.width > px(9.), "case {at}");
+                if let Some(height) = height {
+                    assert_eq!(overlay.bounds.size.height, height, "case {at}");
+                }
+            }
         }
     }
 }

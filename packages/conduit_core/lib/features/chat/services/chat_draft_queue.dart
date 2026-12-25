@@ -27,10 +27,10 @@ import 'package:uuid/uuid.dart';
 
 import 'package:conduit_core/services/file_refusal.dart';
 import 'package:conduit_core/features/chat/attachments/other_model_files.dart';
+import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart'
+    show ChatBackendNotReady, ChatBackendNotReadyException;
 import 'package:conduit_core/features/chat/services/chat_send_route.dart'
     show chatSendTakesContext;
-import 'package:conduit_core/features/chat/attachments/attachment_routing.dart'
-    show AttachmentDestination;
 import 'package:conduit_core/features/chat/composer/composer_availability.dart'
     show isHermesDesktopComposer;
 import 'package:conduit_core/features/chat/models/chat_context_attachment.dart';
@@ -38,7 +38,6 @@ import 'package:conduit_core/features/chat/providers/attached_files_provider.dar
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
 import 'package:conduit_core/features/chat/services/chat_turn_gate.dart';
-import 'package:conduit_core/features/direct_connections/direct_connections.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart'
     show hermesActiveConnectionIdProvider;
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart'
@@ -382,7 +381,8 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>> {
   /// whole queue rather than being dropped. Files alone make a draft, as they
   /// make a message. Context its chat's model cannot use is refused here, as
   /// at Send ([ChatContextNotTakenException]), and stays in the composer.
-  QueuedChatDraft? enqueue(String text) {
+  /// [model] is the model the message goes to when that is not the selection.
+  QueuedChatDraft? enqueue(String text, {Model? model}) {
     final trimmed = text.trim();
     final tray = ref.read(attachedFilesProvider);
     if ((trimmed.isEmpty && tray.isEmpty) ||
@@ -395,19 +395,17 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>> {
     final kind = _chatOf(active);
 
     final context = ref.read(contextAttachmentsProvider);
-    refuseContextNotTaken(ref, chat: active, context: context);
+    refuseContextNotTaken(ref, chat: active, context: context, model: model);
     final existing = _active;
     final queueId = existing?.id ?? const Uuid().v4();
     // Each file is captured for this queue under an id of its own, so it stays
     // this draft's file however its upload is later replaced.
-    final filesTo = _filesTo(kind);
     final held = [
       for (final file in tray)
         QueuedDraftAttachment(
           id: const Uuid().v4(),
           queueId: queueId,
           upload: file,
-          destination: filesTo,
         ),
     ];
     final draft = QueuedChatDraft(
@@ -589,7 +587,6 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>> {
           id: held.id,
           queueId: queueId,
           upload: held.upload,
-          destination: held.destination,
         ),
     ]);
     _scheduleDrain();
@@ -777,26 +774,6 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>> {
     );
   }
 
-  /// Where a [kind] chat's files went when attached: a Direct model's (in an
-  /// Open WebUI chat too) stay on this device, as Hermes's and Apple's do. One
-  /// reached through Open WebUI has its documents there.
-  AttachmentDestination _filesTo(ChatDraftQueueChat kind) {
-    final model = ref.read(selectedModelProvider);
-    final binding = model == null
-        ? null
-        : ref.read(directModelRegistryProvider).resolve(model);
-    final direct = binding == null
-        ? model != null && hasReservedDirectIdentity(model)
-        : binding.source == DirectModelSource.device;
-    return switch (kind) {
-      ChatDraftQueueChat.libreChat => AttachmentDestination.libreChat,
-      ChatDraftQueueChat.hermes => AttachmentDestination.hermes,
-      ChatDraftQueueChat.device => AttachmentDestination.device,
-      ChatDraftQueueChat.openWebUi when direct => AttachmentDestination.device,
-      ChatDraftQueueChat.openWebUi => AttachmentDestination.openWebUi,
-    };
-  }
-
   /// Whether the answer Send Now stops in [queue]'s chat is its Open WebUI
   /// server's, whose Stop also settles the server's task before a turn goes
   /// over it: read from the chat's last answer, whatever model is selected
@@ -884,12 +861,33 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>> {
   /// nowhere, and nothing opens it again): its queue goes with it. Its id
   /// changing in place is the same chat.
   void _leftTemporaryChat(Conversation? previous, Conversation? next) {
-    if (previous == null ||
-        previous.id == next?.id ||
-        isActiveConversationInPlaceRemap(ref, previous.id, next?.id)) {
+    if (previous == null || previous.id == next?.id) return;
+    if (isActiveConversationInPlaceRemap(ref, previous.id, next?.id)) {
+      _keepUnderOwnerOf(next!);
       return;
     }
     _drop((queue) => queue.temporary && queue.chatId == previous.id);
+  }
+
+  /// A device's temporary chat that goes on as the account's [chat]
+  /// ([takeEarlierMessagesToAccount]) has its queue under that account.
+  void _keepUnderOwnerOf(Conversation chat) {
+    final kind = _chatOf(chat);
+    for (final queue in state) {
+      if (!queue.temporary || queue.chatId != chat.id || queue.kind == kind) {
+        continue;
+      }
+      _replace(
+        queue.id,
+        (queue) => queue._copyWith(
+          owner: (
+            kind: kind,
+            account: chatDraftQueueAccount(ref.read, kind),
+            token: captureChatMutationOwner(ref, chat),
+          ),
+        ),
+      );
+    }
   }
 
   void _drop(bool Function(ChatDraftQueue queue) gone) {
@@ -1196,6 +1194,9 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>> {
                 ? ChatDraftRefusalReason.contextNotTaken
                 : null,
             fileRefusal: fileRefusalOf(error),
+            backendRefusal: error is ChatBackendNotReadyException
+                ? error.reason
+                : null,
           ),
         );
       }

@@ -9,6 +9,7 @@ import 'package:conduit_core/features/terminal/models/terminal_models.dart';
 import 'package:conduit_core/features/terminal/providers/terminal_providers.dart';
 import 'package:conduit_core/features/terminal/services/terminal_port_preview.dart';
 import 'package:conduit_core/features/terminal/services/terminal_service.dart';
+import 'package:conduit_core/features/terminal/services/terminal_shell.dart';
 import 'package:conduit_core/features/tools/providers/tools_providers.dart';
 import 'package:conduit_core/network/conduit_user_agent.dart';
 import 'package:conduit_core/providers/app_providers.dart';
@@ -70,7 +71,18 @@ final class _Handle {
   /// ([TerminalsService.whileAttached]): a Computer view's relay.
   final List<Future<void> Function()> releases = <Future<void> Function()>[];
 
+  /// Ends each shell open through this handle. With [taken], the window is
+  /// told that it has the terminal no longer.
+  final Set<void Function({required bool taken})> shells = {};
+
+  void endShells({bool taken = false}) {
+    for (final end in shells.toList()) {
+      end(taken: taken);
+    }
+  }
+
   Future<void> close() async {
+    endShells();
     for (final release in releases) {
       try {
         await release();
@@ -111,7 +123,10 @@ final class TerminalsService {
     // goes on sending a credential after its sign-out.
     _accountWatch = _container.listen<Object?>(
       openWebUiAuthSessionEpochProvider,
-      (previous, next) => unawaited(_closeHandles()),
+      (previous, next) {
+        _sessionNumber += 1;
+        unawaited(_closeHandles());
+      },
     );
   }
 
@@ -123,6 +138,10 @@ final class TerminalsService {
   /// From the first `terminal.watch` on.
   ProviderSubscription<TerminalService?>? _serviceWatch;
   final Map<String, _Handle> _handles = <String, _Handle>{};
+
+  /// Which of this service's account sessions is in use: a handle starts
+  /// with its own, so that one of an ended session is known as such.
+  int _sessionNumber = 0;
   final Random _random = Random.secure();
 
   TerminalService _service() =>
@@ -157,7 +176,8 @@ final class TerminalsService {
     return [
       for (final server in await withTerminalModel(
         await _chatServers(),
-        modelId == null ? _modelFor : (_) async => modelId,
+        // An empty name is no model's.
+        (modelId ?? '').trim().isEmpty ? _modelFor : (_) async => modelId!,
         scope,
       ))
         if (server.isAvailableForChatScope(scope)) server,
@@ -243,6 +263,10 @@ final class TerminalsService {
 
   Future<TerminalAttached> attach(TerminalAttach request) async {
     final session = _session();
+    if (request.accountId case final id?
+        when _container.read(apiServiceProvider)?.serverConfig.id != id) {
+      _sessionEnded();
+    }
     final scope = _scope(request.scopeId);
     final server = (await _available(
       request.scopeId,
@@ -271,7 +295,7 @@ final class TerminalsService {
         debugMessage: 'the terminals stopped',
       );
     }
-    final handle = _newKey();
+    final handle = '$_sessionNumber.${_newKey()}';
     _handles[handle] = _Handle(session, server, scope, features);
     final opening = terminalPortOpening(
       isDirect: server.isDirect,
@@ -331,17 +355,21 @@ final class TerminalsService {
   /// One directory, folders first. The shell's working directory follows,
   /// as mobile's does, so the next `ls` in a new shell is there too.
   Future<TerminalListing> list(TerminalPath request) async {
-    final h = _handle(request.handle);
-    final service = _service();
     final path = ensureTerminalDirectoryPath(request.path);
-    final entries = await _guard(
-      () => service.listFiles(h.server, path, sessionScopeId: h.scopeId),
-    );
-    unawaited(
-      service
-          .setCwd(h.server, path, sessionScopeId: h.scopeId)
-          .catchError((Object _) {}),
-    );
+    final entries = await _inItsSession(request.handle, (h) async {
+      final service = _service();
+      final entries = await service.listFiles(
+        h.server,
+        path,
+        sessionScopeId: h.scopeId,
+      );
+      unawaited(
+        service
+            .setCwd(h.server, path, sessionScopeId: h.scopeId)
+            .catchError((Object _) {}),
+      );
+      return entries;
+    });
     final sorted = [...entries]
       ..sort((a, b) {
         if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
@@ -362,10 +390,28 @@ final class TerminalsService {
     );
   }
 
+  /// What [ask] gets through [handle], which belongs to the account session
+  /// it was attached in: no later one is given it, nor told that it failed.
+  Future<T> _inItsSession<T>(
+    String handle,
+    Future<T> Function(_Handle handle) ask,
+  ) async {
+    final session = _session();
+    final number = int.tryParse(handle.split('.').first);
+    if (number != null && number != _sessionNumber) _sessionEnded();
+    final h = _handle(handle);
+    _requireSession(h.account);
+    try {
+      return await _guard(() => ask(h));
+    } finally {
+      _requireSession(session);
+    }
+  }
+
   Future<TerminalFileContent> read(TerminalPath request) async {
-    final h = _handle(request.handle);
-    final result = await _guard(
-      () => _service().readFile(
+    final result = await _inItsSession(
+      request.handle,
+      (h) => _service().readFile(
         h.server,
         request.path,
         sessionScopeId: h.scopeId,
@@ -375,15 +421,16 @@ final class TerminalsService {
     return TerminalFileContent(
       name: result.fileName,
       contentType: result.contentType,
+      path: result.path,
       text: result.text,
       base64: bytes == null ? null : base64Encode(bytes),
     );
   }
 
   Future<TerminalFileContent> download(TerminalPath request) async {
-    final h = _handle(request.handle);
-    final file = await _guard(
-      () => _service().downloadFile(
+    final file = await _inItsSession(
+      request.handle,
+      (h) => _service().downloadFile(
         h.server,
         request.path,
         sessionScopeId: h.scopeId,
@@ -397,9 +444,8 @@ final class TerminalsService {
   }
 
   Future<void> fileAction(TerminalFileAction action) async {
-    final h = _handle(action.handle);
-    final service = _service();
-    await _guard(() async {
+    await _inItsSession(action.handle, (h) async {
+      final service = _service();
       switch (action.op) {
         case TerminalFileOp.mkdir:
           await service.createDirectory(
@@ -573,9 +619,9 @@ final class TerminalsService {
     required String name,
     required List<int> bytes,
   }) async {
-    final h = _handle(handle);
-    await _guard(
-      () => _service().uploadBytes(
+    await _inItsSession(
+      handle,
+      (h) => _service().uploadBytes(
         h.server,
         directory,
         bytes,
@@ -593,13 +639,15 @@ final class TerminalsService {
   /// before upgrading.
   bool knows(String handle) => _handles.containsKey(handle);
 
-  /// Joins [window] to a new shell on the handle's server.
+  /// Joins [window] to the page's shell on the handle's server, or a new one
+  /// ([TerminalShell]).
   ///
   /// The daemon opens the session, connects, and sends the credential as
   /// the first frame. After that it is a pipe: the window's keystrokes go
   /// up as binary frames, its `resize` and `ping` messages as text, and
-  /// the shell's output comes back unchanged. Either end closing closes
-  /// the other.
+  /// the shell's output comes back unchanged. What a joined shell said before
+  /// comes between `{"type":"replay","on":true}` and the same with false.
+  /// Either end closing closes the other.
   Future<void> tunnel(String handle, StreamChannel<dynamic> window) async {
     final h = _handles[handle];
     if (h == null) {
@@ -610,75 +658,75 @@ final class TerminalsService {
     // with the service that gives the address: after a switch they are
     // another account's, for another server.
     final opened = _token(h.server);
-    WebSocketChannel? upstream;
+    final TerminalShell shell;
     try {
       final link = _link();
-      final session = await link.service.createSession(
-        h.server,
+      shell = await TerminalShell.open(
+        service: link.service,
+        server: h.server,
         sessionScopeId: h.scopeId,
-      );
-      final uri = link.service.buildWebSocketUri(h.server, session.sessionId);
-      upstream = _connect(h.server, uri, link);
-      await upstream.ready;
-      _requireSession(link.account);
-      // A renewal of that session may have landed during the waits.
-      final token = latestOfSession(opened, _token(h.server));
-      if (token == null || token.isEmpty) {
-        throw StateError('no credential for this terminal');
-      }
-      upstream.sink.add(
-        jsonEncode(
-          buildTerminalWebSocketAuthPayload(
-            h.server,
-            token: token,
-            sessionScopeId: h.scopeId,
-          ),
-        ),
+        mayJoin: h.server.listsOwnShells(h.features),
+        openChannel: (uri) => _connect(h.server, uri, link),
+        // A renewal of that session may have landed during the waits.
+        token: () => latestOfSession(opened, _token(h.server)),
+        requireCurrent: () => _requireSession(link.account),
       );
     } on Object catch (error) {
       DebugLogger.warning(
         'terminal connect failed: $error',
         scope: 'daemon/terminals',
       );
-      // A socket that never opened may never finish closing: the window is
-      // told at once.
-      final failed = upstream;
-      if (failed != null) {
-        unawaited(
-          failed.sink.close().then<void>((_) {}, onError: (Object _) {}),
-        );
-      }
       await _closeWith(window, 4502, 'could not reach the terminal');
       return;
     }
-    final up = upstream;
+    // The handle was let go meanwhile.
+    if (!identical(_handles[handle], h)) {
+      unawaited(shell.close());
+      await _closeWith(window, 4404, 'no such terminal');
+      return;
+    }
     final done = Completer<void>();
-    void finish() {
+    void finish({bool taken = false}) {
       if (done.isCompleted) return;
       done.complete();
-      unawaited(up.sink.close());
-      unawaited(window.sink.close());
+      unawaited(shell.close());
+      unawaited(
+        taken
+            ? _closeWith(window, 4404, 'no such terminal')
+            : window.sink.close(),
+      );
     }
 
+    h.shells.add(finish);
     final fromWindow = window.stream.listen(
       (message) {
         // Keystrokes are bytes; `resize` and `ping` are JSON text. Both
         // are passed on as they came.
         if (message is String || message is List<int>) {
-          up.sink.add(message);
+          shell.send(message as Object);
         }
       },
       onDone: finish,
       onError: (Object _) => finish(),
       cancelOnError: true,
     );
-    final fromShell = up.stream.listen(
-      window.sink.add,
+    var replay = false;
+    final fromShell = shell.output.listen(
+      (output) {
+        if (output.replay != replay) {
+          replay = output.replay;
+          window.sink.add(
+            jsonEncode(<String, Object>{'type': 'replay', 'on': replay}),
+          );
+        }
+        window.sink.add(output.data);
+      },
       onDone: finish,
       onError: (Object _) => finish(),
       cancelOnError: true,
     );
     await done.future;
+    h.shells.remove(finish);
     await fromWindow.cancel();
     await fromShell.cancel();
   }
@@ -714,7 +762,11 @@ final class TerminalsService {
   Future<TerminalPreview> previewPort(TerminalPortRef request) async {
     final session = _session();
     final h = _handle(request.handle);
-    const scripts = <String>[terminalPreviewNavigationScript];
+    TerminalPreview shown(PortPreview preview) => TerminalPreview(
+      url: preview.entryUrl,
+      scripts: const [terminalPreviewNavigationScript],
+      server: '${h.server.baseUrl}',
+    );
     // Before a preview already open: one opened while the server's version
     // was unknown, or before its upgrade, would show the refusal as a page.
     if (h.server.isSystem &&
@@ -725,9 +777,7 @@ final class TerminalsService {
       );
     }
     final existing = h.previews[request.port];
-    if (existing != null) {
-      return TerminalPreview(url: existing.entryUrl, scripts: scripts);
-    }
+    if (existing != null) return shown(existing);
     // The port proxy's root for this port: `{terminal}/proxy/{port}/`.
     final base = TerminalPreviewNavigator.proxy(
       terminalBaseUri: h.server.baseUrl,
@@ -763,7 +813,7 @@ final class TerminalsService {
       );
     }
     h.previews[request.port] = preview;
-    return TerminalPreview(url: preview.entryUrl, scripts: scripts);
+    return shown(preview);
   }
 
   bool _disposed = false;
@@ -779,17 +829,22 @@ final class TerminalsService {
   Object _session() => _container.read(openWebUiAuthSessionEpochProvider);
 
   void _requireSession(Object session) {
-    if (!identical(session, _session())) {
-      throw const RpcError(
-        code: ConduitErrorCodes.sessionExpired,
-        debugMessage: 'the account changed',
-      );
-    }
+    if (!identical(session, _session())) _sessionEnded();
   }
+
+  static Never _sessionEnded() => throw const RpcError(
+    code: ConduitErrorCodes.sessionExpired,
+    debugMessage: 'the account changed',
+  );
 
   Future<void> _closeHandles() async {
     final handles = _handles.values.toList();
     _handles.clear();
+    // First, and all of them: nothing more is typed into the last account's
+    // shells while the rest ends.
+    for (final h in handles) {
+      h.endShells(taken: true);
+    }
     for (final h in handles) {
       await h.close();
     }

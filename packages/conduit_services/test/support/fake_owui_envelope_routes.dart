@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-/// A chat's folder, pin and archive, as Open WebUI's `POST /{id}/folder`,
-/// `/{id}/pin` and `/{id}/archive` change them, over [stored] (the fake's
+/// A chat's folder, pin, archive and link, as Open WebUI's
+/// `POST /{id}/folder`, `/{id}/pin`, `/{id}/archive` and `/{id}/share` (or its
+/// `DELETE`) change them, over [stored] (the fake's
 /// chats by id): the chat as it is now, or null when [path] is none of
 /// them, or names a chat it does not hold.
 Future<Map<String, dynamic>?> fakeOwuiEnvelopeRoute(
@@ -44,13 +45,21 @@ Future<Map<String, dynamic>?> fakeOwuiEnvelopeRoute(
     row['archived'] = row['archived'] != true;
     return row;
   }
+  final share = RegExp(r'^/api/v1/chats/([^/]+)/share$').firstMatch(path);
+  if (share != null && stored.containsKey(share[1])) {
+    await request.drain<void>();
+    return stored[share[1]]!
+      ..['share_id'] = request.method == 'DELETE' ? null : 'share-1';
+  }
   return null;
 }
 
 /// `update_chat_by_id`'s guard (Open WebUI 0.13.2 and 0.13.4,
 /// `models/chats.py`): an assistant message stored as not done, or sent
 /// as not done, keeps its stored copy, whatever a save sends; the stored
-/// copy is kept as it is, so a task still writing it goes on doing so.
+/// copy is kept as it is, so a task still writing it goes on doing so. A
+/// message the save leaves out stays, as does the current one when it names
+/// none (`merge_history`).
 void keepUnfinishedAnswers(
   Map<String, dynamic> before,
   Map<String, dynamic> saved,
@@ -63,6 +72,7 @@ void keepUnfinishedAnswers(
     return;
   }
   final messages = <String, dynamic>{
+    ...stored.cast<String, dynamic>(),
     ...?(history['messages'] as Map?)?.cast<String, dynamic>(),
   };
   for (final MapEntry(:key, :value) in stored.entries) {
@@ -74,6 +84,7 @@ void keepUnfinishedAnswers(
     }
   }
   saved['history'] = <String, dynamic>{
+    ...(before['history'] as Map).cast<String, dynamic>(),
     ...history.cast<String, dynamic>(),
     'messages': messages,
   };

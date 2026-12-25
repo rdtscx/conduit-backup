@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:conduit_core/auth/api_auth_interceptor.dart';
@@ -704,7 +705,8 @@ void main() {
     expect(firstDone, isTrue, reason: 'the second close did not wait');
     await first;
   });
-  test('offline saves wait for storage and keep markdown', () async {
+  test('offline saves wait for storage and keep markdown, a rename too, and '
+      'one of an open note keeps what a sync put under it', () async {
     // Save as Note: an answer's words as the server stores them. As Quill
     // ops, each line end would have been a paragraph of its own.
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -739,7 +741,7 @@ void main() {
     addTearDown(notes.close);
     const words =
         'A packet of basil seed costs about \$5 [1].\n\n'
-        'Keep the receipt in case it fails to grow.';
+        'Keep the receipt in case it fails to grow.\n\n---\n\n- [ ] Sow it';
 
     final saving = notes.save(
       const NoteSave(title: '2026-12-01', markdown: words),
@@ -752,6 +754,88 @@ void main() {
     final row = await db.select(db.notes).getSingle();
     final content = (noteRowToServer(row)['data'] as Map)['content'] as Map;
     expect(content['md'], words);
+
+    final shown = (await notes.get(row.id))!;
+    await notes.save(
+      NoteSave(
+        id: row.id,
+        title: 'Seeds',
+        // As the editor gives them back: a rule is text to it.
+        ops: [
+          for (final op in shown.ops)
+            if (op['insert'] case {'divider': _}) {'insert': '---\n'} else op,
+        ],
+        baseOps: shown.ops,
+      ),
+    );
+    final renamed = await db.select(db.notes).getSingle();
+    expect(renamed.title, 'Seeds');
+    expect(renamed.data, row.data);
+
+    // Open in the editor, which says with each save what it shows: what it
+    // was given to show, or has saved since.
+    var title = 'Seeds';
+    var ops = (await notes.get(row.id))!.ops;
+    Future<void> save({String? line, String? rename}) async {
+      final next = line == null
+          ? ops
+          : [
+              {'insert': '$line\n'},
+            ];
+      await notes.save(
+        NoteSave(
+          id: row.id,
+          title: rename ?? title,
+          ops: next,
+          baseOps: ops,
+          baseTitle: title,
+        ),
+      );
+      title = rename ?? title;
+      ops = next;
+    }
+
+    Future<void> syncPuts(String title, String md) =>
+        db.notesDao.updateNoteWithOutbox(
+          row.id,
+          title: Value(title),
+          data: Value(
+            jsonEncode({
+              'content': {'json': null, 'html': '', 'md': md},
+            }),
+          ),
+          localUpdatedAtNs: row.updatedAt,
+          enqueue: false,
+        );
+    Future<List<String>> stored() async => [
+      for (final note in await db.select(db.notes).get())
+        '${note.title}: ${((noteRowToServer(note)['data'] as Map)['content'] as Map)['md']}'
+            .trim(),
+    ];
+    await save(line: 'Basil first', rename: 'Garden');
+    expect(await stored(), ['Garden: Basil first']);
+
+    await syncPuts('Seeds', 'Chives, *then* dill');
+    // Neither a rename in between nor a read whose answer isn't shown makes
+    // the editor show what is there.
+    await save();
+    await notes.get(row.id);
+    await save(line: 'Basil first, then mint');
+    await save(line: 'Basil first, then mint and sage');
+    expect(await stored(), [
+      'Seeds: Basil first, then mint and sage',
+      'Seeds (conflict copy): Chives, *then* dill',
+    ]);
+
+    // Another one that a rename met, and the editor shows since.
+    await syncPuts('Seeds', 'Cress');
+    await save(rename: 'Herbs');
+    ops = (await notes.get(row.id))!.ops;
+    await save(line: 'Radish');
+    expect(await stored(), [
+      'Herbs: Radish',
+      'Seeds (conflict copy): Chives, *then* dill',
+    ]);
   });
 
   test('a recording kept while another account took charge is not this '

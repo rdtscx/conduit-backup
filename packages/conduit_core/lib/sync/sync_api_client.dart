@@ -69,7 +69,8 @@ final class StaleParentRefusal extends SyncTerminalException {
   String toString() => kStaleParentError;
 }
 
-/// The server refused a write's body as malformed (HTTP 400 or 422).
+/// The server refused a write's body as malformed (HTTP 400 or 422), or, for a
+/// note, as made for a page that has changed since (409).
 ///
 /// Unlike [SyncTerminalException] this is retried like any transient error,
 /// since a 400 can also stand for a server fault. It lets a writer that knows
@@ -184,6 +185,12 @@ abstract interface class SyncApiClient {
     String id,
     Map<String, dynamic> fullBlob,
   );
+
+  /// Whether an [updateChat] that leaves out an answer keeps it as the server
+  /// holds it, and never takes one it holds as not done
+  /// ([ServerVersionCompat.keepsAnswersLeftOut]). False while its version is
+  /// not known.
+  Future<bool> keepsAnswersLeftOut();
 
   /// GET `/api/tasks/chat/{id}`: the tasks the session's account runs in
   /// chat [chatId]. Another device of the account answering there has one.
@@ -308,7 +315,7 @@ abstract interface class SyncApiClient {
   /// carries `title`; `data` and `page_id` only when the data axis changed —
   /// WARNING B). Returns the updated `NoteModel` map; null on 404 (gone).
   /// 401/403 throws [SyncTerminalException]; a body the server refuses
-  /// (400/422) throws [SyncRejectedException].
+  /// (400/409/422) throws [SyncRejectedException].
   Future<Map<String, dynamic>?> updateNote(
     String id,
     Map<String, dynamic> patch,
@@ -453,6 +460,9 @@ class ApiSyncApiClient implements SyncApiClient, ChatOwnershipProbe {
     String id,
     Map<String, dynamic> fullBlob,
   ) => api.updateChatRaw(id, fullBlob, authSnapshot: _session);
+
+  @override
+  Future<bool> keepsAnswersLeftOut() => api.keepsAnswersLeftOut();
 
   @override
   Future<List<String>> getChatTaskIds(String chatId) =>

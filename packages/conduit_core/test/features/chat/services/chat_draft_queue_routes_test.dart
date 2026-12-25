@@ -223,10 +223,15 @@ void main() {
 
         check(q.active!.refusal).equals(words);
         check(q.active!.refusalReason).equals(reason);
+        check(q.active!.backendRefusal).equals(
+          refusal is ChatBackendNotReadyException ? refusal.reason : null,
+        );
         check(q.sent).isEmpty();
 
         q.refuseWith = null;
         q.queue.retryAdmission();
+        // Before the batch goes, which takes the queue with it.
+        check(q.active!.backendRefusal).isNull();
         await q.sentOnce;
         check(q.sent).deepEquals(['Compare these']);
       });
@@ -661,30 +666,6 @@ void main() {
       ),
     );
     check(q.active!.drafts.single.id).equals(draft.id);
-  });
-
-  test('a file is tried again where it was going when its draft was '
-      'queued', () {
-    final q = _Queue.start(chat('chat-o1'), model: _directModel());
-    final directory = Directory.systemTemp.createTempSync('queue-routes-');
-    addTearDown(() => directory.deleteSync(recursive: true));
-    void queueWithFile(String name) {
-      final file = File('${directory.path}/$name')..writeAsBytesSync([1]);
-      q.read(attachedFilesProvider.notifier).addFiles([
-        LocalAttachment(file: file, displayName: name),
-      ]);
-      q.queue.enqueue('With $name');
-    }
-
-    queueWithFile('kiln.txt');
-    q
-        .read(selectedModelProvider.notifier)
-        .set(const Model(id: 'model-1', name: 'Model 1'));
-    queueWithFile('glaze.txt');
-    check([
-      for (final file in q.read(queuedDraftAttachmentsProvider))
-        (file.upload.fileName, file.retriesUpload),
-    ]).deepEquals([('kiln.txt', false), ('glaze.txt', true)]);
   });
 }
 

@@ -1,8 +1,9 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart' show ListEquality;
 import 'package:conduit_core/features/chat/models/model_selector_layout.dart';
 import 'package:conduit_core/features/chat/providers/chat_model_choice.dart'
-    show modelForId;
+    show chatPickerModels, modelForId;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     show
         FindingModel,
@@ -17,13 +18,18 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
         modelControlChoicesProvider,
         modelControlStates,
         persistOpenWebUiReasoningPick,
+        reasoningEffortSentTo,
         resolveTerminalAgentModel,
         terminalAgentModelsIn,
         terminalAgentScopeFor,
         terminalAgentSelectionGuardProvider;
 import 'package:conduit_core/features/chat/providers/reasoning_effort_provider.dart';
 import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart'
-    show ChatBackendNotReady, chatBackendNotReady, openWebUiSignedIn;
+    show
+        ChatBackendNotReady,
+        chatBackendNotReady,
+        openWebUiSignedIn,
+        whyModelIsGone;
 import 'package:conduit_core/features/chat/services/chat_model_service.dart'
     show ModelService;
 import 'package:conduit_core/features/direct_connections/models/direct_connection_profile.dart'
@@ -41,7 +47,7 @@ import 'package:conduit_core/features/librechat/providers/librechat_model_provid
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
     show libreChatSessionHandleProvider;
 import 'package:conduit_core/features/librechat/models/librechat_model.dart'
-    show libreChatModelSection;
+    show isLibreChatModel, libreChatModelSection;
 import 'package:conduit_core/features/settings_pages/chats_settings_pages.dart'
     show showImageGenerationModel;
 import 'package:conduit_core/features/terminal/models/terminal_agent_model.dart';
@@ -396,8 +402,7 @@ final class ModelsService {
       ])
         _container.listen<bool>(switchedOn, (_, _) => _announce()),
     ]);
-    List<(String, String)>? last;
-    var images = false;
+    List<core.Model>? last;
     var none = false;
     _watches.add(
       _container.listen<AsyncValue<List<core.Model>>>(modelsProvider, (
@@ -406,33 +411,23 @@ final class ModelsService {
       ) {
         final models = next.value;
         if (models == null) return;
-        final entries = models
-            .map((model) => (model.id, model.name))
-            .toList(growable: false);
         final previous = last;
-        last = entries;
-        final offered = showImageGenerationModel(models);
+        last = models;
         // Whether the server has none decides the default where the list of
         // the other models stays the same.
         final hasNone = _container
             .read(modelsProvider.notifier)
             .openWebUiHasNone;
-        final changed = images != offered || none != hasNone;
-        images = offered;
+        final changed = none != hasNone;
         none = hasNone;
-        if (previous != null && (changed || !_sameEntries(previous, entries))) {
+        // What a model can do counts too: the windows' menus offer it.
+        if (previous != null &&
+            (changed ||
+                !const ListEquality<core.Model>().equals(previous, models))) {
           _announce();
         }
       }, fireImmediately: true),
     );
-  }
-
-  static bool _sameEntries(List<(String, String)> a, List<(String, String)> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
   }
 
   /// The models on offer.
@@ -455,6 +450,12 @@ final class ModelsService {
       return last;
     }
   }
+
+  /// `models.refresh`: read behind the list shown. The answer waits for
+  /// nothing, and [_announce] tells what changed.
+  Future<void> refresh(RefreshModels request) async => unawaited(
+    _container.read(modelsProvider.notifier).readAgain(asked: request.asked),
+  );
 
   /// Numbers each model pick: a pick writes only while it is the newest.
   int _pickTickets = 0;
@@ -530,7 +531,14 @@ final class ModelsService {
     account.require('the models are answered');
     // The answer's revision is the pick's it was decided from: the window
     // orders this answer against its others for the chat by it.
-    final models = resolved.listed;
+    // A saved chat goes on only with its own service's: as the phone's picker.
+    // A Hermes session's is known by its id, and never read here.
+    final models = chatId != null && hermesSessionOf(_now(chatId)!) != null
+        ? resolved.listed.where((model) => !isLibreChatModel(model)).toList()
+        : chatPickerModels(
+            resolved.conversation ?? conversation,
+            resolved.listed,
+          );
     final record = resolved.record;
     final pick = record?.model;
     final selected = resolved.shown;

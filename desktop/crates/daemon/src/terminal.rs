@@ -7,6 +7,10 @@
 //! a terminal emulator can parse it without holding up the UI thread; the
 //! end of the socket reaches `on_closed` once, with the close code when
 //! there was one.
+//!
+//! A shell that went on without the window is joined again: what it said
+//! before comes first, between the daemon's `{"type":"replay","on":true}` and
+//! the same with false, and `on_output` hears that it is a replay.
 
 use std::time::Duration;
 
@@ -50,8 +54,18 @@ pub enum TerminalEnd {
     Refused(String),
     /// It opened and later closed, with the code the far end gave.
     Closed(Option<u16>),
+    /// It opened and broke off: nobody closed it.
+    Lost,
     /// The window let it go.
     Dropped,
+}
+
+impl TerminalEnd {
+    /// Whether the socket went and not the shell: it broke off, or the daemon
+    /// gave up on a window that didn't answer its pings (going away).
+    pub fn is_lost(&self) -> bool {
+        matches!(self, Self::Lost | Self::Closed(Some(1001)))
+    }
 }
 
 enum Command {
@@ -67,6 +81,14 @@ pub struct TerminalLink {
 }
 
 impl TerminalLink {
+    /// A link with no socket behind it, for a test of what holds one: a
+    /// socket's thread would wake the test's tasks from outside.
+    pub fn to_nowhere() -> Self {
+        Self {
+            input: mpsc::unbounded_channel().0,
+        }
+    }
+
     /// Queues `input` for the shell; false once the socket is gone.
     pub fn send(&self, input: TerminalInput) -> bool {
         self.input.send(Command::Input(input)).is_ok()
@@ -91,7 +113,7 @@ pub fn spawn(
     handle: &str,
     initial: Vec<TerminalInput>,
     on_open: impl FnOnce() + Send + 'static,
-    mut on_output: impl FnMut(&[u8]) + Send + 'static,
+    mut on_output: impl FnMut(&[u8], bool) + Send + 'static,
     on_closed: impl FnOnce(TerminalEnd) + Send + 'static,
 ) -> TerminalLink {
     let (tx, mut rx) = mpsc::unbounded_channel::<Command>();
@@ -115,17 +137,18 @@ pub fn spawn(
         on_open();
         for input in initial {
             if ws.send(input.message()).await.is_err() {
-                return on_closed(TerminalEnd::Closed(None));
+                return on_closed(TerminalEnd::Lost);
             }
         }
         let mut ping = interval(PING_EVERY);
         ping.tick().await;
+        let mut replay = false;
         let end = loop {
             tokio::select! {
                 command = rx.recv() => match command {
                     Some(Command::Input(input)) => {
                         if ws.send(input.message()).await.is_err() {
-                            break TerminalEnd::Closed(None);
+                            break TerminalEnd::Lost;
                         }
                     }
                     Some(Command::Close) | None => {
@@ -136,28 +159,36 @@ pub fn spawn(
                 _ = ping.tick() => {
                     let ping = Message::text(r#"{"type":"ping"}"#);
                     if ws.send(ping).await.is_err() {
-                        break TerminalEnd::Closed(None);
+                        break TerminalEnd::Lost;
                     }
                 }
                 message = ws.next() => match message {
-                    Some(Ok(Message::Binary(bytes))) => on_output(&bytes),
+                    Some(Ok(Message::Binary(bytes))) => on_output(&bytes, replay),
                     Some(Ok(Message::Text(text))) => {
                         // A server's own JSON (a pong) is not output.
                         if !text.trim_start().starts_with('{') {
-                            on_output(text.as_bytes());
+                            on_output(text.as_bytes(), replay);
+                        } else if let Some(on) = replay_mark(&text) {
+                            replay = on;
                         }
                     }
                     Some(Ok(Message::Close(frame))) => {
                         break TerminalEnd::Closed(frame.map(|f| u16::from(f.code)));
                     }
                     Some(Ok(_)) => {}
-                    Some(Err(_)) | None => break TerminalEnd::Closed(None),
+                    Some(Err(_)) | None => break TerminalEnd::Lost,
                 },
             }
         };
         on_closed(end);
     });
     TerminalLink { input: tx }
+}
+
+/// Whether the daemon says with `text` that a replay begins or ends.
+fn replay_mark(text: &str) -> Option<bool> {
+    let mark: serde_json::Value = serde_json::from_str(text).ok()?;
+    (mark["type"] == "replay").then(|| mark["on"].as_bool())?
 }
 
 fn connect_request(
@@ -197,6 +228,14 @@ mod tests {
             value,
             serde_json::json!({"type": "resize", "cols": 100, "rows": 30})
         );
+    }
+
+    #[test]
+    fn a_replay_is_marked_by_the_daemon() {
+        assert_eq!(replay_mark(r#"{"type":"replay","on":true}"#), Some(true));
+        assert_eq!(replay_mark(r#"{"type":"replay","on":false}"#), Some(false));
+        assert_eq!(replay_mark(r#"{"type":"pong"}"#), None);
+        assert_eq!(replay_mark("{ not json"), None);
     }
 
     #[test]

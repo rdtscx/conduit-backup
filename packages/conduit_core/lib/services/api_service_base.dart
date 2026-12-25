@@ -79,6 +79,11 @@ abstract class _ApiServiceBase {
   /// account carries a session of its own, or none.
   final bool _reportsRouteRefusals;
   late final ApiAuthInterceptor _authInterceptor;
+
+  /// Whether the server still takes this client's session.
+  late final OpenWebUiSessionCheck sessionCheck = OpenWebUiSessionCheck(
+    (this as ApiService).getCurrentUser,
+  );
   Future<void> _userSettingsMutationQueue = Future<void>.value();
   bool _disposed = false;
 
@@ -109,6 +114,7 @@ abstract class _ApiServiceBase {
   // Whether the server calls a reply still running a run
   // ([ServerVersionCompat.runsVersion]): null until its version says.
   bool? _servesRuns;
+  bool _keepsAnswersLeftOut = false;
   // What memory is for an account with no Memory setting of its own: null
   // until a signed-in read of `/api/config`, or the app's saved copy of one
   // ([seedMemoryDefault]), says.
@@ -555,9 +561,9 @@ abstract class _ApiServiceBase {
   /// Returns the ID of the first available model, or null if none available.
   ///
   /// Used as a fallback when user has no default model configured.
-  Future<String?> _getFirstAvailableModelId() async {
+  Future<String?> _getFirstAvailableModelId(Future<List<Model>> usable) async {
     try {
-      final models = await getModels();
+      final models = await usable;
       if (models.isNotEmpty) {
         final fallbackId = models.first.id;
         DebugLogger.log(
@@ -1322,6 +1328,9 @@ abstract class _ApiServiceBase {
       ServerVersionCompat.runsVersion,
     );
     if (servesRuns != null) _setServesRuns(servesRuns);
+    _keepsAnswersLeftOut = ServerVersionCompat.keepsAnswersLeftOut(
+      rawVersion?.toString(),
+    );
   }
 
   void _setServesRuns(bool servesRuns) {

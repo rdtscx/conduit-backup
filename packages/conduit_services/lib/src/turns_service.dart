@@ -40,6 +40,7 @@ import 'package:conduit_core/features/chat/services/chat_turn_gate.dart';
 import 'package:conduit_core/features/chat/services/historical_message_regeneration.dart';
 import 'package:conduit_core/features/chat/utils/message_targeting.dart';
 import 'package:conduit_core/features/chat/utils/openwebui_tasks.dart';
+import 'package:conduit_core/features/chat/views/answer_links.dart';
 import 'package:conduit_core/features/chat/views/assistant_message_blocks.dart';
 import 'package:conduit_core/features/chat/views/chat_page_rules.dart'
     show ChatBarTemporaryAction, chatBarActions;
@@ -96,6 +97,8 @@ import 'package:conduit_core/models/openwebui_chat_settings.dart'
 import 'package:conduit_core/ports/ui_request_port.dart';
 import 'package:conduit_core/providers/account_change_chats.dart';
 import 'package:conduit_core/providers/app_providers.dart';
+import 'package:conduit_core/providers/backend_mode_providers.dart'
+    show PrimaryAccountKind;
 import 'package:conduit_core/providers/primary_account_providers.dart'
     show PrimaryAccountRef, primaryAccountProvider;
 import 'package:conduit_core/services/api_service.dart';
@@ -149,9 +152,11 @@ part 'open_chat_prompts.dart';
 part 'open_chat_send.dart';
 part 'queue_service.dart';
 part 'turns_columns.dart';
+part 'turns_earlier.dart';
 part 'turns_held.dart';
 part 'turns_model.dart';
 part 'turns_pending.dart';
+part 'turns_turn.dart';
 
 /// Implements `turns.*` by driving the core's chat library, the one mobile
 /// streams through.
@@ -869,13 +874,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     if (turn.hasParsedBlocks &&
         turn.parsedText == turn.text &&
         (answer == null || turn.parsedBlockInputs == inputs)) {
-      return TurnBlocks(
-        chatId: turn.chatId,
-        messageId: turn.messageId,
-        blocks: turn.lastBlocks,
-        artifacts: turn.lastArtifacts,
-        tasks: _tasksOf(session),
-      );
+      return _lastBlocks(session, turn);
     }
     return _blocksSync(session, turn);
   }
@@ -1151,18 +1150,21 @@ final class TurnsService implements ChatTurns, AddressReplies {
         ConduitEventSpecs.chatsOpenChanged,
         OpenChat(chatId: next?.id),
       );
-    } else if (_container
-            .read(activeConversationInPlaceRemapProvider)
-            ?.namespace ==
-        ActiveConversationRemapNamespace.hermes) {
-      // A Hermes answer continued in another session: the one id change the
-      // sync engine does not make, so no `route.remap` of its own follows.
+    } else if (_changedBetweenLocalIds(previous!.id, next!.id)) {
+      // A Hermes answer continued in another session, or a temporary chat
+      // under another id: the sync engine makes neither change, so no
+      // `route.remap` of its own follows.
       _events.emit(
         ConduitEventSpecs.routeRemap,
-        RouteRemap(fromId: previous!.id, toId: next!.id),
+        RouteRemap(fromId: previous.id, toId: next.id),
       );
     }
   }
+
+  /// The sync engine changes a `local:` id into the server's, never into
+  /// another `local:` one.
+  static bool _changedBetweenLocalIds(String from, String to) =>
+      isTemporaryChat(from) && isTemporaryChat(to);
 
   /// The account in charge of the chats, and the Open WebUI session.
   Object _accountNow() => (
@@ -1291,7 +1293,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     // rights, the chat) is followed by its check, last as the turn starts.
     final account = AccountScope.capture(_container);
     // So is what the app's composer showed, such as its temporary switch.
-    final appAsked = request.openChat ? captureChatSendOwner(_container) : null;
+    var appAsked = request.openChat ? captureChatSendOwner(_container) : null;
     if (_moved(request.chatId) case final moved?) {
       request = request.copyWith(chatId: await moved);
     }
@@ -1347,7 +1349,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     if (request.chatId == null) {
       await _requireChatParamsAccess(model, request, account);
     }
-    await _requireBackendFor(model);
+    await _requireBackendFor(model, request.chatId);
     if (request.chatId == null) {
       await _accountStoreFor(request, model, account, appAsked);
     }
@@ -1365,6 +1367,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
     try {
       claim = await _requireIdle(session, behindQueued: true);
       final scope = _actOn(session);
+      if (await _agreedToEarlier(session, model, request.earlierMessages)
+          case final moved?) {
+        account.require('the earlier messages were taken along');
+        request = request.copyWith(chatId: moved);
+        // The same send, in the chat that took the old one's place.
+        if (appAsked != null) appAsked = captureChatSendOwner(_container);
+      }
       final shown = request.shownTray;
       if (shown != null) {
         tray = _takeShownTray(scope, shown);
@@ -1900,17 +1909,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
         _actOn(session).read(activeConversationProvider),
         model,
       )) {
-        throw RpcError(
-          code: ConduitErrorCodes.unsupported,
-          // With a reason: a `model` alone says that it is gone.
-          args: <String, String>{
-            'model': model.id,
-            'reason': 'modelCannotAnswer',
-          },
-          debugMessage: 'that model cannot answer in this chat',
+        throw backendRefusal(
+          ChatBackendNotReady.modelCannotAnswer,
+          model: model.id,
         );
       }
-      await _requireBackendFor(model);
+      await _requireBackendFor(model, session.chatId);
       _choose(
         _actOn(session),
         model,
@@ -1947,6 +1951,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
         start: (_) => regenerateHistoricalMessageById(
           session.scope.container,
           request.messageId,
+          onAssistantPlaceholderCreated: session.pending?.follow,
         ),
       );
     } finally {
@@ -2038,7 +2043,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
         }
         final model = await _resolveModel(continuedAnswerModelId(answer));
         requireGoing();
-        await _requireBackendFor(model);
+        await _requireBackendFor(model, session.chatId);
         requireGoing();
         return await _run(
           session,
@@ -2054,6 +2059,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
               session.scope.container,
               request.messageId,
               stopped: () => ask.stopped || (pending?.dropped ?? false),
+              onAssistantPlaceholderCreated: pending?.follow,
             );
           },
         );
@@ -2114,7 +2120,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
         request.model ?? (session.root ? null : await selectedNow?.call()),
         asked: session.root ? ask(session.chatId) : null,
       );
-      await _requireBackendFor(model);
+      await _requireBackendFor(model, session.chatId);
       if (session.root) _refuseWhileAppComposerHolds(_actOn(session));
       _choose(
         _actOn(session),
@@ -2145,6 +2151,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
               newText: text,
               isStillCurrent: () => !session.scope.isDisposed,
               isCancelled: () => pending?.dropped ?? false,
+              onAssistantPlaceholderCreated: pending?.follow,
               onTaken: () {
                 pending?.taken = true;
                 _project(session);
@@ -3441,6 +3448,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     TurnAsked? asked,
     String? folderId,
     bool temporary = false,
+    String? earlierMessages,
   }) async {
     asked ??= ask(chatId);
     final account = asked.account;
@@ -3448,16 +3456,21 @@ final class TurnsService implements ChatTurns, AddressReplies {
     if (_moved(chatId) case final moved?) chatId = await moved;
     final chosen = await _resolveModel(model, asked: asked, mayLeave: true);
     account.require('the call\'s model was read');
-    await _requireBackendFor(chosen);
+    await _requireBackendFor(chosen, chatId);
     final session = await _sessionFor(chatId, account: account);
     try {
       account.require('the call took the chat');
-      if (!asked.isWanted) {
-        throw const RpcError(
-          code: ConduitErrorCodes.cancelled,
-          debugMessage: 'the call ended before it took the chat',
-        );
-      }
+      if (!asked.isWanted) throw EarlierMessagesTurns._callEnded;
+      final wanted = asked;
+      chatId =
+          await _agreedToEarlier(
+            session,
+            chosen,
+            earlierMessages,
+            isWanted: () => wanted.isWanted,
+          ) ??
+          chatId;
+      account.require('the earlier messages were taken along');
       final scope = _actOn(session);
       final running = session.turn != null && !session.turn!.finished;
       if (!running) {
@@ -3801,6 +3814,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
     pending.assistantMessageId = assistantMessageId;
     pending.continues = continues;
     pending.startsOnceTaken = startsOnceTaken;
+    pending.queues =
+        _container.read(primaryAccountProvider).kind ==
+        PrimaryAccountKind.openWebUi;
     session.pending = pending;
 
     // A Hermes chat a restore or undo left stale is read again before any
@@ -3877,14 +3893,14 @@ final class TurnsService implements ChatTurns, AddressReplies {
             failure: _describe(error),
           );
         }
-        if (!pending.started.isCompleted) {
+        if (!pending.started.isCompleted && !pending.expired) {
           // The app's chat: one the app has left meanwhile takes the words
           // no longer, whatever refused them. Any other failure is told as
           // itself.
           final left = session.root && _appOpenedAnother(session, pending);
           if (left && session.account != _accountNow()) _expirePending(session);
           // Asking can have ended the chat, and refused the send with it.
-          if (pending.started.isCompleted) return;
+          if (pending.started.isCompleted || pending.expired) return;
           pending.started.completeError(
             left
                 ? const RpcError(
@@ -4012,7 +4028,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
     // A comparison's other answers, each ending on its own.
     for (final entry in turn.companions.entries) {
       final companion = entry.value;
-      if (companion.finished) continue;
+      if (companion.finished) {
+        _correctCompanion(session, turn, entry.key);
+        continue;
+      }
       final other = _answerOf(session, turn, entry.key);
       if (other == null) continue;
       if (other.isStreaming) {
@@ -4057,12 +4076,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
         companion.parsedText == companion.text &&
         (answer == null || companion.parsedBlockInputs == inputs) &&
         companion.parsedFinished == finished) {
-      return TurnBlocks(
-        chatId: turn.chatId,
-        messageId: id,
-        blocks: companion.lastBlocks,
-        artifacts: companion.lastArtifacts,
-      );
+      return _lastCompanionBlocks(session, turn, id);
     }
     return _companionBlocksSync(session, turn, id, finished: finished);
   }
@@ -4074,9 +4088,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
     _Turn turn,
     String id, {
     bool finished = false,
+    ChatMessage? over,
   }) {
     final companion = turn.companions[id]!;
-    final answer = _answerOf(session, turn, id);
+    final answer = over ?? _answerOf(session, turn, id);
     if (answer != null) {
       companion.blocksEpoch++;
       if (!finished && companion.blocksInFlight) {
@@ -4100,32 +4115,36 @@ final class TurnsService implements ChatTurns, AddressReplies {
       companion.parsedFinished = finished;
       companion.hasParsedBlocks = true;
     }
-    return TurnBlocks(
-      chatId: turn.chatId,
-      messageId: id,
-      blocks: companion.lastBlocks,
-      artifacts: companion.lastArtifacts,
-    );
+    return _lastCompanionBlocks(session, turn, id);
   }
 
   /// Ends companion [id] of [turn]: its whole answer, then its own
-  /// `turn.completed`, or `turn.failed` with [failure] or its error.
+  /// `turn.completed`, or `turn.failed` with [failure] or its error. [again]
+  /// when it had ended and has changed since ([_correctCompanion]).
   void _finishCompanion(
     _ChatSession session,
     _Turn turn,
     String id,
     ChatMessage? answer, {
     String? failure,
+    bool again = false,
   }) {
     final companion = turn.companions[id];
-    if (companion == null || companion.finished) return;
+    if (companion == null || companion.finished != again) return;
+    companion.over = answer;
     companion.blocksEpoch++;
     _blockParser.releaseStream(companion.streamId);
     if (answer != null) companion.text = answer.content;
     // Seen settled now, as the turn's own answer is when it ends: written
     // again later, it is a turn of its own ([_followAppTurn]).
     if (answer != null && !answer.isStreaming) turn.settled.add(id);
-    final blocks = _companionBlocksSync(session, turn, id, finished: true);
+    final blocks = _companionBlocksSync(
+      session,
+      turn,
+      id,
+      finished: true,
+      over: answer,
+    );
     companion.finished = true;
     _events.emit(ConduitEventSpecs.turnBlocks, blocks, scope: turn.chatId);
     final error = _shownError(answer) ?? failure;
@@ -4554,13 +4573,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       turn.lastArtifacts = MessageBlocks.artifacts(text);
       _events.emit(
         ConduitEventSpecs.turnBlocks,
-        TurnBlocks(
-          chatId: turn.chatId,
-          messageId: turn.messageId,
-          blocks: turn.lastBlocks,
-          artifacts: turn.lastArtifacts,
-          tasks: _tasksOf(session),
-        ),
+        _lastBlocks(session, turn),
         scope: turn.chatId,
       );
       return;
@@ -4651,6 +4664,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       TurnBlocks(
         chatId: turn.chatId,
         messageId: turn.messageId,
+        openWebUiLinks: _openWebUiLinks(session, turn),
         blocks: parsed.blocks,
         artifacts: parsed.artifacts,
         tasks: _tasksOf(session),
@@ -4682,12 +4696,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       companion.lastArtifacts = MessageBlocks.artifacts(text);
       _events.emit(
         ConduitEventSpecs.turnBlocks,
-        TurnBlocks(
-          chatId: turn.chatId,
-          messageId: id,
-          blocks: companion.lastBlocks,
-          artifacts: companion.lastArtifacts,
-        ),
+        _lastCompanionBlocks(session, turn, id),
         scope: turn.chatId,
       );
       return;
@@ -4785,6 +4794,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       TurnBlocks(
         chatId: turn.chatId,
         messageId: id,
+        openWebUiLinks: _openWebUiLinks(session, turn, id),
         blocks: parsed.blocks,
         artifacts: parsed.artifacts,
       ),
@@ -4826,13 +4836,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       turn.parsedBlockInputs = messageBlockInputsHash(answer);
       turn.hasParsedBlocks = true;
     }
-    return TurnBlocks(
-      chatId: turn.chatId,
-      messageId: turn.messageId,
-      blocks: turn.lastBlocks,
-      artifacts: turn.lastArtifacts,
-      tasks: _tasksOf(session),
-    );
+    return _lastBlocks(session, turn);
   }
 
   void _finish(
@@ -4861,7 +4865,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     if (!turn.ended.isCompleted) turn.ended.complete();
     turn.ticker?.cancel();
     session.ended = ended;
-    if (!identical(told, before)) _tellOwnEnd(turn, ended);
+    if (!identical(told, before)) _tellOwnEnd(session, turn, ended);
     final failed = ended.failed != null;
     if (hermesSessionOf(turn.chatId) case final sessionId?) {
       _hermes?.setRunning(sessionId, false);
@@ -5360,7 +5364,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
     _events.emit(
       ConduitEventSpecs.terminalDisplayFile,
       // The page a model named for a PDF: the window opens it there.
-      TerminalDisplayFile(chatId: chatId, path: path, page: request?.page),
+      TerminalDisplayFile(
+        chatId: chatId,
+        path: path,
+        page: request?.page,
+        modelId: request?.modelId,
+      ),
       scope: chatId,
     );
   }
@@ -5658,9 +5667,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
         chatFolderMachineProvider,
         (_, _) => _followAccountTerminal(scope.container),
       ),
-      // The messages queued behind the answer, and whether one may be.
-      scope.container.listen<List<ChatDraftQueue>>(
-        chatDraftQueueProvider,
+      // The messages queued behind the answer, and whether one may be. The
+      // chat's own queue, which [_queueState] reads, not the list it follows:
+      // told of that list first, it would read the queue as it was before.
+      scope.container.listen<ChatDraftQueue?>(
+        activeChatDraftQueueProvider,
         (_, _) => _publishQueue(session),
       ),
       scope.container.listen<bool>(
@@ -5741,10 +5752,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
           );
       return chat.copyWith(
         // Without it the core takes the chat for the account's, and closes
-        // it when none is signed in: the next message would start another.
+        // it when none is signed in: the next message would start another. In
+        // an account's chat it says that a Direct or Apple model was asked
+        // last, which the server has not been sent.
         metadata: <String, dynamic>{
-          for (final MapEntry(:key, :value) in chat.metadata.entries)
-            if (key != 'backend') key: value,
+          ...chat.metadata,
           if (temporary.ownerOf(chatId, messages) == ChatOwner.device)
             'backend': kDirectTransport,
         },
@@ -5815,14 +5827,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
           previous.id,
           next.id,
         ) &&
-        session.scope.container
-                .read(activeConversationInPlaceRemapProvider)
-                ?.namespace ==
-            ActiveConversationRemapNamespace.hermes) {
-      // A Hermes answer continued in another session: the one id change the
-      // sync engine does not announce. The windows move before anything is
-      // published under the new id, so they hear the rest of the answer
-      // there. The turn already names the new id (above): a window that
+        _changedBetweenLocalIds(previous.id, next.id)) {
+      // A Hermes answer continued in another session, or a temporary chat
+      // under another id: what the sync engine does not announce. The windows
+      // move before anything is published under the new id, so they hear the
+      // rest of the answer there. The turn already names the new id (above): a window that
       // subscribes as it hears this is caught up under that id. (The app's
       // own open chat is announced from [_onAppChat].)
       if (session.requestedChatId == previous.id) {
@@ -6078,18 +6087,6 @@ final class TurnsService implements ChatTurns, AddressReplies {
     }
   }
 
-  /// Refuses [session]'s send still on its way: its account went.
-  void _expirePending(_ChatSession session) {
-    final started = session.pending?.started;
-    if (started == null || started.isCompleted) return;
-    started.completeError(
-      const RpcError(
-        code: ConduitErrorCodes.sessionExpired,
-        debugMessage: 'the account changed before the answer started',
-      ),
-    );
-  }
-
   /// Tells the windows [turn] ended because its account's session did, with
   /// the words it had.
   void _endExpired(_ChatSession session, _Turn turn) {
@@ -6213,6 +6210,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
   /// The Hermes agent cards (`hermes.*` work and decisions), told about
   /// every answer a scope projects.
   HermesCardsService? hermesCards;
+
+  /// The model a window's chat shows now, for a turn that names none
+  /// ([ModelsService.modelFor]): a queued message goes to it.
+  Future<String> Function(String chatId)? modelNow;
 
   /// Opens [chatId]'s live scope, or joins the one open, and keeps it open
   /// until [releaseScope]: a window showing a Hermes chat follows its
@@ -6362,27 +6363,6 @@ final class TurnsService implements ChatTurns, AddressReplies {
         args: <String, String>{'reason': 'changed'},
         debugMessage: 'the account was not ready, or what was asked for changed',
       );
-    }
-  }
-
-  /// Refuses a turn its backend cannot take, saying why, before the core
-  /// starts one ([chatBackendNotReady]): signed out of Open WebUI or
-  /// LibreChat, Hermes not set up or waiting for its sign-in.
-  Future<void> _requireBackendFor(Model model) async {
-    if (isHermesModel(model)) {
-      final config = _container.read(hermesConfigProvider.notifier);
-      // Before anything reads the connection: on a cold start the saved
-      // tokens are still loading, and loading them rebuilds the service.
-      await config.waitForSecretsHydration();
-      if (_container.read(hermesConfigProvider).mode ==
-          HermesBackendMode.responsesApi) {
-        // The long-term memory key, made before the first turn as mobile
-        // does; made later it would rebuild the service underneath.
-        await config.ensureSessionKey();
-      }
-    }
-    if (chatBackendNotReady(_container, model) case final reason?) {
-      throw backendRefusal(reason, model: model.id);
     }
   }
 
@@ -6836,6 +6816,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
   }
 
   RpcError _rpcErrorFor(Object error) {
+    if (error is EarlierMessagesNotSent) {
+      return _notAgreed(error.earlier);
+    }
     if (_toldRefusal(error) case final told?) return told;
     if (fileRefusalOf(error) case final refusal?) {
       return OpenChatSend.fileRefused(refusal);
@@ -7111,141 +7094,6 @@ final class _ContinueAsk {
 
   final String messageId;
   bool stopped = false;
-}
-
-/// One answer being streamed.
-final class _Turn {
-  _Turn({
-    required this.streamId,
-    required this.chatId,
-    required this.messageId,
-    required this.model,
-    required this.userMessageId,
-    required this.clientOwned,
-    this.transport,
-  });
-
-  final int streamId;
-
-  /// Not final: a chat's `local:` id can be replaced by the server's while
-  /// the answer streams.
-  String chatId;
-  final String messageId;
-  final String model;
-  final String? userMessageId;
-
-  /// Whether this process talks to the provider itself (direct, Hermes), so
-  /// the send that started the turn lasts as long as the answer.
-  final bool clientOwned;
-
-  /// Its answer's transport, which says which backend writes it; null for
-  /// an Open WebUI answer followed from the queued-answer outbox.
-  final Object? transport;
-
-  /// The send that started this turn; null for one followed from the
-  /// queued-answer outbox. [session.pending] may already be the next send.
-  _PendingTurn? pending;
-
-  /// Completes once the turn has finished (stopped, failed or done): what
-  /// it put to the windows goes with it.
-  final Completer<void> ended = Completer<void>();
-
-  String text = '';
-  bool dirty = false;
-
-  /// [messageBlockInputsHash] of the answer as last seen.
-  int? blockInputs;
-
-  /// The blocks need publishing though the text may not have changed.
-  bool blocksDirty = false;
-
-  /// Whether a background block parse is currently running for this turn.
-  bool blocksInFlight = false;
-
-  /// Whether another snapshot arrived while [blocksInFlight] was true.
-  bool blocksReschedule = false;
-
-  /// Invalidates in-flight intermediate parses when superseded or finished.
-  int blocksEpoch = 0;
-
-  /// Whether at least one parse has populated [lastBlocks] and [lastArtifacts].
-  bool hasParsedBlocks = false;
-
-  /// The text and block-input hash that [lastBlocks] were built for.
-  String? parsedText;
-  int? parsedBlockInputs;
-
-  /// Closed prefix checkpoint from the background worker, reused on finish.
-  StreamingContentPrefix? closedPrefix;
-
-  /// The blocks last built, for a frame where the answer is gone from the
-  /// transcript or a catch-up snapshot.
-  List<MessageBlockDto> lastBlocks = const <MessageBlockDto>[];
-  List<ArtifactDto> lastArtifacts = const <ArtifactDto>[];
-
-  /// [TurnsService._citations].
-  ConversationCitations? citations;
-  bool announced = false;
-  bool finished = false;
-  bool stopped = false;
-
-  /// The task of its own answer that was stopped by itself, the others
-  /// running on. The answer goes on under another once its tool is approved.
-  String? stoppedTask;
-
-  /// What the windows were told last of its own answer's end, with the turn
-  /// or before it ([_TurnColumns]). Never what decides that it is over.
-  _Told? told;
-
-  /// Its own answer's end is told: no more of its words are sent.
-  bool get quiet => finished || told != null;
-
-  /// Its answers, the comparison's others included.
-  Iterable<String> get answers => <String>[messageId, ...companions.keys];
-
-  /// Those of [answers] seen not streaming since the turn finished: one
-  /// streaming after that is written again, a turn of its own.
-  final Set<String> settled = <String>{};
-
-  /// An account change closed its chat: it ends as session expired once its
-  /// run has stored the words that came ([TurnsService._closeAfterStop]),
-  /// never as completed by the answer it stores meanwhile.
-  bool expiring = false;
-  Timer? ticker;
-
-  /// A comparison's other answers, by id.
-  final Map<String, _Companion> companions = <String, _Companion>{};
-}
-
-/// A merge (Merge Responses) running in a chat.
-final class _Merge {
-  _Merge({
-    required this.chatId,
-    required this.messageId,
-    required this.targetId,
-  });
-
-  final String chatId;
-  final String messageId;
-  final String targetId;
-  String text = '';
-  bool published = false;
-  Timer? ticker;
-}
-
-/// How a turn ended, kept for a window that subscribes afterwards.
-final class _Ended {
-  _Ended({required TurnBlocks this.blocks, this.completed, this.failed})
-    : held = const <TurnFinished>[];
-
-  /// A turn whose question the server holds ([TurnsService._endHeld]): its
-  /// answers are gone, so a window is told only that each ended held.
-  _Ended.held(this.held) : blocks = null, completed = null, failed = null;
-
-  final TurnBlocks? blocks;
-  final TurnCompleted? completed;
-  final TurnFailed? failed;
-  final List<TurnFinished> held;
 }
 
 /// Who a new chat's settings were checked for.

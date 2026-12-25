@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:conduit_markdown/conduit_markdown.dart';
+import 'package:meta/meta.dart';
 import 'package:riverpod/riverpod.dart';
 
 import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
 import 'package:conduit_core/features/chat/voice_mode/chat_voice_send.dart';
+import 'package:conduit_core/features/chat/voice_mode/voice_call_account.dart';
 import 'package:conduit_core/features/hermes/services/hermes_run_transport.dart'
     show kHermesApprovalMeta, kHermesDecisionMeta, kHermesTransport;
 import 'package:conduit_core/features/tools/providers/tools_providers.dart';
@@ -34,11 +36,17 @@ final class ChatBridgeCallHost implements BridgeCallHost {
   ChatBridgeCallHost(
     this._ref, {
     required void Function(ChatVoiceModeNotice) onNotice,
+    this._account,
   }) : _onNotice = onNotice,
        _chat = _ref.read(activeConversationProvider);
 
   final Ref _ref;
   final void Function(ChatVoiceModeNotice) _onNotice;
+
+  /// Whose the call is. Once an account of it is gone nothing it still holds is
+  /// stored: a chat not begun yet would begin in the next account.
+  final VoiceCallAccount? _account;
+  bool get _accountGone => _account?.isGone ?? false;
   Conversation? _chat;
   final _sentMessageIds = <String>{};
   final _turns = <_ChatTurn>{};
@@ -65,16 +73,12 @@ final class ChatBridgeCallHost implements BridgeCallHost {
     }
   }
 
-  /// The account the call is in goes: nothing it still holds is written, or
-  /// a chat not begun yet would begin in the next account.
-  void leaveAccount() => _leftAccount = true;
-  var _leftAccount = false;
-
   /// Whether a send reaches the call's chat: the chat send writes to the
   /// open one.
   bool get _inCallChat =>
-      !_leftAccount &&
-      _ref.mounted && _ref.read(activeConversationProvider)?.id == _chat?.id;
+      _ref.mounted &&
+      !_accountGone &&
+      _ref.read(activeConversationProvider)?.id == _chat?.id;
 
   /// Waits while the chat is answering, whoever asked: an answer still
   /// running must stay the chat's last message, so it can be stopped. Words
@@ -128,8 +132,16 @@ final class ChatBridgeCallHost implements BridgeCallHost {
     await _saveExchange(exchange);
   }
 
+  /// Asked right before words go out: the call's own chat is open, and whose
+  /// the call is allows them ([VoiceCallAccount.speaks]).
+  void _requireMaySpeak() {
+    if (!_inCallChat || !(_account?.speaks() ?? true)) {
+      throw StateError("The call's chat is not open.");
+    }
+  }
+
   Future<void> _saveExchange(RealtimeVoiceExchange exchange) async {
-    if (!_inCallChat) throw StateError("The call's chat is not open.");
+    _requireMaySpeak();
     await _ref.read(chatVoiceSendProvider)(
       _ref,
       exchange.userText,
@@ -159,6 +171,7 @@ final class ChatBridgeCallHost implements BridgeCallHost {
     await _held;
     if (!_inCallChat) throw StateError("The call's chat is not open.");
     if (_ref.read(isChatStreamingProvider)) return const _DeferredTurn();
+    _requireMaySpeak();
     final placed = Completer<String>();
     ChatSendPlaceholderHandle? placeholder;
     _ChatTurn? turn;
@@ -198,15 +211,21 @@ final class ChatBridgeCallHost implements BridgeCallHost {
       ),
     );
     final assistantMessageId = await placed.future;
-    final chatTurn = turn = _ChatTurn(
-      _ref,
-      assistantMessageId,
-      onClosed: _turns.remove,
-    );
-    _turns.add(chatTurn);
+    final chatTurn = turn = _follows(assistantMessageId);
     if (sendFailed) chatTurn.sendFailed();
     return chatTurn;
   }
+
+  /// The turn that answers in message [assistantMessageId].
+  _ChatTurn _follows(String assistantMessageId) {
+    final turn = _ChatTurn(_ref, assistantMessageId, onClosed: _turns.remove);
+    _turns.add(turn);
+    return turn;
+  }
+
+  @visibleForTesting
+  DelegatedTurn follows(String assistantMessageId) =>
+      _follows(assistantMessageId);
 
   @override
   Future<void> mergeSpeech(
@@ -215,8 +234,16 @@ final class ChatBridgeCallHost implements BridgeCallHost {
   ) async {
     // The answer is in the call's chat, open or not.
     final chat = _chat;
-    if (chat == null || !_ref.mounted) return;
-    if (_ref.read(activeConversationProvider)?.id == chat.id) {
+    if (chat == null || !_ref.mounted || _accountGone) return;
+    final ChatDatabaseRepository repository = _ref.read(
+      chatDatabaseRepositoryProvider,
+    );
+    final location = await repository.resolveChat(
+      chat.id,
+      preferred: chatStorageKindOf(chat),
+    );
+    if (!_ref.mounted || _accountGone) return;
+    if (_ref.read(activeConversationProvider)?.id == _chat?.id) {
       _ref
           .read(chatMessagesProvider.notifier)
           .updateMessageById(
@@ -226,17 +253,11 @@ final class ChatBridgeCallHost implements BridgeCallHost {
             ),
           );
     }
-    final ChatDatabaseRepository repository = _ref.read(
-      chatDatabaseRepositoryProvider,
-    );
-    final location = await repository.resolveChat(
-      chat.id,
-      preferred: chatStorageKindOf(chat),
-    );
-    if (location == null || !_ref.mounted) return;
+    if (location == null) return;
     final syncs = location.storage == ChatStorageKind.openWebUi;
     var written = false;
     await _ref.read(chatLocksProvider).runExclusive(chat.id, () async {
+      if (!_ref.mounted || _accountGone) return;
       written = await location.database.chatsDao.patchMessageVoice(
         chat.id,
         assistantMessageId,
@@ -245,7 +266,7 @@ final class ChatBridgeCallHost implements BridgeCallHost {
         enqueueUpdate: syncs,
       );
     });
-    if (!written || !syncs || !_ref.mounted) return;
+    if (!written || !syncs || !_ref.mounted || _accountGone) return;
     try {
       await _ref
           .read(syncEngineProvider.notifier)
@@ -442,18 +463,58 @@ final class _ChatTurn implements DelegatedTurn {
   @override
   Stream<DelegatedTurnState> get changes => _changes.stream;
 
+  /// Whether stopping the chat, which stops its last answer, stops this one.
+  bool _runsLast(List<ChatMessage> messages) =>
+      messages.where((message) => message.isStreaming).lastOrNull?.id ==
+      assistantMessageId;
+
+  /// Stops the answer once no other runs behind it, also after the call has
+  /// let go of the turn.
+  void _stopOnceLast() {
+    late final ProviderSubscription<List<ChatMessage>> watch;
+    // A provider's own listening pauses while nobody watches it, as the call's
+    // may once it is over.
+    watch = _ref.container.listen(chatMessagesProvider, (_, messages) {
+      final answer = messages
+          .where((message) => message.id == assistantMessageId)
+          .firstOrNull;
+      if (answer == null || answer.isStreaming && !_runsLast(messages)) return;
+      watch.close();
+      if (!answer.isStreaming) return;
+      // Not while the chat tells of the change.
+      scheduleMicrotask(() {
+        if (!_ref.mounted || !_runsLast(_ref.read(chatMessagesProvider))) {
+          return;
+        }
+        _ref.read(stopGenerationSettledProvider)().ignore();
+      });
+    });
+  }
+
   @override
-  Future<void> cancel() async {
-    if (_changes.isClosed || !_ref.mounted) return;
+  Future<bool> cancel({bool owed = false}) async {
+    if (_changes.isClosed || !_ref.mounted) return true;
+    final messages = _ref.read(chatMessagesProvider);
+    final ours = _runsLast(messages);
+    final answer = messages
+        .where((message) => message.id == assistantMessageId)
+        .firstOrNull;
+    if (!ours && (answer == null || answer.isStreaming)) {
+      if (owed) _stopOnceLast();
+      return false;
+    }
     _cancelled = true;
-    // The answer is the chat's last; stopping the chat stops it. A request
-    // replacing it waits for that stop to settle, so the stop's late effects
-    // cannot reach the new answer.
-    final stopping = _ref.read(stopGenerationSettledProvider)();
+    // A request replacing it waits for that stop to settle, so the stop's
+    // late effects cannot reach the new answer. An answer that only waits for
+    // the user has nothing to stop.
+    final stopping = ours
+        ? _ref.read(stopGenerationSettledProvider)()
+        : Future.value(true);
     _follow(_ref.read(chatMessagesProvider));
     await stopping
         .timeout(const Duration(seconds: 10), onTimeout: () => false)
         .catchError((Object _) => false);
+    return true;
   }
 }
 
@@ -474,7 +535,7 @@ final class _DeferredTurn implements DelegatedTurn {
   String get answer => '';
 
   @override
-  Future<void> cancel() async {}
+  Future<bool> cancel({bool owed = false}) async => true;
 
   @override
   void close() {}

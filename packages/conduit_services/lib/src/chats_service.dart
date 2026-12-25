@@ -60,6 +60,7 @@ import 'package:conduit_core/features/chat/utils/chat_export_file_name.dart';
 import 'package:conduit_core/features/chat/utils/server_written_messages.dart'
     show serverWrittenRows;
 import 'package:conduit_core/features/chat/utils/conversation_unread.dart';
+import 'package:conduit_core/features/chat/views/answer_links.dart';
 import 'package:conduit_core/features/chat/views/assistant_message_blocks.dart'
     show stripAssistantContentPlaceholders;
 import 'package:conduit_core/features/chat/views/transcript_actions.dart'
@@ -657,6 +658,8 @@ final class ChatsService {
   /// its own failures, but a refusal of a server set to Always fails the
   /// refresh, for the screen to say why over the chats it shows.
   Future<ChatList> refresh() async {
+    // The phone's pull to refresh reads the models too.
+    readModelsAgain(_container);
     await refusingAlways(() => _conversations.refresh(includeFolders: true));
     // That was the pull: the list answered here asks for no other. The
     // list's own throttle for this account is left as it was.
@@ -686,13 +689,13 @@ final class ChatsService {
       final window = page.reset
           ? null
           : turns?.openMessages(id) ?? await _hermes.transcript(sessionId);
-      // An answer the page brings earlier parts of, whose row's owner the
-      // window holds already: that owner goes again, acting on them all.
-      final owners = window == null
+      // An answer the page brings earlier parts of, whose later ones the
+      // window holds already: those go again, each with its place in it all.
+      final across = window == null
           ? const <String>{}
-          : ownersAcross(
+          : answersAcross(
               messages,
-              _answerParts(window, botTitle: hermes.bot?.title),
+              _answerPlaces(window, botTitle: hermes.bot?.title),
             );
       Future<List<ChatMessageDto>> read(List<core.ChatMessage> of) => _messages(
         of,
@@ -705,9 +708,9 @@ final class ChatsService {
       return ChatOlderResult(
         messages: [
           ...await read(messages),
-          if (owners.isNotEmpty)
+          if (across.isNotEmpty)
             for (final m in await read(window!))
-              if (owners.contains(m.id)) m,
+              if (across.contains(m.id)) m,
         ],
         hasOlder: page.hasOlder,
         reset: page.reset,
@@ -1351,15 +1354,17 @@ final class ChatsService {
   /// chats whose timestamp moved, so it would never look at this one; and
   /// the windows are told only afterwards, or they would refetch the old
   /// copy.
-  /// [madeIn] is the auth session the change was made in, when it was read
-  /// before an earlier wait; otherwise the one signed in now.
-  Future<void> _afterEnvelopeChange(String chatId, {Object? madeIn}) async {
-    final session =
-        madeIn ?? _container.read(openWebUiAuthSessionEpochProvider);
+  /// [madeIn] is the auth session the change was made in, read before the
+  /// change: once another is in charge nothing is pulled or told.
+  Future<void> _afterEnvelopeChange(
+    String chatId, {
+    required Object madeIn,
+  }) async {
     // Another account in charge since: its sync, its chats and its windows
     // are not this change's. Asked after each wait.
     bool changedAccount() =>
-        !identical(session, _container.read(openWebUiAuthSessionEpochProvider));
+        !identical(madeIn, _container.read(openWebUiAuthSessionEpochProvider));
+    if (changedAccount()) return;
     chatId = await _current(chatId);
     if (changedAccount()) return;
     try {
@@ -1527,6 +1532,7 @@ final class ChatsService {
 
   Future<ChatList> delete(String id) async {
     if (_moved(id) case final moved?) id = await moved;
+    id = _temporary.currentId(id);
     // Never on the server: forgetting it here is the whole delete.
     if (_temporary.contains(id)) {
       _temporary.delete(id);
@@ -1593,8 +1599,9 @@ final class ChatsService {
           case BulkChatAction.delete:
             await _deleteConversation(id);
           case BulkChatAction.move:
+            final session = _container.read(openWebUiAuthSessionEpochProvider);
             await _moveToFolder(id, request.folderId);
-            await _afterEnvelopeChange(id);
+            await _afterEnvelopeChange(id, madeIn: session);
         }
       } on Object catch (error) {
         DebugLogger.error(
@@ -1826,7 +1833,7 @@ final class ChatsService {
       botTitle = chatHermesBotPresentation(conversation)?.title;
     }
     // A grouped answer is read whole, from its row's part, as the phone does.
-    final parts = _answerParts(messages, botTitle: botTitle)[messageId];
+    final parts = _answerPlaces(messages, botTitle: botTitle).parts[messageId];
     for (final message in messages) {
       if (message.id == messageId) {
         final whole = wholeAnswerText(messages, parts);
@@ -2046,8 +2053,7 @@ final class ChatsService {
     try {
       read = await mutations.readSharedChatLink(_container, link);
     } on DioException catch (error) {
-      final status = error.response?.statusCode;
-      if (status == 401 || status == 403 || status == 404) {
+      if (mutations.sharedChatRefusal(error) != null) {
         throw const RpcError(
           code: ConduitErrorCodes.notFound,
           debugMessage: 'no shared chat this account may read at that link',
@@ -2745,10 +2751,15 @@ final class ChatsService {
   /// Sets or clears a conversation's own system prompt. Open
   /// WebUI merges the chat's top-level keys, so sending `system` alone
   /// leaves the transcript as it was.
+  ///
+  /// An account in charge since is told nothing of the chat, and its server
+  /// is not asked for it.
   Future<ChatDetail?> setSystemPrompt(ChatSystemPrompt request) async {
     if (_moved(request.chatId) case final moved?) {
       request = request.copyWith(chatId: await moved);
     }
+    final account = AccountScope.capture(_container);
+    final session = _container.read(openWebUiAuthSessionEpochProvider);
     final settings = _chatSettings;
     if (settings == null) {
       // No settings service (tests): the legacy field, as before.
@@ -2756,18 +2767,17 @@ final class ChatsService {
         request.chatId,
         systemPrompt: request.prompt.trim(),
       );
-      await _afterEnvelopeChange(request.chatId);
-      return get(request.chatId);
+      await _afterEnvelopeChange(request.chatId, madeIn: session);
+    } else if (await settings.setSystemPrompt(request.chatId, request.prompt)) {
+      // The chat's own prompt is `params.system`, as mobile's Chat Settings
+      // and Open WebUI's web client save it. The legacy `chat.system`, which
+      // reads back when there is none, was cleared on the server: this
+      // device's copy follows before the chat is read back.
+      await _afterEnvelopeChange(request.chatId, madeIn: session);
     }
-    // The chat's own prompt is `params.system`, as mobile's Chat Settings
-    // and Open WebUI's web client save it; the legacy `chat.system` still
-    // reads back when no params prompt is set.
-    if (await settings.setSystemPrompt(request.chatId, request.prompt)) {
-      // The legacy prompt was cleared on the server: this device's copy
-      // follows before the chat is read back.
-      await _afterEnvelopeChange(request.chatId);
-    }
-    return get(request.chatId);
+    if (!account.isCurrent) return null;
+    final chat = await get(request.chatId);
+    return account.isCurrent ? chat : null;
   }
 
   /// `chats.setSystemPrompt` writes through it once the daemon wires it.
@@ -2961,8 +2971,9 @@ final class ChatsService {
     if (_moved(request.chatId) case final moved?) {
       request = request.copyWith(chatId: await moved);
     }
+    final session = _container.read(openWebUiAuthSessionEpochProvider);
     await _moveToFolder(request.chatId, request.folderId);
-    await _afterEnvelopeChange(request.chatId);
+    await _afterEnvelopeChange(request.chatId, madeIn: session);
     return _refresh([request.chatId]);
   }
 
@@ -3022,6 +3033,7 @@ final class ChatsService {
     String? url;
     var confirmed = state.confirmed;
     if (request.publish) {
+      final session = _container.read(openWebUiAuthSessionEpochProvider);
       try {
         final link = await shareConversationLink(
           _container,
@@ -3037,7 +3049,8 @@ final class ChatsService {
           debugMessage: 'the link could not be made: $error',
         );
       }
-      await _afterEnvelopeChange(id);
+      await _afterEnvelopeChange(id, madeIn: session);
+      account.require('reading the shared chat');
       await _refresh();
       account.require('reading who may open the link');
     } else if (state.shareId.isNotEmpty) {
@@ -3189,6 +3202,8 @@ final class ChatsService {
 
   Future<ChatShare> unshare(String id) async {
     if (_moved(id) case final moved?) id = await moved;
+    final account = AccountScope.capture(_container);
+    final session = _container.read(openWebUiAuthSessionEpochProvider);
     try {
       await deleteConversationShareLink(_container, id);
     } on Object catch (error) {
@@ -3197,13 +3212,16 @@ final class ChatsService {
         debugMessage: 'the link could not be deleted: $error',
       );
     }
-    await _afterEnvelopeChange(id);
+    await _afterEnvelopeChange(id, madeIn: session);
     await _refresh();
     // What the sheet offers next. A chat this device cannot read (one from
-    // the shared links' list) is answered with its link gone alone.
+    // the shared links' list, or once another account is in charge) is
+    // answered with its link gone alone.
     ChatShareLinkState? state;
     try {
+      account.require('reading what the chat offers next');
       state = await _shareState(id, askServer: false);
+      account.require('answering with what the chat offers next');
     } on Object {
       state = null;
     }
@@ -3379,7 +3397,7 @@ final class ChatsService {
       mergeTarget: turns?.mergeTarget(chatId),
       chatModel: conversation?.model,
     );
-    final parts = _answerParts(
+    final places = _answerPlaces(
       messages,
       botTitle: answers.botTitle,
       within: within,
@@ -3396,7 +3414,8 @@ final class ChatsService {
           queued: queued[messages[i].id],
           states: states,
           written: written,
-          answerParts: parts[messages[i].id],
+          answerParts: places.parts[messages[i].id],
+          regenerateFrom: places.from[messages[i].id],
           carriedHere: carriedByMessage[i],
           versionsCarried: versionCarriedByMessage[i],
           parsedMessage: messageEntryIndex[i] >= 0
@@ -3415,15 +3434,15 @@ final class ChatsService {
     directModelRegistry: _container.read(directModelRegistryProvider),
   );
 
-  /// The parts each answer's row acts on ([answerPartsOf]), its model names
-  /// resolved as the row shows them: `chats.get` and Read Aloud both ask.
-  Map<String, List<String>> _answerParts(
+  /// Each answer's place ([answerPlacesOf]), its model names resolved as the
+  /// row shows them: `chats.get` and Read Aloud both ask.
+  AnswerPlaces _answerPlaces(
     List<core.ChatMessage> messages, {
     required String? botTitle,
     List<core.ChatMessage>? within,
   }) {
     final catalog = _catalog();
-    return answerPartsOf(
+    return answerPlacesOf(
       messages,
       models: catalog,
       lookup: _lookup(catalog),

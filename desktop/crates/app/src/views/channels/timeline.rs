@@ -240,7 +240,7 @@ impl ChannelTimeline {
                         .map(|t| t.list.version(id))
                         .unwrap_or(0),
                 },
-                TimelineRow::Parent(id) => store.list.version(id),
+                TimelineRow::Parent(id) => store.parent_version(id),
                 TimelineRow::AppReply {
                     message_id, app_id, ..
                 } => store
@@ -310,7 +310,7 @@ impl ChannelTimeline {
     }
 
     /// The edit field for message `id`, made on first draw with its text.
-    fn edit_field(
+    pub(super) fn edit_field(
         &mut self,
         id: &str,
         text: &str,
@@ -332,6 +332,10 @@ impl ChannelTimeline {
             &field,
             window,
             move |this, state, e: &InputEvent, window, cx| {
+                if let InputEvent::Change = e {
+                    let text = state.read(cx).value().to_string();
+                    this.store.update(cx, |s, _| s.edits(&message_id, text));
+                }
                 if let InputEvent::PressEnter {
                     shift: false,
                     secondary: false,
@@ -682,7 +686,7 @@ impl ChannelTimeline {
         } else if !message.display.trim().is_empty() {
             let state = self.text_state(&key, &message.display, cx);
             column = column.child(div().text_size(px(m.body)).text_color(r.text).child(
-                crate::views::chat::markdown::chat_text(&state, key.clone().into()),
+                crate::views::chat::markdown::server_text(&state, key.clone().into()),
             ));
         }
         if !message.files.is_empty() {
