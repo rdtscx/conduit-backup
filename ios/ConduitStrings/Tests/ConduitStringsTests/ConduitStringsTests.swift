@@ -37,7 +37,7 @@ final class ConduitStringsTests: XCTestCase {
       "hermesContextUsageLevel", "hermesContextCompactedTokens", "hermesContextCompactedMessages",
       "chatComparisonSlotLabel", "chatCompareErrorModelUnavailable", "chatCompareErrorVision",
       "chatCompareErrorTerminal", "chatCompareErrorInterpreter", "chatCompareErrorEffortOverride",
-      "chatCompareModelPair",
+      "chatCompareModelPair", "chatCompareOnlyDraws", "chatCompareOnlySearches",
       "hermesApprovalCost", "hermesApprovalSpentOfLimit", "hermesApprovalSpent", "hermesApprovalSpendLimit",
       "openWebUiElicitationInvalidValue",
       "fileRefusalTooManyImages", "fileRefusalTooManyFiles", "fileRefusalTooLargeTogether", "fileRefusalFileTooLarge",
@@ -45,6 +45,7 @@ final class ConduitStringsTests: XCTestCase {
       "fileRefusalTooManyPages", "fileRefusalUnpacksTooLarge", "fileRefusalNotUtf8",
       "fileRefusalAttachedForAnotherModel", "fileRefusalNotSentWithEdit",
       "chatStatusSearchingKnowledge", "chatStatusSources", "chatBackendSignInRequired",
+      "earlierMessagesTitle", "earlierMessagesMessage",
     ]
     XCTAssertEqual(
       ConduitStrings.textAccessors.map(\.key),

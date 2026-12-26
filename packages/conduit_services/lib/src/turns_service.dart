@@ -98,6 +98,8 @@ import 'package:conduit_core/models/openwebui_chat_settings.dart'
     show OpenWebUiChatSettingsAccess, kChatParamSystem;
 import 'package:conduit_core/ports/ui_request_port.dart';
 import 'package:conduit_core/providers/account_change_chats.dart';
+import 'package:conduit_core/providers/answering_chats.dart'
+    show windowPromptChatIdsProvider;
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/backend_mode_providers.dart'
     show PrimaryAccountKind;
@@ -110,6 +112,7 @@ import 'package:conduit_core/services/chat_completion_transport.dart'
     show ChatCompletionHttpException, ContinueAnswerNeedsConnection, ContinueAnswerStopped, ContinueAnswerUnsupported, tailscaleAlwaysRefusalMessage;
 import 'package:conduit_core/services/message_rating.dart';
 import 'package:conduit_core/sync/sync_engine.dart';
+import 'package:conduit_core/utils/after_refresh.dart';
 import 'package:conduit_core/utils/conversation_citations.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit_core/features/librechat/services/librechat_answer_errors.dart'
@@ -147,6 +150,7 @@ import 'queued_completions_service.dart';
 import 'servers_service.dart' show AddressReplies;
 import 'settled.dart';
 import 'stored_chat.dart';
+import 'tailscale_refusal_error.dart';
 import 'temporary_chats.dart';
 import 'ui_requests_service.dart';
 
@@ -251,8 +255,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
     // Open WebUI's questions and approvals in a chat: the ones saved in a
     // stored answer are found, and answered, in that chat's scope.
     chatPrompts
-      ?..storedPrompt = storedPrompt
+      ?..onWaiting = _promptsWait
+      ..storedPrompt = storedPrompt
       ..resolveStored = resolveStoredPrompt;
+    // What the service before this one said, on the same container, is over.
+    if (chatPrompts != null) _promptsWait(chatPrompts.waitingChatIds);
     // A chat belongs to the account it is stored in: a change of that
     // account closes it, its running turn with it. A chat stored in none
     // stays open, its answer running on ([accountChangeEndsChat]).
@@ -2266,8 +2273,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
   /// and in the chat. `ok` is false when there was nothing to undo.
   /// Another Hermes app's session (read-only here): its history is not
   /// this app's to branch or undo, whoever asks. Read after the session's
-  /// scope opened, which is when its owner is known.
+  /// scope opened, which is when its owner is known. Nor is a session of
+  /// another connection.
   static void _refuseReadOnlyHermes(HermesService hermes, String sessionId) {
+    hermes.connection.requireSession(sessionId);
     if (hermes.chatState(sessionId).readOnly) {
       throw RpcError(
         code: ConduitErrorCodes.unsupported,
@@ -2925,7 +2934,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     var closing = false;
     _Claim? claim;
     // The app's temporary chat is gone once the app opens another, which it
-    // may do during any of the save's waits, the server's too.
+    // may do during any of the save's waits.
     void refuseIfLeft() {
       if (appChat && chatId != _appChatId()) {
         throw const RpcError(
@@ -2963,10 +2972,16 @@ final class TurnsService implements ChatTurns, AddressReplies {
       // The app's composer keeps its own choices.
       if (!session.root) _choose(scope, model, temporary: true);
       // Asked again as the request goes out.
+      Conversation? aside;
       final outcome = await saveTemporaryChat(
         scope,
-        isCurrentOwner: () => !temporary.isDeleted(chatId),
+        isDeleted: () => temporary.isDeleted(chatId),
+        onSavedAside: (saved) => aside = saved,
       );
+      // The app opened another chat once the server had been asked: this one
+      // is saved all the same, and a window that still shows it goes on in it.
+      _refuseDeleted(chatId);
+      if (aside case final saved?) return _savedAs(chatId, saved.id);
       if (outcome == TemporaryChatSaveOutcome.skipped) {
         _refuseDeleted(chatId);
         refuseIfLeft();
@@ -2985,15 +3000,8 @@ final class TurnsService implements ChatTurns, AddressReplies {
           debugMessage: 'the chat could not be saved (${outcome.name})',
         );
       }
-      temporary.goesOnAs(chatId, saved.id);
-      _directFiles?.goesOnAs(chatId, saved.id);
-      _events.emit(
-        ConduitEventSpecs.routeRemap,
-        RouteRemap(fromId: chatId, toId: saved.id),
-      );
-      _announce(saved.id);
       closing = true;
-      return ChatForked(chatId: saved.id);
+      return _savedAs(chatId, saved.id);
     } finally {
       session.saving = false;
       claim?.end();
@@ -3004,6 +3012,19 @@ final class TurnsService implements ChatTurns, AddressReplies {
         _close(session);
       }
     }
+  }
+
+  /// The temporary chat [chatId] is the stored [savedId] from now on, for what
+  /// is kept under its id and for the windows.
+  ChatForked _savedAs(String chatId, String savedId) {
+    temporary.goesOnAs(chatId, savedId);
+    _directFiles?.goesOnAs(chatId, savedId);
+    _events.emit(
+      ConduitEventSpecs.routeRemap,
+      RouteRemap(fromId: chatId, toId: savedId),
+    );
+    _announce(savedId);
+    return ChatForked(chatId: savedId);
   }
 
   /// An answer's rating as the server holds it: what the rating sheet
@@ -3659,6 +3680,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
   Future<SteerResult> steer(SteerTurn request) async {
     final text = composerWireText(request.text, request.mentions).trim();
     if (text.isEmpty) return const SteerResult(accepted: false);
+    // Not taken: the window gives the words back.
+    final sessionId = hermesSessionOf(request.chatId);
+    if (sessionId != null &&
+        (_hermes?.connection.isElsewhere(sessionId) ?? false)) {
+      return const SteerResult(accepted: false);
+    }
     final account = AccountScope.capture(_container);
     final session = await _sessionFor(request.chatId, account: account);
     try {
@@ -5109,8 +5136,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
     final hermes = pendingHermesApprovalOf(session.scope.container, answer);
     if (hermes != null &&
         session.scope.conversation != null &&
-        session.asked.add('hermes:${hermes.approvalId}')) {
-      unawaited(_answerHermesApproval(session, turn, hermes));
+        session.asked.add('hermes:${hermes.promptKey}')) {
+      // The next prompt of a run is also all that tells the last one is gone.
+      final before = session.hermesApprovalGone;
+      if (before != null && !before.isCompleted) before.complete();
+      final gone = session.hermesApprovalGone = Completer<void>();
+      unawaited(_answerHermesApproval(session, turn, hermes, gone));
     }
     // A clarify form, a sudo password, a secret or an MCP set-up the agent
     // waits on, docked above the composer until answered (or gone).
@@ -5417,28 +5448,40 @@ final class TurnsService implements ChatTurns, AddressReplies {
     _ChatSession session,
     _Turn turn,
     HermesPendingApproval approval,
+    Completer<void> gone,
   ) async {
     final ask = _uiRequests;
-    final choice = ask == null
-        ? 'deny'
-        : await ask.askHermesApproval(
-            summary: approval.summary ?? '',
-            chatId: session.chatId,
-            choices: OpenChatApprovals._hermesApprovalChoices(approval),
-            cost: OpenChatApprovals._hermesApprovalCost(approval),
-            approvalKind: approval.kind,
-            access: approval.access,
-            // Its run is over: nothing waits on the answer.
-            until: turn.ended.future,
-          );
-    if (session.scope.isDisposed || turn.finished) return;
-    final answered = await resolveHermesApproval(
-      session.scope.container,
-      approval,
-      choice: choice,
-    );
-    if (!answered) {
+    // Nothing waits on the answer once its run is over, or the prompt gone.
+    final until = Future.any<void>([turn.ended.future, gone.future]);
+    bool over() =>
+        session.scope.isDisposed || turn.finished || gone.isCompleted;
+    Map<String, String>? heldBack;
+    while (true) {
+      final choice = ask == null
+          ? 'deny'
+          : await ask.askHermesApproval(
+              summary: approval.summary ?? '',
+              chatId: session.chatId,
+              choices: OpenChatApprovals._hermesApprovalChoices(approval),
+              cost: OpenChatApprovals._hermesApprovalCost(approval),
+              approvalKind: approval.kind,
+              access: approval.access,
+              heldBack: heldBack,
+              until: until,
+            );
+      if (choice == null || over()) return;
+      final sent = await sentOrHeldBack(
+        () => resolveHermesApproval(
+          session.scope.container,
+          approval,
+          choice: choice,
+        ),
+      );
+      if (sent.told == true) return;
       DebugLogger.warning('hermes-approval-not-taken', scope: 'daemon/turns');
+      heldBack = sent.heldBack;
+      // Asked again only for an answer Tailscale held back.
+      if (heldBack == null || ask == null || over()) return;
     }
   }
 
@@ -6032,6 +6075,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
             transport: turn.transport,
           ),
     );
+  }
+
+  /// The chat lists follow the prompts held here: told of one in a listener
+  /// too, so once the refresh it runs in is over.
+  void _promptsWait(Set<String> chatIds) {
+    final waiting = _container.read(windowPromptChatIdsProvider.notifier);
+    unawaited(afterRefresh(_container, () => waiting.replace(chatIds)));
   }
 
   /// Closes the chats [change] ends. A direct or Hermes answer running in
@@ -7021,6 +7071,16 @@ final class _ChatSession {
   /// Those of [appApprovals]' keys asked again because a window's Always
   /// could not be saved: the next request says so ([OpenChatApprovals]).
   final Set<String> appApprovalsSaveFailed = <String>{};
+
+  /// Those Tailscale held an answer back for, and why.
+  final Map<String, Map<String, String>> appApprovalsHeldBack = {};
+
+  /// Completes once a window's own Hermes approval gives way to the next.
+  Completer<void>? hermesApprovalGone;
+
+  /// Those a window's answer is out for. The core has one wait again before it
+  /// tells that its answer failed: put again only then, with why.
+  final Set<String> appApprovalsAnswering = <String>{};
 
   /// The LibreChat pause a card waits on: the answer it paused, and how to
   /// take its card back, at once, once that answer no longer waits on it.

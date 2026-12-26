@@ -636,6 +636,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     totalSeconds: 2.25,
     queueSeconds: 0.02,
     loadSeconds: 1,
+    hermesRecentCallsPerSecond: 41.5,
   ),
   'chatSource': const ChatSourceDto(
     label: 'dart.dev',
@@ -4203,6 +4204,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'modelOptionsQuery': const ModelOptionsQuery(
     modelId: 'fake-model',
     chatId: 'chat-1',
+    draft: <String, dynamic>{'reasoning_effort': 'high'},
   ),
   'reasoningOptions': const ReasoningOptions(
     visible: true,

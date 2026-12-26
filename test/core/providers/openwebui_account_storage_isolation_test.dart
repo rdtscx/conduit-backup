@@ -22,8 +22,11 @@ import 'package:conduit_core/models/user.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit/core/providers/app_startup_providers.dart';
 import 'package:conduit_core/services/api_service.dart';
+import 'package:conduit_core/services/connectivity_service.dart'
+    show isOnlineProvider;
 import 'package:conduit_core/services/optimized_storage_service.dart';
 import 'package:conduit_core/services/worker_manager.dart';
+import 'package:conduit_core/sync/sync_engine.dart';
 import 'package:conduit_core/persistence/persistence_keys.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
@@ -32,6 +35,7 @@ import 'package:conduit_core/features/direct_connections/direct_connections.dart
 import 'package:conduit_core/features/notifications/services/waiting_alerts.dart';
 import 'package:conduit_core/features/hermes/models/hermes_model.dart';
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
@@ -41,6 +45,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:conduit/platform/flutter_key_value_store.dart';
 
+part 'openwebui_account_storage_isolation_notes.dart';
 part 'openwebui_account_storage_isolation_renewal.dart';
 
 const _server = ServerConfig(
@@ -526,22 +531,6 @@ _harness({
   );
 }
 
-final class _ThrowingActiveConversation extends ActiveConversationNotifier {
-  @override
-  Conversation? build() => _openWebUiConversation(
-    'visible-state-failure',
-    'must still be scrubbed from storage',
-  );
-
-  @override
-  void set(Conversation? conversation) {
-    if (conversation == null) {
-      throw StateError('active conversation clear failed');
-    }
-    super.set(conversation);
-  }
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -919,8 +908,7 @@ void main() {
       // assignment to a late-final field or retaining the prior owner.
       container.read(openWebUiDatabaseAccessProvider.notifier).open();
       for (var attempt = 0; attempt < 100; attempt++) {
-        if (api.requestCount >= 2 &&
-            storage.savedConfigs.length >= 2 &&
+        if (storage.savedConfigs.length >= 2 &&
             container.read(backendConfigProvider).asData?.value?.version ==
                 'stable-version') {
           break;
@@ -928,7 +916,9 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
 
-      check(api.requestCount).equals(2);
+      // Saved for the new owner, without asking the server again: a start
+      // goes through this gate while one session settles.
+      check(api.requestCount).equals(1);
       check(storage.savedConfigs.length).equals(2);
       check(container.read(backendConfigProvider).asData?.value?.version)
           .equals('stable-version');

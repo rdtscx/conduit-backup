@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:conduit_core/features/chat/providers/openwebui_waiting_forms.dart'
+    show openWebUiLeftQuestionsProvider;
+import 'package:conduit_core/features/notes/services/note_audio_upload_service.dart';
 import 'package:conduit_core/features/push/providers/push_providers.dart'
     show hermesSessionWatchWithoutPush;
 import 'package:conduit_core/features/tailscale/providers/tailscale_providers.dart';
@@ -109,6 +112,11 @@ Future<CoreHostBindings> openDesktopCoreHost({
       // The Mac holds no push subscription: its Hermes turns are watched for
       // the devices subscribed on their profile, and a voice call's unwatched.
       ...hermesSessionWatchWithoutPush(),
+      openWebUiLeftQuestionsProvider.overrideWithValue(false),
+      // The folder the notes service records into.
+      noteAudioUploadStoreProvider.overrideWithValue(
+        NoteAudioUploadStore.withPaths(directories),
+      ),
       tailscaleRuntimePortProvider.overrideWithValue(tailscaleRuntime),
       tailscaleCacheDirProvider.overrideWithValue(
         () async => directories.paths.cache,

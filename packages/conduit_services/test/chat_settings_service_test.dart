@@ -153,6 +153,7 @@ void main() {
         scopeOf: turns.scopeOf,
         openChat: turns.openChat,
         temporary: (read: turns.readTemporary, change: turns.inTemporary),
+        events: events,
       );
       owui = await FakeOwuiAuthServer.start(
         users: const {
@@ -328,6 +329,30 @@ void main() {
         const ChatSettingsQuery(chatId: chatId, openChat: true),
       );
       check(stored.chatId).equals(chatId);
+    });
+
+    test('every window hears of a stored chat whose settings were '
+        'saved', () async {
+      const chatId = 'chat-glaze';
+      owui.chats.seed(chatId, userId: 'user-ada', title: 'Glaze notes');
+      await runtime.container
+          .read(syncEngineProvider.notifier)
+          .pullChatNow(chatId);
+      final told = <Object?>[];
+      events.attach('window', (event) {
+        if (event.event == ConduitEvents.chatsChanged) {
+          told.add(event.payload['chatId']);
+        }
+      });
+      addTearDown(() => events.detach('window'));
+      final saved = await settings.save(
+        const ChatSettingsEdit(
+          chatId: chatId,
+          fields: <ChatSettingFieldEdit>[french],
+        ),
+      );
+      check(saved.saved).isTrue();
+      check(told).contains(chatId);
     });
 
     /// Waits for [chatId]'s answer, and closes its scope as its linger does.
@@ -728,6 +753,36 @@ void main() {
         check(owui.chats.stored).isEmpty();
       });
     }
+
+    test('a temporary chat deleted while the server makes its saved copy stays '
+        'deleted, and the copy is in the list', () async {
+      final chatId = await temporaryChat();
+      final moved = <Object?>[];
+      addTearDown(
+        events.tap((event, payload, _) {
+          if (event == ConduitEvents.routeRemap) moved.add(payload);
+        }),
+      );
+      final made = owui.chats.holdNewChats = Completer<void>();
+      final gone = refused(
+        turns.saveTemporary(chatId),
+        ConduitErrorCodes.notFound,
+      );
+      await owui.chats.newChatAsked.future;
+      final opened = <String?>[];
+      final open = turns
+          .scopeOf(chatId)!
+          .listen(activeConversationProvider, (_, now) => opened.add(now?.id));
+      addTearDown(open.close);
+      turns.temporary.delete(chatId);
+      made.complete();
+      await gone;
+      check(moved).isEmpty();
+      check(opened).not((it) => it.contains(owui.chats.stored.keys.single));
+      final list = runtime.container.read(conversationsProvider).requireValue;
+      check(list.map((chat) => chat.id))
+          .contains(owui.chats.stored.keys.single);
+    });
 
     test('a change to a chat\'s settings during Save Chat is refused, not '
         'answered as saved and lost', () async {
