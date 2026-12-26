@@ -11,9 +11,11 @@ import 'package:conduit_core/features/terminal/services/terminal_port_preview.da
 import 'package:conduit_core/features/terminal/services/terminal_service.dart';
 import 'package:conduit_core/features/terminal/services/terminal_shell.dart';
 import 'package:conduit_core/features/tools/providers/tools_providers.dart';
+import 'package:conduit_core/features/web_embed/html_file_page.dart';
 import 'package:conduit_core/network/conduit_user_agent.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/server_tls_http_client_factory.dart';
+import 'package:conduit_core/services/worker_manager.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:crypto/crypto.dart' show sha1;
@@ -57,6 +59,10 @@ final class _Handle {
   /// (`terminal.watch`): files first, then ports. Empty until watched.
   final List<TerminalEventsWatcher> watchers = <TerminalEventsWatcher>[];
 
+  /// The folder the terminal was last set to through this handle.
+  String? folder;
+  Future<void> settingFolder = Future<void>.value();
+
   /// The directory last asked to be watched, also while nothing could be.
   String? watched;
 
@@ -70,6 +76,9 @@ final class _Handle {
   /// What others opened through this handle and end with it
   /// ([TerminalsService.whileAttached]): a Computer view's relay.
   final List<Future<void> Function()> releases = <Future<void> Function()>[];
+
+  /// The shell its page shows.
+  TerminalShell? shell;
 
   /// Ends each shell open through this handle. With [taken], the window is
   /// told that it has the terminal no longer.
@@ -296,7 +305,8 @@ final class TerminalsService {
       );
     }
     final handle = '$_sessionNumber.${_newKey()}';
-    _handles[handle] = _Handle(session, server, scope, features);
+    _handles[handle] = _Handle(session, server, scope, features)
+      ..folder = cwd == null ? null : ensureTerminalDirectoryPath(cwd);
     final opening = terminalPortOpening(
       isDirect: server.isDirect,
       portProxy: portProxy,
@@ -306,6 +316,7 @@ final class TerminalsService {
       handle: handle,
       cwd: ensureTerminalDirectoryPath(cwd ?? '/'),
       supported: supported,
+      listsShells: supported && server.listsOwnShells(features),
       portsOpenIn: switch (opening) {
         TerminalPortOpening.preview => TerminalPortsOpen.preview,
         TerminalPortOpening.computer => TerminalPortsOpen.computer,
@@ -363,11 +374,20 @@ final class TerminalsService {
         path,
         sessionScopeId: h.scopeId,
       );
-      unawaited(
-        service
-            .setCwd(h.server, path, sessionScopeId: h.scopeId)
-            .catchError((Object _) {}),
-      );
+      // Only for another folder than the last: reading the same one again, as
+      // after a reconnect, would put back what somebody else set since.
+      if (h.folder != path) {
+        h.folder = path;
+        // One after the other: the last one asked for is the one it keeps.
+        h.settingFolder = h.settingFolder.then((_) async {
+          if (h.folder != path || !identical(h.account, _session())) return;
+          try {
+            await service.setCwd(h.server, path, sessionScopeId: h.scopeId);
+          } on Object {
+            if (h.folder == path) h.folder = null;
+          }
+        });
+      }
       return entries;
     });
     final sorted = [...entries]
@@ -408,23 +428,54 @@ final class TerminalsService {
     }
   }
 
-  Future<TerminalFileContent> read(TerminalPath request) async {
-    final result = await _inItsSession(
-      request.handle,
-      (h) => _service().readFile(
-        h.server,
-        request.path,
-        sessionScopeId: h.scopeId,
-      ),
-    );
-    final bytes = result.bytes;
-    return TerminalFileContent(
-      name: result.fileName,
-      contentType: result.contentType,
-      path: result.path,
-      text: result.text,
-      base64: bytes == null ? null : base64Encode(bytes),
-    );
+  Future<TerminalFileContent> read(TerminalPath request) =>
+      _inItsSession(request.handle, (h) async {
+        final file = await _service().readFile(
+          h.server,
+          request.path,
+          sessionScopeId: h.scopeId,
+        );
+        final bytes = file.bytes;
+        return TerminalFileContent(
+          name: file.fileName,
+          contentType: file.contentType,
+          path: file.path,
+          text: file.text,
+          base64: bytes == null ? null : base64Encode(bytes),
+          html: await _html(file),
+        );
+      });
+
+  Future<TerminalHtmlFile?> _html(TerminalFileReadResult file) async {
+    final text = file.text;
+    if (text == null ||
+        !isHtmlFile(name: file.fileName, contentType: file.contentType)) {
+      return null;
+    }
+    if (text.length > kHtmlFilePageMaxLength) {
+      return const TerminalHtmlFile(tooLong: true);
+    }
+    try {
+      return TerminalHtmlFile(
+        missesParts: await _container
+            .read(workerManagerProvider)
+            .schedule(
+              htmlFileLoadsOtherFiles,
+              text,
+              debugLabel: 'html_file_page',
+            ),
+      );
+    } catch (error, stackTrace) {
+      // The text is there: the file opens, and its page with no word on
+      // what that lacks.
+      DebugLogger.error(
+        'html-file-check-failed',
+        scope: 'daemon/terminals',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return const TerminalHtmlFile();
+    }
   }
 
   Future<TerminalFileContent> download(TerminalPath request) async {
@@ -635,12 +686,58 @@ final class TerminalsService {
   // The shell
   // ---------------------------------------------------------------------------
 
+  /// The live shells of the handle's page, newest first. A server whose list
+  /// may not be the account's own isn't asked.
+  Future<TerminalShells> shells(String handle) =>
+      _inItsSession(handle, (h) async {
+        if (!h.server.listsOwnShells(h.features)) {
+          return const TerminalShells();
+        }
+        final live = await _service().runningShells(
+          h.server,
+          sessionScopeId: h.scopeId,
+        );
+        return TerminalShells(
+          shells: <TerminalShellDto>[
+            for (final shell in live)
+              TerminalShellDto(
+                id: shell.id,
+                startedAtMs: shell.startedAt?.millisecondsSinceEpoch,
+                program: shell.program,
+                shown: shell.id == h.shell?.session.sessionId,
+              ),
+          ],
+        );
+      });
+
+  /// Ends a shell the server lists for the handle's page; one it doesn't is
+  /// gone already, or not the page's.
+  Future<void> endShell(TerminalShellRef request) =>
+      _inItsSession(request.handle, (h) async {
+        if (!h.server.listsOwnShells(h.features)) return;
+        final service = _service();
+        final live = await service.liveShells(
+          h.server,
+          sessionScopeId: h.scopeId,
+        );
+        _requireSession(h.account);
+        if (!live.any((shell) => shell.id == request.shellId)) return;
+        await service.endShell(
+          h.server,
+          request.shellId,
+          sessionScopeId: h.scopeId,
+        );
+      });
+
   /// Whether [handle] names a terminal, so the tunnel route can refuse
   /// before upgrading.
   bool knows(String handle) => _handles.containsKey(handle);
 
-  /// Joins [window] to the page's shell on the handle's server, or a new one
-  /// ([TerminalShell]).
+  /// Joins [window] to the shell of the handle's server that was [chosen], or
+  /// closes it; with none chosen, to the page's [last] or newest one, or a new
+  /// one ([TerminalShell]). `{"type":"shell","id":"…","keeps":true}` names it,
+  /// and says whether it goes on without the window, before the first that is
+  /// heard of it.
   ///
   /// The daemon opens the session, connects, and sends the credential as
   /// the first frame. After that it is a pipe: the window's keystrokes go
@@ -648,7 +745,12 @@ final class TerminalsService {
   /// the shell's output comes back unchanged. What a joined shell said before
   /// comes between `{"type":"replay","on":true}` and the same with false.
   /// Either end closing closes the other.
-  Future<void> tunnel(String handle, StreamChannel<dynamic> window) async {
+  Future<void> tunnel(
+    String handle,
+    StreamChannel<dynamic> window, {
+    String? chosen,
+    String? last,
+  }) async {
     final h = _handles[handle];
     if (h == null) {
       await _closeWith(window, 4404, 'no such terminal');
@@ -670,7 +772,10 @@ final class TerminalsService {
         // A renewal of that session may have landed during the waits.
         token: () => latestOfSession(opened, _token(h.server)),
         requireCurrent: () => _requireSession(link.account),
+        chosen: chosen,
+        last: last,
       );
+      h.shell = shell;
     } on Object catch (error) {
       DebugLogger.warning(
         'terminal connect failed: $error',
@@ -689,6 +794,7 @@ final class TerminalsService {
     void finish({bool taken = false}) {
       if (done.isCompleted) return;
       done.complete();
+      if (identical(h.shell, shell)) h.shell = null;
       unawaited(shell.close());
       unawaited(
         taken
@@ -711,8 +817,20 @@ final class TerminalsService {
       cancelOnError: true,
     );
     var replay = false;
+    String? named;
     final fromShell = shell.output.listen(
       (output) {
+        final id = shell.session.sessionId;
+        if (id != named) {
+          named = id;
+          window.sink.add(
+            jsonEncode(<String, Object>{
+              'type': 'shell',
+              'id': id,
+              'keeps': shell.goesOn,
+            }),
+          );
+        }
         if (output.replay != replay) {
           replay = output.replay;
           window.sink.add(

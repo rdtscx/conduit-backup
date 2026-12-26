@@ -13,6 +13,16 @@ void _configureServerDio(_ApiServiceBase api, Dio dio, {String? userAgent}) =>
       routerFor: api.routerFor,
     );
 
+/// Whether [response], to `/api/config`, has the fields Open WebUI always
+/// returns there.
+bool _isOpenWebUiConfig(Response<dynamic> response) =>
+    response.statusCode == 200 &&
+    switch (response.data) {
+      {'status': true, 'version': final String version, 'features': Map()} =>
+        version.isNotEmpty,
+      _ => false,
+    };
+
 mixin _HealthApi on _ApiServiceBase {
   /// Warms the service-wide Dio pool so the first real request (often a chat
   /// completion) does not pay DNS/TCP/TLS handshake latency. [checkHealth]
@@ -126,6 +136,9 @@ mixin _HealthApi on _ApiServiceBase {
   ///
   /// Set [throwOnConnectionError] when the caller needs to show the exact
   /// transport failure instead of a collapsed [HealthCheckResult.unreachable].
+  ///
+  /// An http address that only sends the app on to its https one is no proxy:
+  /// what answers there is looked at in its place, and a proxy there is one.
   Future<HealthCheckResult> checkHealthWithProxyDetection({
     bool throwOnConnectionError = false,
   }) async {
@@ -150,6 +163,18 @@ mixin _HealthApi on _ApiServiceBase {
         '/health',
         options: Options(responseType: ResponseType.stream),
       );
+      if (redirectsToHttps(response)) {
+        final secure = response.requestOptions.uri.replace(
+          scheme: 'https',
+          port: 443,
+        );
+        await _cancelPublicHealthResponse(response);
+        response = null;
+        response = await tempDio.getUri<dynamic>(
+          secure,
+          options: Options(responseType: ResponseType.stream),
+        );
+      }
       final statusCode = response.statusCode ?? 0;
 
       DebugLogger.log(
@@ -309,31 +334,16 @@ mixin _HealthApi on _ApiServiceBase {
   ///
   /// Returns `BackendConfig` if the server is valid, `null` otherwise.
   /// This combines server verification and config fetching in a single call.
-  Future<BackendConfig?> verifyAndGetConfig() async {
+  /// Without [withAudio] the server isn't asked for its audio config and voices.
+  Future<BackendConfig?> verifyAndGetConfig({bool withAudio = true}) async {
     try {
-      final response = await _dio.get('/api/config');
-      if (response.statusCode != 200) {
-        return null;
-      }
+      final response = await _sharedGet('/api/config');
+      if (!_isOpenWebUiConfig(response)) return null;
 
-      final data = response.data;
-      if (data is! Map<String, dynamic>) {
-        return null;
-      }
-
-      // Check for OpenWebUI-specific fields
-      // The /api/config endpoint always returns these fields on OpenWebUI
-      final hasStatus = data['status'] == true;
-      final hasVersion =
-          data['version'] is String && (data['version'] as String).isNotEmpty;
-      final hasFeatures = data['features'] is Map;
-
-      if (!hasStatus || !hasVersion || !hasFeatures) {
-        return null;
-      }
-
+      final data = response.data as Map<String, dynamic>;
       _setChatRequestMetadataFormatFromVersion(data['version']);
       _setMemoryDefaultFromConfig(data);
+      if (!withAudio) return BackendConfig.fromJson(data);
       return await _enrichBackendConfigWithAudioConfig(
         BackendConfig.fromJson(data),
       );
@@ -352,6 +362,9 @@ mixin _HealthApi on _ApiServiceBase {
   /// The server's `/api/config`, enriched by its audio config and voices
   /// unless [withAudio] is false (for a caller that needs only the
   /// config's own flags, and shouldn't wait on the audio reads).
+  ///
+  /// Every request here begins after this call, so the answer shows what the
+  /// caller may know to have changed.
   Future<BackendConfig?> getBackendConfig({
     ApiAuthSnapshot? authSnapshot,
     bool withAudio = true,
@@ -379,10 +392,12 @@ mixin _HealthApi on _ApiServiceBase {
     required void Function() onAnswered,
     required bool withAudio,
   }) async {
+    final since = _sharedReadsBegun;
     try {
-      final response = await _dio.get(
+      final response = await _sharedGet(
         '/api/config',
-        options: _withAuthSnapshot(Options(), authSnapshot),
+        authSnapshot: authSnapshot,
+        since: since,
       );
       final data = response.data;
       Map<String, dynamic>? jsonMap;
@@ -404,6 +419,7 @@ mixin _HealthApi on _ApiServiceBase {
       return await _enrichBackendConfigWithAudioConfig(
         BackendConfig.fromJson(jsonMap),
         authSnapshot: authSnapshot,
+        since: since,
       );
     } on DioException catch (e, stackTrace) {
       _traceApi('Backend config request failed: $e');
@@ -428,7 +444,7 @@ mixin _HealthApi on _ApiServiceBase {
 
   Future<ServerAboutInfo> getServerAboutInfo() async {
     final results = await Future.wait<dynamic>([
-      _dio.get('/api/config').then((response) => response.data),
+      _sharedGet('/api/config').then((response) => response.data),
       (() async {
         try {
           return (await _dio.get('/api/version')).data;

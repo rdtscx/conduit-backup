@@ -4,9 +4,10 @@
 //! * [`emulator`]: `alacritty_terminal` behind a lock, no GPUI.
 //! * [`keys`]: keystrokes as the shell reads them.
 //! * [`console`]: the screen and its shell.
-//! * [`pane`]: a server's pane (console or files, ports, status).
+//! * [`pane`]: a server's pane (console or files, ports, status);
+//!   [`shells`]: its shells that run on the server.
 //! * [`files`], [`viewer`]: the file browser and showing a file; [`names`]:
-//!   how a file's name is shown.
+//!   how a file's name is shown; [`html_page`]: an HTML file as a page.
 //! * [`preview`]: a listening port's page in a window.
 //! * [`chat`]: the terminal inside a chat (a shown file, Computer, the
 //!   composer's Terminal section); [`computer`]: the Computer viewer, of a
@@ -20,11 +21,13 @@ pub mod computer_target;
 pub mod console;
 pub mod emulator;
 pub mod files;
+pub mod html_page;
 pub mod keys;
 pub mod names;
 pub mod pane;
 pub mod pdf;
 pub mod preview;
+pub mod shells;
 pub mod viewer;
 
 /// Closes the Computer viewer and every port preview: both reach the last

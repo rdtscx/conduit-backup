@@ -307,11 +307,11 @@
   "customHeaders": "Benutzerdefinierte Header",
   "customHeadersDescription": "Füge benutzerdefinierte HTTP-Header für Authentifizierung, API-Schlüssel oder spezielle Serveranforderungen hinzu.",
   "savedHeadersNotSent": "Wird nicht an diesen Server gesendet und beim Speichern entfernt: {names}. Füge es erneut hinzu, wenn er es braucht.",
-  "allowSelfSignedCertificates": "Selbstsignierten Zertifikaten vertrauen",
+  "allowSelfSignedCertificates": "Nicht verifiziertes Zertifikat zulassen",
   "@allowSelfSignedCertificates": {
     "description": "Schalterbeschriftung zum Zulassen selbstsignierter TLS-Zertifikate für den konfigurierten Server."
   },
-  "allowSelfSignedCertificatesDescription": "Akzeptiere das TLS-Zertifikat dieses Servers auch dann, wenn es selbstsigniert ist. Aktiviere diese Option nur für Server, denen du vertraust.",
+  "allowSelfSignedCertificatesDescription": "Akzeptiert ein Zertifikat, das dieses Gerät nicht verifizieren kann. Das schwächt die Sicherheit der Verbindung; aktiviere es nur für einen Server und ein Netzwerk unter deiner Kontrolle.",
   "@allowSelfSignedCertificatesDescription": {
     "description": "Hilfetext, der die Risiken beim Aktivieren des Schalters für selbstsignierte Zertifikate erklärt."
   },
@@ -1339,6 +1339,19 @@
   "@terminalConnectingStatus": {
     "description": "Status label shown while the terminal connection is being established."
   },
+  "terminalShells": "Shells",
+  "terminalShellsNote": "Eine Shell läuft auf dem Server, bis du sie beendest, auch wenn ihre Seite geschlossen ist.",
+  "terminalShellsNone": "Für diese Seite laufen keine Shells.",
+  "terminalShellsFailed": "Die laufenden Shells konnten nicht aufgelistet werden.",
+  "terminalShellUnnamed": "Shell",
+  "terminalShellStarted": "Gestartet: {when}",
+  "terminalShellShown": "Wird angezeigt",
+  "terminalEndShell": "Shell beenden",
+  "terminalEndShellTitle": "Diese Shell beenden?",
+  "terminalEndShellMessage": "Alles, was darin läuft, wird beendet. Das lässt sich nicht rückgängig machen.",
+  "terminalEndShellFailed": "Die Shell konnte nicht beendet werden.",
+  "terminalOpenShellFailed": "Diese Shell kann nicht geöffnet werden. Möglicherweise wurde sie beendet.",
+  "terminalShellStillRuns": "Die Shell läuft auf dem Server weiter.",
   "terminalUploadAction": "Hochladen",
   "@terminalUploadAction": {
     "description": "Action label for uploading a file into the terminal workspace."
@@ -1540,7 +1553,7 @@
   "personalizationSubtitle": "Standardmodell, persönlicher Prompt und Erinnerungen",
   "defaultImageGenerationModel": "Standardmodell für die Bildgenerierung",
   "defaultImageGenerationModelDescription": "Gib die ID eines OpenRouter-Bildmodells ein. Leer lassen, um den OpenRouter-Standard zu verwenden.",
-  "openRouterDefaultImageGenerationModel": "OpenRouter-Standard (openai/gpt-5-image)",
+  "openRouterDefaultImageGenerationModel": "OpenRouter-Standard (openai/gpt-5.4-image-2)",
   "yourSystemPrompt": "Dein System-Prompt",
   "yourSystemPromptDescription": "Lege einen persönlichen System-Prompt fest, den Open WebUI auf deine Chats anwendet.",
   "memoryTitle": "Erinnerung",
@@ -3187,6 +3200,7 @@
   "backgroundServiceChannelName": "Hintergrunddienst",
   "backgroundServiceChannelDescription": "Hintergrunddienst für Conduit",
   "assistantSummarizePage": "Seite zusammenfassen",
+  "assistantScreenNotSent": "Dein Bildschirminhalt wurde nicht gesendet. Öffne den gewünschten Chat und frag noch einmal.",
   "assistantAskAboutPage": "Zur Seite fragen",
   "shareImportInterrupted": "Der Import der geteilten Inhalte wurde unterbrochen. Bitte teile die Dateien erneut.",
   "shareImportTimedOut": "Conduit wartet nicht mehr auf die geteilten Dateien. Sie können noch ankommen. Sieh im Chat nach, bevor du sie erneut teilst.",
@@ -3416,7 +3430,7 @@
   "directConnectionError": "Fehler der Direktverbindung",
   "directAttachmentUnsupported": "Dieses direkte Modell unterstützt diesen Anhang nicht.",
   "backendChooserOpenWebUITitle": "Open WebUI",
-  "hermesMemoryKeyDescription": "Der Memory-Schlüssel ordnet dir das Langzeitgedächtnis des Agenten zu (X-Hermes-Session-Key). Wenn du dieses Feld leer lässt, wird beim ersten Chat automatisch ein stabiler Schlüssel erzeugt.",
+  "hermesMemoryKeyDescription": "Hält das Langzeitgedächtnis für dieses Gerät getrennt. Wenn du das Feld leer lässt, erstellt Conduit einen Schlüssel.",
   "moreModels": "Weitere Modelle",
   "reasoningEffort": "Denkaufwand",
   "reasoningEffortLow": "Niedrig",
@@ -3484,7 +3498,7 @@
   "directApiKeyPlaceholder": "API-Schlüssel eingeben",
   "hermesOnboardingFailed": "Die Hermes-Einrichtung konnte nicht abgeschlossen werden. Prüfe den sicheren Speicher und versuche es erneut.",
   "hermesConnectionDetailsTitle": "Verbindungsdetails",
-  "hermesMemoryKeyShortDescription": "Ordnet das Langzeitgedächtnis des Agenten dir zu. Leer lassen, damit Conduit einen Schlüssel erstellt.",
+  "hermesMemoryKeyShortDescription": "Ordnet das Langzeitgedächtnis dir zu.",
   "hermesConnectAction": "Hermes verbinden",
   "hermesToolCount": "{count, plural, =1{1 Werkzeug} other{{count} Werkzeuge}}",
   "@hermesToolCount": {"placeholders":{"count":{"type":"int"}}},
@@ -3507,8 +3521,8 @@
   "hermesSwitchToNativeSignIn": "Zu „Mit Hermes anmelden“ wechseln",
   "hermesNativeSignInOffer": "Dieser Server bietet auch „Mit Hermes anmelden“ an, das sich direkt verbindet statt über die Dashboard-Seite. Du meldest dich noch einmal an; die Chats und Einstellungen dieser Verbindung bleiben erhalten.",
   "hermesDashboardSignIn": "Dashboard-Anmeldung öffnen",
-  "hermesGatewayAccessHeaders": "Gateway-Zugriffsheader",
-  "hermesGatewayAccessHeadersHelp": "Optionale Header für ein geschütztes Hermes-Dashboard.",
+  "hermesGatewayAccessHeaders": "Header und Zertifikate",
+  "hermesGatewayAccessHeadersHelp": "Eigene Anfrage-Header und TLS-Vertrauen für einen geschützten Hermes-Server.",
   "hermesDesktopGateway": "Desktop Gateway",
   "hermesReloadSkills": "Skills neu laden",
   "hermesNoInstalledSkills": "Keine installierten Skills",
@@ -3739,7 +3753,7 @@
   "@hermesJobLastRan": {"description": "Under a Hermes scheduled agent's schedule when Hermes names no next run: when it ran last. {time} is the short date and time.", "placeholders": {"time": {"type": "String"}}},
   "hermesJobNextRunUnknown": "Nächste Ausführung nicht gemeldet",
   "@hermesJobNextRunUnknown": {"description": "Under a Hermes scheduled agent's schedule when Hermes names neither a next nor a last run."},
-  "hermesMemoryKeyFieldLabel": "Speicherschlüssel",
+  "hermesMemoryKeyFieldLabel": "Gedächtnisschlüssel",
   "hermesSessionDeleteFailed": "Die Unterhaltung konnte nicht gelöscht werden.",
   "hermesSessionDeleteMessage": "Diese Hermes-Unterhaltung löschen? Dies kann nicht rückgängig gemacht werden.",
   "hermesSessionDeleteTitle": "Unterhaltung löschen",
@@ -4437,6 +4451,24 @@
   "chatCompareSecondModel": "Zweites Modell",
   "chatCompareChooseModel": "Modell auswählen",
   "chatCompareStart": "Vergleichen",
+  "chatCompareOnlySearches": "Nur {model} sucht im Web.",
+  "@chatCompareOnlySearches": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
+  "chatCompareOnlyDraws": "Nur {model} erstellt Bilder.",
+  "@chatCompareOnlyDraws": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
   "chatCompareErrorUnavailable": "Der Modellvergleich ist in diesem Chat nicht verfügbar.",
   "chatCompareErrorModelUnavailable": "{count, plural, one{{models} ist auf diesem Server nicht verfügbar.} other{{models} sind auf diesem Server nicht verfügbar.}}",
   "@chatCompareErrorModelUnavailable": {
@@ -4602,6 +4634,10 @@
   "hermesSwitchConnectionTitle": "Verbindung wechseln",
   "hermesSwitchConnectionPromptTitle": "Zu {name} wechseln?",
   "hermesSwitchConnectionPromptMessage": "Die Hermes-Sitzung dieses Chats gehört zu {name}. Wechsle, um sie fortzusetzen, oder behalte die aktuelle Verbindung, um eine neue Sitzung zu beginnen.",
+  "hermesKeepCurrentWithoutHistory": "Die neue Sitzung beginnt ohne die bisherigen Nachrichten des Chats, weil sie dieser Verbindung nicht übergeben werden können.",
+  "hermesConnectionRemovedPromptTitle": "Mit {name} fortfahren?",
+  "hermesConnectionRemovedPromptMessage": "Die Hermes-Verbindung dieses Chats wurde entfernt oder führt jetzt zu einem anderen Server.",
+  "hermesConnectionRemovedSendsHistory": "Wenn du fortfährst, wird alles, was in diesem Chat bisher gesagt wurde, an {name} gesendet und dort eine neue Sitzung damit begonnen.",
   "hermesSwitchConnectionConfirm": "Wechseln",
   "hermesKeepCurrentConnection": "Aktuelle behalten",
   "hermesModelSwitchConfirmTitle": "Zu {model} wechseln?",
@@ -4658,6 +4694,7 @@
   "serverHttpsOfferMessage": "Dieser Server antwortet unter {address}. Nur dort lassen sich Nachrichten senden und Bilder anzeigen, und deine Anmeldung wird verschlüsselt übertragen.",
   "serverHttpsOfferAccept": "https verwenden",
   "serverHttpsOfferDecline": "Bei http bleiben",
+  "signInHttpsNeeded": "Dieser Server leitet die App an {address} weiter. Ein Passwort lässt sich nur dort verwenden, wo es verschlüsselt übertragen wird.",
   "chatHandoffPromptTitle": "Zu {model} wechseln?",
   "chatHandoffPromptMessage": "Dein Server schlägt vor, in einem neuen Chat mit {model} weiterzumachen. Eine vorgeschlagene Nachricht wartet im Eingabefeld, bis du sie sendest.",
   "chatHandoffStartNewChat": "Neuen Chat starten",
@@ -4795,6 +4832,10 @@
   "computerTypeText": "Auf dem Computer tippen",
   "computerSend": "Senden",
   "computerZoom": "Vergrößern",
+  "temporaryChatsTurnedOff": "Dein Server hat temporäre Chats für dein Konto ausgeschaltet.",
+  "temporaryChatNotAllowed": "Dein Server hat temporäre Chats für dein Konto ausgeschaltet. Schalte den temporären Chat aus, um zu senden.",
+  "temporaryChatCannotGoOn": "Dein Server hat temporäre Chats für dein Konto ausgeschaltet. Speichere den Chat, um mit diesem Modell zu senden, oder wähle ein Modell, das nicht von diesem Server ist.",
+  "temporaryChatFileNotUploaded": "Dein Server hat temporäre Chats für dein Konto ausgeschaltet, deshalb wurde diese Datei nicht hochgeladen. Entferne sie bei ausgeschaltetem temporären Chat und füge sie erneut hinzu.",
   "libreChatTemporaryChatOff": "LibreChat speichert jeden Chat. Schalte den temporären Chat aus, um zu senden.",
   "libreChatTitle": "LibreChat",
   "libreChatBetaLabel": "Beta",
@@ -5762,6 +5803,8 @@
   "hermesFilesOnlyForHermesModels": "Für Hermes hinzugefügte Dateien gehen nur an Hermes. Wähle ein Hermes-Modell oder entferne sie.",
   "fileRefusalImagesNotTaken": "Dieser Hermes-Server kann keine Bilder lesen. Entferne sie, um deine Nachricht zu senden.",
   "fileRefusalModelReadsNoImages": "Dieses Modell liest keine Bilder. Entferne das Bild oder wähle ein Modell, das Bilder liest.",
+  "fileRefusalImageModelTakesNoImages": "Das Modell für die Bildgenerierung macht Bilder nur aus Worten. Entferne das Bild oder wähle in den Einstellungen ein anderes Modell für die Bildgenerierung.",
+  "fileRefusalPictureNeedsWords": "Schreib, was das Bild zeigen soll. Das Modell für die Bildgenerierung kann nicht allein mit einem angehängten Bild arbeiten.",
   "fileRefusalPdfNotTaken": "Dieser Hermes-Server kann keine PDFs lesen. Hänge stattdessen eine Text- oder DOCX-Datei an.",
   "fileRefusalTooManyImages": "{count, plural, one{Du kannst 1 Bild anhängen.} other{Du kannst bis zu {count} Bilder anhängen.}}",
   "fileRefusalTooManyFiles": "{count, plural, one{Du kannst 1 Datei anhängen.} other{Du kannst bis zu {count} Dateien anhängen.}}",
@@ -5794,6 +5837,12 @@
   "artifactTooLarge": "Diese Seite ist zu groß, um hier angezeigt zu werden.",
   "artifactNotOpened": "Diese Seite konnte nicht geöffnet werden.",
   "artifactWebViewTooOld": "Die Webansicht dieses Geräts ist zu alt, um die Seite sicher anzuzeigen. Eine Aktualisierung von Android System WebView kann helfen.",
+  "artifactNoTools": "Diese Seite kann deine Tools hier nicht verwenden. Öffne sie dafür in einem Browser.",
+  "artifactSaveOffline": "Eine Änderung wurde nicht gespeichert, weil dein Server nicht erreichbar ist.",
+  "artifactSaveUnknown": "Es ist nicht bekannt, ob eine Änderung gespeichert wurde, weil dein Server nicht geantwortet hat. Prüfe sie, sobald dein Server erreichbar ist.",
+  "artifactSaveNotAllowed": "Änderungen werden nicht gespeichert. Dieses Konto darf diese Seite öffnen, aber nicht ändern.",
+  "artifactSaveDeclined": "Änderungen werden nicht gespeichert, wie du es gewählt hast. Um es zu erlauben, schließe diese Seite und öffne sie erneut.",
+  "artifactSaveFailed": "Eine Änderung wurde nicht gespeichert.",
   "answerErrorUnreachable": "{name} ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
   "answerErrorTimedOut": "{name} hat zu lange für die Antwort gebraucht. Versuche es erneut.",
   "answerErrorCutOff": "Die Antwort ist abgebrochen, bevor sie fertig war. Versuche es erneut.",
@@ -5805,6 +5854,7 @@
   "answerErrorServerProblem": "Bei {name} gibt es gerade ein Problem. Versuche es später erneut.",
   "answerErrorRefused": "{name} hat diese Nachricht nicht angenommen. Versuche es erneut oder wähle ein anderes Modell.",
   "answerErrorModelUnavailable": "Dieses Modell ist bei {name} nicht verfügbar. Wähle ein anderes Modell.",
+  "answerErrorImageModelUnavailable": "{name} hat dieses Modell für die Bildgenerierung nicht. Wähle in den Einstellungen unter „Standardmodell für die Bildgenerierung“ ein anderes.",
   "answerErrorChatTooLong": "Dieser Chat ist zu lang für das Modell. Beginne einen neuen Chat oder wähle ein anderes Modell.",
   "answerErrorDeclined": "{name} hat die Antwort darauf abgelehnt. Ändere deine Nachricht und versuche es erneut.",
   "answerErrorUnreadable": "Die Antwort von {name} konnte nicht gelesen werden. Versuche es erneut oder wähle ein anderes Modell.",
@@ -5916,7 +5966,7 @@
   "tailscaleTailnetLabel": "Tailnet",
   "tailscaleIpLabel": "Tailscale-IP",
   "tailscaleAddressCopied": "Adresse kopiert",
-  "tailscalePrivacyNote": "Wenn aktiviert, verbindet sich Conduit mit der Tailscale-Steuerungsebene und DERP-Relays (oder Ihrem eigenen Headscale-Server). Tailscale-Telemetrieprotokollierung ist deaktiviert und Knotenschlüssel bleiben im sicheren Speicher Ihres Geräts.",
+  "tailscalePrivacyNote": "Wenn aktiviert, verbindet sich Conduit mit der Tailscale-Steuerungsebene und DERP-Relays (oder deinem eigenen Headscale-Server). Tailscale-Telemetrieprotokollierung ist deaktiviert und Knotenschlüssel bleiben im sicheren Speicher deines Geräts.",
   "settingsRowNotAvailable": "In dieser Version nicht verfügbar",
   "chatShareUnavailableOnDevice": "Dieser Chat ist nur auf diesem Gerät gespeichert und hat daher keinen Link zum Teilen.",
   "chatShareUnavailableTemporary": "Ein temporärer Chat wird nicht gespeichert und hat daher keinen Link zum Teilen.",

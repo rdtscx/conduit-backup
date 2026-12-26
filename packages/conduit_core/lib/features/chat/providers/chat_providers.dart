@@ -98,7 +98,7 @@ import 'package:conduit_core/features/librechat/models/librechat_share.dart';
 import 'package:conduit_core/features/librechat/models/librechat_tools.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_composer_providers.dart';
 import 'package:conduit_core/features/chat/services/chat_turn_gate.dart'
-    show ChatTurnHolds, chatTurnHoldsProvider, whileChatHeldByCore;
+    show whileChatHeldByCore;
 import 'package:conduit_core/features/librechat/models/librechat_transport.dart';
 import 'package:conduit_core/features/librechat/models/librechat_account.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart';
@@ -211,7 +211,7 @@ import 'package:conduit_markdown/conduit_markdown.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 
 import 'package:conduit_core/features/chat/utils/file_utils.dart'
-    show isImageFileRecord;
+    show declaredFileType, isImageFileRecord;
 import 'package:conduit_core/features/chat/utils/follow_ups_socket_event.dart';
 import 'package:conduit_core/features/chat/utils/chat_share_url.dart';
 
@@ -225,6 +225,7 @@ import 'package:conduit_core/features/hermes/models/hermes_model.dart';
 
 import 'package:conduit_core/features/hermes/controllers/hermes_busy_turn_controller.dart';
 
+import 'package:conduit_core/features/hermes/providers/hermes_connection_switch_prompt.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_background_work_providers.dart'
     show chatSessionScopedHermesWorkOverrides;
@@ -308,8 +309,11 @@ import 'package:conduit_core/features/chat/services/chat_backup.dart'
     show ChatImportPreview, prepareChatImport;
 import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart';
 import 'package:conduit_core/features/chat/services/chat_branch_service.dart';
+import 'package:conduit_core/features/chat/services/code_execution.dart'
+    show chatIsOpenWebUis;
 import 'package:conduit_core/features/chat/services/chat_data_controls.dart';
 import 'package:conduit_core/features/chat/services/chat_comparison_service.dart';
+import 'package:conduit_core/features/chat/services/comparison_features.dart';
 import 'package:conduit_core/features/chat/services/chat_history_reader.dart';
 import 'package:conduit_core/features/chat/composer/launch_hold.dart';
 import 'package:conduit_core/features/chat/providers/attached_files_provider.dart';
@@ -333,12 +337,14 @@ part 'chat_attachments.dart';
 part 'chat_branch_controller.dart';
 part 'chat_capability_providers.dart';
 part 'chat_comparison_controller.dart';
+part 'chat_comparison_features.dart';
 part 'chat_composer_providers.dart';
 part 'chat_context_readers.dart';
 part 'chat_continue_response.dart';
 part 'chat_conversation_mutations.dart';
 part 'chat_data_controls_controller.dart';
 part 'chat_direct_routing.dart';
+part 'chat_direct_send_checks.dart';
 part 'chat_direct_turns.dart';
 part 'chat_direct_completion.dart';
 part 'chat_earlier_messages.dart';
@@ -353,9 +359,11 @@ part 'chat_hermes_projection_store.dart';
 part 'chat_hermes_prompts.dart';
 part 'chat_hermes_push_watch.dart';
 part 'chat_hermes_replay.dart';
+part 'chat_hermes_session_cleanup.dart';
 part 'chat_hermes_turns.dart';
 part 'chat_librechat_completions.dart';
 part 'chat_librechat_pauses.dart';
+part 'chat_librechat_runs.dart';
 part 'chat_librechat_turns.dart';
 part 'chat_message_structure.dart';
 part 'chat_model_controls.dart';

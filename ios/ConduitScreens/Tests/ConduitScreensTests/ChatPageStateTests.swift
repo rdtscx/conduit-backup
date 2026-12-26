@@ -369,6 +369,8 @@ final class ChatComposerRulesTests: XCTestCase {
     XCTAssertEqual(
       reason(.unsupported, ["reason": "libreChatTemporaryChat"]), .libreChatTemporary,
       "not a missing model")
+    XCTAssertEqual(
+      reason(.unsupported, ["reason": "temporaryChatNotAllowed"]), .temporaryNotAllowed)
     XCTAssertEqual(reason(.unsupported), .noModels)
     XCTAssertEqual(reason(.unsupported, ["reason": "aLaterReason"]), .failed, "not a missing model")
     XCTAssertEqual(reason(.unauthenticated), .notReady)
@@ -630,7 +632,7 @@ final class ChatComposerRulesTests: XCTestCase {
     let file = try sharedCases("footer_actions.json")
     let base = file["base"] as! [String: Any]
     let cases = file["cases"] as! [[String: Any]]
-    XCTAssertEqual(cases.count, 27)
+    XCTAssertEqual(cases.count, 29)
     for testCase in cases {
       let name = testCase["name"] as! String
       let facts = base.merging(testCase["facts"] as! [String: Any]) { $1 }
@@ -644,6 +646,7 @@ final class ChatComposerRulesTests: XCTestCase {
           copyAvailable: fact("copyAvailable"), deleteAvailable: fact("deleteAvailable"),
           hasError: fact("hasError"), hasText: fact("hasText"),
           textLooksLikeError: fact("textLooksLikeError"), hasMessageId: fact("hasMessageId"),
+          readAloudPermitted: fact("readAloudPermitted"),
           ttsInitialized: fact("ttsInitialized"), ttsAvailable: fact("ttsAvailable"),
           ttsActiveHere: fact("ttsActiveHere"), ttsPlaying: fact("ttsPlaying"),
           preparingTts: fact("preparingTts"), mergeRunningHere: fact("mergeRunningHere"),

@@ -1300,11 +1300,11 @@
     "description": "Helper text explaining use-cases for custom headers."
   },
   "savedHeadersNotSent": "このサーバーには送信されず、保存すると削除されます: {names}。必要な場合は、もう一度追加してください。",
-  "allowSelfSignedCertificates": "自己署名証明書を信頼",
+  "allowSelfSignedCertificates": "未検証の証明書を許可",
   "@allowSelfSignedCertificates": {
     "description": "Toggle label that allows trusting self-signed TLS certificates for the configured server."
   },
-  "allowSelfSignedCertificatesDescription": "自己署名であっても、このサーバーの TLS 証明書を受け入れます。信頼できるサーバーでのみ有効にしてください。",
+  "allowSelfSignedCertificatesDescription": "このデバイスで検証できない証明書を受け入れます。接続の安全性が下がるため、自分で管理しているサーバーとネットワークでのみ有効にしてください。",
   "@allowSelfSignedCertificatesDescription": {
     "description": "Helper text clarifying the risks of enabling the self-signed certificate toggle."
   },
@@ -3053,6 +3053,19 @@
   "@terminalConnectingStatus": {
     "description": "Status label shown while the terminal connection is being established."
   },
+  "terminalShells": "シェル",
+  "terminalShellsNote": "シェルは、ページを閉じていても、終了するまでサーバーで動き続けます。",
+  "terminalShellsNone": "このページで実行中のシェルはありません。",
+  "terminalShellsFailed": "実行中のシェルを一覧にできませんでした。",
+  "terminalShellUnnamed": "シェル",
+  "terminalShellStarted": "開始: {when}",
+  "terminalShellShown": "表示中",
+  "terminalEndShell": "シェルを終了",
+  "terminalEndShellTitle": "このシェルを終了しますか?",
+  "terminalEndShellMessage": "中で実行中のものはすべて停止します。この操作は取り消せません。",
+  "terminalEndShellFailed": "シェルを終了できませんでした。",
+  "terminalOpenShellFailed": "このシェルを開けません。終了している可能性があります。",
+  "terminalShellStillRuns": "シェルはサーバーで動き続けています。",
   "terminalUploadAction": "アップロード",
   "@terminalUploadAction": {
     "description": "Action label for uploading a file into the terminal workspace."
@@ -3448,7 +3461,7 @@
   "personalizationSubtitle": "デフォルトモデル、個人プロンプト、メモリ",
   "defaultImageGenerationModel": "デフォルトの画像生成モデル",
   "defaultImageGenerationModelDescription": "OpenRouter の画像モデル ID を入力します。空欄の場合は OpenRouter のデフォルトを使用します。",
-  "openRouterDefaultImageGenerationModel": "OpenRouter のデフォルト（openai/gpt-5-image）",
+  "openRouterDefaultImageGenerationModel": "OpenRouter のデフォルト（openai/gpt-5.4-image-2）",
   "yourSystemPrompt": "あなたのシステムプロンプト",
   "yourSystemPromptDescription": "Open WebUI がチャットに適用する個人用システムプロンプトを設定します。",
   "memoryTitle": "メモリ",
@@ -5018,6 +5031,7 @@
   "backgroundServiceChannelName": "バックグラウンドサービス",
   "backgroundServiceChannelDescription": "Conduit のバックグラウンドサービス",
   "assistantSummarizePage": "ページを要約",
+  "assistantScreenNotSent": "画面の内容は送信されませんでした。使いたいチャットを開いて、もう一度お試しください。",
   "assistantAskAboutPage": "ページについて質問",
   "shareImportInterrupted": "共有されたコンテンツの取り込みが中断されました。ファイルをもう一度共有してください。",
   "shareImportTimedOut": "共有されたファイルの待機を終了しました。あとから届く場合があるため、もう一度共有する前にチャットを確認してください。",
@@ -5315,7 +5329,7 @@
   "directApiKeyPlaceholder": "API キーを入力",
   "hermesOnboardingFailed": "Hermes の設定を完了できませんでした。セキュアストレージを確認して、もう一度お試しください。",
   "hermesConnectionDetailsTitle": "接続の詳細",
-  "hermesMemoryKeyShortDescription": "エージェントの長期記憶をあなたに関連付けます。空欄の場合は Conduit がキーを作成します。",
+  "hermesMemoryKeyShortDescription": "長期メモリをあなたに関連付けます。",
   "hermesConnectAction": "Hermes に接続",
   "hermesToolCount": "ツール {count} 個",
   "@hermesToolCount": {"placeholders":{"count":{"type":"int"}}},
@@ -5338,8 +5352,8 @@
   "hermesSwitchToNativeSignIn": "「Hermes でサインイン」に切り替える",
   "hermesNativeSignInOffer": "このサーバーは「Hermes でサインイン」にも対応しています。ダッシュボードのページを経由せず、直接接続します。もう一度サインインが必要ですが、この接続のチャットと設定はそのまま残ります。",
   "hermesDashboardSignIn": "ダッシュボードのサインインを開く",
-  "hermesGatewayAccessHeaders": "ゲートウェイアクセスヘッダー",
-  "hermesGatewayAccessHeadersHelp": "保護された Hermes ダッシュボード用の任意のヘッダーです。",
+  "hermesGatewayAccessHeaders": "ヘッダーと証明書",
+  "hermesGatewayAccessHeadersHelp": "保護された Hermes サーバー用のカスタムリクエストヘッダーと TLS の信頼設定です。",
   "hermesDesktopGateway": "Desktop Gateway",
   "hermesReloadSkills": "スキルを再読み込み",
   "hermesNoInstalledSkills": "インストール済みのスキルはありません",
@@ -6268,6 +6282,24 @@
   "chatCompareSecondModel": "2つ目のモデル",
   "chatCompareChooseModel": "モデルを選択",
   "chatCompareStart": "比較する",
+  "chatCompareOnlySearches": "Web を検索するのは {model} だけです。",
+  "@chatCompareOnlySearches": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
+  "chatCompareOnlyDraws": "画像を作成するのは {model} だけです。",
+  "@chatCompareOnlyDraws": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
   "chatCompareErrorUnavailable": "このチャットではモデルの比較を利用できません。",
   "chatCompareErrorModelUnavailable": "{count, plural, other{{models} はこのサーバーで利用できません。}}",
   "@chatCompareErrorModelUnavailable": {
@@ -6433,6 +6465,10 @@
   "hermesSwitchConnectionTitle": "接続を切り替え",
   "hermesSwitchConnectionPromptTitle": "{name} に切り替えますか？",
   "hermesSwitchConnectionPromptMessage": "このチャットの Hermes セッションは {name} のものです。切り替えて続けるか、現在の接続のまま新しいセッションを始めてください。",
+  "hermesKeepCurrentWithoutHistory": "この接続にはこれまでのメッセージを渡せないため、新しいセッションはそれらなしで始まります。",
+  "hermesConnectionRemovedPromptTitle": "{name} で続けますか？",
+  "hermesConnectionRemovedPromptMessage": "このチャットの Hermes 接続は削除されたか、別のサーバーを指すようになりました。",
+  "hermesConnectionRemovedSendsHistory": "続けると、このチャットのこれまでの内容がすべて {name} に送信され、それをもとに新しいセッションが始まります。",
   "hermesSwitchConnectionConfirm": "切り替える",
   "hermesKeepCurrentConnection": "現在の接続のまま",
   "hermesModelSwitchConfirmTitle": "{model} に切り替えますか？",
@@ -6489,6 +6525,7 @@
   "serverHttpsOfferMessage": "このサーバーは {address} で応答します。メッセージの送信と画像の表示はこのアドレスでのみ行え、サインイン情報は暗号化されて送信されます。",
   "serverHttpsOfferAccept": "https を使用",
   "serverHttpsOfferDecline": "http のままにする",
+  "signInHttpsNeeded": "このサーバーはアプリを {address} に転送します。パスワードは、暗号化されて送信されるこのアドレスでのみ使用できます。",
   "chatHandoffPromptTitle": "{model} に切り替えますか？",
   "chatHandoffPromptMessage": "サーバーが {model} との新しいチャットで続けることを提案しています。提案されたメッセージは、送信するまで入力欄に残ります。",
   "chatHandoffStartNewChat": "新しいチャットを開始",
@@ -6626,6 +6663,10 @@
   "computerTypeText": "コンピューターに入力",
   "computerSend": "送信",
   "computerZoom": "拡大",
+  "temporaryChatsTurnedOff": "サーバーがこのアカウントの一時チャットをオフにしています。",
+  "temporaryChatNotAllowed": "サーバーがこのアカウントの一時チャットをオフにしています。送信するには一時チャットをオフにしてください。",
+  "temporaryChatCannotGoOn": "サーバーがこのアカウントの一時チャットをオフにしています。このモデルで送信するにはチャットを保存するか、このサーバー以外のモデルを選んでください。",
+  "temporaryChatFileNotUploaded": "サーバーがこのアカウントの一時チャットをオフにしているため、このファイルはアップロードされませんでした。一時チャットをオフにした状態で、削除してからもう一度追加してください。",
   "libreChatTemporaryChatOff": "LibreChat はすべてのチャットを保存します。送信するには一時チャットをオフにしてください。",
   "libreChatTitle": "LibreChat",
   "libreChatBetaLabel": "ベータ",
@@ -7593,6 +7634,8 @@
   "hermesFilesOnlyForHermesModels": "Hermes 用に追加したファイルは Hermes にのみ送信されます。Hermes のモデルを選ぶか、ファイルを削除してください。",
   "fileRefusalImagesNotTaken": "この Hermes サーバーは画像を読み取れません。メッセージを送信するには画像を削除してください。",
   "fileRefusalModelReadsNoImages": "このモデルは画像を読み込めません。画像を削除するか、画像を読み込めるモデルを選んでください。",
+  "fileRefusalImageModelTakesNoImages": "この画像生成モデルは言葉だけから画像を作ります。画像を削除するか、設定で別の画像生成モデルを選んでください。",
+  "fileRefusalPictureNeedsWords": "画像に何を表示するかを書いてください。画像生成モデルは、添付された画像だけでは画像を作成できません。",
   "fileRefusalPdfNotTaken": "この Hermes サーバーは PDF を読み取れません。代わりにテキストまたは DOCX ファイルを添付してください。",
   "fileRefusalTooManyImages": "{count, plural, other{添付できる画像は {count} 枚までです。}}",
   "fileRefusalTooManyFiles": "{count, plural, other{添付できるファイルは {count} 件までです。}}",
@@ -7625,6 +7668,12 @@
   "artifactTooLarge": "このページは大きすぎるため、ここでは表示できません。",
   "artifactNotOpened": "このページを開けませんでした。",
   "artifactWebViewTooOld": "このデバイスの WebView は古く、ページを安全に表示できません。Android System WebView を更新すると解決する場合があります。",
+  "artifactNoTools": "このページはここではツールを使えません。必要な場合はブラウザで開いてください。",
+  "artifactSaveOffline": "サーバーに接続できないため、保存されなかった変更があります。",
+  "artifactSaveUnknown": "サーバーから応答がなかったため、保存されたかどうかわからない変更があります。サーバーに接続できるようになったら確認してください。",
+  "artifactSaveNotAllowed": "変更は保存されません。このアカウントはこのページを開けますが、変更はできません。",
+  "artifactSaveDeclined": "選択どおり、変更は保存されません。許可するには、このページを閉じてもう一度開いてください。",
+  "artifactSaveFailed": "保存されなかった変更があります。",
   "answerErrorUnreachable": "{name} に接続できませんでした。接続を確認してから、もう一度お試しください。",
   "answerErrorTimedOut": "{name} の応答に時間がかかりすぎました。もう一度お試しください。",
   "answerErrorCutOff": "回答が途中で止まりました。もう一度お試しください。",
@@ -7636,6 +7685,7 @@
   "answerErrorServerProblem": "{name} で現在問題が発生しています。後でもう一度お試しください。",
   "answerErrorRefused": "{name} がこのメッセージを受け付けませんでした。もう一度試すか、別のモデルを選んでください。",
   "answerErrorModelUnavailable": "このモデルは {name} では利用できません。別のモデルを選んでください。",
+  "answerErrorImageModelUnavailable": "{name} にこの画像生成モデルはありません。設定の「デフォルトの画像生成モデル」で別のモデルを選んでください。",
   "answerErrorChatTooLong": "このチャットはモデルには長すぎます。新しいチャットを始めるか、別のモデルを選んでください。",
   "answerErrorDeclined": "{name} はこれに回答しませんでした。メッセージを変えてから、もう一度お試しください。",
   "answerErrorUnreadable": "{name} の回答を読み取れませんでした。もう一度試すか、別のモデルを選んでください。",

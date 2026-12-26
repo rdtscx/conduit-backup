@@ -305,11 +305,11 @@
   "customHeaders": "Encabezados personalizados",
   "customHeadersDescription": "Añade encabezados HTTP personalizados para autenticación, claves API o requisitos especiales del servidor.",
   "savedHeadersNotSent": "No se envía a este servidor y se elimina al guardar: {names}. Vuelve a añadirlo si lo necesita.",
-  "allowSelfSignedCertificates": "Confiar en certificados autofirmados",
+  "allowSelfSignedCertificates": "Permitir certificado no verificado",
   "@allowSelfSignedCertificates": {
     "description": "Etiqueta del interruptor que permite confiar en certificados TLS autofirmados para el servidor configurado."
   },
-  "allowSelfSignedCertificatesDescription": "Acepta el certificado TLS de este servidor incluso si es autofirmado. Actívalo solo para servidores en los que confíes.",
+  "allowSelfSignedCertificatesDescription": "Acepta un certificado que este dispositivo no puede verificar. Esto debilita la seguridad de la conexión; actívalo solo para un servidor y una red que controles.",
   "@allowSelfSignedCertificatesDescription": {
     "description": "Texto de ayuda que aclara los riesgos de habilitar el interruptor de certificados autofirmados."
   },
@@ -1337,6 +1337,19 @@
   "@terminalConnectingStatus": {
     "description": "Status label shown while the terminal connection is being established."
   },
+  "terminalShells": "Shells",
+  "terminalShellsNote": "Una shell se ejecuta en el servidor hasta que la finalices, aunque su página esté cerrada.",
+  "terminalShellsNone": "No hay ninguna shell en ejecución para esta página.",
+  "terminalShellsFailed": "No se han podido mostrar las shells en ejecución.",
+  "terminalShellUnnamed": "Shell",
+  "terminalShellStarted": "Iniciada: {when}",
+  "terminalShellShown": "En pantalla",
+  "terminalEndShell": "Finalizar shell",
+  "terminalEndShellTitle": "¿Finalizar esta shell?",
+  "terminalEndShellMessage": "Se detendrá todo lo que se ejecuta en ella. No se puede deshacer.",
+  "terminalEndShellFailed": "No se ha podido finalizar la shell.",
+  "terminalOpenShellFailed": "No se puede abrir esa shell. Es posible que haya terminado.",
+  "terminalShellStillRuns": "La shell sigue ejecutándose en el servidor.",
   "terminalUploadAction": "Subir",
   "@terminalUploadAction": {
     "description": "Action label for uploading a file into the terminal workspace."
@@ -1538,7 +1551,7 @@
   "personalizationSubtitle": "Modelo predeterminado, prompt personal y memorias",
   "defaultImageGenerationModel": "Modelo predeterminado de generación de imágenes",
   "defaultImageGenerationModelDescription": "Introduce el ID de un modelo de imágenes de OpenRouter. Déjalo en blanco para usar el predeterminado de OpenRouter.",
-  "openRouterDefaultImageGenerationModel": "Predeterminado de OpenRouter (openai/gpt-5-image)",
+  "openRouterDefaultImageGenerationModel": "Predeterminado de OpenRouter (openai/gpt-5.4-image-2)",
   "yourSystemPrompt": "Tu prompt del sistema",
   "yourSystemPromptDescription": "Define un prompt del sistema personal que Open WebUI aplicará a tus chats.",
   "memoryTitle": "Memoria",
@@ -3187,6 +3200,7 @@
   "backgroundServiceChannelName": "Servicio en segundo plano",
   "backgroundServiceChannelDescription": "Servicio en segundo plano de Conduit",
   "assistantSummarizePage": "Resumir la página",
+  "assistantScreenNotSent": "No se envió el contenido de tu pantalla. Abre el chat que quieras y vuelve a pedirlo.",
   "assistantAskAboutPage": "Preguntar sobre la página",
   "shareImportInterrupted": "Se interrumpió la importación del contenido compartido. Vuelve a compartir los archivos.",
   "shareImportTimedOut": "Conduit ha dejado de esperar los archivos compartidos. Aún pueden llegar, así que mira el chat antes de volver a compartirlos.",
@@ -3294,7 +3308,7 @@
   "hermesServerUrlTitle": "URL del servidor",
   "hermesApiKeyTitle": "Clave de API",
   "hermesConfiguredReplacePlaceholder": "Configurada; escribe para sustituirla",
-  "hermesApiKeyPlaceholder": "Introduce API key",
+  "hermesApiKeyPlaceholder": "Introduce la clave de API",
   "hermesMemoryKeyTitle": "Clave de memoria (opcional)",
   "hermesMemoryKeyPlaceholder": "Se genera automáticamente si se deja en blanco",
   "hermesCapabilitiesTitle": "Capacidades",
@@ -3416,7 +3430,7 @@
   "directConnectionError": "Error de conexión directa",
   "directAttachmentUnsupported": "Este modelo directo no admite este archivo adjunto.",
   "backendChooserOpenWebUITitle": "Open WebUI",
-  "hermesMemoryKeyDescription": "La clave de memoria vincula la memoria a largo plazo del agente con tu perfil (X-Hermes-Session-Key). Si dejas este campo en blanco, se generará automáticamente una clave estable la primera vez que chatees.",
+  "hermesMemoryKeyDescription": "Mantiene la memoria a largo plazo separada para este dispositivo. Si dejas el campo en blanco, Conduit crea una clave.",
   "moreModels": "Más modelos",
   "reasoningEffort": "Esfuerzo de razonamiento",
   "reasoningEffortLow": "Bajo",
@@ -3484,7 +3498,7 @@
   "directApiKeyPlaceholder": "Introduce la clave de API",
   "hermesOnboardingFailed": "No se pudo completar la configuración de Hermes. Comprueba el almacenamiento seguro e inténtalo de nuevo.",
   "hermesConnectionDetailsTitle": "Detalles de conexión",
-  "hermesMemoryKeyShortDescription": "Mantiene la memoria a largo plazo del agente asociada a ti. Déjalo vacío y Conduit creará una clave.",
+  "hermesMemoryKeyShortDescription": "Mantiene la memoria a largo plazo asociada a ti.",
   "hermesConnectAction": "Conectar Hermes",
   "hermesToolCount": "{count, plural, =1{1 herramienta} other{{count} herramientas}}",
   "@hermesToolCount": {"placeholders":{"count":{"type":"int"}}},
@@ -3507,8 +3521,8 @@
   "hermesSwitchToNativeSignIn": "Cambiar a Iniciar sesión con Hermes",
   "hermesNativeSignInOffer": "Este servidor también ofrece Iniciar sesión con Hermes, que se conecta directamente en lugar de a través de la página del panel. Inicias sesión una vez más; los chats y ajustes de esta conexión se conservan.",
   "hermesDashboardSignIn": "Abrir inicio de sesión del panel",
-  "hermesGatewayAccessHeaders": "Encabezados de acceso de la puerta de enlace",
-  "hermesGatewayAccessHeadersHelp": "Encabezados opcionales para un panel de Hermes protegido.",
+  "hermesGatewayAccessHeaders": "Encabezados y certificados",
+  "hermesGatewayAccessHeadersHelp": "Encabezados de solicitud personalizados y confianza TLS para un servidor Hermes protegido.",
   "hermesDesktopGateway": "Desktop Gateway",
   "hermesReloadSkills": "Recargar habilidades",
   "hermesNoInstalledSkills": "No hay habilidades instaladas",
@@ -4437,6 +4451,24 @@
   "chatCompareSecondModel": "Segundo modelo",
   "chatCompareChooseModel": "Elegir un modelo",
   "chatCompareStart": "Comparar",
+  "chatCompareOnlySearches": "Solo {model} busca en la web.",
+  "@chatCompareOnlySearches": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
+  "chatCompareOnlyDraws": "Solo {model} crea imágenes.",
+  "@chatCompareOnlyDraws": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
   "chatCompareErrorUnavailable": "Comparar modelos no está disponible en este chat.",
   "chatCompareErrorModelUnavailable": "{count, plural, one{{models} no está disponible en este servidor.} other{{models} no están disponibles en este servidor.}}",
   "@chatCompareErrorModelUnavailable": {
@@ -4602,6 +4634,10 @@
   "hermesSwitchConnectionTitle": "Cambiar de conexión",
   "hermesSwitchConnectionPromptTitle": "¿Cambiar a {name}?",
   "hermesSwitchConnectionPromptMessage": "La sesión de Hermes de este chat pertenece a {name}. Cambia para continuarla o conserva la conexión actual para iniciar una sesión nueva.",
+  "hermesKeepCurrentWithoutHistory": "La sesión nueva empieza sin los mensajes anteriores del chat, porque no se pueden pasar a esta conexión.",
+  "hermesConnectionRemovedPromptTitle": "¿Continuar con {name}?",
+  "hermesConnectionRemovedPromptMessage": "La conexión de Hermes de este chat se eliminó o ahora apunta a otro servidor.",
+  "hermesConnectionRemovedSendsHistory": "Si continúas, todo lo dicho hasta ahora en este chat se envía a {name}, que inicia una sesión nueva con ello.",
   "hermesSwitchConnectionConfirm": "Cambiar",
   "hermesKeepCurrentConnection": "Conservar la actual",
   "hermesModelSwitchConfirmTitle": "¿Cambiar a {model}?",
@@ -4658,6 +4694,7 @@
   "serverHttpsOfferMessage": "Este servidor responde en {address}. Solo ahí se pueden enviar mensajes y mostrar imágenes, y tu inicio de sesión viaja cifrado.",
   "serverHttpsOfferAccept": "Usar https",
   "serverHttpsOfferDecline": "Mantener http",
+  "signInHttpsNeeded": "Este servidor redirige la app a {address}. Solo ahí se puede usar una contraseña, que viaja cifrada.",
   "chatHandoffPromptTitle": "¿Cambiar a {model}?",
   "chatHandoffPromptMessage": "Tu servidor sugiere continuar en una nueva conversación con {model}. Cualquier mensaje sugerido esperará en el cuadro de texto hasta que lo envíes.",
   "chatHandoffStartNewChat": "Iniciar nueva conversación",
@@ -4795,6 +4832,10 @@
   "computerTypeText": "Escribir en el ordenador",
   "computerSend": "Enviar",
   "computerZoom": "Ampliar",
+  "temporaryChatsTurnedOff": "Tu servidor ha desactivado los chats temporales para tu cuenta.",
+  "temporaryChatNotAllowed": "Tu servidor ha desactivado los chats temporales para tu cuenta. Desactiva el chat temporal para enviar.",
+  "temporaryChatCannotGoOn": "Tu servidor ha desactivado los chats temporales para tu cuenta. Guarda el chat para enviar con este modelo o elige uno que no sea de este servidor.",
+  "temporaryChatFileNotUploaded": "Tu servidor ha desactivado los chats temporales para tu cuenta, así que este archivo no se ha subido. Con el chat temporal desactivado, quítalo y vuelve a añadirlo.",
   "libreChatTemporaryChatOff": "LibreChat guarda todos los chats. Desactiva el chat temporal para enviar.",
   "libreChatTitle": "LibreChat",
   "libreChatBetaLabel": "Beta",
@@ -5762,6 +5803,8 @@
   "hermesFilesOnlyForHermesModels": "Los archivos añadidos para Hermes solo van a Hermes. Elige un modelo de Hermes o quítalos.",
   "fileRefusalImagesNotTaken": "Este servidor de Hermes no puede leer imágenes. Quítalas para enviar tu mensaje.",
   "fileRefusalModelReadsNoImages": "Este modelo no lee imágenes. Quita la imagen o elige un modelo que las lea.",
+  "fileRefusalImageModelTakesNoImages": "El modelo de generación de imágenes solo crea imágenes a partir de palabras. Quita la imagen o elige otro modelo de generación de imágenes en Ajustes.",
+  "fileRefusalPictureNeedsWords": "Escribe qué debe mostrar la imagen. El modelo de generación de imágenes no puede trabajar solo con una imagen adjunta.",
   "fileRefusalPdfNotTaken": "Este servidor de Hermes no puede leer PDF. Adjunta un archivo de texto o DOCX.",
   "fileRefusalTooManyImages": "{count, plural, one{Puedes adjuntar 1 imagen.} many{Puedes adjuntar hasta {count} imágenes.} other{Puedes adjuntar hasta {count} imágenes.}}",
   "fileRefusalTooManyFiles": "{count, plural, one{Puedes adjuntar 1 archivo.} many{Puedes adjuntar hasta {count} archivos.} other{Puedes adjuntar hasta {count} archivos.}}",
@@ -5794,6 +5837,12 @@
   "artifactTooLarge": "Esta página es demasiado grande para mostrarla aquí.",
   "artifactNotOpened": "No se pudo abrir esta página.",
   "artifactWebViewTooOld": "La vista web de este dispositivo es demasiado antigua para mostrar la página de forma segura. Actualizar Android System WebView puede ayudar.",
+  "artifactNoTools": "Esta página no puede usar tus herramientas aquí. Para eso, ábrela en un navegador.",
+  "artifactSaveOffline": "Un cambio no se guardó porque no se puede acceder a tu servidor.",
+  "artifactSaveUnknown": "No se sabe si un cambio se guardó, porque tu servidor no respondió. Compruébalo cuando se pueda acceder a tu servidor.",
+  "artifactSaveNotAllowed": "Los cambios no se guardan. Esta cuenta puede abrir esta página, pero no cambiarla.",
+  "artifactSaveDeclined": "Los cambios no se guardan, como elegiste. Para permitirlo, cierra esta página y vuelve a abrirla.",
+  "artifactSaveFailed": "Un cambio no se guardó.",
   "answerErrorUnreachable": "No se pudo conectar con {name}. Comprueba tu conexión e inténtalo de nuevo.",
   "answerErrorTimedOut": "{name} tardó demasiado en responder. Inténtalo de nuevo.",
   "answerErrorCutOff": "La respuesta se detuvo antes de terminar. Inténtalo de nuevo.",
@@ -5805,6 +5854,7 @@
   "answerErrorServerProblem": "{name} tiene un problema en este momento. Inténtalo más tarde.",
   "answerErrorRefused": "{name} no aceptó este mensaje. Inténtalo de nuevo o elige otro modelo.",
   "answerErrorModelUnavailable": "Este modelo no está disponible en {name}. Elige otro modelo.",
+  "answerErrorImageModelUnavailable": "{name} no tiene este modelo de generación de imágenes. Elige otro en Ajustes, en «Modelo predeterminado de generación de imágenes».",
   "answerErrorChatTooLong": "Este chat es demasiado largo para el modelo. Empieza un chat nuevo o elige otro modelo.",
   "answerErrorDeclined": "{name} no quiso responder a esto. Cambia tu mensaje e inténtalo de nuevo.",
   "answerErrorUnreadable": "No se pudo leer la respuesta de {name}. Inténtalo de nuevo o elige otro modelo.",

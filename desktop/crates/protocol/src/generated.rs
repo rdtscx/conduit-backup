@@ -547,7 +547,8 @@ pub enum AdminRefusal {
     #[serde(rename = "changedElsewhere")]
     ChangedElsewhere,
     /// Nothing was sent: the group couldn't be read before the change (an
-    /// edit reads it first), so the server never saw it.
+    /// edit reads it first), or a password was held back from an address without
+    /// https, so the server never saw it.
     #[serde(rename = "notSent")]
     NotSent,
     /// The person is archived: Open WebUI (0.14.1 and later) adds no archived
@@ -4058,6 +4059,10 @@ pub enum CallStandardReason {
     HermesVoiceLiveOff,
     #[serde(rename = "noAudio")]
     NoAudio,
+    /// The chat's Hermes session is on another saved connection than the one
+    /// in use; the call's first words offer to switch.
+    #[serde(rename = "hermesOtherConnection")]
+    HermesOtherConnection,
     /// A value this build does not know, from a newer daemon. It decodes
     /// only: it encodes as `"unknown"`, which the daemon refuses.
     #[serde(other, rename = "unknown")]
@@ -4129,6 +4134,9 @@ pub struct CallState {
     /// `calls.stopWork` stops it and no other answer, and the call goes on.
     #[serde(default)]
     pub can_stop_work: bool,
+    /// The request `canStopWork` is about (`CallStopWork.request`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_request: Option<i64>,
     /// The meter, 0 to 1: the microphone while listening, the voice while
     /// it speaks (realtime).
     #[serde(default)]
@@ -4177,6 +4185,7 @@ impl Default for CallState {
             answered_by_voice: Default::default(),
             model_missed_words: Default::default(),
             can_stop_work: Default::default(),
+            work_request: None,
             level: Default::default(),
             muted: Default::default(),
             can_pause: Default::default(),
@@ -4194,6 +4203,14 @@ impl Default for CallState {
 
 fn default_call_state_phase() -> CallPhase {
     CallPhase::Idle
+}
+
+/// Params for `calls.stopWork`: the request as the window shows it
+/// (`CallState.workRequest`). Once it is over, nothing is stopped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallStopWork {
+    pub request: i64,
 }
 
 /// Params for `calls.start`: a call in chat `chatId`, or in a new chat
@@ -4340,6 +4357,10 @@ pub struct CallReport {
     pub level: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<CallListenFailure>,
+    /// With `CallReportKind.words`, the language this computer's own
+    /// recognizer listened in (`de-DE`). Null for words of a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 impl Default for CallReport {
@@ -4355,6 +4376,7 @@ impl Default for CallReport {
             done: Default::default(),
             level: None,
             failure: None,
+            language: None,
         }
     }
 }
@@ -4468,6 +4490,13 @@ pub struct Capabilities {
     /// can't be saved, and takes no comparison. A stored one goes on.
     #[serde(default)]
     pub temporary_chats_only: bool,
+    /// The account may not start temporary chats: a new chat with a model of
+    /// its server offers no switch, and `turns.send` refuses one
+    /// (`temporaryChatNotAllowed`). One with a model that runs from this
+    /// device (`ModelSummary.fromDevice`) may be temporary. An open one goes
+    /// on.
+    #[serde(default)]
+    pub temporary_chats_off: bool,
     #[serde(default)]
     pub direct_connections: bool,
     #[serde(default)]
@@ -6004,6 +6033,11 @@ pub struct ChatMenuAbilities {
     /// Tags… (an Open WebUI chat the server holds).
     #[serde(default)]
     pub tags: bool,
+    /// Delete, wherever a chat can be deleted: the menu, a swipe, a key, a
+    /// selection, the archive. False for another user's chat, and where the
+    /// Open WebUI account may not delete chats (its server refuses it).
+    #[serde(default)]
+    pub delete: bool,
 }
 
 /// A folder as the sidebar shows it.
@@ -6451,7 +6485,7 @@ pub struct ChatDetail {
 /// What one open chat offers right now, from the core's own rules (the
 /// account, the server's permissions, the backend). A window hides what is
 /// false rather than offering something the daemon would refuse.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatAbilities {
     /// Fork Chat: a new chat from a message (Open WebUI's fork, which needs
@@ -6484,6 +6518,23 @@ pub struct ChatAbilities {
     /// Deleting messages.
     #[serde(default)]
     pub delete_messages: bool,
+    /// False where the Open WebUI account may not edit questions and answers.
+    /// An editor already open may still be sent. The rules a message has of
+    /// its own come on top, for this and the next two.
+    #[serde(default = "default_chat_abilities_edit_messages")]
+    pub edit_messages: bool,
+    /// False where the account may not have an answer written again
+    /// (Regenerate, Retry, Regenerate With).
+    #[serde(default = "default_chat_abilities_regenerate")]
+    pub regenerate: bool,
+    /// False where the account may not have answers read aloud, in the
+    /// server's voice or the device's. One being read can still be stopped.
+    #[serde(default = "default_chat_abilities_read_aloud")]
+    pub read_aloud: bool,
+    /// Rating an answer: the account's own stored Open WebUI chat, where the
+    /// server takes ratings and the account may give them.
+    #[serde(default)]
+    pub rate: bool,
     /// Mark as Unread (the server keeps read state).
     #[serde(default)]
     pub mark_unread: bool,
@@ -6536,6 +6587,50 @@ pub struct ChatAbilities {
     /// on a server with context compaction on. Refused while it answers.
     #[serde(default)]
     pub compact: bool,
+}
+
+impl Default for ChatAbilities {
+    fn default() -> Self {
+        Self {
+            fork: Default::default(),
+            open_web_ui: Default::default(),
+            export: Default::default(),
+            export_json_only: Default::default(),
+            rollback: Default::default(),
+            merge: Default::default(),
+            branch: Default::default(),
+            delete_messages: Default::default(),
+            edit_messages: default_chat_abilities_edit_messages(),
+            regenerate: default_chat_abilities_regenerate(),
+            read_aloud: default_chat_abilities_read_aloud(),
+            rate: Default::default(),
+            mark_unread: Default::default(),
+            generate_title: Default::default(),
+            share: Default::default(),
+            save_temporary: Default::default(),
+            compare: Default::default(),
+            stop_answer: Default::default(),
+            branch_from_here: Default::default(),
+            undo_last_turn: Default::default(),
+            hermes_work: Default::default(),
+            hermes_context: Default::default(),
+            continue_response: Default::default(),
+            run_code: Default::default(),
+            compact: Default::default(),
+        }
+    }
+}
+
+fn default_chat_abilities_edit_messages() -> bool {
+    true
+}
+
+fn default_chat_abilities_regenerate() -> bool {
+    true
+}
+
+fn default_chat_abilities_read_aloud() -> bool {
+    true
 }
 
 /// Params for `chats.runCode`: a code block of `chatId` to run on the
@@ -7677,7 +7772,7 @@ pub struct ComposerTemporary {
 /// Decided by the daemon from the server's permissions and the selected
 /// model, the same way the mobile app decides it, so the two front ends
 /// offer the same switches for the same account.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposerOptions {
     /// The model display name or native Hermes bot title, already shortened
@@ -7719,17 +7814,19 @@ pub struct ComposerOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_interpreter_block: Option<String>,
     /// What the + menu may attach for the selected model, as mobile's
-    /// `_overflowAttachmentAvailability` decides it.
+    /// `_overflowAttachmentAvailability` decides it. What is dropped, pasted or
+    /// shared goes by it as well. Files a message has already still go.
     #[serde(default)]
     pub attachments: AttachmentAvailability,
     /// `$` lists Open WebUI skills: an Open WebUI account, and a model
     /// that is not Hermes, LibreChat or an on-device Direct one.
     #[serde(default)]
     pub skills: bool,
-    /// `#` lists context (notes, knowledge bases and their files): where an
-    /// Open WebUI account is signed in and the send takes context (the
-    /// core's `chatSendTakesContext`): not for a Hermes or LibreChat model,
-    /// nor a Direct (or Apple) model on this computer.
+    /// A message may carry context (notes, knowledge bases, their files and
+    /// web pages): where an Open WebUI account is signed in and the send
+    /// takes context (the core's `chatSendTakesContext`): not for a Hermes or
+    /// LibreChat model, nor a Direct (or Apple) model on this computer. What
+    /// may still be added is `attachments`' to say.
     #[serde(default)]
     pub context: bool,
     /// `#` includes notes: the account's notes feature is on.
@@ -7777,8 +7874,9 @@ pub struct ComposerOptions {
     #[serde(default)]
     pub image_conversions: Vec<String>,
     /// "Compare Models" may send one message to two models: an Open WebUI
-    /// account and model, a stored chat, and the Advanced setting on, as
-    /// the core's `comparisonCommandAvailableProvider` decides.
+    /// account that may, and its model, a stored chat, and the Advanced setting
+    /// on, as the core's `comparisonCommandAvailableProvider` decides. Two
+    /// models chosen before: the first one answers, and the composer says so.
     #[serde(default)]
     pub compare_models: bool,
     /// The quick pills Settings › Chats chose that this model can turn on,
@@ -7794,6 +7892,10 @@ pub struct ComposerOptions {
     /// account's. The composer's call button and Start Voice Call follow it.
     #[serde(default)]
     pub voice_call: bool,
+    /// False where the Open WebUI account may not dictate to its models: no
+    /// microphone then, though this device could listen itself.
+    #[serde(default = "default_composer_options_dictation")]
+    pub dictation: bool,
     /// The chat talks to a coding agent (Open WebUI 0.13.1 and later): the
     /// selected model is one, or the chat was started with one or has a
     /// reply from one (core's `chatUsesTerminalAgent`). Open WebUI answers an
@@ -7813,6 +7915,45 @@ pub struct ComposerOptions {
     pub folder_terminal: Option<FolderTerminal>,
 }
 
+impl Default for ComposerOptions {
+    fn default() -> Self {
+        Self {
+            placeholder_name: None,
+            web_search: Default::default(),
+            image_generation: Default::default(),
+            tools: Default::default(),
+            mcp_tools: Default::default(),
+            filters: Default::default(),
+            filter_defaults: Default::default(),
+            code_interpreter: Default::default(),
+            code_interpreter_block: None,
+            attachments: Default::default(),
+            skills: Default::default(),
+            context: Default::default(),
+            notes: Default::default(),
+            mentions: Default::default(),
+            steer: Default::default(),
+            redirect: Default::default(),
+            hermes_paths: Default::default(),
+            hermes_files: None,
+            attachment_route: None,
+            direct_limits: None,
+            image_conversions: Default::default(),
+            compare_models: Default::default(),
+            quick_pills: Default::default(),
+            voice_call: Default::default(),
+            dictation: default_composer_options_dictation(),
+            agent_chat: Default::default(),
+            own_effort_control: Default::default(),
+            folder_terminal: None,
+        }
+    }
+}
+
+fn default_composer_options_dictation() -> bool {
+    true
+}
+
 /// Params for `composer.options`: the chat the composer is for. Nothing set
 /// answers for a new chat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -7829,6 +7970,48 @@ pub struct ComposerOptionsQuery {
     /// chat's own folder is used instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
+    /// The window's own temporary switch for a new chat, which decides with
+    /// the model whether its message is refused, and its files with it
+    /// (`ComposerOptions.attachmentRoute`). Null for the app's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary: Option<bool>,
+}
+
+/// Params for `composer.comparison`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparisonQuery {
+    /// The open chat; null for a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
+    /// The models chosen, in their order.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// The chat is the one the app has open, sent with its composer's switches
+    /// and, while new, its settings (`SendTurn.openChat`): a switch that is off
+    /// there names no model. Without it the window goes by its own switches. A
+    /// host with an open chat of its own sends that chat so either way: say it
+    /// for that one.
+    #[serde(default)]
+    pub open_chat: bool,
+    /// A new chat's own settings, as it would be sent with
+    /// (`SendTurn.chatParams`). Not read for a stored chat. With `openChat`
+    /// and none here, the ones that chat keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_params: Option<serde_json::Value>,
+}
+
+/// Reply to `composer.comparison` (the core's `comparisonFeatures`): the models
+/// that use a switch of the composer once it is on, while others of the
+/// comparison don't. Empty: no difference to tell, as all of them do, none can,
+/// or it isn't known.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparisonFeaturesDto {
+    #[serde(default)]
+    pub web_search: Vec<String>,
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 /// A folder's machine, which every chat in the folder runs on.
@@ -7934,6 +8117,11 @@ pub struct AttachmentAvailability {
     /// A Direct MCP server's prompts and resources (`mcp.content`).
     #[serde(default)]
     pub mcp_content: bool,
+    /// `#` lists notes and knowledge bases with their files, which go with
+    /// the files' permission. What the message has already still goes
+    /// (`ComposerOptions.context`).
+    #[serde(default)]
+    pub notes_and_knowledge: bool,
 }
 
 impl Default for AttachmentAvailability {
@@ -7944,6 +8132,7 @@ impl Default for AttachmentAvailability {
             images: default_attachment_availability_images(),
             web_page: Default::default(),
             mcp_content: Default::default(),
+            notes_and_knowledge: Default::default(),
         }
     }
 }
@@ -9163,6 +9352,11 @@ pub struct ArtifactDocumentQuery {
     /// A BCP 47 tag, such as `en` or `pt-BR`.
     #[serde(default = "default_artifact_document_query_locale")]
     pub locale: String,
+    /// Whether the window passes the page's messages on
+    /// (`embeds.artifactMessage`), so that it can save. Without it the page
+    /// says that changes aren't saved.
+    #[serde(default)]
+    pub saves: bool,
 }
 
 fn default_artifact_document_query_theme() -> String {
@@ -9176,7 +9370,8 @@ fn default_artifact_document_query_locale() -> String {
 /// Reply to `embeds.artifact`: the artifact's page, opened for this account
 /// now, and asked for anew at each tap. Shown, and never stored, logged or
 /// shared. Refused with `args.reason`: `offline`, `signedOut`, `notAllowed`,
-/// `gone`, `tooLarge` or `failed`.
+/// `gone`, `tooLarge` or `failed`, and with `args.webAddress` (`webAddress`)
+/// where it is known.
 ///
 /// It holds the address it was opened at and what the page saved: no description
 /// of it prints them.
@@ -9191,10 +9386,18 @@ pub struct ArtifactDocument {
     #[serde(default)]
     pub hosts: Vec<String>,
     /// The page may load from any site, as in Open WebUI's web client: hold the
-    /// web view to no hosts, and leave out the scripts that keep a page from
-    /// the network. Links and windows still go to the user first.
+    /// web view to no hosts. Links and windows still go to the user first.
     #[serde(default)]
     pub any_site: bool,
+    /// Run this in every frame, before the page's own scripts. It is right for
+    /// `anySite` or not.
+    #[serde(default)]
+    pub frame_scripts: String,
+    /// WebKit content rules (a rule list's JSON) that hold the page to `hosts`:
+    /// set them before the page loads, and load none where they can't be set.
+    /// Null with `anySite`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_rules: Option<String>,
     /// The page asks for files that are not its own, on other sites or elsewhere
     /// on the server, which it does not get: say that parts of it may be missing.
     /// Never with `anySite`.
@@ -9203,11 +9406,79 @@ pub struct ArtifactDocument {
     /// The artifact in Open WebUI's web client, which asks for a sign-in: what
     /// Open in Browser and sharing use.
     pub web_address: String,
+    /// Names the open page in `embeds.artifactMessage`.
+    pub page_id: String,
 }
 
 impl std::fmt::Debug for ArtifactDocument {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ArtifactDocument(<redacted>)")
+    }
+}
+
+/// Params for `embeds.artifactMessage`, about the open page `pageId`
+/// (`ArtifactDocument.pageId`): one of `payload`, `allow`, `link` and `closed`.
+/// The page is closed as well when the account changes, and then it gets
+/// `ArtifactPageAnswer.closed`. A message with nothing in it asks just that, as
+/// `accounts.changed` comes for less.
+///
+/// A page belongs to the window that opened it: it closes with that window, and
+/// for another one it is closed.
+///
+/// It holds what the page saves: no description of it prints that.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactPageMessage {
+    pub page_id: String,
+    /// What the page posted to the web view's message handler `conduitHost`,
+    /// from its main frame. Taken only for a page opened with
+    /// `ArtifactDocumentQuery.saves`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<String>,
+    /// The user's answer to `ArtifactPageAnswer.ask`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<bool>,
+    /// Where a link or a window of the page leads. Ask the user before
+    /// `ArtifactPageAnswer.link` is opened, and show that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// The window took the page away: what it still wanted to save is not sent.
+    #[serde(default)]
+    pub closed: bool,
+}
+
+impl std::fmt::Debug for ArtifactPageMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ArtifactPageMessage(<redacted>)")
+    }
+}
+
+/// Reply to `embeds.artifactMessage`.
+///
+/// It holds what the page saves: no description of it prints that.
+#[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactPageAnswer {
+    /// Hand each to the page's function `conduitDeliver`, in this order.
+    #[serde(default)]
+    pub deliver: Vec<String>,
+    /// Ask the user whether the page of the artifact with this title, which can
+    /// be empty, may save changes for everybody who can open it, and send
+    /// `ArtifactPageMessage.allow`. Comes once for an open page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
+    /// The page is no longer open, as its account is gone: take it away.
+    #[serde(default)]
+    pub closed: bool,
+    /// What to open for `ArtifactPageMessage.link`, as the page's own address
+    /// goes nowhere; null for a link the app opens none of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+impl std::fmt::Debug for ArtifactPageAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ArtifactPageAnswer(<redacted>)")
     }
 }
 
@@ -14290,6 +14561,12 @@ pub struct ModelSummary {
     /// and the server may too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
+    /// It runs from this device, over a Direct connection of its own or as
+    /// Apple's model, and never through the account's server, whose rights
+    /// say nothing about it (`Capabilities.temporaryChatsOff`). False for a
+    /// Direct connection the server keeps, though that has a `connection`.
+    #[serde(default)]
+    pub from_device: bool,
     /// Absent for Ollama Cloud, server-relayed and non-Ollama models.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ollama: Option<OllamaModelRef>,
@@ -14736,6 +15013,23 @@ pub struct NoteDetail {
     /// text was kept as this new note, and this is the deleted one's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovered_from: Option<String>,
+    /// The note this device keeps beside it as its conflict copy: a text that
+    /// gave way when this one was changed in two places, whichever of the two
+    /// it was. With several, the one filled last. Null when there is none, and
+    /// for a copy an app from before this field made: it is a copy in the list
+    /// alone, until another is filled. Its id can change as it reaches the
+    /// server; `notes.get` takes the old one too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_copy_id: Option<String>,
+    /// When `conflictCopyId` was last filled, in the order this device filled
+    /// conflict copies: made, or given a newer text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_copy_fill: Option<i64>,
+    /// The last such fill of any copy, also of one that is gone. A window that
+    /// keeps the one it was told first knows by a higher `conflictCopyFill`
+    /// that a text went into the copy since. Null when the answer doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_fills: Option<i64>,
 }
 
 fn default_note_detail_page_id() -> String {
@@ -15989,8 +16283,8 @@ pub struct RecordingDto {
     pub failure_noted: Option<i64>,
 }
 
-/// Reply to `recordings.list` and `recordings.discard`: the draft's
-/// recordings, oldest first.
+/// Reply to `recordings.list`, `recordings.discard` and
+/// `recordings.clearFailure`: the draft's recordings, oldest first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingList {
@@ -16071,6 +16365,23 @@ pub struct RecordingRef {
     pub chat_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
+    /// As `RecordingTarget.openChat`.
+    #[serde(default)]
+    pub open_chat: bool,
+}
+
+/// Params for `recordings.clearFailure`: a recording was transcribed outside
+/// the services, by the Mac's own recognizer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingFailureRef {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
+    /// The `RecordingDto.failureNoted` that is over: one noted since stays.
+    pub noted: i64,
     /// As `RecordingTarget.openChat`.
     #[serde(default)]
     pub open_chat: bool,
@@ -18865,8 +19176,10 @@ pub enum TerminalPortsOpen {
 }
 
 /// Reply to `terminal.attach`: a handle for the server in that scope.
-/// The shell is `WS /terminal/{handle}`, each connection a new session;
-/// files, ports and uploads name the handle too. The daemon holds the
+/// The shell is `WS /terminal/{handle}`: the page's newest live one, or a new
+/// one. `?last=` names the one the page had, which goes before the newest;
+/// `?shell=` one of `terminal.shells`, which it is or the socket closes. Files,
+/// ports and uploads name the handle too. The daemon holds the
 /// credential; the handle is all the window has.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18878,6 +19191,11 @@ pub struct TerminalAttached {
     /// Whether the server says it has a terminal at all.
     #[serde(default = "default_terminal_attached_supported")]
     pub supported: bool,
+    /// Whether `terminal.shells` can tell which shells of the page run: not
+    /// for a direct terminal, whose key several people may use, nor for a
+    /// server that may list everyone's.
+    #[serde(default)]
+    pub lists_shells: bool,
     /// What the terminal's listening ports open in.
     #[serde(default = "default_terminal_attached_ports_open_in")]
     pub ports_open_in: TerminalPortsOpen,
@@ -18926,6 +19244,18 @@ pub struct TerminalListing {
     pub entries: Vec<TerminalEntry>,
 }
 
+/// An HTML file's text as a page. The page may load nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalHtmlFile {
+    /// Too long to be drawn: its source alone.
+    #[serde(default)]
+    pub too_long: bool,
+    /// It would load something it doesn't hold itself.
+    #[serde(default)]
+    pub misses_parts: bool,
+}
+
 /// Reply to `terminal.read` and `terminal.download`: `text` when the
 /// server read it as text, otherwise the bytes as `base64`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -18942,6 +19272,9 @@ pub struct TerminalFileContent {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base64: Option<String>,
+    /// Set for an HTML file read as `text`, which can be drawn as a page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<TerminalHtmlFile>,
 }
 
 fn default_terminal_file_content_content_type() -> String {
@@ -18989,6 +19322,38 @@ pub struct TerminalPort {
 pub struct TerminalPorts {
     #[serde(default)]
     pub ports: Vec<TerminalPort>,
+}
+
+/// A shell that runs on the terminal's server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalShellDto {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
+    /// What runs in it now, such as `vim`, where the server says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// Whether the handle's page shows it.
+    #[serde(default)]
+    pub shown: bool,
+}
+
+/// Reply to `terminal.shells`: the live shells of the handle's page, newest
+/// first. Empty without `TerminalAttached.listsShells`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalShells {
+    #[serde(default)]
+    pub shells: Vec<TerminalShellDto>,
+}
+
+/// Params for `terminal.endShell`: a shell `terminal.shells` listed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalShellRef {
+    pub handle: String,
+    pub shell_id: String,
 }
 
 /// Params naming a handle.
@@ -23629,6 +23994,20 @@ pub mod methods {
         type Result = super::KnowledgeList;
     }
 
+    /// Which of the models chosen for Compare Models search the web, and which
+    /// make pictures, where the others don't. For the line that says so before
+    /// the message goes; the message carries one switch for all of them.
+    ///
+    /// `composer.comparison`: ComparisonQuery -> ComparisonFeaturesDto.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct ComposerComparison;
+
+    impl RpcMethod for ComposerComparison {
+        const NAME: &'static str = "composer.comparison";
+        type Params = super::ComparisonQuery;
+        type Result = super::ComparisonFeaturesDto;
+    }
+
     /// The temporary chat switch of the app's own composer, for the chat it
     /// has open (`chats.open`). Refused (`rpc.unsupported`) by a host with no
     /// such chat, such as the desktop's daemon, whose windows send
@@ -24662,8 +25041,7 @@ pub mod methods {
         type Result = super::OkResult;
     }
 
-    /// The page an embed is shown as (`EmbedDocument`). Refused
-    /// `rpc.invalidParams` for an MCP App, or an embed with nothing to show.
+    /// An embed's page. `rpc.invalidParams` for an MCP App, or for no page.
     ///
     /// `embeds.document`: EmbedDocumentQuery -> EmbedDocument.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -24683,6 +25061,16 @@ pub mod methods {
         const NAME: &'static str = "embeds.artifact";
         type Params = super::ArtifactDocumentQuery;
         type Result = super::ArtifactDocument;
+    }
+
+    /// `embeds.artifactMessage`: ArtifactPageMessage -> ArtifactPageAnswer.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct EmbedsArtifactMessage;
+
+    impl RpcMethod for EmbedsArtifactMessage {
+        const NAME: &'static str = "embeds.artifactMessage";
+        type Params = super::ArtifactPageMessage;
+        type Result = super::ArtifactPageAnswer;
     }
 
     /// A diagram's scene (`DiagramSceneDto`), with the engine the phone's
@@ -24886,13 +25274,13 @@ pub mod methods {
         type Result = super::CallState;
     }
 
-    /// `calls.stopWork`: no params -> CallState.
+    /// `calls.stopWork`: CallStopWork -> CallState.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct CallsStopWork;
 
     impl RpcMethod for CallsStopWork {
         const NAME: &'static str = "calls.stopWork";
-        type Params = NoParams;
+        type Params = super::CallStopWork;
         type Result = super::CallState;
     }
 
@@ -27481,6 +27869,30 @@ pub mod methods {
         type Result = super::TerminalWatching;
     }
 
+    /// The shells of the handle's page that run on the server, shown or not.
+    ///
+    /// `terminal.shells`: TerminalHandleRef -> TerminalShells.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct TerminalShells;
+
+    impl RpcMethod for TerminalShells {
+        const NAME: &'static str = "terminal.shells";
+        type Params = super::TerminalHandleRef;
+        type Result = super::TerminalShells;
+    }
+
+    /// Ends a shell, with whatever runs in it.
+    ///
+    /// `terminal.endShell`: TerminalShellRef -> OkResult.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct TerminalEndShell;
+
+    impl RpcMethod for TerminalEndShell {
+        const NAME: &'static str = "terminal.endShell";
+        type Params = super::TerminalShellRef;
+        type Result = super::OkResult;
+    }
+
     /// Lets a handle go: its watch, its port previews.
     ///
     /// `terminal.detach`: TerminalHandleRef -> OkResult.
@@ -27726,6 +28138,18 @@ pub mod methods {
         const NAME: &'static str = "recordings.transcribe";
         type Params = super::RecordingTranscribe;
         type Result = super::VoiceTranscript;
+    }
+
+    /// Forgets a saved recording's failure, for every window's next list.
+    ///
+    /// `recordings.clearFailure`: RecordingFailureRef -> RecordingList.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct RecordingsClearFailure;
+
+    impl RpcMethod for RecordingsClearFailure {
+        const NAME: &'static str = "recordings.clearFailure";
+        type Params = super::RecordingFailureRef;
+        type Result = super::RecordingList;
     }
 
     /// Checks an address for a LibreChat server and how to sign in there.
@@ -28830,6 +29254,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("KnowledgeList"),
     },
     MethodSpec {
+        name: "composer.comparison",
+        params: Some("ComparisonQuery"),
+        result: Some("ComparisonFeaturesDto"),
+    },
+    MethodSpec {
         name: "composer.setTemporary",
         params: Some("ComposerTemporary"),
         result: Some("OkResult"),
@@ -29245,6 +29674,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("ArtifactDocument"),
     },
     MethodSpec {
+        name: "embeds.artifactMessage",
+        params: Some("ArtifactPageMessage"),
+        result: Some("ArtifactPageAnswer"),
+    },
+    MethodSpec {
         name: "diagrams.render",
         params: Some("DiagramQuery"),
         result: Some("DiagramSceneDto"),
@@ -29331,7 +29765,7 @@ pub const METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         name: "calls.stopWork",
-        params: None,
+        params: Some("CallStopWork"),
         result: Some("CallState"),
     },
     MethodSpec {
@@ -30415,6 +30849,16 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("TerminalWatching"),
     },
     MethodSpec {
+        name: "terminal.shells",
+        params: Some("TerminalHandleRef"),
+        result: Some("TerminalShells"),
+    },
+    MethodSpec {
+        name: "terminal.endShell",
+        params: Some("TerminalShellRef"),
+        result: Some("OkResult"),
+    },
+    MethodSpec {
         name: "terminal.detach",
         params: Some("TerminalHandleRef"),
         result: Some("OkResult"),
@@ -30518,6 +30962,11 @@ pub const METHODS: &[MethodSpec] = &[
         name: "recordings.transcribe",
         params: Some("RecordingTranscribe"),
         result: Some("VoiceTranscript"),
+    },
+    MethodSpec {
+        name: "recordings.clearFailure",
+        params: Some("RecordingFailureRef"),
+        result: Some("RecordingList"),
     },
     MethodSpec {
         name: "librechat.probe",
@@ -31704,6 +32153,8 @@ pub mod conformance {
         "ArtifactDocument",
         "ArtifactDocumentQuery",
         "ArtifactDto",
+        "ArtifactPageAnswer",
+        "ArtifactPageMessage",
         "AttachmentAvailability",
         "AttachmentRouteDto",
         "AuthSnapshot",
@@ -31752,6 +32203,7 @@ pub mod conformance {
         "CallReport",
         "CallStart",
         "CallState",
+        "CallStopWork",
         "CancelledResult",
         "Capabilities",
         "ChangedFileDto",
@@ -31847,6 +32299,8 @@ pub mod conformance {
         "ChatsChanged",
         "CodeRunResult",
         "CompactChat",
+        "ComparisonFeaturesDto",
+        "ComparisonQuery",
         "ComparisonSlotDto",
         "ComposerInsertText",
         "ComposerMentionDto",
@@ -32244,6 +32698,7 @@ pub mod conformance {
         "ReasoningOptions",
         "RecordingChunk",
         "RecordingDto",
+        "RecordingFailureRef",
         "RecordingList",
         "RecordingRef",
         "RecordingSaved",
@@ -32347,6 +32802,7 @@ pub mod conformance {
         "TerminalFileAction",
         "TerminalFileContent",
         "TerminalHandleRef",
+        "TerminalHtmlFile",
         "TerminalListing",
         "TerminalPath",
         "TerminalPort",
@@ -32357,6 +32813,9 @@ pub mod conformance {
         "TerminalSelect",
         "TerminalServerDto",
         "TerminalServers",
+        "TerminalShellDto",
+        "TerminalShellRef",
+        "TerminalShells",
         "TerminalWatch",
         "TerminalWatching",
         "TextAppend",
@@ -32581,6 +33040,8 @@ pub mod conformance {
             "ArtifactDocument" => roundtrip::<super::ArtifactDocument>(json),
             "ArtifactDocumentQuery" => roundtrip::<super::ArtifactDocumentQuery>(json),
             "ArtifactDto" => roundtrip::<super::ArtifactDto>(json),
+            "ArtifactPageAnswer" => roundtrip::<super::ArtifactPageAnswer>(json),
+            "ArtifactPageMessage" => roundtrip::<super::ArtifactPageMessage>(json),
             "AttachmentAvailability" => roundtrip::<super::AttachmentAvailability>(json),
             "AttachmentRouteDto" => roundtrip::<super::AttachmentRouteDto>(json),
             "AuthSnapshot" => roundtrip::<super::AuthSnapshot>(json),
@@ -32629,6 +33090,7 @@ pub mod conformance {
             "CallReport" => roundtrip::<super::CallReport>(json),
             "CallStart" => roundtrip::<super::CallStart>(json),
             "CallState" => roundtrip::<super::CallState>(json),
+            "CallStopWork" => roundtrip::<super::CallStopWork>(json),
             "CancelledResult" => roundtrip::<super::CancelledResult>(json),
             "Capabilities" => roundtrip::<super::Capabilities>(json),
             "ChangedFileDto" => roundtrip::<super::ChangedFileDto>(json),
@@ -32724,6 +33186,8 @@ pub mod conformance {
             "ChatsChanged" => roundtrip::<super::ChatsChanged>(json),
             "CodeRunResult" => roundtrip::<super::CodeRunResult>(json),
             "CompactChat" => roundtrip::<super::CompactChat>(json),
+            "ComparisonFeaturesDto" => roundtrip::<super::ComparisonFeaturesDto>(json),
+            "ComparisonQuery" => roundtrip::<super::ComparisonQuery>(json),
             "ComparisonSlotDto" => roundtrip::<super::ComparisonSlotDto>(json),
             "ComposerInsertText" => roundtrip::<super::ComposerInsertText>(json),
             "ComposerMentionDto" => roundtrip::<super::ComposerMentionDto>(json),
@@ -33127,6 +33591,7 @@ pub mod conformance {
             "ReasoningOptions" => roundtrip::<super::ReasoningOptions>(json),
             "RecordingChunk" => roundtrip::<super::RecordingChunk>(json),
             "RecordingDto" => roundtrip::<super::RecordingDto>(json),
+            "RecordingFailureRef" => roundtrip::<super::RecordingFailureRef>(json),
             "RecordingList" => roundtrip::<super::RecordingList>(json),
             "RecordingRef" => roundtrip::<super::RecordingRef>(json),
             "RecordingSaved" => roundtrip::<super::RecordingSaved>(json),
@@ -33232,6 +33697,7 @@ pub mod conformance {
             "TerminalFileAction" => roundtrip::<super::TerminalFileAction>(json),
             "TerminalFileContent" => roundtrip::<super::TerminalFileContent>(json),
             "TerminalHandleRef" => roundtrip::<super::TerminalHandleRef>(json),
+            "TerminalHtmlFile" => roundtrip::<super::TerminalHtmlFile>(json),
             "TerminalListing" => roundtrip::<super::TerminalListing>(json),
             "TerminalPath" => roundtrip::<super::TerminalPath>(json),
             "TerminalPort" => roundtrip::<super::TerminalPort>(json),
@@ -33242,6 +33708,9 @@ pub mod conformance {
             "TerminalSelect" => roundtrip::<super::TerminalSelect>(json),
             "TerminalServerDto" => roundtrip::<super::TerminalServerDto>(json),
             "TerminalServers" => roundtrip::<super::TerminalServers>(json),
+            "TerminalShellDto" => roundtrip::<super::TerminalShellDto>(json),
+            "TerminalShellRef" => roundtrip::<super::TerminalShellRef>(json),
+            "TerminalShells" => roundtrip::<super::TerminalShells>(json),
             "TerminalWatch" => roundtrip::<super::TerminalWatch>(json),
             "TerminalWatching" => roundtrip::<super::TerminalWatching>(json),
             "TextAppend" => roundtrip::<super::TextAppend>(json),
@@ -33461,10 +33930,12 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x75907f8dea12, // dto AppleReport
     0x10afdc4d8fcb, // dto AppleToolDefinition
     0x0ddcf3f9a735, // dto ArchivedVisibility
-    0x95f6c3aea87a, // dto ArtifactDocument
-    0x54af3aa79eaa, // dto ArtifactDocumentQuery
+    0xb4f9f3c6199b, // dto ArtifactDocument
+    0x5dc60b6692b1, // dto ArtifactDocumentQuery
     0xbac2f952ad73, // dto ArtifactDto
-    0x9b630414ce12, // dto AttachmentAvailability
+    0x289905de1db2, // dto ArtifactPageAnswer
+    0x9800219f642e, // dto ArtifactPageMessage
+    0xcc44de578d52, // dto AttachmentAvailability
     0x3d495fb98a69, // dto AttachmentRouteDto
     0xb9c1431ca81a, // dto AuthSnapshot
     0xfbfcf623c66b, // dto AuthUser
@@ -33509,11 +33980,12 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x53cb5cdc23a3, // dto CalendarVisibility
     0x69a839b4dc60, // dto CalendarWallTime
     0xc947d7b3c0e4, // dto CallCommand
-    0xd1ca5c701947, // dto CallReport
+    0x15224416dc82, // dto CallReport
     0xc7f9cf7ac020, // dto CallStart
-    0x8c28e1992e78, // dto CallState
+    0x5347c96dd772, // dto CallState
+    0x7ba30e87b971, // dto CallStopWork
     0x6229e530c27d, // dto CancelledResult
-    0x6302af5462a0, // dto Capabilities
+    0x56e688bba5f4, // dto Capabilities
     0x233aec468f67, // dto ChangedFileDto
     0xcd595ee19c5b, // dto ChannelAppAction
     0x3392a0668035, // dto ChannelAppActionDto
@@ -33556,7 +34028,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xab22fc01d0c4, // dto ChannelTyping
     0xc8864559b582, // dto ChannelTypingUsers
     0x8219208b22be, // dto ChannelUser
-    0xb97d647b5cb1, // dto ChatAbilities
+    0x1a7168a42986, // dto ChatAbilities
     0x2ee814e793ca, // dto ChatChangeRefused
     0x99fdf8c7f301, // dto ChatCompacted
     0xea0d36c628ae, // dto ChatCurrent
@@ -33570,7 +34042,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xffa4223b7f3e, // dto ChatFileTerminalDto
     0x115cd2bbfcba, // dto ChatForked
     0xa362ec6f1e1a, // dto ChatList
-    0xd288bd07e677, // dto ChatMenuAbilities
+    0xa2d7dab0204b, // dto ChatMenuAbilities
     0x9814f10d4214, // dto ChatMessageDto
     0x13659068ef4a, // dto ChatMessageVersionDto
     0x7ed9e5f85103, // dto ChatOlderResult
@@ -33607,11 +34079,13 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x15cf23d7d872, // dto ChatsChanged
     0x16aeaec385ab, // dto CodeRunResult
     0x57d6d7fdb44b, // dto CompactChat
+    0x054632a586c4, // dto ComparisonFeaturesDto
+    0x992ee6b2de8d, // dto ComparisonQuery
     0x32dfa6199788, // dto ComparisonSlotDto
     0xee378a06f07e, // dto ComposerInsertText
     0xa0ae96eac036, // dto ComposerMentionDto
-    0x6177cf9615a6, // dto ComposerOptions
-    0xc58b5e19dd7c, // dto ComposerOptionsQuery
+    0x83a095545aec, // dto ComposerOptions
+    0x2aa5940f0419, // dto ComposerOptionsQuery
     0x2e0edad6f705, // dto ComposerSearch
     0x619b50c1d6cb, // dto ComposerTemporary
     0x826e51b18265, // dto ComputerHandleRef
@@ -33931,7 +34405,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x3bc68aa0f86f, // dto ModelPromptEdit
     0x8546f174f667, // dto ModelPromptRef
     0xa28700896de5, // dto ModelSection
-    0xc1d2831a45c3, // dto ModelSummary
+    0xfc0bb9255144, // dto ModelSummary
     0x263b85ce2311, // dto MoveChat
     0x413360fa39d0, // dto MoveFolder
     0x216cb8e06f62, // dto NetworkReport
@@ -33939,7 +34413,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x6b55254dcaab, // dto NoteAttach
     0x20910b831a9e, // dto NoteBody
     0x1ae7c0b62dd4, // dto NoteDetach
-    0xa5ec02267e3b, // dto NoteDetail
+    0x482cdef270c6, // dto NoteDetail
     0xf411f8b057d0, // dto NoteFile
     0x2da4772929c8, // dto NoteList
     0xee8e2c20dc1e, // dto NoteOpen
@@ -34004,6 +34478,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x8bffa8fe804a, // dto ReasoningOptions
     0x975d1bff6d8c, // dto RecordingChunk
     0xa4c5bada9a38, // dto RecordingDto
+    0xb3f5aad2aa32, // dto RecordingFailureRef
     0x12a02a15c0b1, // dto RecordingList
     0x70d2289f92b8, // dto RecordingRef
     0xe8080295da5f, // dto RecordingSaved
@@ -34100,13 +34575,14 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x4b571fe81762, // dto TailscaleWebViewProxyRequest
     0x7d302c2b359c, // dto TerminalAgentDto
     0x7a62b805dabb, // dto TerminalAttach
-    0x293406cd56ed, // dto TerminalAttached
+    0xed82a21a743c, // dto TerminalAttached
     0x587ed68ef7be, // dto TerminalChanged
     0x60458438364c, // dto TerminalDisplayFile
     0xd948ee6e4f8a, // dto TerminalEntry
     0x1d58786f0f6a, // dto TerminalFileAction
-    0x4504f15c7ba2, // dto TerminalFileContent
+    0x561f90469b0c, // dto TerminalFileContent
     0xcbc56226716d, // dto TerminalHandleRef
+    0xcf5912503f4c, // dto TerminalHtmlFile
     0xf58b64b647f4, // dto TerminalListing
     0x4ec48a1de5de, // dto TerminalPath
     0xe3c46244959d, // dto TerminalPort
@@ -34117,6 +34593,9 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xc06b0dcbce08, // dto TerminalSelect
     0x7cd119d5d2d5, // dto TerminalServerDto
     0x3b1cba052c34, // dto TerminalServers
+    0x5d1611dafdfd, // dto TerminalShellDto
+    0x479ab655e0a5, // dto TerminalShellRef
+    0x678e5298f17e, // dto TerminalShells
     0xc9168315765a, // dto TerminalWatch
     0x725b85508ae5, // dto TerminalWatching
     0x530167acd209, // dto TextAppend
@@ -34260,7 +34739,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xe968ddb4b5f9, // enum CallPhase
     0x6a7c3121bbc1, // enum CallRefusal
     0x305b1581fdb7, // enum CallReportKind
-    0x4095d4acc191, // enum CallStandardReason
+    0x0fe990cbaccd, // enum CallStandardReason
     0x352aa8698da2, // enum ChannelAppReplyKind
     0x89bc1d323092, // enum ChannelKind
     0xe12577b2cf60, // enum ChannelMemberChangeResult
@@ -34515,7 +34994,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x898eb475f035, // method calls.resume
     0x3dfd0ac85e27, // method calls.skip
     0xb0a9a9f8d502, // method calls.start
-    0xe9acd95acbfb, // method calls.stopWork
+    0xa379b0ffa52f, // method calls.stopWork
     0x0594ce050c7a, // method channels.addMembers
     0xc10817ae2dd0, // method channels.appAction
     0x65b11a213306, // method channels.delete
@@ -34585,6 +35064,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x3243a647c73b, // method chats.unshare
     0x253c5366dc31, // method composer.beginToolSignIn
     0xf0e07dc504e5, // method composer.cancelToolSignIn
+    0x171f3f37d3ab, // method composer.comparison
     0xd49a25de689d, // method composer.completeToolSignIn
     0x962b9a4ef6a2, // method composer.knowledge
     0x31e918d298c8, // method composer.options
@@ -34630,6 +35110,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xd530aa40ea58, // method drafts.get
     0x9dea42681691, // method drafts.save
     0x392cf0d80c18, // method embeds.artifact
+    0x6b55f6df3e70, // method embeds.artifactMessage
     0xc7f68b3b8907, // method embeds.document
     0x5587225f061b, // method events.subscribe
     0xf28020506177, // method files.list
@@ -34838,6 +35319,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x320dc86ce008, // method queue.sendNow
     0xaec6e858e574, // method recordings.append
     0x943f6082c91b, // method recordings.begin
+    0x98384163ae9b, // method recordings.clearFailure
     0xcaf9257ec264, // method recordings.close
     0x5035f095a1e9, // method recordings.discard
     0xfedfd8140dba, // method recordings.list
@@ -34896,6 +35378,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x9029c1aca5c2, // method terminal.attach
     0x17924fba0572, // method terminal.detach
     0x4478b81b2db5, // method terminal.download
+    0x1d7fea807986, // method terminal.endShell
     0x4f6deb2b8579, // method terminal.fileAction
     0x55133fca17a5, // method terminal.list
     0x77a0218bb7af, // method terminal.ports
@@ -34903,6 +35386,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xc2763430ccae, // method terminal.read
     0xc588e41c8c68, // method terminal.select
     0x5f1f256e53b6, // method terminal.servers
+    0xfc5af49220bd, // method terminal.shells
     0x5b8a3faa26ee, // method terminal.watch
     0xad77b3fb9614, // method turns.continue
     0xeb1c1e9254ba, // method turns.edit
@@ -35237,6 +35721,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x458879ca7fc4, // name ConduitMethods.chatsUnshare
     0x731b15ea434a, // name ConduitMethods.composerBeginToolSignIn
     0x2cfcb8ae52e2, // name ConduitMethods.composerCancelToolSignIn
+    0x5e385694db8d, // name ConduitMethods.composerComparison
     0x519ca3865464, // name ConduitMethods.composerCompleteToolSignIn
     0x9de2faafe212, // name ConduitMethods.composerKnowledge
     0xc5b0b36606b5, // name ConduitMethods.composerOptions
@@ -35290,6 +35775,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xcf0edfe76d38, // name ConduitMethods.draftsPrefix
     0xb253f9e220bf, // name ConduitMethods.draftsSave
     0x1b505eba9f8b, // name ConduitMethods.embedsArtifact
+    0x5ada004680ae, // name ConduitMethods.embedsArtifactMessage
     0xdcef53795d97, // name ConduitMethods.embedsDocument
     0xa3c44f5aa759, // name ConduitMethods.embedsPrefix
     0x117b5e850531, // name ConduitMethods.eventsSubscribe
@@ -35518,6 +36004,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xebc2a48f0cec, // name ConduitMethods.queueSendNow
     0xc7206fcf4d3c, // name ConduitMethods.recordingsAppend
     0xe4a91f4391ec, // name ConduitMethods.recordingsBegin
+    0x25dddeae6a3c, // name ConduitMethods.recordingsClearFailure
     0xbcb98497bab5, // name ConduitMethods.recordingsClose
     0xc86142d81ab5, // name ConduitMethods.recordingsDiscard
     0x8734f14aefb6, // name ConduitMethods.recordingsList
@@ -35586,6 +36073,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x6e4309941038, // name ConduitMethods.terminalAttach
     0x7feebf379799, // name ConduitMethods.terminalDetach
     0xcad26ec983a0, // name ConduitMethods.terminalDownload
+    0x0652e43373c2, // name ConduitMethods.terminalEndShell
     0xd1e790495a77, // name ConduitMethods.terminalFileAction
     0xba0c13a1f8ea, // name ConduitMethods.terminalList
     0xbaa913bde8e3, // name ConduitMethods.terminalPorts
@@ -35594,6 +36082,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x245d22a98437, // name ConduitMethods.terminalRead
     0x541038027d97, // name ConduitMethods.terminalSelect
     0x50b3156bcf5e, // name ConduitMethods.terminalServers
+    0xbb3059b11996, // name ConduitMethods.terminalShells
     0x6f5b2e839d03, // name ConduitMethods.terminalWatch
     0x633dd803133a, // name ConduitMethods.turnsContinue
     0x4f0a1dbc0fc7, // name ConduitMethods.turnsEdit

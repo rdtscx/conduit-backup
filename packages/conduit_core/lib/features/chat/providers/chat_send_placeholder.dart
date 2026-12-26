@@ -169,6 +169,21 @@ class ChatAdmissionNotDurableException implements Exception {
       'to the outbox';
 }
 
+/// A new chat meant to be temporary that isn't sent as one, nor saved instead:
+/// the user turns the switch off, or picks another model.
+abstract interface class TemporaryChatRefused implements Exception {}
+
+/// A new chat meant to be temporary, which the account may not have with its
+/// model ([mayStartTemporaryChat]). Thrown before anything is written or sent.
+final class TemporaryChatNotAllowedException implements TemporaryChatRefused {
+  const TemporaryChatNotAllowedException();
+
+  @override
+  String toString() =>
+      'TemporaryChatNotAllowedException: this account may not have temporary '
+      'chats; turn off temporary chat to send';
+}
+
 /// What decides how a message sent now in [chat] goes out ([chatSendRoute]),
 /// read from [ref] as [durableSend] reads it: a caller that must act at the
 /// moment its send is admitted reads the route the send will take. [model]
@@ -202,7 +217,8 @@ ChatSendRouteFacts chatSendRouteFactsFor(
 /// [chat]: the chat kept on the device by a Direct connection, and a model
 /// minted as a Direct one whose connection is gone (`isSendBlocked`: its
 /// trusted origin, never its id).
-({bool directLocalChat, bool directModelUnbound}) _chatSendRefusalInputs(
+({bool directLocalChat, bool directModelUnbound, bool temporaryAllowed})
+_chatSendRefusalInputs(
   dynamic ref,
   Conversation? chat,
   ChatSendRouteFacts facts,
@@ -215,6 +231,7 @@ ChatSendRouteFacts chatSendRouteFactsFor(
         model != null &&
         hasReservedDirectIdentity(model) &&
         facts.directBinding == null,
+    temporaryAllowed: mayStartTemporaryChat(ref.read, model),
   );
 }
 
@@ -232,27 +249,36 @@ ChatSendRefusal? chatSendRefusalFor(
     newChat: chat == null,
     directLocalChat: inputs.directLocalChat,
     directModelUnbound: inputs.directModelUnbound,
+    temporaryAllowed: inputs.temporaryAllowed,
   );
 }
 
 /// Where files attached now go for the next message in [chat]
 /// ([attachmentRouteFor]), read from [ref] as the send reads it. [model] is
 /// the model the message goes to when that is not the selection (an `@`
-/// model, a pick still on its way); null reads the selection.
+/// model, a pick still on its way); null reads the selection. [temporary] is a
+/// window's own switch for a new chat; null reads the app's.
 AttachmentRoute attachmentRouteForChat(
   dynamic ref, {
   required Conversation? chat,
   Model? model,
+  bool? temporary,
   bool channel = false,
   bool? hermesTakesFiles,
 }) {
-  final facts = chatSendRouteFactsFor(ref, chat: chat, model: model);
+  final facts = chatSendRouteFactsFor(
+    ref,
+    chat: chat,
+    model: model,
+    temporary: temporary,
+  );
   final inputs = _chatSendRefusalInputs(ref, chat, facts, model);
   return attachmentRouteFor(
     facts,
     chatId: chat?.id,
     directLocalChat: inputs.directLocalChat,
     directModelUnbound: inputs.directModelUnbound,
+    temporaryAllowed: inputs.temporaryAllowed,
     channel: channel,
     hermesTakesFiles: hermesTakesFiles,
   );
@@ -328,8 +354,20 @@ Future<void> durableSend(
   /// This message's files as [prepareHermesTurn] read them. A Hermes turn
   /// over another connection is refused; any other send ignores it.
   PreparedHermesTurn? preparedHermesTurn,
+
+  /// The person's yes to what this message takes to the account's server.
+  EarlierMessagesYes? agreed,
 }) => _whileNewChatSettingsTaken(ref, () async {
   final asked = askedBy ?? captureChatSendOwner(ref);
+  if (readyToTakeEarlierMessages(ref, agreed, toolIds: toolIds ?? const [])
+      case final ready?) {
+    await ready;
+    _requireChatStillOpen(ref, asked.chat);
+  }
+  // The voice's own reply was given without any.
+  if (agreed?._choices case final choices? when voice?.reply == null) {
+    toolIds = choices.toolIds;
+  }
   // A host that checks what is taken itself gives its own reason.
   final onTaken =
       onContextTaken ??
@@ -338,7 +376,7 @@ Future<void> durableSend(
         throw ChatSendNotSent('Not sent: what it takes along changed.');
       };
   // Before anything below is read, for a caller that has not asked itself.
-  if (ref.read(selectedModelProvider) case final Model model) {
+  if (turnModelNow(ref, agreed) case final Model model) {
     final store = accountStoreForTurn(
       ref,
       model,
@@ -380,6 +418,7 @@ Future<void> durableSend(
       preparedHermesTurn,
       enforcedLate ? _askedAsTemporary(asked) : asked,
       shown,
+      agreed,
     );
   }
 
@@ -392,6 +431,7 @@ Future<void> durableSend(
     chat: activeAtSendStart as Conversation?,
     attachments: attachments,
     states: sentStates,
+    agreed: agreed,
   );
   final sendMutationOwner = captureChatMutationOwner(ref, activeAtSendStart);
   // Named with the owner, before the first await: the account whose defaults
@@ -424,13 +464,29 @@ Future<void> durableSend(
     final prepared = prepareChatTurnBackend(
       ref,
       temporary: asked.temporary,
+      agreed: agreed,
     );
     if (prepared != null) {
       await prepared;
       _requireChatStillOpen(ref, sendMutationOwner);
     }
   }
-  _refuseFilesHeldForAnotherModel(ref, filesModelId);
+  // A stopped answer whose end could not be stored is stored before the next
+  // turn. Should it fail again, it stays owed, and the turn goes out.
+  final stoppedEnds = activeAtSendStart == null
+      ? null
+      : (ref.read(chatMessagesProvider.notifier) as ChatMessagesNotifier)
+            .settlePendingStoppedAnswers(
+              chatId: activeAtSendStart.id,
+              database: sendMutationOwner.openWebUiDatabase,
+              api: sendMutationOwner.openWebUiApi,
+              authSessionEpoch: sendMutationOwner.openWebUiAuthSessionEpoch,
+            );
+  if (stoppedEnds != null) {
+    await stoppedEnds;
+    _requireChatStillOpen(ref, sendMutationOwner);
+  }
+  _refuseFilesHeldForAnotherModel(ref, filesModelId, agreed);
 
   // The first rule of [chatSendRoute], taken before anything below is read.
   final temporaryChat = isUnstoredChat(activeAtSendStart);
@@ -459,6 +515,15 @@ Future<void> durableSend(
     throw const ChatBackendNotReadyException(
       ChatBackendNotReady.directChatOtherModel,
     );
+  }
+
+  // Before anything is written, and never saved instead: it was meant to be
+  // temporary.
+  if (activeAtSendStart == null &&
+      asked.temporary &&
+      selectedModel != null &&
+      !mayStartTemporaryChat(ref.read, selectedModel as Model)) {
+    throw const TemporaryChatNotAllowedException();
   }
 
   bool becomesTemporary() =>
@@ -1314,9 +1379,13 @@ void refuseContextNotTaken(
 
 /// Refuses a send whose files were held for [filesModelId] while another
 /// model is selected, before anything of them is read, stored or sent.
-void _refuseFilesHeldForAnotherModel(dynamic ref, String? filesModelId) {
+void _refuseFilesHeldForAnotherModel(
+  dynamic ref,
+  String? filesModelId, [
+  EarlierMessagesYes? agreed,
+]) {
   if (filesModelId == null) return;
-  final model = ref.read(selectedModelProvider) as Model?;
+  final model = turnModelNow(ref, agreed);
   if (model?.id == filesModelId) return;
   throw ChatSendNotSent('These files were attached for another model.');
 }
@@ -1331,8 +1400,9 @@ void _refuseHermesFilesOutsideHermesChats(
   required List<String>? attachments,
   required List<FileUploadState> states,
   bool comparison = false,
+  EarlierMessagesYes? agreed,
 }) {
-  final model = ref.read(selectedModelProvider) as Model?;
+  final model = turnModelNow(ref, agreed);
   ensureHermesFilesStayInHermesChats(
     toHermes: !comparison && model != null && isHermesModel(model),
     chatId: chat?.id,

@@ -305,11 +305,11 @@
   "customHeaders": "自定义标头",
   "customHeadersDescription": "为身份验证、API 密钥或特殊服务器要求添加自定义 HTTP 标头。",
   "savedHeadersNotSent": "不会发送到此服务器，并会在保存时移除：{names}。如果需要，请重新添加。",
-  "allowSelfSignedCertificates": "信任自签名证书",
+  "allowSelfSignedCertificates": "允许未经验证的证书",
   "@allowSelfSignedCertificates": {
     "description": "允许信任配置服务器的自签名 TLS 证书的切换标签。"
   },
-  "allowSelfSignedCertificatesDescription": "接受此服务器的 TLS 证书，即使它是自签名的。仅对您信任的服务器启用。",
+  "allowSelfSignedCertificatesDescription": "接受此设备无法验证的证书。这会降低连接的安全性；请仅对你自己控制的服务器和网络启用。",
   "@allowSelfSignedCertificatesDescription": {
     "description": "阐明启用自签名证书切换风险的帮助文本。"
   },
@@ -1337,6 +1337,19 @@
   "@terminalConnectingStatus": {
     "description": "Status label shown while the terminal connection is being established."
   },
+  "terminalShells": "Shell",
+  "terminalShellsNote": "即使页面已关闭，Shell 也会在服务器上持续运行，直到你将其结束。",
+  "terminalShellsNone": "此页面没有正在运行的 Shell。",
+  "terminalShellsFailed": "无法列出正在运行的 Shell。",
+  "terminalShellUnnamed": "Shell",
+  "terminalShellStarted": "开始时间：{when}",
+  "terminalShellShown": "当前显示",
+  "terminalEndShell": "结束 Shell",
+  "terminalEndShellTitle": "要结束此 Shell 吗？",
+  "terminalEndShellMessage": "其中运行的所有内容都会停止，且无法撤销。",
+  "terminalEndShellFailed": "无法结束此 Shell。",
+  "terminalOpenShellFailed": "无法打开该 Shell。它可能已经结束。",
+  "terminalShellStillRuns": "Shell 仍在服务器上运行。",
   "terminalUploadAction": "上传",
   "@terminalUploadAction": {
     "description": "Action label for uploading a file into the terminal workspace."
@@ -1538,7 +1551,7 @@
   "personalizationSubtitle": "默认模型、个人提示词和记忆",
   "defaultImageGenerationModel": "默认图像生成模型",
   "defaultImageGenerationModelDescription": "输入 OpenRouter 图像模型 ID。留空则使用 OpenRouter 默认模型。",
-  "openRouterDefaultImageGenerationModel": "OpenRouter 默认模型（openai/gpt-5-image）",
+  "openRouterDefaultImageGenerationModel": "OpenRouter 默认模型（openai/gpt-5.4-image-2）",
   "yourSystemPrompt": "你的系统提示词",
   "yourSystemPromptDescription": "设置 Open WebUI 将应用到你聊天的个人系统提示词。",
   "memoryTitle": "记忆",
@@ -3187,6 +3200,7 @@
   "backgroundServiceChannelName": "后台服务",
   "backgroundServiceChannelDescription": "Conduit 的后台服务",
   "assistantSummarizePage": "总结页面",
+  "assistantScreenNotSent": "屏幕内容未发送。请打开想用的聊天，然后重试。",
   "assistantAskAboutPage": "询问此页面",
   "shareImportInterrupted": "共享内容的导入已中断。请重新共享这些文件。",
   "shareImportTimedOut": "Conduit 已停止等待共享的文件。它们仍可能稍后到达，请先查看聊天，再决定是否重新共享。",
@@ -3484,7 +3498,7 @@
   "directApiKeyPlaceholder": "输入 API 密钥",
   "hermesOnboardingFailed": "无法完成 Hermes 设置。请检查安全存储后重试。",
   "hermesConnectionDetailsTitle": "连接详情",
-  "hermesMemoryKeyShortDescription": "将智能体的长期记忆限定于你。留空时 Conduit 会创建密钥。",
+  "hermesMemoryKeyShortDescription": "让长期记忆始终与你关联。",
   "hermesConnectAction": "连接 Hermes",
   "hermesToolCount": "{count} 个工具",
   "@hermesToolCount": {"placeholders":{"count":{"type":"int"}}},
@@ -3507,8 +3521,8 @@
   "hermesSwitchToNativeSignIn": "切换到“使用 Hermes 登录”",
   "hermesNativeSignInOffer": "此服务器还支持“使用 Hermes 登录”，它直接连接，而不是通过仪表板页面。你需要再登录一次；此连接的聊天和设置会保留。",
   "hermesDashboardSignIn": "打开仪表板登录",
-  "hermesGatewayAccessHeaders": "网关访问标头",
-  "hermesGatewayAccessHeadersHelp": "用于受保护的 Hermes 仪表板的可选标头。",
+  "hermesGatewayAccessHeaders": "标头和证书",
+  "hermesGatewayAccessHeadersHelp": "用于受保护的 Hermes 服务器的自定义请求标头和 TLS 信任设置。",
   "hermesDesktopGateway": "Desktop Gateway",
   "hermesReloadSkills": "重新加载技能",
   "hermesNoInstalledSkills": "没有已安装的技能",
@@ -3753,7 +3767,7 @@
   "hermesSessionRenameFailed": "无法重命名对话。",
   "hermesSessionDeleteFailed": "无法删除对话。",
   "hermesSessionLoadFailed": "无法加载此对话。请检查连接后重试。",
-  "hermesMemoryKeyFieldLabel": "记忆键",
+  "hermesMemoryKeyFieldLabel": "记忆密钥",
   "directMcpServersTitle": "MCP 服务器", "directMcpEmptyTitle": "暂无 MCP 服务器", "directMcpReachabilityHelp": "请添加此设备可以访问的 Streamable HTTP 端点。", "directMcpEditorTitle": "编辑 MCP 服务器", "directMcpAddTitle": "添加 MCP 服务器", "directMcpName": "服务器名称", "directMcpEndpoint": "Streamable HTTP 端点", "directMcpBearerToken": "Bearer 令牌（可选）", "directMcpCustomHeaders": "自定义标头（可选）", "directMcpCustomHeadersHint": "每行一个：名称: 值", "directMcpTestConnection": "测试连接", "directMcpTesting": "正在测试连接…", "directMcpTestSucceeded": "{count, plural, other{已连接 — 找到 {count} 个工具。}}", "directMcpTestFailed": "无法列出此 MCP 服务器的工具。", "directMcpSaveFailed": "无法保存此 MCP 服务器。", "directMcpLoadFailed": "无法从安全存储中加载 MCP 服务器。", "directMcpMissing": "此 MCP 服务器已不存在。", "directMcpCredentialTransferTitle": "要在新服务器上使用凭据吗？", "directMcpCredentialTransferMessage": "这会将 Bearer 令牌和自定义标头发送到新服务器。请仅在您信任该服务器时继续。选择“取消”会保存服务器，但不保存凭据。", "directMcpCredentialTransferConfirm": "使用凭据", "directMcpDeleteTitle": "删除 MCP 服务器？", "directMcpDeleteMessage": "这会从此设备中移除 {name} 及其凭据。", "directMcpDeleteFailed": "无法删除此 MCP 服务器。", "directMcpAuthMode": "身份验证", "directMcpAuthNone": "无", "directMcpAuthBearer": "Bearer 令牌", "directMcpAuthOAuth": "OAuth", "directMcpOAuthConnect": "在浏览器中连接", "directMcpOAuthReconnect": "在浏览器中重新连接", "directMcpOAuthDisconnect": "断开 OAuth", "directMcpOAuthPending": "正在等待浏览器中的授权…", "directMcpOAuthConnected": "OAuth 已连接。", "directMcpOAuthConnectionDetails": "已连接到 {issuerHost} · {scopes}", "directMcpOAuthNoScopes": "未报告任何范围", "directMcpOAuthConnectFailed": "无法通过 OAuth 连接此 MCP 服务器。", "directMcpOAuthDisconnectFailed": "无法断开此 MCP 服务器的 OAuth。", "directMcpApprovalTitle": "工具审批", "directMcpApprovalAllowOnce": "允许一次", "directMcpApprovalAllowSession": "本次会话内允许", "directMcpApprovalAllowAlways": "始终允许", "directMcpApprovalAlwaysTitle": "始终允许此工具？", "directMcpApprovalAlwaysMessage": "{serverName} 将可以运行 {toolName}，无需再次询问。如果工具架构发生变化，此批准会自动撤销。", "@directMcpApprovalAlwaysMessage": {"placeholders":{"serverName":{"type":"String"},"toolName":{"type":"String"}}}, "directMcpApprovalSaveFailed": "无法记住此批准。您可以重试或选择其他选项。", "directMcpApprovalDeny": "拒绝", "directMcpApprovalAllowed": "已允许一次", "directMcpApprovalAllowedSession": "本次会话内已允许", "directMcpApprovalAllowedAlways": "已始终允许", "directMcpApprovalDenied": "已拒绝", "directMcpApprovalExpired": "审批已过期", "directMcpRememberedApprovalsTitle": "始终允许的工具", "directMcpRememberedApprovalsSubtitle": "只要服务器和输入架构保持不变，这些工具即可直接运行，无需询问。", "directMcpRememberedApprovalRevoke": "撤销", "directMcpRememberedApprovalsRevokeAll": "全部撤销", "directMcpRememberedApprovalRevokeFailed": "无法撤销已记住的批准。"
   ,"directMcpContentAction": "MCP 内容"
   ,"directMcpContentTitle": "MCP 内容"
@@ -4437,6 +4451,24 @@
   "chatCompareSecondModel": "第二个模型",
   "chatCompareChooseModel": "选择模型",
   "chatCompareStart": "比较",
+  "chatCompareOnlySearches": "只有 {model} 会搜索网页。",
+  "@chatCompareOnlySearches": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
+  "chatCompareOnlyDraws": "只有 {model} 会生成图片。",
+  "@chatCompareOnlyDraws": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
   "chatCompareErrorUnavailable": "此聊天中无法比较模型。",
   "chatCompareErrorModelUnavailable": "{count, plural, other{{models} 在此服务器上不可用。}}",
   "@chatCompareErrorModelUnavailable": {
@@ -4602,6 +4634,10 @@
   "hermesSwitchConnectionTitle": "切换连接",
   "hermesSwitchConnectionPromptTitle": "切换到 {name}？",
   "hermesSwitchConnectionPromptMessage": "此聊天的 Hermes 会话属于 {name}。切换即可继续该会话，或保留当前连接以开始新会话。",
+  "hermesKeepCurrentWithoutHistory": "新会话将不包含此聊天之前的消息，因为无法将它们传给此连接。",
+  "hermesConnectionRemovedPromptTitle": "使用 {name} 继续？",
+  "hermesConnectionRemovedPromptMessage": "此聊天的 Hermes 连接已被移除，或现在指向另一台服务器。",
+  "hermesConnectionRemovedSendsHistory": "如果继续，此聊天到目前为止的所有内容都会发送到 {name}，并由其据此开始新会话。",
   "hermesSwitchConnectionConfirm": "切换",
   "hermesKeepCurrentConnection": "保留当前连接",
   "hermesModelSwitchConfirmTitle": "切换到 {model}？",
@@ -4658,6 +4694,7 @@
   "serverHttpsOfferMessage": "此服务器通过 {address} 响应。只有使用该地址才能发送消息和显示图片，并且你的登录信息会加密传输。",
   "serverHttpsOfferAccept": "使用 https",
   "serverHttpsOfferDecline": "保留 http",
+  "signInHttpsNeeded": "此服务器会将应用转到 {address}。密码只能在该地址使用，并会加密传输。",
   "chatHandoffPromptTitle": "切换到 {model}？",
   "chatHandoffPromptMessage": "服务器建议使用 {model} 在新对话中继续。建议的消息会留在输入框中，直到你发送。",
   "chatHandoffStartNewChat": "开始新对话",
@@ -4795,6 +4832,10 @@
   "computerTypeText": "在电脑上输入",
   "computerSend": "发送",
   "computerZoom": "放大",
+  "temporaryChatsTurnedOff": "您的服务器已为您的账户关闭临时聊天。",
+  "temporaryChatNotAllowed": "您的服务器已为您的账户关闭临时聊天。请关闭临时聊天后再发送。",
+  "temporaryChatCannotGoOn": "您的服务器已为您的账户关闭临时聊天。如需使用此模型发送，请先保存聊天，或选择不属于此服务器的模型。",
+  "temporaryChatFileNotUploaded": "您的服务器已为您的账户关闭临时聊天，因此此文件未上传。请在临时聊天关闭的状态下移除该文件，然后重新添加。",
   "libreChatTemporaryChatOff": "LibreChat 会保存所有聊天。请关闭临时聊天后再发送。",
   "libreChatTitle": "LibreChat",
   "libreChatBetaLabel": "测试版",
@@ -5762,6 +5803,8 @@
   "hermesFilesOnlyForHermesModels": "为 Hermes 添加的文件只会发送给 Hermes。请选择 Hermes 模型，或移除这些文件。",
   "fileRefusalImagesNotTaken": "此 Hermes 服务器无法读取图片。请移除图片后再发送消息。",
   "fileRefusalModelReadsNoImages": "此模型无法读取图片。请移除图片，或选择能读取图片的模型。",
+  "fileRefusalImageModelTakesNoImages": "此图像生成模型只能根据文字生成图片。请移除图片，或在设置中选择其他图像生成模型。",
+  "fileRefusalPictureNeedsWords": "请写下图片应显示的内容。图像生成模型无法仅凭附加的图片生成图片。",
   "fileRefusalPdfNotTaken": "此 Hermes 服务器无法读取 PDF。请改为附加文本或 DOCX 文件。",
   "fileRefusalTooManyImages": "{count, plural, other{最多可以附加 {count} 张图片。}}",
   "fileRefusalTooManyFiles": "{count, plural, other{最多可以附加 {count} 个文件。}}",
@@ -5794,6 +5837,12 @@
   "artifactTooLarge": "此页面过大，无法在此处显示。",
   "artifactNotOpened": "无法打开此页面。",
   "artifactWebViewTooOld": "此设备的网页视图版本过旧，无法安全显示该页面。更新 Android System WebView 可能会有帮助。",
+  "artifactNoTools": "此页面无法在此处使用你的工具。如需使用，请在浏览器中打开。",
+  "artifactSaveOffline": "由于无法连接你的服务器，有一项更改未保存。",
+  "artifactSaveUnknown": "服务器没有响应，因此不清楚某项更改是否已保存。请在能够连接服务器后检查。",
+  "artifactSaveNotAllowed": "更改不会保存。此账户可以打开此页面，但不能更改它。",
+  "artifactSaveDeclined": "按照你的选择，更改不会保存。如需允许，请关闭此页面后重新打开。",
+  "artifactSaveFailed": "有一项更改未保存。",
   "answerErrorUnreachable": "无法连接到 {name}。请检查网络连接，然后重试。",
   "answerErrorTimedOut": "{name} 响应时间过长。请重试。",
   "answerErrorCutOff": "回答未完成就中断了。请重试。",
@@ -5805,6 +5854,7 @@
   "answerErrorServerProblem": "{name} 目前出现问题。请稍后重试。",
   "answerErrorRefused": "{name} 未接受这条消息。请重试，或选择其他模型。",
   "answerErrorModelUnavailable": "此模型在 {name} 上不可用。请选择其他模型。",
+  "answerErrorImageModelUnavailable": "{name} 没有此图像生成模型。请在设置的“默认图像生成模型”中选择其他模型。",
   "answerErrorChatTooLong": "此聊天对该模型来说太长。请开始新聊天，或选择其他模型。",
   "answerErrorDeclined": "{name} 拒绝回答此内容。请修改消息，然后重试。",
   "answerErrorUnreadable": "无法读取 {name} 的回答。请重试，或选择其他模型。",

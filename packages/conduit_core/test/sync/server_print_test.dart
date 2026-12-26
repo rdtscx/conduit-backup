@@ -168,7 +168,7 @@ void main() {
       check(await changed()).isEmpty();
     });
 
-    test('that fails knows nothing of the chat it was to change', () async {
+    test('that fails knows nothing of what it was to change', () async {
       await seed();
       await edit('Edited here');
       // It reached the server, and its answer never came.
@@ -177,7 +177,7 @@ void main() {
         throw StateError('connection reset');
       };
       await check(push.pushUpdateChat(_chatId)).throws<StateError>();
-      check(await unknown()).deepEquals(ids.toSet());
+      check(await unknown()).deepEquals({'a1'});
       // Back to what the server had before: it has the edit by now.
       await edit('Said in a1');
       check(await changed()).contains('a1');
@@ -194,7 +194,7 @@ void main() {
       check(await unknown()).deepEquals({'a1'});
     });
 
-    test('that lands but for its pin knows nothing of the chat', () async {
+    test('that lands but for its pin knows nothing of the edit', () async {
       await seed();
       await edit('Edited here');
       final failing = PushSync(
@@ -211,7 +211,7 @@ void main() {
         enqueue: true,
       );
       await check(failing.pushUpdateChat(_chatId)).throws<StateError>();
-      check(await unknown()).deepEquals(ids.toSet());
+      check(await unknown()).deepEquals({'a1'});
     });
   });
 
@@ -394,7 +394,8 @@ void main() {
         await store('a1', {
           'metadata': {kCompletionHeldMetadataKey: true},
         });
-        await store('q1', {'content': 'Asked again'});
+        await store('q2', {'content': 'Asked again'});
+        await db.customStatement("UPDATE messages SET dirty = 1 WHERE id = 'q2'");
         late Map<dynamic, dynamic> sent;
         client.onUpdateChat = (id, blob) {
           sent = (blob['history'] as Map)['messages'] as Map;
@@ -430,7 +431,7 @@ void main() {
       // It takes no save of this one, as of another person's answer.
       client.onUpdateChat = (_, blob) =>
           ((blob['history'] as Map)['messages'] as Map).remove('a1');
-      await store('q1', {'content': 'Asked again'});
+      await edit('Edited here');
       await push.pushUpdateChat(_chatId);
       check(await unknown()).deepEquals({'a1'});
     });
@@ -501,7 +502,7 @@ void main() {
   );
 
   // Every write of a message, and which messages it leaves saying something
-  // else than the server's copy. One that sets no mark is seen all the same.
+  // else than the server's copy.
   final writes = <String, (Future<void> Function() run, Set<String> says)>{
     'nothing': (() async {}, {}),
     'a title': (
@@ -657,35 +658,57 @@ void main() {
       {'q1'},
     ),
   };
+  // Of the first, those a save names. The others were the server's before, are
+  // its own, or go once its answer shows them to be missing.
+  const marks = {
+    'a turn sent': {'q3', 'a3'},
+    'an answer edited': {'a1'},
+    'an answer saved as a copy': {'a4'},
+    'a message pair': {'q3', 'a3'},
+    'a merged answer': {'a2'},
+    'a call': {'a2'},
+    'an answer stopped': {'a2'},
+  };
+  test('the marks are of writes in the table', () {
+    check(writes.keys).containsEqualInOrder(marks.keys);
+  });
   for (final MapEntry(key: name, value: (run, says)) in writes.entries) {
     test('$name leaves ${says.isEmpty ? 'nothing' : says} to say', () async {
       await seed();
       await run();
       check(await changed()).deepEquals(says);
+      check({
+        for (final row in await rows())
+          if (row.dirty) row.id,
+      }).deepEquals(marks[name] ?? const {});
     });
   }
 
-  test('every file that writes messages is known', () {
-    // A new one belongs in the table above.
-    final writing = RegExp(
-      r'MessagesCompanion[.(]|(into|update)\((_?\w+\.)*messages\)'
-      r'|UPDATE messages|INSERT INTO messages',
+  test('every write of messages is known', () {
+    // A new one belongs in the table above: count it here once it is there.
+    final write = RegExp(
+      r'\b(?:into|update|delete)\(\s*(?:\w+\.)*messages\s*,?\s*\)'
+      r'|\.(?:insert|update|delete|replace)\w*(?:<[^>]*>)?'
+      r'\(\s*(?:\w+\.)*messages\s*,'
+      r'''|['"](?:UPDATE|INSERT INTO|REPLACE INTO|DELETE FROM) messages\b''',
     );
+    final comment = RegExp(r'^\s*//.*$', multiLine: true);
     final found = {
       for (final file in Directory('lib').listSync(recursive: true))
         if (file is File &&
             file.path.endsWith('.dart') &&
-            !file.path.endsWith('.g.dart') &&
-            writing.hasMatch(file.readAsStringSync()))
-          file.uri.pathSegments.last,
-    };
+            !file.path.endsWith('.g.dart'))
+          file.uri.pathSegments.last: write
+              .allMatches(file.readAsStringSync().replaceAll(comment, ''))
+              .length,
+    }..removeWhere((_, writes) => writes == 0);
     check(found).deepEquals({
-      'chats_dao.dart',
-      'messages_dao.dart',
-      'server_prints.dart',
-      'unsent_chat_deletes.dart',
-      'id_remapper.dart',
-      'push_sync.dart',
+      'chats_dao.dart': 18,
+      'messages_dao.dart': 5,
+      'server_prints.dart': 3,
+      'unsent_chat_deletes.dart': 2,
+      'id_remapper.dart': 4,
+      'push_sync.dart': 3,
     });
   });
 }

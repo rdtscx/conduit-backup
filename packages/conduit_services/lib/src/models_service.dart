@@ -37,7 +37,11 @@ import 'package:conduit_core/features/direct_connections/models/direct_connectio
 import 'package:conduit_core/features/direct_connections/providers/direct_connection_providers.dart'
     show directConnectionProfilesProvider, directModelRegistryProvider;
 import 'package:conduit_core/features/direct_connections/services/direct_model_registry.dart'
-    show directBindingOf, isAppleFoundationModel, isLocallyMintedDirectModel;
+    show
+        DirectModelSource,
+        directBindingOf,
+        isAppleFoundationModel,
+        isLocallyMintedDirectModel;
 import 'package:conduit_core/features/direct_connections/services/model_logo_catalog.dart';
 import 'package:conduit_core/features/hermes/models/hermes_model.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart'
@@ -84,6 +88,7 @@ import 'event_bus.dart';
 import 'hermes_service.dart' show hermesSessionOf;
 import 'model_refusals.dart';
 import 'settled.dart';
+import 'stored_chat.dart';
 import 'tool_sign_in_watch.dart';
 
 part 'models_service_current.dart';
@@ -399,6 +404,10 @@ final class ModelsService {
         openWebUiImageGenerationSwitchedOnProvider,
         openWebUiWebSearchSwitchedOnProvider,
         openWebUiCallsSwitchedOnProvider,
+        openWebUiDictationSwitchedOnProvider,
+        openWebUiAttachingSwitchedOnProvider,
+        openWebUiWebPagesSwitchedOnProvider,
+        openWebUiComparisonSwitchedOnProvider,
       ])
         _container.listen<bool>(switchedOn, (_, _) => _announce()),
     ]);
@@ -579,13 +588,16 @@ final class ModelsService {
       return _arranged([...models, ...agents], plain);
     } on Object catch (error) {
       // The pins and the default come from the account's settings; a list
-      // without them still lets the user pick.
+      // without them still lets the user pick. All that may be picked is
+      // named: an empty layout says that there is nothing.
       DebugLogger.warning(
         'models-unarranged',
         scope: 'daemon/models',
         data: <String, Object?>{'error': error.runtimeType.toString()},
       );
-      return plain;
+      return plain.copyWith(
+        featuredIds: <String>[for (final model in models) model.id],
+      );
     }
   }
 
@@ -803,10 +815,7 @@ final class ModelsService {
       final kept = await _temporary?.read(chatId);
       if (kept != null) return kept;
       account.require('the chat is asked for');
-      return await readSettled(
-        _container,
-        loadConversationProvider(chatId).future,
-      );
+      return await readStoredChat(_container, chatId);
     } on Object {
       return null;
     } finally {

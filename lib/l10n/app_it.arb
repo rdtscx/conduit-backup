@@ -305,11 +305,11 @@
   "customHeaders": "Header personalizzati",
   "customHeadersDescription": "Aggiungi header HTTP personalizzati per autenticazione, chiavi API o requisiti speciali del server.",
   "savedHeadersNotSent": "Non viene inviato a questo server e viene rimosso quando salvi: {names}. Aggiungilo di nuovo se serve.",
-  "allowSelfSignedCertificates": "Considera attendibili i certificati autofirmati",
+  "allowSelfSignedCertificates": "Consenti certificato non verificato",
   "@allowSelfSignedCertificates": {
     "description": "Etichetta dell'interruttore che consente i certificati TLS autofirmati per il server configurato."
   },
-  "allowSelfSignedCertificatesDescription": "Accetta il certificato TLS di questo server anche se è autofirmato. Attiva questa opzione solo per server di cui ti fidi.",
+  "allowSelfSignedCertificatesDescription": "Accetta un certificato che questo dispositivo non può verificare. Questo indebolisce la sicurezza della connessione; attiva l’opzione solo per un server e una rete sotto il tuo controllo.",
   "@allowSelfSignedCertificatesDescription": {
     "description": "Testo di supporto che chiarisce i rischi dell'attivazione dell'opzione per certificati autofirmati."
   },
@@ -1337,6 +1337,19 @@
   "@terminalConnectingStatus": {
     "description": "Status label shown while the terminal connection is being established."
   },
+  "terminalShells": "Shell",
+  "terminalShellsNote": "Una shell resta in esecuzione sul server finché non la termini, anche quando la sua pagina è chiusa.",
+  "terminalShellsNone": "Nessuna shell in esecuzione per questa pagina.",
+  "terminalShellsFailed": "Impossibile elencare le shell in esecuzione.",
+  "terminalShellUnnamed": "Shell",
+  "terminalShellStarted": "Avviata: {when}",
+  "terminalShellShown": "Mostrata ora",
+  "terminalEndShell": "Termina shell",
+  "terminalEndShellTitle": "Terminare questa shell?",
+  "terminalEndShellMessage": "Tutto ciò che è in esecuzione al suo interno si interrompe. L’operazione non può essere annullata.",
+  "terminalEndShellFailed": "Impossibile terminare la shell.",
+  "terminalOpenShellFailed": "Impossibile aprire questa shell. Potrebbe essere terminata.",
+  "terminalShellStillRuns": "La shell è ancora in esecuzione sul server.",
   "terminalUploadAction": "Carica",
   "@terminalUploadAction": {
     "description": "Action label for uploading a file into the terminal workspace."
@@ -1538,7 +1551,7 @@
   "personalizationSubtitle": "Modello predefinito, prompt personale e memorie",
   "defaultImageGenerationModel": "Modello predefinito per la generazione di immagini",
   "defaultImageGenerationModelDescription": "Inserisci l’ID di un modello di immagini OpenRouter. Lascia vuoto per usare il modello predefinito di OpenRouter.",
-  "openRouterDefaultImageGenerationModel": "Predefinito di OpenRouter (openai/gpt-5-image)",
+  "openRouterDefaultImageGenerationModel": "Predefinito di OpenRouter (openai/gpt-5.4-image-2)",
   "yourSystemPrompt": "Il tuo prompt di sistema",
   "yourSystemPromptDescription": "Imposta un prompt di sistema personale che Open WebUI applicherà alle tue chat.",
   "memoryTitle": "Memoria",
@@ -3187,6 +3200,7 @@
   "backgroundServiceChannelName": "Servizio in background",
   "backgroundServiceChannelDescription": "Servizio in background di Conduit",
   "assistantSummarizePage": "Riassumi la pagina",
+  "assistantScreenNotSent": "Il contenuto dello schermo non è stato inviato. Apri la chat che vuoi e chiedi di nuovo.",
   "assistantAskAboutPage": "Chiedi informazioni sulla pagina",
   "shareImportInterrupted": "L’importazione dei contenuti condivisi è stata interrotta. Condividi di nuovo i file.",
   "shareImportTimedOut": "Conduit ha smesso di attendere i file condivisi. Potrebbero ancora arrivare: controlla la chat prima di condividerli di nuovo.",
@@ -3484,7 +3498,7 @@
   "directApiKeyPlaceholder": "Inserisci la chiave API",
   "hermesOnboardingFailed": "Impossibile completare la configurazione di Hermes. Controlla l’archiviazione sicura e riprova.",
   "hermesConnectionDetailsTitle": "Dettagli connessione",
-  "hermesMemoryKeyShortDescription": "Associa la memoria a lungo termine dell’agente a te. Lascia vuoto e Conduit creerà una chiave.",
+  "hermesMemoryKeyShortDescription": "Mantiene la memoria a lungo termine associata a te.",
   "hermesConnectAction": "Connetti Hermes",
   "hermesToolCount": "{count, plural, =1{1 strumento} other{{count} strumenti}}",
   "@hermesToolCount": {"placeholders":{"count":{"type":"int"}}},
@@ -3507,8 +3521,8 @@
   "hermesSwitchToNativeSignIn": "Passa ad Accedi con Hermes",
   "hermesNativeSignInOffer": "Questo server offre anche Accedi con Hermes, che si collega direttamente invece che tramite la pagina della dashboard. Accedi ancora una volta; le chat e le impostazioni di questa connessione restano.",
   "hermesDashboardSignIn": "Apri accesso alla dashboard",
-  "hermesGatewayAccessHeaders": "Intestazioni di accesso del gateway",
-  "hermesGatewayAccessHeadersHelp": "Intestazioni facoltative per una dashboard Hermes protetta.",
+  "hermesGatewayAccessHeaders": "Header e certificati",
+  "hermesGatewayAccessHeadersHelp": "Header di richiesta personalizzati e attendibilità TLS per un server Hermes protetto.",
   "hermesDesktopGateway": "Desktop Gateway",
   "hermesReloadSkills": "Ricarica competenze",
   "hermesNoInstalledSkills": "Nessuna competenza installata",
@@ -4437,6 +4451,24 @@
   "chatCompareSecondModel": "Secondo modello",
   "chatCompareChooseModel": "Scegli un modello",
   "chatCompareStart": "Confronta",
+  "chatCompareOnlySearches": "Solo {model} cerca sul web.",
+  "@chatCompareOnlySearches": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
+  "chatCompareOnlyDraws": "Solo {model} crea immagini.",
+  "@chatCompareOnlyDraws": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
   "chatCompareErrorUnavailable": "Il confronto tra modelli non è disponibile in questa chat.",
   "chatCompareErrorModelUnavailable": "{count, plural, one{{models} non è disponibile su questo server.} other{{models} non sono disponibili su questo server.}}",
   "@chatCompareErrorModelUnavailable": {
@@ -4602,6 +4634,10 @@
   "hermesSwitchConnectionTitle": "Cambia connessione",
   "hermesSwitchConnectionPromptTitle": "Passare a {name}?",
   "hermesSwitchConnectionPromptMessage": "La sessione Hermes di questa chat appartiene a {name}. Passa a quella connessione per continuarla, oppure mantieni quella attuale per iniziare una nuova sessione.",
+  "hermesKeepCurrentWithoutHistory": "La nuova sessione inizia senza i messaggi precedenti della chat, perché non possono essere passati a questa connessione.",
+  "hermesConnectionRemovedPromptTitle": "Continuare con {name}?",
+  "hermesConnectionRemovedPromptMessage": "La connessione Hermes di questa chat è stata rimossa o ora punta a un altro server.",
+  "hermesConnectionRemovedSendsHistory": "Se continui, tutto ciò che è stato detto finora in questa chat viene inviato a {name}, che avvia una nuova sessione con questi messaggi.",
   "hermesSwitchConnectionConfirm": "Passa",
   "hermesKeepCurrentConnection": "Mantieni quella attuale",
   "hermesModelSwitchConfirmTitle": "Passare a {model}?",
@@ -4658,6 +4694,7 @@
   "serverHttpsOfferMessage": "Questo server risponde all'indirizzo {address}. Solo lì puoi inviare messaggi e vedere le immagini, e il tuo accesso viaggia crittografato.",
   "serverHttpsOfferAccept": "Usa https",
   "serverHttpsOfferDecline": "Mantieni http",
+  "signInHttpsNeeded": "Questo server reindirizza l'app a {address}. Una password si può usare solo lì, dove viaggia crittografata.",
   "chatHandoffPromptTitle": "Passare a {model}?",
   "chatHandoffPromptMessage": "Il tuo server suggerisce di continuare in una nuova chat con {model}. Un eventuale messaggio suggerito resta nel campo di testo finché non lo invii.",
   "chatHandoffStartNewChat": "Inizia nuova chat",
@@ -4795,6 +4832,10 @@
   "computerTypeText": "Scrivi sul computer",
   "computerSend": "Invia",
   "computerZoom": "Ingrandisci",
+  "temporaryChatsTurnedOff": "Il tuo server ha disattivato le chat temporanee per il tuo account.",
+  "temporaryChatNotAllowed": "Il tuo server ha disattivato le chat temporanee per il tuo account. Disattiva la chat temporanea per inviare.",
+  "temporaryChatCannotGoOn": "Il tuo server ha disattivato le chat temporanee per il tuo account. Salva la chat per inviare con questo modello oppure scegline uno che non sia di questo server.",
+  "temporaryChatFileNotUploaded": "Il tuo server ha disattivato le chat temporanee per il tuo account, quindi questo file non è stato caricato. Con la chat temporanea disattivata, rimuovilo e aggiungilo di nuovo.",
   "libreChatTemporaryChatOff": "LibreChat salva ogni chat. Disattiva la chat temporanea per inviare.",
   "libreChatTitle": "LibreChat",
   "libreChatBetaLabel": "Beta",
@@ -5762,6 +5803,8 @@
   "hermesFilesOnlyForHermesModels": "I file aggiunti per Hermes vanno solo a Hermes. Scegli un modello Hermes o rimuovili.",
   "fileRefusalImagesNotTaken": "Questo server Hermes non può leggere le immagini. Rimuovile per inviare il messaggio.",
   "fileRefusalModelReadsNoImages": "Questo modello non legge immagini. Rimuovi l'immagine o scegli un modello che le legge.",
+  "fileRefusalImageModelTakesNoImages": "Il modello per la generazione di immagini crea immagini solo a partire da parole. Rimuovi l'immagine o scegli un altro modello per la generazione di immagini nelle impostazioni.",
+  "fileRefusalPictureNeedsWords": "Scrivi cosa deve mostrare l'immagine. Il modello per la generazione di immagini non può lavorare solo con un'immagine allegata.",
   "fileRefusalPdfNotTaken": "Questo server Hermes non può leggere i PDF. Allega invece un file di testo o DOCX.",
   "fileRefusalTooManyImages": "{count, plural, one{Puoi allegare 1 immagine.} many{Puoi allegare fino a {count} immagini.} other{Puoi allegare fino a {count} immagini.}}",
   "fileRefusalTooManyFiles": "{count, plural, one{Puoi allegare 1 file.} many{Puoi allegare fino a {count} file.} other{Puoi allegare fino a {count} file.}}",
@@ -5794,6 +5837,12 @@
   "artifactTooLarge": "Questa pagina è troppo grande per essere mostrata qui.",
   "artifactNotOpened": "Impossibile aprire questa pagina.",
   "artifactWebViewTooOld": "La visualizzazione web di questo dispositivo è troppo vecchia per mostrare la pagina in sicurezza. Aggiornare Android System WebView può aiutare.",
+  "artifactNoTools": "Questa pagina non può usare i tuoi strumenti qui. Per farlo, aprila in un browser.",
+  "artifactSaveOffline": "Una modifica non è stata salvata perché il tuo server non è raggiungibile.",
+  "artifactSaveUnknown": "Non si sa se una modifica è stata salvata, perché il server non ha risposto. Controllala quando il server sarà raggiungibile.",
+  "artifactSaveNotAllowed": "Le modifiche non vengono salvate. Questo account può aprire questa pagina, ma non modificarla.",
+  "artifactSaveDeclined": "Le modifiche non vengono salvate, come hai scelto. Per consentirlo, chiudi questa pagina e riaprila.",
+  "artifactSaveFailed": "Una modifica non è stata salvata.",
   "answerErrorUnreachable": "Impossibile raggiungere {name}. Controlla la connessione, poi riprova.",
   "answerErrorTimedOut": "{name} ha impiegato troppo tempo a rispondere. Riprova.",
   "answerErrorCutOff": "La risposta si è interrotta prima di essere completa. Riprova.",
@@ -5805,6 +5854,7 @@
   "answerErrorServerProblem": "{name} ha un problema in questo momento. Riprova più tardi.",
   "answerErrorRefused": "{name} non ha accettato questo messaggio. Riprova o scegli un altro modello.",
   "answerErrorModelUnavailable": "Questo modello non è disponibile su {name}. Scegli un altro modello.",
+  "answerErrorImageModelUnavailable": "{name} non ha questo modello per la generazione di immagini. Scegline un altro nelle impostazioni, in «Modello predefinito per la generazione di immagini».",
   "answerErrorChatTooLong": "Questa chat è troppo lunga per il modello. Inizia una nuova chat o scegli un altro modello.",
   "answerErrorDeclined": "{name} si è rifiutato di rispondere. Modifica il messaggio, poi riprova.",
   "answerErrorUnreadable": "Impossibile leggere la risposta di {name}. Riprova o scegli un altro modello.",

@@ -1,6 +1,3 @@
-export 'package:conduit_core/providers/primary_account_switcher.dart'
-    show signOutOfLibreChatAndHandOver;
-
 import 'package:conduit/l10n/app_localizations.dart';
 import 'package:conduit_core/auth/auth_state_manager.dart';
 import 'package:conduit_core/auth/sign_in_failure.dart'
@@ -16,6 +13,8 @@ import 'package:conduit_core/providers/primary_account_switcher.dart';
 import 'package:conduit_core/providers/account_change_superseded.dart';
 import 'package:conduit_core/providers/primary_account_providers.dart'
     show primaryAccountProvider;
+import 'package:conduit_core/services/api_service.dart'
+    show PasswordNeedsHttps;
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:dio/dio.dart' show DioException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -36,6 +35,12 @@ import 'account_sheet.dart';
 
 export '../../../core/utils/account_display.dart';
 export 'account_sheet.dart' show AccountKind;
+
+/// Why a password was not changed.
+String passwordChangeFailureText(Object error, AppLocalizations l10n) =>
+    error is PasswordNeedsHttps
+    ? l10n.serverRedirectingHttps
+    : l10n.errorMessage;
 
 /// The check that marks the account or connection in use.
 class ActiveCheckmark extends StatelessWidget {
@@ -358,9 +363,9 @@ Future<void> signOutOfSavedAccount(
   // The row this began on goes with the account it showed.
   final router = GoRouter.of(context);
   final container = ProviderScope.containerOf(context, listen: false);
-  final controller = ref.read(openWebUiAccountsControllerProvider);
+  final switcher = ref.read(primaryAccountSwitcherProvider);
   try {
-    var result = await controller.signOut(entry.id);
+    var result = await switcher.signOutOfOpenWebUi(entry.id);
     if (result == OpenWebUiAccountChangeResult.blockedByActiveReply) {
       if (!context.mounted) return;
       if (!await _confirmSignOutStopsReply(
@@ -369,7 +374,7 @@ Future<void> signOutOfSavedAccount(
       )) {
         return;
       }
-      result = await controller.signOut(entry.id, force: true);
+      result = await switcher.signOutOfOpenWebUi(entry.id, force: true);
     }
     // With no account left there is nothing to sign in to: the app carries
     // on with Hermes or Direct, or the router goes back to choosing one.
@@ -466,7 +471,7 @@ bool _libreChatInCharge(ProviderContainer container, String accountId) =>
     container.read(activeLibreChatAccountProvider)?.id == accountId;
 
 /// Signs out of LibreChat [account] after confirming; see
-/// [signOutOfLibreChatAndHandOver]. The questions appear over
+/// [PrimaryAccountSwitcher.signOutOfLibreChat]. The questions appear over
 /// [anchorContext], the row the sign-out came from, when there is one.
 Future<void> signOutOfLibreChatAccount(
   BuildContext context,
@@ -501,10 +506,9 @@ Future<void> signOutOfLibreChatAccount(
     return;
   }
   try {
-    final handedOver = await signOutOfLibreChatAndHandOver(
-      container,
-      account.id,
-    );
+    final handedOver = await container
+        .read(primaryAccountSwitcherProvider)
+        .signOutOfLibreChat(account.id);
     if (handedOver) router.go(Routes.chat);
   } catch (error, stackTrace) {
     DebugLogger.error(
@@ -559,7 +563,7 @@ Future<bool> abandonAddedAccount(BuildContext context, WidgetRef ref) async {
   var left = false;
   try {
     left = await ref
-        .read(openWebUiAccountsControllerProvider)
+        .read(primaryAccountSwitcherProvider)
         .abandonPendingSignIn();
   } catch (error, stackTrace) {
     DebugLogger.error(

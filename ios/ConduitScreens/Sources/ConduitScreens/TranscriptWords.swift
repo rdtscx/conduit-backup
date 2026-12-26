@@ -123,6 +123,7 @@ public struct TranscriptWords {
     case .backend(let refusal): refusal.words(strings)
     case .replyRunning: strings.chatDataControlsResponseRunning
     case .libreChatTemporary: strings.libreChatTemporaryChatOff
+    case .temporaryNotAllowed: strings.temporaryChatNotAllowed
     case .trayChanged: strings.nativeChatPageTrayChanged
     case .trayNotReady: strings.queuedDraftUploading
     case .hermesFiles(let notAHermesModel):
@@ -157,6 +158,8 @@ public struct TranscriptWords {
     switch reason {
     case "imagesNotTaken": return strings.fileRefusalImagesNotTaken
     case "modelReadsNoImages": return strings.fileRefusalModelReadsNoImages
+    case "imageModelTakesNoImages": return strings.fileRefusalImageModelTakesNoImages
+    case "pictureNeedsWords": return strings.fileRefusalPictureNeedsWords
     case "pdfNotTaken": return strings.fileRefusalPdfNotTaken
     case "tooManyImages": return strings.fileRefusalTooManyImages(count: limit)
     case "tooManyFiles": return strings.fileRefusalTooManyFiles(count: limit)

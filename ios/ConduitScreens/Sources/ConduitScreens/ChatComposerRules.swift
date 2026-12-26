@@ -184,7 +184,7 @@ public enum RefusalLog {
   static let reasons = Set(BackendRefusal.allCases.filter { $0 != .modelGone }.map(\.rawValue)).union([
     "account", "accountChanged", "appChat", "busy", "changed", "closed", "composerHolds", "deleting",
     "generating", "libreChatTemporaryChat", "notFound", "readOnly", "responseRunning", "responseWaiting", "saving", "stopped",
-    "superseded", "temporaryLocked", "temporaryNotOffered", "unavailable", "unsupported",
+    "superseded", "temporaryChatNotAllowed", "temporaryLocked", "temporaryNotOffered", "unavailable", "unsupported",
   ]).union(AlwaysRefusal.reasons)
 
   public static func line(_ action: String, _ error: Error, answering: Bool, heldAside: Bool = false) -> String {
@@ -220,6 +220,8 @@ public enum NotSent: Equatable, Sendable {
   case stopped
   /// A LibreChat chat in temporary mode, which LibreChat cannot send.
   case libreChatTemporary
+  /// A new temporary chat, which the account's server has switched off.
+  case temporaryNotAllowed
   /// The tray is not what the page showed (an item gone, or one ready that
   /// it did not name): it shows the tray as it is now.
   case trayChanged
@@ -297,6 +299,7 @@ public enum NotSent: Equatable, Sendable {
     case .unsupported:
       switch error.args["reason"] {
       case "libreChatTemporaryChat": self = .libreChatTemporary
+      case "temporaryChatNotAllowed": self = .temporaryNotAllowed
       case "contextNotOffered": self = .contextNotOffered
       // The one refusal of a turn that names none: a server without models.
       case nil: self = .noModels
@@ -797,7 +800,6 @@ public struct PageNotices: Equatable, Sendable {
   /// No alert waits.
   public var isEmpty: Bool { waiting.isEmpty }
 
-  /// The composer's notice `revision`, said once.
   /// The composer's notice `revision`, said once, for the app's `chat` (nil
   /// on a new chat) and the page's `conversation` it came in.
   public mutating func composer(
@@ -816,6 +818,13 @@ public struct PageNotices: Equatable, Sendable {
     guard let notice = passing, notice.action != nil else { return nil }
     passing = nil
     return notice.revision
+  }
+
+  /// The app shows `chat` in the page's `conversation`. A new chat's notice
+  /// is the chat's from the moment it gets its id: New Chat right after it
+  /// has none either.
+  public mutating func shows(chat: String?, conversation: Int?) {
+    if passingFrom?.chat == nil, passingFrom?.conversation == conversation { passingFrom?.chat = chat }
   }
 
   /// `elapsed` seconds went by: they count only if the notice could be

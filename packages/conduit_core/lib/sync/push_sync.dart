@@ -27,7 +27,7 @@ import 'package:conduit_core/services/answer_copies.dart'
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit_core/sync/chat_locks.dart';
 import 'package:conduit_core/sync/chat_merger.dart'
-    show answerAt, withDerivedChildren;
+    show answerAt, kMessageTextFields, withDerivedChildren;
 
 import 'package:conduit_core/sync/clock.dart';
 import 'package:conduit_core/sync/empty_answers.dart';
@@ -36,10 +36,13 @@ import 'package:conduit_core/sync/outbox_drainer.dart';
 import 'package:conduit_core/sync/refused_answers.dart';
 import 'package:conduit_core/sync/sent_chat_lookup.dart';
 import 'package:conduit_core/sync/server_print.dart';
+import 'package:conduit_core/sync/refused_chat_changes.dart' show chatIsGone;
 import 'package:conduit_core/sync/sync_api_client.dart';
 
+part 'push_sync_flags.dart';
 part 'push_sync_prints.dart';
 part 'push_sync_stop.dart';
+part 'push_sync_waiting.dart';
 
 const int _sqliteVariableBatchSize = 900;
 
@@ -171,10 +174,12 @@ class PushSync {
       final found = await findSentChatElseNote(client, _db, seq, rows);
       Map<String, dynamic> resp;
       try {
-        resp = found ?? await client.createChat(
-          blob,
-          folderId: folderGone ? null : chat.folderId,
-        );
+        resp =
+            found ??
+            await client.createChat(
+              blob,
+              folderId: folderGone ? null : chat.folderId,
+            );
       } on ChatFolderGoneException {
         // The server made nothing: the chat is created outside any folder,
         // here too, as a refused move is.
@@ -233,9 +238,12 @@ class PushSync {
         await _db.transaction(() async {
           await _afterSave(
             pushed.serverId,
+            messages,
             rows,
             prints,
             _serverMessages(pushed.serverId, resp['chat']),
+            rows,
+            const {},
           );
           await _clearDirty(
             chatId: pushed.serverId,
@@ -320,14 +328,18 @@ class PushSync {
       }
       final messages = await _db.messagesDao.getForChat(chatId);
       final capturedMessageIds = [for (final m in messages) m.id];
+      final waiting = await _answersToCome(chatId, messages);
       // A held turn's empty answers never go back: Open WebUI answers a held
       // message only while nothing answers it. One whose delete landed may
-      // still be here, its settle unfinished. Nor does the answer of a turn
-      // that will ask to be held: the server would move its question below
-      // it. A pull keeps it while the turn is queued.
+      // still be here, its settle unfinished.
       final heldAnswers = {
         ...await _db.outboxDao.unsentMessageDeletes(chatId),
-        ...await _db.outboxDao.answersKeptForQueue(chatId),
+        ...waiting.answers,
+        // A server that replaces its messages with the save loses what it is
+        // not sent.
+        if (waiting.below.isNotEmpty &&
+            await client.keepsAnswersLeftOut(again: true))
+          ...waiting.below,
         for (final m in messages)
           if (_isHeldAnswer(m)) m.id,
       };
@@ -347,12 +359,10 @@ class PushSync {
         for (final message in rows.messages)
           if (_isStoppedHere(message) || _isSettledHere(message)) message.id,
       };
-      var keepsLeftOut =
-          settled.isNotEmpty && await client.keepsAnswersLeftOut();
+      final recovered = {...settled};
+      var keepsLeftOut = await client.keepsAnswersLeftOut();
       // What the last save left out.
       var leftOut = const <String>{};
-      // Whether only the chat's own settings go, and none of its messages.
-      var namesNone = false;
       rows = (await _withSettledAnswers(
         client,
         chatId,
@@ -360,32 +370,48 @@ class PushSync {
         settled,
         stop,
       )).withHistoryFromMessagesList();
-      namesNone =
-          settled.isEmpty &&
-          !edit.legacy &&
-          _saysNothingNew(rows, messages, prints) &&
-          await client.keepsAnswersLeftOut();
+      final changed = _namesOf(stored, messages, settled, legacy: edit.legacy);
+      // Those of them that go without their text, which the server keeps as it
+      // has it by now.
+      var textless = keepsLeftOut && changed != null
+          ? _withServersText(rows, messages, changed.difference(settled))
+          : const <String>{};
+      if (textless.isNotEmpty) {
+        if (!await client.mergesMessageFields()) textless = const {};
+        keepsLeftOut = await client.keepsAnswersLeftOut();
+      }
 
-      // With [repair] the save before took all but those of its answers: they
-      // go alone, and what else was changed on the server since stays.
+      // With [repair] the save before took all but those of its messages: they
+      // go alone.
       Map<String, dynamic> updateBlob({Set<String>? repair}) {
         final blob = ChatBlobMapper.rowsToBlob(_forServer(rows));
         final alone = keepsLeftOut ? repair : null;
+        final named = keepsLeftOut ? repair ?? changed : null;
         leftOut = {
-          if (namesNone)
-            for (final m in rows.messages) m.id,
-          if (keepsLeftOut)
-            ..._addingNothing(rows, repair ?? settled, stop.copies),
-          if (alone != null)
+          if (keepsLeftOut) ..._addingNothing(rows, recovered, stop.copies),
+          if (named != null)
             for (final m in rows.messages)
-              if (!alone.contains(m.id)) m.id,
+              if (!named.contains(m.id)) m.id,
         };
-        final messages = _leaveOut(blob, leftOut);
-        if (namesNone) _nameNoMessage(blob, edit);
+        final sent = _leaveOut(blob, leftOut);
+        if (!keepsLeftOut) textless = const {};
+        for (final id in textless) {
+          if (sent[id] case final Map<String, dynamic> message) {
+            sent[id] = {...message}
+              ..removeWhere((field, _) => kMessageTextFields.contains(field));
+          }
+        }
         if (alone != null) {
           return {
-            'history': {'messages': messages},
+            'history': {'messages': sent},
           };
+        }
+        if (named != null) {
+          _nameOnly(
+            blob,
+            named,
+            shown: edit.branch || _isNew(messages, chat.currentMessageId),
+          );
         }
         if (renamed) blob['title'] = chat.title;
         // No other field is ever changed here: the server keeps its own.
@@ -400,16 +426,38 @@ class PushSync {
         );
       }
 
-      // A save that names no message changes none.
-      if (!namesNone) {
-        await _beforeSave(chatId, messages, prints, {
-          ...settled,
-          ...heldAnswers,
-          for (final message in stored.messages)
-            if (isRefusedHere(message)) message.id,
-        });
+      // Those that went without their text, while the text the server has isn't
+      // known.
+      var textUnread = const <String>{};
+
+      Future<Map<String, dynamic>?> save({Set<String>? repair}) async {
+        final blob = updateBlob(repair: repair);
+        await _db.messagesDao.forgetServerCopy(
+          chatId,
+          but: {...leftOut, ...textless},
+        );
+        final answer = await client.updateChat(chatId, blob);
+        textUnread = answer == null ? const {} : textless;
+        if (textUnread.isEmpty) return answer;
+        // The answer has these as they were sent, not with the text they keep.
+        try {
+          final chat = await client.getChatRaw(chatId);
+          textUnread = const {};
+          return chat;
+        } catch (error) {
+          // The save has landed all the same: sent again, it could go over what
+          // another device has changed since. Only these go again, without their
+          // text, to be read then: deleted elsewhere, one would have none now.
+          DebugLogger.warning(
+            'read-after-save-failed',
+            scope: 'sync/push',
+            data: {'errorType': error.runtimeType.toString()},
+          );
+          return answer;
+        }
       }
-      final first = await client.updateChat(chatId, updateBlob());
+
+      final first = await save();
       if (first == null) {
         // 404: chat gone server-side. Phase 2 treats this as terminal (log +
         // let the drainer markDone); Phase 3 reconciles.
@@ -440,18 +488,37 @@ class PushSync {
       // owed.
       var resp = first;
       // One it was not sent is no business of this save.
-      var kept = namesNone
-          ? const <String>{}
-          : _answersKeptUnfinished(rows, resp);
-      final recovered = {...settled, ...kept};
+      Set<String> keptOf(Map<String, dynamic> resp) => _answersKeptUnfinished(
+        rows,
+        resp,
+      )..removeWhere((id) => leftOut.contains(id) && !recovered.contains(id));
+      var kept = keptOf(resp);
+      recovered.addAll(kept);
       for (var saves = 1; saves < _mostSaves; saves++) {
         final stopNow = kept.isNotEmpty && !stop.asked;
-        final missing = _missingFrom(resp, rows, leftOut, recovered);
-        if (!stopNow && missing == _Missing.nothing) break;
-        if (namesNone) {
-          namesNone = false;
-          await _db.messagesDao.forgetServerCopy(chatId);
+        var missing = _missingFrom(resp, rows, leftOut, recovered);
+        // Gone with what was left out, or deleted elsewhere: the answer looks
+        // the same, so the server says whether it still keeps such messages.
+        if (missing == _Missing.all &&
+            await client.keepsAnswersLeftOut(again: true)) {
+          missing = _Missing.nothing;
         }
+        final (rows: placed, :owed) = missing == _Missing.all
+            ? (rows: rows, owed: const <String>{})
+            : _owedAfter(resp, rows, leftOut, messages, prints, recovered);
+        final bare = _leftWithoutText(
+          resp,
+          rows,
+          textless.difference(textUnread),
+        );
+        if (!stopNow &&
+            missing == _Missing.nothing &&
+            owed.isEmpty &&
+            bare.isEmpty) {
+          break;
+        }
+        textless = textless.difference(bare);
+        rows = placed;
         keepsLeftOut =
             missing != _Missing.all && await client.keepsAnswersLeftOut();
         if (stopNow) {
@@ -460,18 +527,17 @@ class PushSync {
             throw _AnswersOwed(chatId, outcome.name);
           }
         }
-        rows = await _afterStop(
-          client,
-          chatId,
-          rows,
-          stop,
-          before: _serverMessages(chatId, resp['chat']),
-          ours: recovered,
-        );
-        final again = await client.updateChat(
-          chatId,
-          updateBlob(repair: recovered),
-        );
+        if (stopNow || missing != _Missing.nothing) {
+          rows = await _afterStop(
+            client,
+            chatId,
+            rows,
+            stop,
+            before: _serverMessages(chatId, resp['chat']),
+            ours: recovered,
+          );
+        }
+        final again = await save(repair: {...recovered, ...owed, ...bare});
         if (again == null) {
           DebugLogger.warning(
             'update-404',
@@ -482,7 +548,7 @@ class PushSync {
         }
         _db.chatsDao.notePushLanded(chatId);
         resp = again;
-        kept = _answersKeptUnfinished(rows, resp);
+        kept = keptOf(resp);
       }
       if (stop.owed) {
         throw _AnswersOwed(chatId, 'a Stop waits for the chat');
@@ -626,7 +692,13 @@ class PushSync {
       // lock span, but defensively) stays dirty.
       final sent = [
         for (final id in capturedMessageIds)
-          if (!stop.unsent.contains(id) && !kept.contains(id)) id,
+          if (![
+            stop.unsent,
+            kept,
+            waiting.below,
+            textUnread,
+          ].any((s) => s.contains(id)))
+            id,
       ];
       final taken = {
         for (final message in rows.messages)
@@ -650,9 +722,16 @@ class PushSync {
           });
       // At once, so the marks go only with the landing that settles them.
       await _db.transaction(() async {
-        if (!namesNone) {
-          await _afterSave(chatId, stored, prints, landed, sent: rows.messages);
-        }
+        await _afterSave(
+          chatId,
+          messages,
+          stored,
+          prints,
+          landed,
+          rows,
+          leftOut,
+          textless: textless,
+        );
         // One left out is weighed again by each later save, until a pull has
         // stored the server's copy, which has no mark.
         final named = recovered.difference(leftOut);
@@ -668,16 +747,19 @@ class PushSync {
           // New work can queue after claim but before this lock was taken. With
           // a part refused the chat keeps its mark and its date, so that the
           // next pull reads it. The date alone, when the server's messages
-          // are others than here and this save sent none.
+          // are others than here.
           chatRow:
               refused == null &&
+              textUnread.isEmpty &&
               (opSeq == null ||
                   !await _db.outboxDao.hasUnconfirmedUpdate(
                     chatId,
                     exceptSeq: opSeq,
                   )),
           serverUpdatedAt:
-              refused == null && (!namesNone || _isAsHere(rows, landed, resp))
+              refused == null &&
+                  (leftOut.isEmpty && textless.isEmpty ||
+                      _isAsHere(rows, landed, resp, leftOut))
               ? serverUpdatedAt
               : null,
         );
@@ -692,10 +774,11 @@ class PushSync {
             chatId,
             serverUpdatedAt,
           );
-        } else if (ownSave) {
+        } else if (ownSave && textUnread.isEmpty) {
           await _db.chatsDao.keepReadThroughOwnPush(chatId, serverUpdatedAt);
         }
-        if (!ownSave && landed != null) {
+        // Of a text not read yet it isn't known whether it is news.
+        if (!ownSave && textUnread.isEmpty && landed != null) {
           // The server's copy holds what this device never sent or showed,
           // and isn't stored here: news, whatever the dates say once a pull
           // stores it. Unless the user's own Mark as Read covers it.
@@ -709,73 +792,6 @@ class PushSync {
       });
       if (refused case final refused?) throw ChatBodyTakenRefusal(refused);
     });
-  }
-
-  Future<void> _setChatPinned(
-    SyncApiClient client,
-    String chatId, {
-    required bool desired,
-  }) async {
-    var livePinned = await client.getChatPinned(chatId);
-    if (livePinned != desired) {
-      final taken = await client.togglePin(chatId) != null;
-      try {
-        livePinned = await client.getChatPinned(chatId);
-      } on SyncTerminalException {
-        // Only the look at a pin the server took is refused.
-        if (!taken) rethrow;
-        return;
-      }
-    }
-    if (livePinned != desired) {
-      DebugLogger.warning(
-        'pin-confirm-mismatch',
-        scope: 'sync/push',
-        data: {'chatId': chatId, 'desired': desired, 'actual': livePinned},
-      );
-      await _storeChatPinMirror(chatId, livePinned);
-    }
-  }
-
-  Future<void> _setChatArchived(
-    SyncApiClient client,
-    String chatId, {
-    required bool desired,
-    Map<String, dynamic>? initialRaw,
-  }) async {
-    var liveRaw = initialRaw ?? await client.getChatRaw(chatId);
-    if (liveRaw == null) {
-      DebugLogger.warning(
-        'archive-confirm-404',
-        scope: 'sync/push',
-        data: {'chatId': chatId},
-      );
-      return;
-    }
-
-    var liveArchived = liveRaw['archived'] == true;
-    if (liveArchived != desired) {
-      await client.toggleArchive(chatId);
-      liveRaw = await client.getChatRaw(chatId);
-      if (liveRaw == null) {
-        DebugLogger.warning(
-          'archive-post-toggle-404',
-          scope: 'sync/push',
-          data: {'chatId': chatId},
-        );
-        return;
-      }
-      liveArchived = liveRaw['archived'] == true;
-    }
-
-    if (liveArchived != desired) {
-      DebugLogger.warning(
-        'archive-confirm-mismatch',
-        scope: 'sync/push',
-        data: {'chatId': chatId, 'desired': desired, 'actual': liveArchived},
-      );
-      await _storeChatArchiveMirror(chatId, liveArchived);
-    }
   }
 
   /// The client one push sends with, taken as it starts: bound to the
@@ -1264,18 +1280,6 @@ class PushSync {
   Future<void> _clearFolderDirty(String folderId) {
     return (_db.update(_db.folders)..where((t) => t.id.equals(folderId))).write(
       const FoldersCompanion(dirty: Value(false)),
-    );
-  }
-
-  Future<void> _storeChatArchiveMirror(String chatId, bool archived) {
-    return (_db.update(_db.chats)..where((t) => t.id.equals(chatId))).write(
-      ChatsCompanion(archived: Value(archived)),
-    );
-  }
-
-  Future<void> _storeChatPinMirror(String chatId, bool pinned) {
-    return (_db.update(_db.chats)..where((t) => t.id.equals(chatId))).write(
-      ChatsCompanion(pinned: Value(pinned)),
     );
   }
 

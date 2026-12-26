@@ -206,6 +206,7 @@ pub struct NotePane {
     pub refusal_offered: bool,
     /// A deleted note's text was kept as this new note.
     pub recovered: bool,
+    copy: ConflictCopy,
     pub recordings: Vec<NoteRecordingDto>,
     pub ai: Option<AiAction>,
     pub dictation: Entity<DictationStore>,
@@ -268,7 +269,10 @@ pub struct NotePane {
     _subscriptions: Vec<Subscription>,
 }
 
+mod conflict_copy;
 mod find_bar;
+
+use conflict_copy::ConflictCopy;
 
 impl EventEmitter<PaneEvent> for NotePane {}
 
@@ -287,24 +291,7 @@ impl NotePane {
         let editor = cx.new(|cx| {
             let mut e = NoteEditor::new(window, cx);
             e.set_audio(audio.clone(), cx);
-            e.set_placeholder(
-                l.desktop_note_body_placeholder().into(),
-                l.desktop_note_body().into(),
-            );
-            e.set_card_labels(CardLabels {
-                play: l.video_play().into(),
-                pause: l.voice_call_pause().into(),
-                position: l.desktop_note_audio_position().into(),
-                audio_failed: l.failed_to_load_audio().into(),
-                audio_loading: l.desktop_loading().into(),
-                quick_look: l.desktop_quick_look().into(),
-                download: l.download().into(),
-                transcribe: l.desktop_transcribe().into(),
-                remove: l.desktop_remove_ellipsis().into(),
-                more: l.more().into(),
-                audio: l.audio_attachment().into(),
-                file: l.attachment_label().into(),
-            });
+            label_editor(&mut e, &l);
             e
         });
         let title = cx.new(|cx| {
@@ -397,6 +384,7 @@ impl NotePane {
             refused: None,
             refusal_offered: false,
             recovered: false,
+            copy: ConflictCopy::default(),
             recordings: vec![],
             ai: None,
             dictation,
@@ -611,6 +599,7 @@ impl NotePane {
             title.trim().to_string()
         };
         self.follow_id(&detail.summary.id, cx);
+        self.copy.named(&detail);
         self.detail = Some(detail);
         self.set_load(Load::Ready, cx);
         self.save = SaveState::Saved;
@@ -631,7 +620,9 @@ impl NotePane {
     /// on in, its next save names what it shows, and conduitd keeps the other
     /// text in a conflict copy.
     fn changed_elsewhere(&mut self, cx: &mut Context<Self>) {
-        if let Some(rest) = self.rest_left(cx)
+        // Nor is a change that comes while a save is out dropped.
+        let saving = self.saving_rev.is_some().then_some(SAVE_DELAY);
+        if let Some(rest) = self.rest_left(cx).or(saving)
             && !self.awaiting_rest
         {
             self.awaiting_rest = true;
@@ -722,6 +713,12 @@ impl NotePane {
     /// Shows the files the stored page gained, as cards at the end, and leaves
     /// the text shown as it is. Nothing is unsaved here, and nothing is after.
     fn take_files(&mut self, detail: NoteDetail, cx: &mut Context<Self>) {
+        // A line that shows already stays with its copy; a first one waits, as
+        // the copy can hold the very text shown.
+        if self.copy.shown() {
+            self.copy.named(&detail);
+            cx.notify();
+        }
         let ids = |ops: &[Value]| -> Vec<String> {
             Doc::from_ops(ops)
                 .blocks
@@ -774,6 +771,7 @@ impl NotePane {
         self.editor
             .update(cx, |e, cx| e.set_read_only(read_only, cx));
         self.follow_id(&detail.summary.id, cx);
+        self.copy.named(&detail);
         self.detail = Some(detail);
         self.playable_changed(cx);
         cx.notify();
@@ -1165,6 +1163,28 @@ fn mime_for(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The words the editor shows itself, in the language shown.
+fn label_editor(e: &mut NoteEditor, l: &L10n) {
+    e.set_placeholder(
+        l.desktop_note_body_placeholder().into(),
+        l.desktop_note_body().into(),
+    );
+    e.set_card_labels(CardLabels {
+        play: l.video_play().into(),
+        pause: l.voice_call_pause().into(),
+        position: l.desktop_note_audio_position().into(),
+        audio_failed: l.failed_to_load_audio().into(),
+        audio_loading: l.desktop_loading().into(),
+        quick_look: l.desktop_quick_look().into(),
+        download: l.download().into(),
+        transcribe: l.desktop_transcribe().into(),
+        remove: l.desktop_remove_ellipsis().into(),
+        more: l.more().into(),
+        audio: l.audio_attachment().into(),
+        file: l.attachment_label().into(),
+    });
+}
+
 impl Render for NotePane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.conduit().clone();
@@ -1234,6 +1254,7 @@ impl Render for NotePane {
             Load::Ready => {
                 let editable = self.editable();
                 let title_size = t.metrics.body + 12.;
+                self.editor.update(cx, |e, _| label_editor(e, &l));
                 let hint = cx.l10n().desktop_note_title_placeholder();
                 if *self.title.read(cx).presentation().placeholder() != hint {
                     self.title

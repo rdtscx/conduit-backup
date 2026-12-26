@@ -19,6 +19,7 @@ import 'package:conduit_core/database/database_manager.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/tailscale/models/tailscale_models.dart';
 import 'package:conduit_core/models/server_config.dart';
+import 'package:conduit_core/models/socket_transport_availability.dart';
 import 'package:conduit_core/models/user.dart';
 import 'package:conduit_core/persistence/hive_boxes.dart';
 import 'package:conduit_core/persistence/persistence_keys.dart';
@@ -134,6 +135,9 @@ final class SignOutDevice {
   /// When set, the next sign-out's storage call throws before it clears.
   var signOutThrows = false;
 
+  /// When set, the next removal of an account throws before it removes any.
+  var removalThrows = false;
+
   /// When set, the next full clear throws once it has cleared.
   var clearAllThrows = false;
 
@@ -142,6 +146,9 @@ final class SignOutDevice {
 
   /// Run once a conditional clear is done, storage's lock let go.
   void Function()? afterClear;
+
+  /// When set, the next save of the transport options waits for it.
+  Completer<void>? holdTransportSave;
 
   /// While set, there is no live client: the server reloading.
   var clientless = false;
@@ -576,6 +583,16 @@ final class _Storage extends OptimizedStorageService {
   final SignOutDevice _device;
 
   @override
+  Future<void> saveLocalTransportOptions(
+    SocketTransportAvailability? options,
+  ) async {
+    final held = _device.holdTransportSave;
+    _device.holdTransportSave = null;
+    await held?.future;
+    return super.saveLocalTransportOptions(options);
+  }
+
+  @override
   Future<ServerSessionOwnershipSnapshot?> captureServerSessionOwnership({
     required ServerConfig validatedConfig,
     required bool requireActive,
@@ -618,6 +635,15 @@ final class _Storage extends OptimizedStorageService {
       sessionHeaders: sessionHeaders,
       onRollbackUncertain: onRollbackUncertain,
     );
+  }
+
+  @override
+  Future<bool> removeAccount(String accountId, {String? thenActivate}) async {
+    if (_device.removalThrows) {
+      _device.removalThrows = false;
+      throw StateError('storage gave way');
+    }
+    return super.removeAccount(accountId, thenActivate: thenActivate);
   }
 
   @override

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
+
 import '../../../database/app_database.dart';
 
 /// What went wrong with a saved recording: its capture was cut short, or
@@ -50,7 +52,9 @@ class ComposerRecordingStore {
     _failureChanges.add(null);
   }
 
-  void clearFailure(String id) {
+  /// Forgets recording [id]'s failure; with [noted], only that one.
+  void clearFailure(String id, {int? noted}) {
+    if (noted != null && _failures[id]?.noted != noted) return;
     if (_failures.remove(id) != null) _failureChanges.add(null);
   }
 
@@ -96,9 +100,17 @@ class ComposerRecordingStore {
       _database.composerRecordingsDao.watch(scope, chatId);
 
   /// The recordings draft [scope]/[chatId] holds at the time of the call: one
-  /// begun later is left out, even when it is saved before this answers.
-  Future<List<String>> savedIds(String scope, String chatId) =>
-      _database.composerRecordingsDao.savedIds(scope, chatId);
+  /// begun later is left out, even when it is saved before this answers, and
+  /// so is one not begun [after] a time.
+  Future<List<String>> savedIds(
+    String scope,
+    String chatId, {
+    DateTime? after,
+  }) => _database.composerRecordingsDao.savedIds(
+    scope,
+    chatId,
+    after: after?.millisecondsSinceEpoch,
+  );
 
   /// The recordings the app's message box lists: those that hold audio. One
   /// is stored before the microphone is asked for, and holds nothing until it
@@ -122,7 +134,7 @@ class ComposerRecordingStore {
         id: id,
         scope: scope,
         chatId: chatId,
-        createdAt: DateTime.now().millisecondsSinceEpoch,
+        createdAt: clock.now().millisecondsSinceEpoch,
       ),
     );
     return ComposerRecordingWriter(

@@ -28,6 +28,7 @@ import 'package:conduit_core/services/connectivity_service.dart'
     show isOnlineProvider;
 import 'package:conduit_core/services/settings_service.dart';
 import 'package:conduit_core/services/worker_manager.dart';
+import 'package:conduit_core/sync/id_remapper.dart';
 import 'package:conduit_core/sync/sync_engine.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -428,6 +429,52 @@ void main() {
     },
   );
 
+  composerTest('a shared text goes out with what was recorded since it came, '
+      'and the draft under it keeps its own recording', (tester) async {
+    late ProviderContainer container;
+    container = await pump(
+      tester,
+      draftHost: (text, _, onPrepared) async {
+        ordinarySends.add(text);
+        ChatSendPlaceholderHandle? committed;
+        await durableSend(
+          container,
+          text,
+          null,
+          onAssistantPlaceholderCreated: (handle) {
+            onPrepared(handle);
+            committed = handle;
+          },
+        );
+        return committed;
+      },
+    );
+    await tester.enterText(find.byType(TextField), 'My draft');
+    await recording(tester, container, 'draft-recording');
+    container.read(prefilledInputTextProvider.notifier).set('Shared');
+    await settle(tester);
+    expect(composerText(tester), 'Shared');
+    await recording(tester, container, 'shared-recording');
+    // Not in the millisecond in which the text came.
+    await pumpDatabaseOperation(
+      tester,
+      () => db.customStatement(
+        'UPDATE composer_recordings SET created_at = created_at + 1000 '
+        "WHERE id = 'shared-recording'",
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('primary-btn-send')));
+    await settle(tester);
+
+    expect(ordinarySends, ['Shared']);
+    Future<List<int>> audio(String id) => pumpDatabaseOperation(
+      tester,
+      () => db.composerRecordingsDao.readPcm(id),
+    );
+    expect(await audio('draft-recording'), isNotEmpty);
+    expect(await audio('shared-recording'), isEmpty);
+  });
+
   composerTest('no caret blinks in the field while the + panel stands in '
       'for the keyboard', (tester) async {
     await pump(tester);
@@ -619,6 +666,31 @@ void main() {
     expect(composerText(tester), isEmpty);
   });
 
+  composerTest('a new chat whose draft moved to its server id with it shows '
+      'no sent text', (tester) async {
+    final container = await pump(tester, chatId: null);
+    await compareWhileCommitting(tester);
+    final localId = container.read(activeConversationProvider)!.id;
+
+    // As the sync does it: the rows first, then the open chat.
+    await pumpDatabaseOperation(
+      tester,
+      () => IdRemapper(db).remapChat(
+        localId: localId,
+        serverId: 'server-chat',
+        serverCreatedAt: 1,
+        serverUpdatedAt: 1,
+      ),
+    );
+    container
+        .read(activeConversationProvider.notifier)
+        .remapIdInPlace(fromId: localId, toId: 'server-chat');
+    await settle(tester);
+    await finishCommit(tester);
+
+    expect(composerText(tester), isEmpty);
+  });
+
   composerTest('text typed while the turn is admitted is a newer draft and '
       'survives the commit', (tester) async {
     await pump(tester);
@@ -762,9 +834,13 @@ final class _HeldLookUp extends ComposerRecordingStore {
   final answer = Completer<void>();
 
   @override
-  Future<List<String>> savedIds(String scope, String chatId) async {
+  Future<List<String>> savedIds(
+    String scope,
+    String chatId, {
+    DateTime? after,
+  }) async {
     await answer.future;
-    return super.savedIds(scope, chatId);
+    return super.savedIds(scope, chatId, after: after);
   }
 }
 

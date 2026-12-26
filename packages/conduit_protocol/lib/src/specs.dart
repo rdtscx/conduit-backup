@@ -1042,6 +1042,12 @@ abstract final class ConduitMethodSpecs {
         params: KnowledgeQuery.fromJson,
         result: KnowledgeList.fromJson,
       );
+  static const composerComparison =
+      ConduitMethodSpec<ComparisonQuery, ComparisonFeaturesDto>(
+        ConduitMethods.composerComparison,
+        params: ComparisonQuery.fromJson,
+        result: ComparisonFeaturesDto.fromJson,
+      );
   static const composerSetTemporary =
       ConduitMethodSpec<ComposerTemporary, OkResult>(
         ConduitMethods.composerSetTemporary,
@@ -1517,6 +1523,13 @@ abstract final class ConduitMethodSpecs {
         result: ArtifactDocument.fromJson,
       );
 
+  static const embedsArtifactMessage =
+      ConduitMethodSpec<ArtifactPageMessage, ArtifactPageAnswer>(
+        ConduitMethods.embedsArtifactMessage,
+        params: ArtifactPageMessage.fromJson,
+        result: ArtifactPageAnswer.fromJson,
+      );
+
   // diagrams.*
 
   static const diagramsRender =
@@ -1600,8 +1613,9 @@ abstract final class ConduitMethodSpecs {
     ConduitMethods.callsSkip,
     result: CallState.fromJson,
   );
-  static const callsStopWork = ConduitMethodSpec<void, CallState>(
+  static const callsStopWork = ConduitMethodSpec<CallStopWork, CallState>(
     ConduitMethods.callsStopWork,
+    params: CallStopWork.fromJson,
     result: CallState.fromJson,
   );
   // apple.*
@@ -2861,6 +2875,17 @@ abstract final class ConduitMethodSpecs {
         params: TerminalWatch.fromJson,
         result: TerminalWatching.fromJson,
       );
+  static const terminalShells =
+      ConduitMethodSpec<TerminalHandleRef, TerminalShells>(
+        ConduitMethods.terminalShells,
+        params: TerminalHandleRef.fromJson,
+        result: TerminalShells.fromJson,
+      );
+  static const terminalEndShell = ConduitMethodSpec<TerminalShellRef, OkResult>(
+    ConduitMethods.terminalEndShell,
+    params: TerminalShellRef.fromJson,
+    result: OkResult.fromJson,
+  );
   static const terminalDetach = ConduitMethodSpec<TerminalHandleRef, OkResult>(
     ConduitMethods.terminalDetach,
     params: TerminalHandleRef.fromJson,
@@ -2982,6 +3007,12 @@ abstract final class ConduitMethodSpecs {
         ConduitMethods.recordingsTranscribe,
         params: RecordingTranscribe.fromJson,
         result: VoiceTranscript.fromJson,
+      );
+  static const recordingsClearFailure =
+      ConduitMethodSpec<RecordingFailureRef, RecordingList>(
+        ConduitMethods.recordingsClearFailure,
+        params: RecordingFailureRef.fromJson,
+        result: RecordingList.fromJson,
       );
 
   // librechat.*
@@ -3266,6 +3297,7 @@ abstract final class ConduitMethodSpecs {
         accessPrincipals,
         composerOptions,
         composerKnowledge,
+        composerComparison,
         composerSetTemporary,
         composerBeginToolSignIn,
         composerCompleteToolSignIn,
@@ -3349,6 +3381,7 @@ abstract final class ConduitMethodSpecs {
         mcpAppsClose,
         embedsDocument,
         embedsArtifact,
+        embedsArtifactMessage,
         diagramsRender,
         speechGet,
         speechToggle,
@@ -3583,6 +3616,8 @@ abstract final class ConduitMethodSpecs {
         terminalPorts,
         terminalPreviewPort,
         terminalWatch,
+        terminalShells,
+        terminalEndShell,
         terminalDetach,
         computerStatus,
         computerOpen,
@@ -3604,6 +3639,7 @@ abstract final class ConduitMethodSpecs {
         recordingsClose,
         recordingsDiscard,
         recordingsTranscribe,
+        recordingsClearFailure,
         librechatProbe,
         librechatSignIn,
         librechatVerify,

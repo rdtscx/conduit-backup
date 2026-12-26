@@ -103,8 +103,10 @@ enum TerminalPortsOpen {
 }
 
 /// Reply to `terminal.attach`: a handle for the server in that scope.
-/// The shell is `WS /terminal/{handle}`, each connection a new session;
-/// files, ports and uploads name the handle too. The daemon holds the
+/// The shell is `WS /terminal/{handle}`: the page's newest live one, or a new
+/// one. `?last=` names the one the page had, which goes before the newest;
+/// `?shell=` one of `terminal.shells`, which it is or the socket closes. Files,
+/// ports and uploads name the handle too. The daemon holds the
 /// credential; the handle is all the window has.
 @freezed
 abstract class TerminalAttached with _$TerminalAttached {
@@ -116,6 +118,11 @@ abstract class TerminalAttached with _$TerminalAttached {
 
     /// Whether the server says it has a terminal at all.
     @Default(true) bool supported,
+
+    /// Whether `terminal.shells` can tell which shells of the page run: not
+    /// for a direct terminal, whose key several people may use, nor for a
+    /// server that may list everyone's.
+    @Default(false) bool listsShells,
 
     /// What the terminal's listening ports open in.
     @Default(TerminalPortsOpen.preview) TerminalPortsOpen portsOpenIn,
@@ -163,6 +170,21 @@ abstract class TerminalListing with _$TerminalListing {
       _$TerminalListingFromJson(json);
 }
 
+/// An HTML file's text as a page. The page may load nothing.
+@freezed
+abstract class TerminalHtmlFile with _$TerminalHtmlFile {
+  const factory TerminalHtmlFile({
+    /// Too long to be drawn: its source alone.
+    @Default(false) bool tooLong,
+
+    /// It would load something it doesn't hold itself.
+    @Default(false) bool missesParts,
+  }) = _TerminalHtmlFile;
+
+  factory TerminalHtmlFile.fromJson(Map<String, dynamic> json) =>
+      _$TerminalHtmlFileFromJson(json);
+}
+
 /// Reply to `terminal.read` and `terminal.download`: [text] when the
 /// server read it as text, otherwise the bytes as [base64].
 @freezed
@@ -176,6 +198,9 @@ abstract class TerminalFileContent with _$TerminalFileContent {
     String? path,
     String? text,
     String? base64,
+
+    /// Set for an HTML file read as [text], which can be drawn as a page.
+    TerminalHtmlFile? html,
   }) = _TerminalFileContent;
 
   factory TerminalFileContent.fromJson(Map<String, dynamic> json) =>
@@ -216,6 +241,48 @@ abstract class TerminalPorts with _$TerminalPorts {
 
   factory TerminalPorts.fromJson(Map<String, dynamic> json) =>
       _$TerminalPortsFromJson(json);
+}
+
+/// A shell that runs on the terminal's server.
+@freezed
+abstract class TerminalShellDto with _$TerminalShellDto {
+  const factory TerminalShellDto({
+    required String id,
+    int? startedAtMs,
+
+    /// What runs in it now, such as `vim`, where the server says.
+    String? program,
+
+    /// Whether the handle's page shows it.
+    @Default(false) bool shown,
+  }) = _TerminalShellDto;
+
+  factory TerminalShellDto.fromJson(Map<String, dynamic> json) =>
+      _$TerminalShellDtoFromJson(json);
+}
+
+/// Reply to `terminal.shells`: the live shells of the handle's page, newest
+/// first. Empty without [TerminalAttached.listsShells].
+@freezed
+abstract class TerminalShells with _$TerminalShells {
+  const factory TerminalShells({
+    @Default(<TerminalShellDto>[]) List<TerminalShellDto> shells,
+  }) = _TerminalShells;
+
+  factory TerminalShells.fromJson(Map<String, dynamic> json) =>
+      _$TerminalShellsFromJson(json);
+}
+
+/// Params for `terminal.endShell`: a shell `terminal.shells` listed.
+@freezed
+abstract class TerminalShellRef with _$TerminalShellRef {
+  const factory TerminalShellRef({
+    required String handle,
+    required String shellId,
+  }) = _TerminalShellRef;
+
+  factory TerminalShellRef.fromJson(Map<String, dynamic> json) =>
+      _$TerminalShellRefFromJson(json);
 }
 
 /// Params naming a handle.

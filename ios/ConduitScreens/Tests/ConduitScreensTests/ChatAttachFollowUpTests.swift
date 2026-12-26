@@ -70,8 +70,12 @@ final class PageNoticesTests: XCTestCase {
     XCTAssertNotNil(notices.passing, "the same chat")
     // A new chat gets its id: the chat changes, the counter does not.
     notices.composer("The draft could not be saved", action: "Retry", revision: 2, chat: nil, conversation: 2)
+    notices.shows(chat: "chat-b", conversation: 2)
     XCTAssertFalse(notices.passed(0.25, seen: true, held: false, chat: "chat-b", conversation: 2))
     XCTAssertNotNil(notices.passing, "the same new chat, now stored")
+    // And New Chat after it is another chat, though neither had an id when
+    // the notice came.
+    XCTAssertTrue(notices.passed(0.25, seen: true, held: false, chat: nil, conversation: 3))
     // From a new chat to a stored one: both change.
     notices.composer("The draft could not be saved", action: "Retry", revision: 3, chat: nil, conversation: 3)
     XCTAssertTrue(notices.passed(0.25, seen: true, held: false, chat: "chat-c", conversation: 4))
@@ -404,7 +408,7 @@ final class ToolSettingsModelTests: XCTestCase {
 
   func testAnotherAccountInUseClosesTheFormAndSavesNothing() async {
     let host = FakeHost()
-    host.answer(Methods.AccountsList.self, AccountList(activeAccountId: "account-a"))
+    host.answer(Methods.AccountsList.self, AccountList(activeAccountId: "account-a", inCharge: "a"))
     host.answer(Methods.ValvesGet.self, document())
     let model = ToolSettingsModel(client: host, targets: [tide])
     var closed = 0
@@ -412,7 +416,8 @@ final class ToolSettingsModelTests: XCTestCase {
     await model.start()
     model.form.set("region", text: "South Bay")
 
-    host.send(.accountsChanged(AccountsChanged(activeAccountId: "account-a")), named: "accounts.changed")
+    host.send(
+      .accountsChanged(AccountsChanged(activeAccountId: "account-a", inCharge: "a")), named: "accounts.changed")
     XCTAssertEqual(closed, 0)
     host.send(.accountsChanged(AccountsChanged(activeAccountId: "account-b")), named: "accounts.changed")
     XCTAssertEqual(closed, 1)

@@ -171,6 +171,7 @@ import 'queued_completions_service.dart';
 import 'server_rules.dart';
 import 'settled.dart';
 import 'shared_link_chats.dart';
+import 'stored_chat.dart';
 import 'temporary_chats.dart';
 import 'hermes_service.dart';
 
@@ -231,6 +232,7 @@ ChatMenuAbilities chatMenuAbilitiesOf(
       generateTitle: offered.generateTitle,
       export: offered.export,
       tags: offered.tags,
+      delete: offered.delete,
     );
   } on Object {
     return const ChatMenuAbilities();
@@ -477,7 +479,9 @@ final class ChatsService {
     }
 
     follow(openWebUiChatActionAllowedProvider('export'));
-    follow(libreChatCapabilitiesProvider);
+    follow(openWebUiChatPermissionsProvider);
+    // As last loaded: a read that fails and is retried says nothing new.
+    follow(libreChatCapabilitiesProvider.select((state) => state.value));
     follow(chatMarkUnreadSupportedProvider);
     follow(foldersAvailableProvider);
     follow(isOnlineProvider);
@@ -774,10 +778,18 @@ final class ChatsService {
         final int forgotten;
         final int? revision;
         final open = turns?.openMessages(id);
+        // On another connection than the one in use: that one is not asked.
+        final other = await hermes.elsewhere(sessionId);
         if (open != null && open.isNotEmpty) {
           forgotten = hermes.forgets(sessionId);
           revision = turns?.staleHermesRevision(id);
           messages = open;
+        } else if (other != null) {
+          // A restore or undo there may have taken off turns of these.
+          if (turns?.staleHermesRevision(id) != null) throw _staleNotRead(null);
+          forgotten = hermes.forgets(sessionId);
+          revision = turns?.staleHermesRevision(id);
+          messages = other.messages;
         } else {
           final staleRevision = turns?.staleHermesRevision(id);
           if (staleRevision == null) {
@@ -815,10 +827,13 @@ final class ChatsService {
           }
         }
         final window = hermes.pagedWindow(sessionId);
-        final title =
-            await hermes.titleOf(sessionId) ??
-            (messages.isEmpty ? '' : messages.first.content.split('\n').first);
-        final state = hermes.chatState(sessionId);
+        final named = other?.title ?? await hermes.titleOf(sessionId) ?? '';
+        final title = named.isNotEmpty || messages.isEmpty
+            ? named
+            : messages.first.content.split('\n').first;
+        final state = other == null
+            ? hermes.chatState(sessionId)
+            : HermesChatDto(sessionId: sessionId);
         final abilities = hermes.abilities(sessionId);
         final parsedMessages = await _messages(
           messages,
@@ -841,6 +856,7 @@ final class ChatsService {
             id: id,
             title: title,
             updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+            menu: const ChatMenuAbilities(delete: true),
           ),
           messages: parsedMessages,
           // Its history's actions, its agent's work, and its context
@@ -885,6 +901,7 @@ final class ChatsService {
           title: title,
           updatedAtMs: now.millisecondsSinceEpoch,
           folderId: folderId,
+          menu: const ChatMenuAbilities(delete: true),
         ),
         messages: parsedMessages,
         temporary: true,
@@ -912,10 +929,7 @@ final class ChatsService {
     final appTemporary = turns?.appChatTemporary(id) ?? false;
     Conversation? full = open;
     try {
-      full ??= await readSettled(
-        _container,
-        loadConversationProvider(id).future,
-      );
+      full ??= await readStoredChat(_container, id);
     } on Object catch (error, stackTrace) {
       // A transcript that will not load is worth showing the envelope for
       // rather than pretending the conversation does not exist.
@@ -1014,6 +1028,10 @@ final class ChatsService {
         merge: offered.merge,
         branch: offered.branch,
         deleteMessages: offered.deleteMessages,
+        editMessages: offered.editMessages,
+        regenerate: offered.regenerate,
+        readAloud: offered.readAloud,
+        rate: offered.rate,
         markUnread: offered.markUnread,
         generateTitle: offered.generateTitle,
         share: offered.share,
@@ -1532,16 +1550,33 @@ final class ChatsService {
 
   Future<ChatList> delete(String id) async {
     if (_moved(id) case final moved?) id = await moved;
-    id = _temporary.currentId(id);
-    // Never on the server: forgetting it here is the whole delete.
-    if (_temporary.contains(id)) {
-      _temporary.delete(id);
-      await directFiles?.releaseChat(id);
-      _events?.emit(ConduitEventSpecs.chatsChanged, ChatsChanged(chatId: id));
-      return _refresh();
-    }
-    await _deleteConversation(id);
+    await _deleteNow(id);
     return _refresh();
+  }
+
+  /// Deletes the chat [id] names now ([TemporaryChats.now]).
+  Future<void> _deleteNow(String id) async {
+    bool isOpen(String id) =>
+        _container.read(activeConversationProvider)?.id == id;
+    final now = _temporary.now(id, isOpen: isOpen);
+    switch (now) {
+      // Never on the server: forgetting it here is the whole delete.
+      case TemporaryChatKept(:final chatId):
+        _temporary.delete(chatId);
+        // The app's own page, where it shows the chat.
+        if (isOpen(chatId)) {
+          await mutations.deleteConversation(_container, chatId);
+        }
+        await directFiles?.releaseChat(chatId);
+        _events?.emit(
+          ConduitEventSpecs.chatsChanged,
+          ChatsChanged(chatId: chatId),
+        );
+      case TemporaryChatEnded(:final chatId):
+        await directFiles?.releaseChat(chatId);
+      case NoTemporaryChat(:final chatId):
+        await _deleteConversation(chatId);
+    }
   }
 
   /// Deletes through the core, with [id] scoped to LibreChat when this
@@ -1597,7 +1632,7 @@ final class ChatsService {
           case BulkChatAction.unarchive:
             await _archive(id, false);
           case BulkChatAction.delete:
-            await _deleteConversation(id);
+            await _deleteNow(id);
           case BulkChatAction.move:
             final session = _container.read(openWebUiAuthSessionEpochProvider);
             await _moveToFolder(id, request.folderId);
@@ -1821,7 +1856,9 @@ final class ChatsService {
     final List<core.ChatMessage> messages;
     String? botTitle;
     if (hermesSessionOf(chatId) case final sessionId? when _hermes != null) {
-      messages = await _hermes.transcript(sessionId);
+      messages =
+          (await _hermes.elsewhere(sessionId))?.messages ??
+          await _hermes.transcript(sessionId);
       botTitle = _hermes.chatState(sessionId).bot?.title;
     } else if (_temporary.contains(chatId)) {
       messages = _temporary.transcript(chatId);
@@ -1859,10 +1896,7 @@ final class ChatsService {
   Future<Conversation> _load(String chatId) async {
     if (_moved(chatId) case final moved?) chatId = await moved;
     try {
-      return await readSettled(
-        _container,
-        loadConversationProvider(chatId).future,
-      );
+      return await readStoredChat(_container, chatId);
     } on Object catch (error) {
       throw RpcError(
         code: ConduitErrorCodes.notFound,

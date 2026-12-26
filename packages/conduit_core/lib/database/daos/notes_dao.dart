@@ -14,6 +14,7 @@ import '../tables/notes.dart';
 import 'outbox_dao.dart';
 import 'outbox_sent_creates.dart';
 import 'outbox_timed_deferral.dart';
+import 'sync_meta_dao.dart';
 
 part 'notes_dao.g.dart';
 
@@ -302,6 +303,9 @@ LIMIT 1
               conflictOf: existing == null
                   ? const Value.absent()
                   : Value(existing.conflictOf),
+              conflictFill: existing == null
+                  ? const Value.absent()
+                  : Value(existing.conflictFill),
             ),
           );
           break;
@@ -313,6 +317,7 @@ LIMIT 1
             serverUpdatedAt: serverUpdatedAt,
             decision: decision,
             readAccounts: readAccounts,
+            readerId: readerId,
             textKept: text == NoteTextThere.kept,
           );
           break;
@@ -364,6 +369,7 @@ LIMIT 1
     required int serverUpdatedAt,
     required NoteMergeDecision decision,
     required List<String> readAccounts,
+    required String? readerId,
     required bool textKept,
   }) async {
     final serverRow = serverToNoteRow(serverRaw, readAccounts: readAccounts);
@@ -374,15 +380,12 @@ LIMIT 1
       // page, and the copy of the edited pages leaves it out: it is kept in
       // a copy of its own.
       final Map<String, dynamic> local = decodeJsonMap(existing.data);
-      if (noteDataIsMultiPage(local) &&
-          noteDirtyPageIds(local).isNotEmpty &&
-          noteCombinedContentEdited(local)) {
-        await spawnConflictCopy(existing, data: _combinedEditCopyData(local));
-      }
+      await _keepCombinedEditBesidePages(existing, local, readerId);
       await keepInConflictCopy(
         existing,
         noteDataForConflictCopy(local),
         beside: noteDataForConflictCopy(decodeJsonMap(serverRow.data.value)),
+        accountId: readerId,
       );
       await _outboxDao.letNewCopiesRest(
         existing.id,
@@ -438,6 +441,7 @@ LIMIT 1
     NoteRow note,
     Map<String, dynamic> text, {
     required Map<String, dynamic> beside,
+    String? accountId,
   }) {
     return transaction(() async {
       final copies =
@@ -469,6 +473,9 @@ LIMIT 1
           _ => false,
         };
         if (!unsent) continue;
+        await (update(notes)..where((t) => t.id.equals(copy.id))).write(
+          NotesCompanion(conflictFill: Value(await _nextConflictFill())),
+        );
         return updateNoteWithOutbox(
           copy.id,
           data: Value(jsonEncode(text)),
@@ -477,18 +484,84 @@ LIMIT 1
           enqueue: true,
         );
       }
-      await spawnConflictCopy(note, data: text);
+      await spawnConflictCopy(note, data: text, accountId: accountId);
     });
+  }
+
+  /// The conflict copy of note [noteId] that is left and was filled last on
+  /// this device, with its [Notes.conflictFill]; both null without one. The
+  /// note may be asked for by the `local:` id it had. `newest` is the last fill
+  /// of any copy here, also of one that is gone: a copy filled after this is
+  /// higher.
+  Future<({String? id, int? fill, int newest})> conflictCopyOf(
+    String noteId,
+  ) => transaction(() async {
+    const kept =
+        'SELECT value FROM sync_meta '
+        "WHERE \"key\" = '${SyncMetaDao.kConflictFillKey}'";
+    final row = await customSelect(
+      'SELECT $_newestConflictFill AS newest, ($kept) AS kept, '
+      'copy.id, copy.conflict_fill '
+      'FROM (SELECT 1) LEFT JOIN ('
+      'SELECT id, conflict_fill FROM notes WHERE conflict_of IN '
+      '(?1, (SELECT value FROM sync_meta WHERE "key" = ?2)) '
+      'AND is_conflict_copy = 1 AND deleted = 0 AND conflict_fill IS NOT NULL '
+      'ORDER BY conflict_fill DESC LIMIT 1) AS copy',
+      variables: [
+        Variable.withString(noteId),
+        Variable.withString(SyncMetaDao.noteRemapKey(noteId)),
+      ],
+      readsFrom: {notes, attachedDatabase.syncMeta},
+    ).getSingle();
+    final newest = row.read<int>('newest');
+    // Copies from before the number was kept: what is told here is not given
+    // again once they are deleted.
+    if (newest > 0 && row.readNullable<String>('kept') == null) {
+      await attachedDatabase.syncMetaDao.setValue(
+        SyncMetaDao.kConflictFillKey,
+        '$newest',
+      );
+    }
+    return (
+      id: row.readNullable<String>('id'),
+      fill: row.readNullable<int>('conflict_fill'),
+      newest: newest,
+    );
+  });
+
+  /// Note [id] with its [conflictCopyOf], both of one moment.
+  Future<(NoteRow?, ({String? id, int? fill, int newest}))> getNoteWithCopy(
+    String id,
+  ) => transaction(() async => (await getNote(id), await conflictCopyOf(id)));
+
+  /// Counted on past the copies that are left: the last one filled can be
+  /// deleted, and its number is not given again.
+  static const _newestConflictFill =
+      'MAX(COALESCE((SELECT MAX(conflict_fill) FROM notes), 0), '
+      'COALESCE((SELECT CAST(value AS INTEGER) FROM sync_meta '
+      "WHERE \"key\" = '${SyncMetaDao.kConflictFillKey}'), 0))";
+
+  Future<int> _nextConflictFill() async {
+    final row = await customSelect('SELECT $_newestConflictFill AS newest')
+        .getSingle();
+    final next = row.read<int>('newest') + 1;
+    await attachedDatabase.syncMetaDao.setValue(
+      SyncMetaDao.kConflictFillKey,
+      '$next',
+    );
+    return next;
   }
 
   /// Keeps the local edit of [existing] as a note of its own: a `local:` row
   /// marked as its conflict copy, with a `noteCreate` op. A paged note's copy
   /// holds the text edited here ([noteDataForConflictCopy]) without the
-  /// pages, which belong to the original. Runs in the caller's transaction,
-  /// or its own.
-  Future<void> spawnConflictCopy(
+  /// pages, which belong to the original. The copy is the note of [accountId],
+  /// the account signed in ([_ownNoteExtra]). Runs in the caller's transaction,
+  /// or its own. Returns the copy's id.
+  Future<String> spawnConflictCopy(
     NoteRow existing, {
     Map<String, dynamic>? data,
+    String? accountId,
   }) {
     return transaction(() async {
       final copyId = 'local:${_uuid.v4()}';
@@ -513,9 +586,10 @@ LIMIT 1
           dirtyData: const Value(true),
           dirtyPinned: const Value(false),
           deleted: const Value(false),
-          rawExtra: Value(existing.rawExtra),
+          rawExtra: Value(_ownNoteExtra(existing.rawExtra, accountId)),
           isConflictCopy: const Value(true),
           conflictOf: Value(existing.id),
+          conflictFill: Value(await _nextConflictFill()),
         ),
       );
       final copy = await getNote(copyId);
@@ -524,7 +598,26 @@ LIMIT 1
         chatId: copyId,
         contentHash: noteCreateContentHashFromRow(copy!),
       );
+      return copyId;
     });
+  }
+
+  /// The `rawExtra` of a copy of a note that has [rawExtra], which may be
+  /// another account's: who may read or write that one says nothing of the
+  /// copy, and [accountId] is its owner. While that isn't known, it stays with
+  /// those who see the note.
+  static String _ownNoteExtra(String rawExtra, String? accountId) {
+    final extra = decodeJsonMap(rawExtra)
+      ..remove('write_access')
+      ..remove('access_grants')
+      ..remove('access_control');
+    if (accountId != null && accountId.isNotEmpty) {
+      extra
+        ..remove('user')
+        ..remove(kNoteReadAccountsKey)
+        ..['user_id'] = accountId;
+    }
+    return jsonEncode(extra);
   }
 
   /// Keeps an edit an earlier build made to the combined view of [note], a
@@ -549,6 +642,24 @@ LIMIT 1
       );
       return restored;
     });
+  }
+
+  /// A copy of its own for the combined view of [note], whose stored data is
+  /// [data], where pages were edited beside it: theirs leaves it out.
+  Future<void> _keepCombinedEditBesidePages(
+    NoteRow note,
+    Map<String, dynamic> data,
+    String? accountId,
+  ) async {
+    if (noteDataIsMultiPage(data) &&
+        noteDirtyPageIds(data).isNotEmpty &&
+        noteCombinedContentEdited(data)) {
+      await spawnConflictCopy(
+        note,
+        data: _combinedEditCopyData(data),
+        accountId: accountId,
+      );
+    }
   }
 
   /// The data of a conflict copy holding the combined view of [data], a note
@@ -789,14 +900,74 @@ LIMIT 1
     });
   }
 
+  /// The note is gone from the server. A text written here that never got there
+  /// stays as a conflict copy, as where it meets another text; the rest goes
+  /// ([purgeReconciledNote]). One deleted here goes whole. Recordings that wait
+  /// for the note are the copy's from then on ([noteOfRecording]). The copy is
+  /// [accountId]'s, the account signed in. Caller holds the note lock.
+  Future<void> letGoneNoteGo(String id, {String? accountId}) =>
+      transaction(() async {
+        final row = await getNote(id);
+        if (row == null || row.deleted || !row.dirtyData) {
+          return purgeReconciledNote(id);
+        }
+        await _keepCombinedEditBesidePages(
+          row,
+          decodeJsonMap(row.data),
+          accountId,
+        );
+        final copy = await spawnConflictCopy(row, accountId: accountId);
+        final meta = attachedDatabase.syncMetaDao;
+        final ids = [id, ...await meta.noteIdsRemappedTo(id)];
+        await purgeReconciledNote(id);
+        for (final gone in ids) {
+          await meta.setValue(SyncMetaDao.noteCopyKey(gone), copy);
+        }
+      });
+
+  /// The note a recording made in note [id] goes to: that one, by the id it has
+  /// now, or the copy that is left of it ([letGoneNoteGo]), or of that copy.
+  Future<String> noteOfRecording(String id) async {
+    final passed = <String>{};
+    var noteId = await _resolveLocalRemapTarget(id);
+    while (passed.add(noteId) && await getNote(noteId) == null) {
+      final copy = await attachedDatabase.syncMetaDao.getValue(
+        SyncMetaDao.noteCopyKey(noteId),
+      );
+      if (copy == null) break;
+      noteId = await _resolveLocalRemapTarget(copy);
+    }
+    return noteId;
+  }
+
   /// The server refused to delete the note: what this device holds of it goes
   /// all the same, and the next pull looks back far enough to bring it as the
-  /// server has it, if the account may still read it. Returns the row it was.
-  /// Caller holds the note lock.
+  /// server has it, if the account may still read it. A conflict copy stays as
+  /// it was till then: it is the account's own note, and that it is a copy, only
+  /// its row tells. Returns the row it was. Caller holds the note lock.
   Future<NoteRow?> dropRefusedDelete(String id) {
     return transaction(() async {
       final row = await getNote(id);
-      await purgeReconciledNote(id);
+      if (row != null && row.isConflictCopy) {
+        await _outboxDao.purgeFor([id], OutboxKind.noteDelete);
+        // Put in anew: the search index dropped it as it was deleted.
+        await (delete(notes)..where((t) => t.id.equals(id))).go();
+        await into(notes).insert(
+          row.copyWith(
+            deleted: false,
+            dirtyTitle: false,
+            dirtyData: false,
+            dirtyPinned: false,
+            // Older than the server's, so that the pull takes that one, but
+            // still a base: what is written here before is kept.
+            serverUpdatedAt: Value(
+              row.serverUpdatedAt == null ? null : row.serverUpdatedAt! - 1,
+            ),
+          ),
+        );
+      } else {
+        await purgeReconciledNote(id);
+      }
       final meta = attachedDatabase.syncMetaDao;
       // Always back, if by one only: a pull under way tells by that.
       final now = await meta.getNotesPullWatermark();

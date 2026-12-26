@@ -68,6 +68,8 @@ import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service
     show HermesDesktopApiService;
 import 'package:conduit_core/features/hermes/services/hermes_desktop_transport.dart'
     show HermesDesktopRpcException;
+import 'package:conduit_core/features/hermes/services/hermes_local_document_trust_store.dart'
+    show kHermesConnectionIdentityMetadataKey;
 import 'package:conduit_core/features/hermes/services/hermes_message_mapper.dart'
     show mergeHermesTranscriptResetPage;
 import 'package:conduit_core/features/hermes/services/hermes_run_transport.dart'
@@ -144,6 +146,7 @@ import 'models_service.dart';
 import 'queued_completions_service.dart';
 import 'servers_service.dart' show AddressReplies;
 import 'settled.dart';
+import 'stored_chat.dart';
 import 'temporary_chats.dart';
 import 'ui_requests_service.dart';
 
@@ -1146,6 +1149,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     }
     if (previous?.id == next?.id) return;
     if (!isActiveConversationInPlaceRemap(_container, previous?.id, next?.id)) {
+      if (TemporaryChats.isUnstored(previous)) temporary.left(previous!.id);
       _events.emit(
         ConduitEventSpecs.chatsOpenChanged,
         OpenChat(chatId: next?.id),
@@ -1154,6 +1158,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       // A Hermes answer continued in another session, or a temporary chat
       // under another id: the sync engine makes neither change, so no
       // `route.remap` of its own follows.
+      _goesOnAs(null, previous, next);
       _events.emit(
         ConduitEventSpecs.routeRemap,
         RouteRemap(fromId: previous.id, toId: next.id),
@@ -1367,13 +1372,16 @@ final class TurnsService implements ChatTurns, AddressReplies {
     try {
       claim = await _requireIdle(session, behindQueued: true);
       final scope = _actOn(session);
-      if (await _agreedToEarlier(session, model, request.earlierMessages)
-          case final moved?) {
-        account.require('the earlier messages were taken along');
-        request = request.copyWith(chatId: moved);
-        // The same send, in the chat that took the old one's place.
-        if (appAsked != null) appAsked = captureChatSendOwner(_container);
+      // A comparison goes in no temporary chat: refused below, not asked.
+      final earlier = request.compareModels.isNotEmpty
+          ? null
+          : _agreedTo(session, model, request.earlierMessages);
+      // The chat as this turn will find it, judged so before it is.
+      Conversation? target() {
+        final open = scope.read(activeConversationProvider);
+        return earlier == null || open == null ? open : asTheAccounts(open);
       }
+
       final shown = request.shownTray;
       if (shown != null) {
         tray = _takeShownTray(scope, shown);
@@ -1418,22 +1426,14 @@ final class TurnsService implements ChatTurns, AddressReplies {
             });
       if ((namedContext?.isNotEmpty ??
               request.context.isNotEmpty || request.knowledge.isNotEmpty) &&
-          !chatSendTakesContext(
-            chatSendRouteFactsFor(
-              scope,
-              chat: scope.read(activeConversationProvider),
-            ),
-          )) {
+          !chatSendTakesContext(chatSendRouteFactsFor(scope, chat: target()))) {
         throw _contextNotOffered;
       }
       // Where this message's files go is the core's: files held on this
       // computer go only where it keeps them. Beside them the core takes
       // what it takes for this model on the phone: a picture inline, or an
       // Open WebUI upload it reads as a picture.
-      final route = attachmentRouteForChat(
-        scope,
-        chat: scope.read(activeConversationProvider),
-      );
+      final route = attachmentRouteForChat(scope, chat: target());
       if (directHeld.isNotEmpty &&
           route.destination != AttachmentDestination.device) {
         throw _directFilesElsewhere;
@@ -1565,6 +1565,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
       final tools = session.root
           ? scope.read(selectedToolIdsProvider)
           : request.toolIds;
+      // No wait without a yes: the app could open another chat in it.
+      final agreed = earlier == null ? null : await _yesTo(earlier, session);
+      account.require('the settings on their way were saved');
       final accepted = await _run(
         session,
         account: account,
@@ -1593,6 +1596,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
               onAssistantPlaceholderCreated: onPlaceholder,
               pendingFolderIdOverride: _folderOf(request),
               askedBy: appAsked,
+              agreed: agreed,
             );
           }
           trayHandedOver = true;
@@ -1606,6 +1610,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
             onRefused: undoNewChat,
             folderId: _folderOf(request),
             askedBy: appAsked,
+            agreed: agreed,
           );
         },
       );
@@ -2980,7 +2985,8 @@ final class TurnsService implements ChatTurns, AddressReplies {
           debugMessage: 'the chat could not be saved (${outcome.name})',
         );
       }
-      temporary.forget(chatId);
+      temporary.goesOnAs(chatId, saved.id);
+      _directFiles?.goesOnAs(chatId, saved.id);
       _events.emit(
         ConduitEventSpecs.routeRemap,
         RouteRemap(fromId: chatId, toId: saved.id),
@@ -3437,6 +3443,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
   // Voice calls
   // ---------------------------------------------------------------------------
 
+  static const _callOver = RpcError(
+    code: ConduitErrorCodes.cancelled,
+    debugMessage: 'the call ended before it took the chat',
+  );
+
   /// The scope a voice call runs in: [chatId]'s, or a new chat's (with
   /// [folderId], temporary when [temporary]), with [model] chosen. Held, so
   /// it outlives any turn, until the hold's `release`. [asked] is
@@ -3457,20 +3468,26 @@ final class TurnsService implements ChatTurns, AddressReplies {
     final chosen = await _resolveModel(model, asked: asked, mayLeave: true);
     account.require('the call\'s model was read');
     await _requireBackendFor(chosen, chatId);
+    final EarlierMessagesYes? agreed;
     final session = await _sessionFor(chatId, account: account);
     try {
       account.require('the call took the chat');
-      if (!asked.isWanted) throw EarlierMessagesTurns._callEnded;
+      if (!asked.isWanted) {
+        throw _callOver;
+      }
+      final earlier = _agreedTo(session, chosen, earlierMessages);
+      // The call holds the yes, and takes the chat along once it listens.
       final wanted = asked;
-      chatId =
-          await _agreedToEarlier(
-            session,
-            chosen,
-            earlierMessages,
-            isWanted: () => wanted.isWanted,
-          ) ??
-          chatId;
-      account.require('the earlier messages were taken along');
+      agreed = earlier == null
+          ? null
+          : await _yesTo(
+              earlier,
+              session,
+              requireWanted: () {
+                if (!wanted.isWanted) throw _callOver;
+              },
+            );
+      account.require('the settings on their way were saved');
       final scope = _actOn(session);
       final running = session.turn != null && !session.turn!.finished;
       if (!running) {
@@ -3504,6 +3521,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     final hold = CallScopeHold._(
       session.scope,
       chatId: () => session.chatId,
+      agreed: agreed,
       release: () {
         if (released) return;
         released = true;
@@ -3528,13 +3546,14 @@ final class TurnsService implements ChatTurns, AddressReplies {
     ChatSendVoiceContext? voice,
     void Function(ChatSendPlaceholderHandle handle)?
     onAssistantPlaceholderCreated,
+    EarlierMessagesYes? agreed,
   }) async {
     final account = AccountScope.capture(_container);
     final scope = session.scope.container;
     // The call's choice for a new chat, as these words began: a call that
     // ends while they wait below still makes the chat as it chose.
     final choice = session.callNewChat;
-    final model = scope.read(selectedModelProvider);
+    final model = turnModelNow(scope, agreed);
     final sent = Completer<void>();
     session.holds++;
     try {
@@ -3601,6 +3620,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
               onPlaceholder(handle);
               onAssistantPlaceholderCreated?.call(handle);
             },
+            agreed: agreed,
           );
           sending.then(
             (_) {
@@ -4890,6 +4910,18 @@ final class TurnsService implements ChatTurns, AddressReplies {
     );
   }
 
+  /// The connection Hermes chat [conversation] of [sessionId] is on, by its
+  /// identity; null where it does not say.
+  static String? _hermesConnectionOf(
+    Conversation? conversation,
+    String sessionId,
+  ) {
+    if (conversation?.metadata['hermesSessionId'] != sessionId) return null;
+    final identity =
+        conversation?.metadata[kHermesConnectionIdentityMetadataKey];
+    return identity is String ? identity : null;
+  }
+
   /// After the turn: makes sure the stored copy has its answer, if not
   /// [failed], tells every window, and lets the scope go once unneeded.
   Future<void> _settle(
@@ -4912,7 +4944,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
       // The app stores and syncs its own open chat; `chats.get` reads it
       // from the app while it is open.
       if (hermesSessionOf(turn.chatId) case final sessionId?) {
-        _hermes?.forget(sessionId);
+        _hermes?.forget(
+          sessionId,
+          connection: _hermesConnectionOf(
+            _container.read(activeConversationProvider),
+            sessionId,
+          ),
+        );
         _hermes?.announceSessions();
       }
       _announce(turn.chatId);
@@ -4938,9 +4976,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
       }
       _announce(chatId);
     } else if (hermesSessionOf(chatId) case final sessionId?) {
+      final conversation = session.scope.isDisposed
+          ? null
+          : session.scope.conversation;
       _hermes?.forget(
         sessionId,
-        latest: session.scope.isDisposed ? null : session.scope.messages,
+        latest: conversation == null ? null : session.scope.messages,
+        connection: _hermesConnectionOf(conversation, sessionId),
       );
       _hermes?.announceSessions();
       _announce(chatId);
@@ -5277,14 +5319,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
       messages = open.scope.messages;
     } else {
       try {
-        conversation = await readSettled(
-          _container,
-          loadConversationProvider(chatId).future,
-        );
+        conversation = await readStoredChat(_container, chatId);
       } on Object {
         return null;
       }
-      messages = conversation?.messages ?? const <ChatMessage>[];
+      messages = conversation.messages;
     }
     if (conversation == null ||
         !conversationUsesOpenWebUiStorage(conversation) ||
@@ -5593,6 +5632,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
             isVoiceMode = false,
             voice,
             onAssistantPlaceholderCreated,
+            agreed,
           }) => _voiceSend(
             session,
             text,
@@ -5601,6 +5641,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
             isVoiceMode: isVoiceMode,
             voice: voice,
             onAssistantPlaceholderCreated: onAssistantPlaceholderCreated,
+            agreed: agreed,
           ),
         ),
         // A batch of queued messages goes out through [_run], so it is
@@ -5615,6 +5656,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
             contextAttachments,
             onAssistantPlaceholderCreated,
             onCommitted,
+            agreed,
           }) => _queuedSend(
             session,
             text,
@@ -5624,6 +5666,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
             contextAttachments: contextAttachments,
             onAssistantPlaceholderCreated: onAssistantPlaceholderCreated,
             onCommitted: onCommitted,
+            agreed: agreed,
           ),
         ),
         // ...once the chat has settled after the answer before it, with the
@@ -5772,29 +5815,30 @@ final class TurnsService implements ChatTurns, AddressReplies {
           debugMessage: 'the core is not up yet',
         );
       }
-      final messages = await hermes.transcript(sessionId, reload: true);
+      final other = await hermes.elsewhere(sessionId);
+      final identity = other?.connection ?? hermes.connection.identity;
+      final messages =
+          other?.messages ?? await hermes.transcript(sessionId, reload: true);
       final now = DateTime.now();
       return markNativeHermesConversation(
         Conversation(
           id: chatId,
-          title: await hermes.titleOf(sessionId) ?? '',
+          title: other?.title ?? await hermes.titleOf(sessionId) ?? '',
           createdAt: now,
           updatedAt: now,
           messages: messages,
           metadata: <String, dynamic>{
             'backend': 'hermes',
             'hermesSessionId': sessionId,
+            kHermesConnectionIdentityMetadataKey: ?identity,
             // A Bot Chat runs as its bot, as the phone opens it.
-            ...hermes.chatMetadata(sessionId),
+            ...other?.metadata ?? hermes.chatMetadata(sessionId),
           },
         ),
       );
     }
     try {
-      return await readSettled(
-        _container,
-        loadConversationProvider(chatId).future,
-      );
+      return await readStoredChat(_container, chatId);
     } on RpcError {
       rethrow;
     } on Object catch (error) {
@@ -5837,6 +5881,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       if (session.requestedChatId == previous.id) {
         session.requestedChatId = next.id;
       }
+      _goesOnAs(session, previous, next);
       _events.emit(
         ConduitEventSpecs.routeRemap,
         RouteRemap(fromId: previous.id, toId: next.id),
@@ -6053,6 +6098,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
           : temporary.ownerOf(id, temporary.transcript(id));
       if (accountChangeEndsChat(change, owner)) temporary.forget(id);
     }
+    temporary.leaveAccount();
   }
 
   /// Account changes waiting on a stopped answer to settle before their
@@ -6819,6 +6865,19 @@ final class TurnsService implements ChatTurns, AddressReplies {
     if (error is EarlierMessagesNotSent) {
       return _notAgreed(error.earlier);
     }
+    if (error is TemporaryChatNeedsConnectionException) {
+      return const RpcError(
+        code: ConduitErrorCodes.offline,
+        debugMessage: 'a temporary chat needs a live connection to its server',
+      );
+    }
+    if (error is ChatSendNotSent) {
+      return RpcError(
+        code: ConduitErrorCodes.conflict,
+        args: const <String, String>{'reason': 'changed'},
+        debugMessage: error.message,
+      );
+    }
     if (_toldRefusal(error) case final told?) return told;
     if (fileRefusalOf(error) case final refusal?) {
       return OpenChatSend.fileRefused(refusal);
@@ -6838,6 +6897,14 @@ final class TurnsService implements ChatTurns, AddressReplies {
         code: ConduitErrorCodes.unsupported,
         args: <String, String>{'reason': 'libreChatTemporaryChat'},
         debugMessage: 'LibreChat keeps every chat; temporary chat is on',
+      );
+    }
+    if (error is TemporaryChatCannotGoOnException) return _cannotGoOn;
+    if (error is TemporaryChatNotAllowedException) {
+      return const RpcError(
+        code: ConduitErrorCodes.unsupported,
+        args: <String, String>{'reason': 'temporaryChatNotAllowed'},
+        debugMessage: 'the account may not have temporary chats',
       );
     }
     if (error is ContinueAnswerNeedsConnection) {
@@ -7103,10 +7170,15 @@ final class CallScopeHold {
     this.scope, {
     required String? Function() chatId,
     required void Function() release,
+    this.agreed,
   }) : _chatId = chatId,
        _release = release;
 
   final ChatSessionScope scope;
+
+  /// The person's yes to what the call takes to the account's server: the
+  /// call's own, gone with it.
+  final EarlierMessagesYes? agreed;
   final String? Function() _chatId;
   final void Function() _release;
 

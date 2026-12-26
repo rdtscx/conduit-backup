@@ -10,6 +10,13 @@ import 'package:conduit_core/sync/sync_api_client.dart';
 
 import 'fake_open_webui_server.dart';
 
+/// A current server: it keeps what a save leaves out.
+mixin KeepsLeftOut {
+  Future<bool> keepsAnswersLeftOut({bool again = false}) async => true;
+
+  Future<bool> mergesMessageFields() async => true;
+}
+
 class FakeSyncApiClient implements SyncApiClient {
   FakeSyncApiClient(this.server);
 
@@ -293,8 +300,27 @@ class FakeSyncApiClient implements SyncApiClient {
   /// Whether the server is one that keeps what a save leaves out.
   bool keepsLeftOut = true;
 
+  /// What an earlier read of its version said, until it is asked again; null
+  /// when that is still so.
+  bool? rememberedAsKeeping;
+
   @override
-  Future<bool> keepsAnswersLeftOut() async => keepsLeftOut;
+  Future<bool> keepsAnswersLeftOut({bool again = false}) async {
+    if (again) rememberedAsKeeping = null;
+    return rememberedAsKeeping ?? keepsLeftOut;
+  }
+
+  /// Whether the server is one that also keeps the fields a message leaves out.
+  bool mergesFields = true;
+
+  @override
+  Future<bool> mergesMessageFields() async {
+    try {
+      return mergesFields && await keepsAnswersLeftOut(again: true);
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   Future<List<String>> getChatTaskIds(String chatId) async {

@@ -11,6 +11,8 @@
 library;
 
 import '../database/mappers/chat_blob_mapper.dart';
+import '../models/chat_comparison.dart' show kStoppedHereMetadataKey;
+import '../services/answer_copies.dart' show storedAnswerHoldsMoreThan;
 import '../services/answer_landing.dart';
 import 'chat_update_edits.dart';
 import 'refused_answers.dart';
@@ -112,6 +114,10 @@ class ChatMergeWriteResult {
 /// then does the local `currentId` win a three-way merge without a dirty
 /// message. Without it the server's leaf wins, so a dirty envelope from a title
 /// or folder change accepts another client's newer branch.
+///
+/// [textsNotChanged] are those of [dirtyMessageIds] whose text is the one the
+/// server last gave: only something beside it was changed here, and they take
+/// the server's.
 ChatMergeResult mergeChat({
   required ChatRows server,
   required ChatRows local,
@@ -121,6 +127,7 @@ ChatMergeResult mergeChat({
   ChatUpdateEdits? edits,
   bool localParamsEdited = false,
   bool localBranchChosen = false,
+  Set<String> textsNotChanged = const {},
 }) {
   final serverUpdatedAt = server.chat.updatedAt;
   final dirty = chatEnvelopeDirty || dirtyMessageIds.isNotEmpty;
@@ -180,6 +187,7 @@ ChatMergeResult mergeChat({
     edits: edits,
     localParamsEdited: edits?.params ?? localParamsEdited,
     localBranchChosen: edits?.branch ?? localBranchChosen,
+    textsNotChanged: textsNotChanged,
   );
 }
 
@@ -192,6 +200,7 @@ ChatMergeResult _threeWay({
   required ChatUpdateEdits? edits,
   required bool localParamsEdited,
   required bool localBranchChosen,
+  required Set<String> textsNotChanged,
 }) {
   final serverById = <String, MessageRowData>{
     for (final m in server.messages) m.id: m,
@@ -214,8 +223,14 @@ ChatMergeResult _threeWay({
     final id = localMsg.id;
     if (dirtyMessageIds.contains(id)) {
       // Dirty local always wins (both-sides or local-only-new), keeping a
-      // compaction summary the server wrote on it since.
-      survivors.add(_withServerSummary(localMsg, serverById[id]));
+      // compaction summary the server wrote on it since, and its text where
+      // that wasn't changed here.
+      final kept = _withServerSummary(localMsg, serverById[id]);
+      survivors.add(
+        textsNotChanged.contains(id)
+            ? _withServerText(kept, serverById[id])
+            : kept,
+      );
       survivingDirtyIds.add(id);
     } else if (serverById[id] case final serverMsg?) {
       // Clean and present on server: server wins.
@@ -393,15 +408,39 @@ ChatRows withAnswersFinishedHere(
 /// until an answer lands there, if only as output, a file or an error. Over
 /// text finished here those do not count: a task saves some of them before its
 /// text, and may have died then.
+/// One marked as stopped here, by a Stop the server is not known to have taken,
+/// is kept over an unfinished copy with text as well, unless that holds more:
+/// only this device knows that it ended.
 /// Any other copy still replaces the answer, a running one with text (another
 /// device continuing it, say) as much as a finished one.
 bool _keepsAnswerFinishedHere(MessageRowData local, MessageRowData server) =>
     local.role == 'assistant' &&
     local.payload['done'] == true &&
     server.payload['done'] != true &&
-    server.content.isEmpty &&
-    (local.content.isNotEmpty ||
-        isRefusedHere(local) && !savedAnswerLanded(server.payload));
+    (server.content.isEmpty &&
+            (local.content.isNotEmpty ||
+                isRefusedHere(local) && !savedAnswerLanded(server.payload)) ||
+        _isStoppedHere(local) &&
+            !storedAnswerHoldsMoreThan(
+              server.content,
+              _outputOf(server),
+              local.content,
+              _outputOf(local),
+            ));
+
+bool _isStoppedHere(MessageRowData row) => switch (row.payload['metadata']) {
+  final Map metadata => metadata[kStoppedHereMetadataKey] == true,
+  _ => false,
+};
+
+List<Map<String, dynamic>>? _outputOf(MessageRowData row) =>
+    switch (row.payload['output']) {
+      final List items => [
+        for (final item in items)
+          if (item is Map) Map<String, dynamic>.from(item),
+      ],
+      _ => null,
+    };
 
 /// The payload keys that place a message in the graph.
 const _graphKeys = {'parentId', 'childrenIds', 'timestamp'};
@@ -546,6 +585,35 @@ String? _deepestLeaf(List<MessageRowData> messages) {
     if (next == null) return current.id;
     current = next;
   }
+}
+
+/// The fields of a message its text is in.
+const kMessageTextFields = {'content', 'output'};
+
+/// [local] with the text of the [server]'s copy, unless that has none: one
+/// deleted elsewhere and made anew by a save without its text gets it back
+/// from here.
+MessageRowData _withServerText(MessageRowData local, MessageRowData? server) {
+  if (server == null ||
+      server.content.isEmpty && (_outputOf(server)?.isEmpty ?? true)) {
+    return local;
+  }
+  return MessageRowData(
+    id: local.id,
+    chatId: local.chatId,
+    parentId: local.parentId,
+    role: local.role,
+    content: server.content,
+    model: local.model,
+    createdAt: local.createdAt,
+    orderIndex: local.orderIndex,
+    payload: <String, dynamic>{
+      for (final MapEntry(:key, :value) in local.payload.entries)
+        if (!kMessageTextFields.contains(key)) key: value,
+      for (final field in kMessageTextFields)
+        if (server.payload.containsKey(field)) field: server.payload[field],
+    },
+  );
 }
 
 /// [local] with [server]'s `contextSummary` when [local] has none: Open

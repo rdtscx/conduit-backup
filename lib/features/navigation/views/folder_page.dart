@@ -66,12 +66,14 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     as chat;
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
 
+import '../../chat/services/once_stored.dart';
 import '../../chat/services/clipboard_attachment_service.dart';
 import '../../chat/services/file_attachment_service.dart';
 import '../../chat/widgets/chat_comparison_widgets.dart'
     show comparisonAdmissionMessage;
 import '../../chat/widgets/chat_backend_not_ready_notice.dart';
 import '../../chat/widgets/hermes_files_refused_notice.dart';
+import '../../chat/widgets/temporary_chat_refused_notice.dart';
 import '../../chat/widgets/model_selector_sheet.dart';
 import '../../chat/widgets/context_attachment_widget.dart';
 import '../../chat/widgets/file_attachment_widget.dart';
@@ -208,6 +210,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
       isHermes: model != null && isHermesModel(model),
       activeConversation: null,
       temporaryChatEnforced: ref.watch(temporaryChatEnforcedProvider),
+      temporaryChatAllowed: mayStartTemporaryChat(ref.watch, model),
       isLibreChat: model != null && isLibreChatModel(model),
       isTemporary: isTemporary,
     );
@@ -644,27 +647,14 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
     String text,
     MediaAttachmentOwnershipSnapshot files,
     void Function(chat.ChatSendPlaceholderHandle) onPrepared,
-  ) {
-    final committed = Completer<chat.ChatSendPlaceholderHandle?>();
-    unawaited(
-      _handleComposerSend(
-        text,
-        onPrepared: onPrepared,
-        sentFiles: files,
-        onDraftCommitted: (handle) {
-          if (!committed.isCompleted) committed.complete(handle);
-        },
-      ).then(
-        (_) {
-          if (!committed.isCompleted) committed.complete(null);
-        },
-        onError: (Object error, StackTrace stack) {
-          if (!committed.isCompleted) committed.completeError(error, stack);
-        },
-      ),
-    );
-    return committed.future;
-  }
+  ) => onceStored(
+    (onStored) => _handleComposerSend(
+      text,
+      onPrepared: onPrepared,
+      sentFiles: files,
+      onDraftCommitted: onStored,
+    ),
+  );
 
   List<String> _uploadedFileIds(MediaAttachmentOwnershipSnapshot files) => [
     for (final file in files.attachments)
@@ -843,14 +833,8 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
     } on ChatContextNotTakenException {
       if (await _isBack() && mounted) showChatContextNotTaken(context);
       return null;
-    } on chat.LibreChatTemporaryChatException {
-      if (await _isBack() && mounted) {
-        AdaptiveSnackBar.show(
-          context,
-          message: AppLocalizations.of(context)!.libreChatTemporaryChatOff,
-          type: AdaptiveSnackBarType.error,
-        );
-      }
+    } on chat.TemporaryChatRefused catch (error) {
+      if (await _isBack() && mounted) showTemporaryChatRefused(context, error);
       return null;
     } catch (e, stackTrace) {
       final refusal = pendingSend == null ? fileRefusalOf(e) : null;
@@ -883,12 +867,12 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
     List<Model> models,
     MediaAttachmentOwnershipSnapshot files,
     void Function(chat.ChatSendPlaceholderHandle) onPrepared,
-  ) async {
+  ) => onceStored((onStored) async {
     final media = ref.read(mediaUploadControllerProvider);
     if (_isSendingComposerMessage ||
         ref.read(conversationSelectionProvider).isLoading) {
       unawaited(media.releaseSentAttachments(files));
-      return null;
+      return;
     }
 
     setState(() => _isSendingComposerMessage = true);
@@ -907,19 +891,24 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
       // committed the chat takes over, as it does for an ordinary send. The
       // send can outlast this page, and a page kept behind another route is
       // still mounted, so only the route on top takes the user to the chat.
+      late final chat.ChatSendPlaceholderHandle sent;
       final handles = await chat.durableCompareSend(
         container,
         text,
         uploadedFileIds.isNotEmpty ? uploadedFileIds : null,
         models: models,
-        onAssistantPlaceholderCreated: onPrepared,
+        onAssistantPlaceholderCreated: (handle) => onPrepared(sent = handle),
         toolIds: toolIds.isNotEmpty ? toolIds : null,
         attachmentStates: files.attachments,
-        onCommitted: _goToChat,
+        onCommitted: () {
+          // First, as the chat's own composer reads the same draft.
+          onStored(sent);
+          unawaited(_goToChat());
+        },
       );
 
       _retireSentFiles(media, files);
-      return handles.first;
+      onStored(handles.first);
     } on chat.ComparisonAdmissionException catch (error) {
       if (mounted) {
         UiUtils.showMessage(
@@ -931,24 +920,24 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
           ),
         );
       }
-      return null;
+      return;
     } catch (e, stackTrace) {
       // Refused before anything was written: files of another model.
-      if (mounted && showFilesRefused(context, e)) return null;
+      if (mounted && showFilesRefused(context, e)) return;
       DebugLogger.error(
         'durable-compare-send-failed',
         scope: 'navigation/folder',
         error: e,
         stackTrace: stackTrace,
       );
-      return null;
+      return;
     } finally {
       unawaited(media.releaseSentAttachments(files));
       if (mounted) {
         setState(() => _isSendingComposerMessage = false);
       }
     }
-  }
+  });
 
   Future<void> _handleFileAttachment() async {
     final fileUploadCapableModels = ref.read(

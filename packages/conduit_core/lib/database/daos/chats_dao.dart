@@ -840,10 +840,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
             serverChat.id,
           );
           final local = chatRowsFromDb(existing, localMessages);
-          final dirtyMessageIds = <String>{
-            for (final m in localMessages)
-              if (m.dirty) m.id,
-          };
+          final dirtyMessageIds = changedIds(localMessages);
           final result = mergeChat(
             server: serverRows,
             local: local,
@@ -914,10 +911,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
         serverChat.id,
       );
       final local = chatRowsFromDb(existing, localMessages);
-      final dirtyMessageIds = <String>{
-        for (final m in localMessages)
-          if (m.dirty) m.id,
-      };
+      final dirtyMessageIds = changedIds(localMessages);
 
       // A copy older than the base: read before a push of this chat landed,
       // which moved the base on. Its rows are not news, and taking them (a
@@ -949,6 +943,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
         chatEnvelopeDirty: existing.dirty,
         dirtyMessageIds: dirtyMessageIds,
         edits: edits,
+        textsNotChanged: textsNotChanged(local, localMessages),
       );
 
       // A copy as new as the one holding the text a hold waits for holds
@@ -2522,8 +2517,8 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
     return ((await query.getSingle()).read(maxExpr) ?? -1) + 1;
   }
 
-  /// Adds [childId] to [parentId]'s stored `childrenIds`, which a push sends
-  /// as stored.
+  /// Adds [childId] to [parentId]'s stored `childrenIds`. No change to send: the
+  /// server lists a message's replies by their parent.
   Future<void> _appendChild(
     String chatId,
     String parentId,
@@ -2540,10 +2535,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
     await (update(
       messages,
     )..where((t) => t.chatId.equals(chatId) & t.id.equals(parentId))).write(
-      MessagesCompanion(
-        payload: Value(jsonEncode(payload)),
-        dirty: const Value(true),
-      ),
+      MessagesCompanion(payload: Value(jsonEncode(payload))),
     );
   }
 
@@ -3398,6 +3390,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
                     ..where(
                       messages.chatId.equals(chatId) &
                           messages.parentId.equals(questionId) &
+                          messages.role.equals('assistant') &
                           messages.id.isNotIn(formerAnswers),
                     )
                     ..orderBy([OrderingTerm.desc(messages.createdAt)])
@@ -3405,12 +3398,14 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
                   .getSingleOrNull())
               ?.read(messages.id);
       final answeredMeanwhile = answerMeanwhile != null;
+      final moved = await attachedDatabase.messagesDao
+          .moveReplies(chatId, from: formerAnswers, to: questionId);
       final payload = _decodeJsonObject(question.payload);
       final children = payload['childrenIds'];
       if (children is List) {
         payload['childrenIds'] = [
-          for (final child in children)
-            if (!formerAnswers.contains(child)) child,
+          ...children.where((child) => !formerAnswers.contains(child)),
+          ...moved,
         ];
       }
       final meta = <String, dynamic>{
@@ -3420,15 +3415,12 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
       if (!answeredMeanwhile) {
         payload['meta'] = {...meta, 'status': 'pending'};
       } else if (meta['status'] == 'pending') {
-        // A copy the server answered elsewhere may still say it waits.
         payload['meta'] = meta..remove('status');
       }
       await (update(messages)
             ..where((t) => t.chatId.equals(chatId) & t.id.equals(questionId)))
           .write(MessagesCompanion(payload: Value(jsonEncode(payload))));
-      // A removed answer can't stay the chat's tip: it moves to the answer
-      // the server wrote meanwhile, or else to the question, which waits.
-      // Any other tip, a branch picked here, stays.
+      // A removed tip moves to the server's answer, else to the question.
       final chat = await getChat(chatId);
       if (chat != null && formerAnswers.contains(chat.currentMessageId)) {
         await (update(chats)..where((t) => t.id.equals(chatId))).write(
@@ -3562,6 +3554,12 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
           kDeleteMessagesIdsKey: [...goneIds],
           kDeleteOnlyEmptyKey: true,
         },
+      );
+      // That delete moves the server's end to the question.
+      await _outboxDao.enqueue(
+        kind: OutboxKind.updateChat,
+        chatId: chatId,
+        payload: const {kUpdateChatBranchEditKey: true},
       );
     }
     final current = (await getChat(chatId))?.currentMessageId;
@@ -4024,10 +4022,7 @@ class ChatsDao extends DatabaseAccessor<AppDatabase>
     await (update(
       messages,
     )..where((t) => t.chatId.equals(chatId) & t.id.equals(parentId))).write(
-      MessagesCompanion(
-        payload: Value(updatedPayload),
-        dirty: const Value(true),
-      ),
+      MessagesCompanion(payload: Value(updatedPayload)),
     );
   }
 

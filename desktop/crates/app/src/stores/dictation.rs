@@ -33,6 +33,7 @@ use conduit_protocol::{
 use futures::StreamExt as _;
 use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 
+mod call_words;
 mod failures;
 
 use super::connection::ConnectionStore;
@@ -363,10 +364,15 @@ impl DictationStore {
 
     /// The draft was sent: its recordings go with it, as on the phone,
     /// once the message is taken. They leave the list now and are held
-    /// (the hold returned) until [`Self::send_settled`] says how it went.
-    pub fn sent(&mut self, cx: &mut Context<Self>) -> Option<u64> {
+    /// (the hold returned) until [`Self::send_settled`] says how it went. Those
+    /// not begun `after` a time belong to the draft put aside, and stay.
+    pub fn sent(&mut self, after: Option<i64>, cx: &mut Context<Self>) -> Option<u64> {
         let keep = self.active_recording().map(str::to_string);
-        let ids: Vec<String> = std::mem::take(&mut self.recordings)
+        let (sent, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut self.recordings)
+            .into_iter()
+            .partition(|r| after.is_none_or(|after| r.created_at > after));
+        self.recordings = stay;
+        let ids: Vec<String> = sent
             .into_iter()
             .map(|r| r.id)
             .filter(|id| Some(id) != keep.as_ref())
@@ -921,6 +927,7 @@ impl DictationStore {
         });
         let rpc = self.rpc.clone();
         let reference = self.reference(&id);
+        let draft = self.target.recordings();
         let model = self.target.model_id.clone();
         let http = self.http(cx);
         self._busy = Some(
@@ -929,6 +936,10 @@ impl DictationStore {
                 let whisper = status.engine == "local" && status.local_ready;
                 // This Mac's recognizer, which the daemon hears nothing of.
                 let here = on_this_mac && !whisper;
+                let noted = match here {
+                    true => failures::noted_now(&rpc, &draft, &reference.id).await,
+                    false => None,
+                };
                 let result: Result<String, String> = if !on_this_mac || whisper {
                     rpc.call::<methods::RecordingsTranscribe>(&RecordingTranscribe {
                         id: reference.id.clone(),
@@ -949,7 +960,7 @@ impl DictationStore {
                     match result {
                         Ok(text) if !text.trim().is_empty() => {
                             if here {
-                                s.transcribed_here(&id);
+                                s.transcribed_here(&id, noted, cx);
                             }
                             cx.emit(DictationEvent::Transcribed(text.trim().to_string()));
                         }
@@ -1354,7 +1365,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(daemon.calls::<methods::RecordingsList>().len(), 1);
         // Sent: each goes, for its draft, once the message is taken.
-        let held = store.update(cx, |s, cx| s.sent(cx)).unwrap();
+        let held = store.update(cx, |s, cx| s.sent(None, cx)).unwrap();
         cx.run_until_parked();
         assert!(daemon.calls::<methods::RecordingsDiscard>().is_empty());
         store.update(cx, |s, cx| s.send_settled(held, true, cx));

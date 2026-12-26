@@ -32,7 +32,6 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
         stopOpenWebUiMainResponseProvider;
 import 'package:conduit_core/features/direct_connections/providers/direct_connection_providers.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
-import 'package:conduit_core/features/push/providers/push_providers.dart';
 import 'package:conduit_core/persistence/persistence_keys.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
 import 'package:conduit_core/providers/app_providers.dart';
@@ -224,6 +223,26 @@ final pendingSignInAbandonableProvider = FutureProvider<bool>((ref) async {
   return entries.any((entry) => !entry.isActive && entry.hasSession);
 });
 
+/// Whether a change of who has the chats is under way, each one a step of
+/// `PrimaryAccountSwitcher`'s queue: on the way nobody can be in charge, which
+/// is nobody's choice.
+final accountChangeUnderWayProvider =
+    NotifierProvider<AccountChangeUnderWay, bool>(AccountChangeUnderWay.new);
+
+class AccountChangeUnderWay extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  Future<T> during<T>(Future<T> Function() change) async {
+    state = true;
+    try {
+      return await change();
+    } finally {
+      if (ref.mounted) state = false;
+    }
+  }
+}
+
 final openWebUiAccountsControllerProvider =
     Provider<OpenWebUiAccountsController>(OpenWebUiAccountsController.new);
 
@@ -341,10 +360,6 @@ class OpenWebUiAccountsController {
         data: {'errorType': error.runtimeType.toString()},
       );
     }
-    // While the session still works: the account's push subscription is
-    // removed from its server with its own token. Bounded; never throws.
-    final pushHook = _ref.read(pushSignOutHookProvider);
-    if (pushHook.inUse) await pushHook.beforeOpenWebUiSignOut(accountId);
     // Leaving the last account, the backend that carries on takes over
     // before it goes: routing reads again as soon as auth publishes the
     // sign-out, and Open WebUI in charge with no account opens a sign-in for
@@ -407,12 +422,7 @@ class OpenWebUiAccountsController {
           ? OpenWebUiAccountChangeResult.done
           : OpenWebUiAccountChangeResult.needsSignIn;
     } finally {
-      // Only over the hand-over: a backend chosen meanwhile stands.
-      if (handedOver &&
-          !leftOpenWebUi &&
-          _ref.read(preferredBackendProvider) == carryOn) {
-        await _preferBackend(backendBefore);
-      }
+      if (handedOver && !leftOpenWebUi) await _preferBackend(backendBefore);
     }
   }
 

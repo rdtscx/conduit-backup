@@ -499,6 +499,11 @@ abstract final class ConduitMethods {
   /// Knowledge bases matching what follows a `#` in the composer.
   static const String composerKnowledge = 'composer.knowledge';
 
+  /// Which of the models chosen for Compare Models search the web, and which
+  /// make pictures, where the others don't. For the line that says so before
+  /// the message goes; the message carries one switch for all of them.
+  static const String composerComparison = 'composer.comparison';
+
   /// The temporary chat switch of the app's own composer, for the chat it
   /// has open (`chats.open`). Refused (`rpc.unsupported`) by a host with no
   /// such chat, such as the desktop's daemon, whose windows send
@@ -842,11 +847,11 @@ abstract final class ConduitMethods {
   // embeds.* -- the HTML and web pages a tool returned in an answer.
   // ---------------------------------------------------------------------
 
-  /// The page an embed is shown as ([EmbedDocument]). Refused
-  /// `rpc.invalidParams` for an MCP App, or an embed with nothing to show.
+  /// An embed's page. `rpc.invalidParams` for an MCP App, or for no page.
   static const String embedsDocument = 'embeds.document';
 
   static const String embedsArtifact = 'embeds.artifact';
+  static const String embedsArtifactMessage = 'embeds.artifactMessage';
 
   // ---------------------------------------------------------------------
   // diagrams.* -- the Mermaid diagrams in an answer, laid out by the core.
@@ -1909,6 +1914,12 @@ abstract final class ConduitMethods {
   /// Keeps a directory's listing and the ports live (`terminal.changed`).
   static const String terminalWatch = 'terminal.watch';
 
+  /// The shells of the handle's page that run on the server, shown or not.
+  static const String terminalShells = 'terminal.shells';
+
+  /// Ends a shell, with whatever runs in it.
+  static const String terminalEndShell = 'terminal.endShell';
+
   /// Lets a handle go: its watch, its port previews.
   static const String terminalDetach = 'terminal.detach';
   static const String computerPrefix = 'computer.';
@@ -1983,6 +1994,9 @@ abstract final class ConduitMethods {
 
   /// A saved recording, as text: by the model's backend or by whisper.
   static const String recordingsTranscribe = 'recordings.transcribe';
+
+  /// Forgets a saved recording's failure, for every window's next list.
+  static const String recordingsClearFailure = 'recordings.clearFailure';
   static const String librechatPrefix = 'librechat.';
 
   // librechat.* -- LibreChat accounts (signing in; the list and switching

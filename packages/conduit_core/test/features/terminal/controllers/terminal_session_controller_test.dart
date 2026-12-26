@@ -111,14 +111,8 @@ void main() {
 
   test('what a joined shell said before is shown, and what it asked then is '
       'not answered', () async {
-    when(() => service.newestLiveShell(server, sessionScopeId: 'scope'))
-        .thenAnswer(
-          (_) async => const TerminalSessionInfo(
-            serverSelectionId: 'http://127.0.0.1:8000',
-            sessionId: 'abc',
-            sessionScopeId: 'scope',
-          ),
-        );
+    when(() => service.liveShells(server, sessionScopeId: 'scope'))
+        .thenAnswer((_) async => const [TerminalLiveShell(id: 'abc')]);
     // An emulator answers while it reads.
     screen.answers = {'\x1b[6n': '\x1b[1;1R'};
     await connect(mayJoin: true);
@@ -137,6 +131,8 @@ void main() {
       ..add(utf8.encode('new \x1b[6n'));
     await pumpEventQueue();
     check(gateway.channel.sent).deepEquals([utf8.encode('\x1b[1;1R')]);
+    check(screen.written.toString())
+        .equals('${TerminalShell.resetScreen}old \x1b[6nnew \x1b[6n');
   });
 
   test('a closed socket disconnects and writes the banner', () async {

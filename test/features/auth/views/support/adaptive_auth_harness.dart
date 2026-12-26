@@ -55,6 +55,7 @@ class AdaptiveAuthHarness {
     this.applePccStatus,
     this.accountlessBackendUsable = false,
     this.authActions,
+    this.httpsOfPassword,
     this.savedUsername,
     this.savedAuthType,
     this.savedAccountId,
@@ -72,6 +73,7 @@ class AdaptiveAuthHarness {
     this.activeServer,
     this.savedAccounts = const [],
     this.libreChatAccounts = const [],
+    this.serverSettingsKept = true,
   }) {
     when(() => _storage.getSavedCredentials()).thenAnswer((_) async {
       await savedSignInHeld?.future;
@@ -120,14 +122,18 @@ class AdaptiveAuthHarness {
       registerFallbackValue(const BackendConfig());
       when(() => _storage.getLocalBackendConfig())
           .thenAnswer((_) async => null);
-      when(() => _storage.saveLocalBackendConfig(any()))
-          .thenAnswer((_) async {});
+      when(() => _storage.saveLocalBackendConfig(any())).thenAnswer((_) async {
+        if (!serverSettingsKept) throw StateError('nothing can be saved');
+      });
       when(() => _storage.saveLocalTransportOptions(any()))
           .thenAnswer((_) async {});
     }
   }
 
   final ServerConfig server;
+
+  /// Whether what the server offers can be saved as a sign-in begins.
+  final bool serverSettingsKept;
   final TargetPlatform platform;
   final BackendConfig? backendConfig;
   final bool disableAnimations;
@@ -141,6 +147,9 @@ class AdaptiveAuthHarness {
 
   /// Replaces the sign-in actions, so a test controls the outcome of an attempt.
   final AuthActions? authActions;
+
+  /// Where the selected server's client found a password has to go.
+  final String? httpsOfPassword;
 
   /// The username of the sign-in saved on the device, if any.
   final String? savedUsername;
@@ -272,15 +281,21 @@ class AdaptiveAuthHarness {
         GoRoute(
           path: Routes.authentication,
           name: RouteNames.authentication,
-          builder: (_, _) => ValueListenableBuilder<bool>(
+          builder: (_, state) => ValueListenableBuilder<bool>(
             valueListenable: routeExtraLost,
-            builder: (_, extraLost, _) => extraLost
-                ? const AuthenticationRoute()
-                : AuthenticationRoute(
-                    serverConfig: server,
-                    backendConfig: backendConfig,
-                    browserSignIn: chosenBrowserSignIn,
-                  ),
+            builder: (_, extraLost, _) => switch (state.extra) {
+              _ when extraLost => const AuthenticationRoute(),
+              final AuthFlowConfig handed => AuthenticationRoute(
+                serverConfig: handed.serverConfig,
+                backendConfig: handed.backendConfig,
+                browserSignIn: handed.browserSignIn,
+              ),
+              _ => AuthenticationRoute(
+                serverConfig: server,
+                backendConfig: backendConfig,
+                browserSignIn: chosenBrowserSignIn,
+              ),
+            },
           ),
         ),
         // A stand-in for the in-app SSO page: what matters is leaving it.
@@ -381,9 +396,12 @@ class AdaptiveAuthHarness {
         ),
         if (authState case final state?)
           authStateManagerProvider.overrideWith(() => _AuthStateAs(state)),
-        if (addingAccountFrom != null)
+        // Only an addition's own sign-in can be abandoned.
+        if (addingAccountFrom ??
+                (abandonablePendingSignIn ? 'ada-account' : null)
+            case final from?)
           accountAdditionOriginProvider.overrideWith(
-            () => _AddingAccountFrom(addingAccountFrom!),
+            () => _AddingAccountFrom(from),
           ),
         // Answered here, not read from the mocked storage: a read that fails
         // keeps the connection page from leaving an addition.
@@ -441,6 +459,7 @@ class AdaptiveAuthHarness {
   ApiService _selectedServerApi() {
     final api = _MockApiService();
     when(() => api.authToken).thenReturn(null);
+    when(() => api.httpsOfPassword).thenReturn(httpsOfPassword);
     when(() => api.serverConfig).thenReturn(_switchedTo ?? server);
     when(api.verifyAndGetConfig).thenAnswer((_) async {
       await serverAnswerHeld?.future;

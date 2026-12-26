@@ -305,11 +305,11 @@
   "customHeaders": "Aangepaste headers",
   "customHeadersDescription": "Voeg aangepaste HTTP-headers toe voor authenticatie, API-sleutels of speciale serververeisten.",
   "savedHeadersNotSent": "Wordt niet naar deze server verzonden en verwijderd wanneer je opslaat: {names}. Voeg het opnieuw toe als de server het nodig heeft.",
-  "allowSelfSignedCertificates": "Vertrouw zelfondertekende certificaten",
+  "allowSelfSignedCertificates": "Niet-geverifieerd certificaat toestaan",
   "@allowSelfSignedCertificates": {
     "description": "Schakelaar waarmee zelfondertekende TLS-certificaten voor de geconfigureerde server vertrouwd kunnen worden."
   },
-  "allowSelfSignedCertificatesDescription": "Accepteer het TLS-certificaat van deze server, zelfs als het zelfondertekend is. Schakel dit alleen in voor servers die je vertrouwt.",
+  "allowSelfSignedCertificatesDescription": "Accepteert een certificaat dat dit apparaat niet kan verifiëren. Dit verzwakt de beveiliging van de verbinding; schakel het alleen in voor een server en netwerk die je zelf beheert.",
   "@allowSelfSignedCertificatesDescription": {
     "description": "Hulptekst die de risico's van het inschakelen van de schakelaar voor zelfondertekende certificaten verduidelijkt."
   },
@@ -1336,6 +1336,19 @@
   "@terminalConnectingStatus": {
     "description": "Status label shown while the terminal connection is being established."
   },
+  "terminalShells": "Shells",
+  "terminalShellsNote": "Een shell blijft op de server actief totdat je hem beëindigt, ook als de pagina gesloten is.",
+  "terminalShellsNone": "Er zijn geen actieve shells voor deze pagina.",
+  "terminalShellsFailed": "De actieve shells kunnen niet worden weergegeven.",
+  "terminalShellUnnamed": "Shell",
+  "terminalShellStarted": "Gestart: {when}",
+  "terminalShellShown": "Nu getoond",
+  "terminalEndShell": "Shell beëindigen",
+  "terminalEndShellTitle": "Deze shell beëindigen?",
+  "terminalEndShellMessage": "Alles wat erin actief is, stopt. Dit kan niet ongedaan worden gemaakt.",
+  "terminalEndShellFailed": "De shell kan niet worden beëindigd.",
+  "terminalOpenShellFailed": "Die shell kan niet worden geopend. Mogelijk is hij beëindigd.",
+  "terminalShellStillRuns": "De shell is nog actief op de server.",
   "terminalUploadAction": "Uploaden",
   "@terminalUploadAction": {
     "description": "Action label for uploading a file into the terminal workspace."
@@ -1537,7 +1550,7 @@
   "personalizationSubtitle": "Standaardmodel, persoonlijke prompt en herinneringen",
   "defaultImageGenerationModel": "Standaardmodel voor afbeeldingsgeneratie",
   "defaultImageGenerationModelDescription": "Voer de ID van een OpenRouter-afbeeldingsmodel in. Laat leeg om de standaard van OpenRouter te gebruiken.",
-  "openRouterDefaultImageGenerationModel": "OpenRouter-standaard (openai/gpt-5-image)",
+  "openRouterDefaultImageGenerationModel": "OpenRouter-standaard (openai/gpt-5.4-image-2)",
   "yourSystemPrompt": "Je systeemprompt",
   "yourSystemPromptDescription": "Stel een persoonlijke systeemprompt in die Open WebUI op je chats toepast.",
   "memoryTitle": "Geheugen",
@@ -3186,6 +3199,7 @@
   "backgroundServiceChannelName": "Achtergrondservice",
   "backgroundServiceChannelDescription": "Achtergrondservice voor Conduit",
   "assistantSummarizePage": "Pagina samenvatten",
+  "assistantScreenNotSent": "Je scherminhoud is niet verzonden. Open de gewenste chat en vraag het opnieuw.",
   "assistantAskAboutPage": "Vraag stellen over pagina",
   "shareImportInterrupted": "Het importeren van de gedeelde inhoud is onderbroken. Deel de bestanden opnieuw.",
   "shareImportTimedOut": "Conduit wacht niet langer op de gedeelde bestanden. Ze kunnen nog aankomen, dus kijk in je chat voordat je ze opnieuw deelt.",
@@ -3415,7 +3429,7 @@
   "directConnectionError": "Fout in directe verbinding",
   "directAttachmentUnsupported": "Dit directe model ondersteunt deze bijlage niet.",
   "backendChooserOpenWebUITitle": "Open WebUI",
-  "hermesMemoryKeyDescription": "De geheugensleutel koppelt het langetermijngeheugen van de agent aan jou (X-Hermes-Session-Key). Als je dit leeg laat, wordt automatisch een vaste sleutel gemaakt wanneer je voor het eerst chat.",
+  "hermesMemoryKeyDescription": "Houdt het langetermijngeheugen apart voor dit apparaat. Als je dit leeg laat, maakt Conduit een sleutel.",
   "moreModels": "Meer modellen",
   "reasoningEffort": "Redeneerniveau",
   "reasoningEffortLow": "Laag",
@@ -3483,7 +3497,7 @@
   "directApiKeyPlaceholder": "API-sleutel invoeren",
   "hermesOnboardingFailed": "De Hermes-configuratie kon niet worden voltooid. Controleer de beveiligde opslag en probeer het opnieuw.",
   "hermesConnectionDetailsTitle": "Verbindingsgegevens",
-  "hermesMemoryKeyShortDescription": "Houdt het langetermijngeheugen van de agent aan jou gekoppeld. Laat leeg zodat Conduit een sleutel maakt.",
+  "hermesMemoryKeyShortDescription": "Houdt het langetermijngeheugen aan jou gekoppeld.",
   "hermesConnectAction": "Hermes verbinden",
   "hermesToolCount": "{count, plural, =1{1 hulpmiddel} other{{count} hulpmiddelen}}",
   "@hermesToolCount": {"placeholders":{"count":{"type":"int"}}},
@@ -3506,8 +3520,8 @@
   "hermesSwitchToNativeSignIn": "Overschakelen naar Aanmelden met Hermes",
   "hermesNativeSignInOffer": "Deze server biedt ook Aanmelden met Hermes, dat rechtstreeks verbindt in plaats van via de dashboardpagina. Je meldt je nog één keer aan; de chats en instellingen van deze verbinding blijven behouden.",
   "hermesDashboardSignIn": "Dashboard-aanmelding openen",
-  "hermesGatewayAccessHeaders": "Gateway-toegangsheaders",
-  "hermesGatewayAccessHeadersHelp": "Optionele headers voor een beveiligd Hermes-dashboard.",
+  "hermesGatewayAccessHeaders": "Headers en certificaten",
+  "hermesGatewayAccessHeadersHelp": "Aangepaste verzoekheaders en TLS-vertrouwen voor een beveiligde Hermes-server.",
   "hermesDesktopGateway": "Desktop Gateway",
   "hermesReloadSkills": "Vaardigheden opnieuw laden",
   "hermesNoInstalledSkills": "Geen geïnstalleerde vaardigheden",
@@ -4436,6 +4450,24 @@
   "chatCompareSecondModel": "Tweede model",
   "chatCompareChooseModel": "Kies een model",
   "chatCompareStart": "Vergelijken",
+  "chatCompareOnlySearches": "Alleen {model} zoekt op het web.",
+  "@chatCompareOnlySearches": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
+  "chatCompareOnlyDraws": "Alleen {model} maakt afbeeldingen.",
+  "@chatCompareOnlyDraws": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "Tide"
+      }
+    }
+  },
   "chatCompareErrorUnavailable": "Modellen vergelijken is niet beschikbaar in deze chat.",
   "chatCompareErrorModelUnavailable": "{count, plural, one{{models} is niet beschikbaar op deze server.} other{{models} zijn niet beschikbaar op deze server.}}",
   "@chatCompareErrorModelUnavailable": {
@@ -4601,6 +4633,10 @@
   "hermesSwitchConnectionTitle": "Verbinding wisselen",
   "hermesSwitchConnectionPromptTitle": "Overschakelen naar {name}?",
   "hermesSwitchConnectionPromptMessage": "De Hermes-sessie van deze chat hoort bij {name}. Schakel over om verder te gaan, of houd de huidige verbinding om een nieuwe sessie te starten.",
+  "hermesKeepCurrentWithoutHistory": "De nieuwe sessie begint zonder de eerdere berichten van de chat, omdat die niet aan deze verbinding kunnen worden doorgegeven.",
+  "hermesConnectionRemovedPromptTitle": "Doorgaan met {name}?",
+  "hermesConnectionRemovedPromptMessage": "De Hermes-verbinding van deze chat is verwijderd of verwijst nu naar een andere server.",
+  "hermesConnectionRemovedSendsHistory": "Als je doorgaat, wordt alles wat tot nu toe in deze chat is gezegd naar {name} gestuurd, die er een nieuwe sessie mee begint.",
   "hermesSwitchConnectionConfirm": "Overschakelen",
   "hermesKeepCurrentConnection": "Huidige houden",
   "hermesModelSwitchConfirmTitle": "Overschakelen naar {model}?",
@@ -4657,6 +4693,7 @@
   "serverHttpsOfferMessage": "Deze server antwoordt op {address}. Alleen daar kun je berichten versturen en afbeeldingen bekijken, en gaat je aanmelding versleuteld over het netwerk.",
   "serverHttpsOfferAccept": "https gebruiken",
   "serverHttpsOfferDecline": "http houden",
+  "signInHttpsNeeded": "Deze server stuurt de app door naar {address}. Een wachtwoord kun je alleen daar gebruiken, waar het versleuteld over het netwerk gaat.",
   "chatHandoffPromptTitle": "Overschakelen naar {model}?",
   "chatHandoffPromptMessage": "Je server stelt voor om verder te gaan in een nieuwe chat met {model}. Een voorgesteld bericht blijft in het invoerveld staan tot je het verstuurt.",
   "chatHandoffStartNewChat": "Nieuwe chat starten",
@@ -4794,6 +4831,10 @@
   "computerTypeText": "Typen op computer",
   "computerSend": "Versturen",
   "computerZoom": "Inzoomen",
+  "temporaryChatsTurnedOff": "Je server heeft tijdelijke chats uitgeschakeld voor je account.",
+  "temporaryChatNotAllowed": "Je server heeft tijdelijke chats uitgeschakeld voor je account. Zet tijdelijke chat uit om te verzenden.",
+  "temporaryChatCannotGoOn": "Je server heeft tijdelijke chats uitgeschakeld voor je account. Sla de chat op om met dit model te verzenden, of kies een model dat niet van deze server is.",
+  "temporaryChatFileNotUploaded": "Je server heeft tijdelijke chats uitgeschakeld voor je account, dus dit bestand is niet geüpload. Verwijder het met tijdelijke chat uit en voeg het opnieuw toe.",
   "libreChatTemporaryChatOff": "LibreChat bewaart elke chat. Zet tijdelijke chat uit om te verzenden.",
   "libreChatTitle": "LibreChat",
   "libreChatBetaLabel": "Bèta",
@@ -5761,6 +5802,8 @@
   "hermesFilesOnlyForHermesModels": "Bestanden die voor Hermes zijn toegevoegd, gaan alleen naar Hermes. Kies een Hermes-model of verwijder ze.",
   "fileRefusalImagesNotTaken": "Deze Hermes-server kan geen afbeeldingen lezen. Verwijder ze om je bericht te versturen.",
   "fileRefusalModelReadsNoImages": "Dit model leest geen afbeeldingen. Verwijder de afbeelding of kies een model dat ze leest.",
+  "fileRefusalImageModelTakesNoImages": "Het model voor afbeeldingsgeneratie maakt afbeeldingen alleen uit woorden. Verwijder de afbeelding of kies in Instellingen een ander model voor afbeeldingsgeneratie.",
+  "fileRefusalPictureNeedsWords": "Schrijf wat de afbeelding moet laten zien. Het model voor afbeeldingsgeneratie kan niet met alleen een bijgevoegde afbeelding werken.",
   "fileRefusalPdfNotTaken": "Deze Hermes-server kan geen pdf's lezen. Voeg in plaats daarvan een tekst- of DOCX-bestand toe.",
   "fileRefusalTooManyImages": "{count, plural, one{Je kunt 1 afbeelding toevoegen.} other{Je kunt maximaal {count} afbeeldingen toevoegen.}}",
   "fileRefusalTooManyFiles": "{count, plural, one{Je kunt 1 bestand toevoegen.} other{Je kunt maximaal {count} bestanden toevoegen.}}",
@@ -5793,6 +5836,12 @@
   "artifactTooLarge": "Deze pagina is te groot om hier te tonen.",
   "artifactNotOpened": "Deze pagina kon niet worden geopend.",
   "artifactWebViewTooOld": "De webweergave van dit apparaat is te oud om de pagina veilig te tonen. Android System WebView bijwerken kan helpen.",
+  "artifactNoTools": "Deze pagina kan je tools hier niet gebruiken. Open de pagina daarvoor in een browser.",
+  "artifactSaveOffline": "Een wijziging is niet opgeslagen, omdat je server niet bereikbaar is.",
+  "artifactSaveUnknown": "Het is niet bekend of een wijziging is opgeslagen, omdat je server niet antwoordde. Controleer dit zodra je server bereikbaar is.",
+  "artifactSaveNotAllowed": "Wijzigingen worden niet opgeslagen. Dit account mag deze pagina openen, maar niet wijzigen.",
+  "artifactSaveDeclined": "Wijzigingen worden niet opgeslagen, zoals je hebt gekozen. Sluit deze pagina en open die opnieuw om het toe te staan.",
+  "artifactSaveFailed": "Een wijziging is niet opgeslagen.",
   "answerErrorUnreachable": "{name} is niet bereikbaar. Controleer je verbinding en probeer het opnieuw.",
   "answerErrorTimedOut": "{name} deed te lang over het antwoord. Probeer het opnieuw.",
   "answerErrorCutOff": "Het antwoord stopte voordat het af was. Probeer het opnieuw.",
@@ -5804,6 +5853,7 @@
   "answerErrorServerProblem": "{name} heeft op dit moment een probleem. Probeer het later opnieuw.",
   "answerErrorRefused": "{name} nam dit bericht niet aan. Probeer het opnieuw of kies een ander model.",
   "answerErrorModelUnavailable": "Dit model is niet beschikbaar bij {name}. Kies een ander model.",
+  "answerErrorImageModelUnavailable": "{name} heeft dit model voor afbeeldingsgeneratie niet. Kies een ander in Instellingen, onder ‘Standaardmodel voor afbeeldingsgeneratie’.",
   "answerErrorChatTooLong": "Deze chat is te lang voor het model. Begin een nieuwe chat of kies een ander model.",
   "answerErrorDeclined": "{name} wilde hier niet op antwoorden. Pas je bericht aan en probeer het opnieuw.",
   "answerErrorUnreadable": "Het antwoord van {name} kon niet worden gelezen. Probeer het opnieuw of kies een ander model.",

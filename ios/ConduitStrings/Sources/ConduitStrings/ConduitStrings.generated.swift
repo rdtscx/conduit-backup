@@ -285,6 +285,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Odpověď se ještě generuje. Zastavte ji a zkuste to znovu."),
         "finishDirectSetup": .text("Začít chatovat"),
         "libreChatTemporaryChatOff": .text("LibreChat ukládá každý chat. Pro odeslání vypněte dočasný chat."),
+        "temporaryChatNotAllowed": .text("Váš server pro váš účet vypnul dočasné chaty. Pro odeslání vypněte dočasný chat."),
         "edit": .text("Upravit"),
         "nativeChatPageEditing": .text("Úprava"),
         "deleteMessagesTitle": .text("Smazat zprávy"),
@@ -615,7 +616,9 @@ extension ConduitStrings {
         "thread": .text("Vlákno"),
         "fileRefusalImagesNotTaken": .text("Tento server Hermes neumí číst obrázky. Odeberte je, ať lze zprávu odeslat."),
         "fileRefusalModelReadsNoImages": .text("Tento model nečte obrázky. Odeberte obrázek, nebo vyberte model, který je čte."),
+        "fileRefusalImageModelTakesNoImages": .text("Model pro generování obrázků tvoří obrázky jen ze slov. Odeberte obrázek, nebo v Nastavení vyberte jiný model pro generování obrázků."),
         "fileRefusalPdfNotTaken": .text("Tento server Hermes neumí číst PDF. Přiložte místo toho textový soubor nebo DOCX."),
+        "fileRefusalPictureNeedsWords": .text("Napište, co má být na obrázku. Model pro generování obrázků nemůže pracovat jen s přiloženým obrázkem."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Můžete přiložit 1 obrázek.", .few: "Můžete přiložit nejvýše %1$ld obrázky.", .many: "Můžete přiložit nejvýše %1$ld obrázku.", .other: "Můžete přiložit nejvýše %1$ld obrázků."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Můžete přiložit 1 soubor.", .few: "Můžete přiložit nejvýše %1$ld soubory.", .many: "Můžete přiložit nejvýše %1$ld souboru.", .other: "Můžete přiložit nejvýše %1$ld souborů."])]),
         "fileRefusalTooLargeTogether": .format("Tyto soubory mají dohromady více než %1$ld MB. Odeberte některý nebo přiložte menší."),
@@ -913,6 +916,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Eine Antwort läuft noch. Stoppe sie und versuche es dann erneut."),
         "finishDirectSetup": .text("Chat starten"),
         "libreChatTemporaryChatOff": .text("LibreChat speichert jeden Chat. Schalte den temporären Chat aus, um zu senden."),
+        "temporaryChatNotAllowed": .text("Dein Server hat temporäre Chats für dein Konto ausgeschaltet. Schalte den temporären Chat aus, um zu senden."),
         "edit": .text("Bearbeiten"),
         "nativeChatPageEditing": .text("Bearbeitung"),
         "deleteMessagesTitle": .text("Nachrichten löschen"),
@@ -1243,7 +1247,9 @@ extension ConduitStrings {
         "thread": .text("Thread"),
         "fileRefusalImagesNotTaken": .text("Dieser Hermes-Server kann keine Bilder lesen. Entferne sie, um deine Nachricht zu senden."),
         "fileRefusalModelReadsNoImages": .text("Dieses Modell liest keine Bilder. Entferne das Bild oder wähle ein Modell, das Bilder liest."),
+        "fileRefusalImageModelTakesNoImages": .text("Das Modell für die Bildgenerierung macht Bilder nur aus Worten. Entferne das Bild oder wähle in den Einstellungen ein anderes Modell für die Bildgenerierung."),
         "fileRefusalPdfNotTaken": .text("Dieser Hermes-Server kann keine PDFs lesen. Hänge stattdessen eine Text- oder DOCX-Datei an."),
+        "fileRefusalPictureNeedsWords": .text("Schreib, was das Bild zeigen soll. Das Modell für die Bildgenerierung kann nicht allein mit einem angehängten Bild arbeiten."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Du kannst 1 Bild anhängen.", .other: "Du kannst bis zu %1$ld Bilder anhängen."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Du kannst 1 Datei anhängen.", .other: "Du kannst bis zu %1$ld Dateien anhängen."])]),
         "fileRefusalTooLargeTogether": .format("Diese Dateien sind zusammen größer als %1$ld MB. Entferne eine oder hänge kleinere an."),
@@ -1541,6 +1547,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Una respuesta sigue en curso. Detenla e inténtalo de nuevo."),
         "finishDirectSetup": .text("Empezar a chatear"),
         "libreChatTemporaryChatOff": .text("LibreChat guarda todos los chats. Desactiva el chat temporal para enviar."),
+        "temporaryChatNotAllowed": .text("Tu servidor ha desactivado los chats temporales para tu cuenta. Desactiva el chat temporal para enviar."),
         "edit": .text("Editar"),
         "nativeChatPageEditing": .text("Editando"),
         "deleteMessagesTitle": .text("Eliminar mensajes"),
@@ -1871,7 +1878,9 @@ extension ConduitStrings {
         "thread": .text("Hilo"),
         "fileRefusalImagesNotTaken": .text("Este servidor de Hermes no puede leer imágenes. Quítalas para enviar tu mensaje."),
         "fileRefusalModelReadsNoImages": .text("Este modelo no lee imágenes. Quita la imagen o elige un modelo que las lea."),
+        "fileRefusalImageModelTakesNoImages": .text("El modelo de generación de imágenes solo crea imágenes a partir de palabras. Quita la imagen o elige otro modelo de generación de imágenes en Ajustes."),
         "fileRefusalPdfNotTaken": .text("Este servidor de Hermes no puede leer PDF. Adjunta un archivo de texto o DOCX."),
+        "fileRefusalPictureNeedsWords": .text("Escribe qué debe mostrar la imagen. El modelo de generación de imágenes no puede trabajar solo con una imagen adjunta."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Puedes adjuntar 1 imagen.", .many: "Puedes adjuntar hasta %1$ld imágenes.", .other: "Puedes adjuntar hasta %1$ld imágenes."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Puedes adjuntar 1 archivo.", .many: "Puedes adjuntar hasta %1$ld archivos.", .other: "Puedes adjuntar hasta %1$ld archivos."])]),
         "fileRefusalTooLargeTogether": .format("Estos archivos superan los %1$ld MB en conjunto. Quita uno o adjunta otros más pequeños."),
@@ -2169,6 +2178,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Une réponse est encore en cours. Arrêtez-la, puis réessayez."),
         "finishDirectSetup": .text("Commencer à discuter"),
         "libreChatTemporaryChatOff": .text("LibreChat enregistre tous les chats. Désactivez le chat temporaire pour envoyer."),
+        "temporaryChatNotAllowed": .text("Votre serveur a désactivé les chats temporaires pour votre compte. Désactivez le chat temporaire pour envoyer."),
         "edit": .text("Modifier"),
         "nativeChatPageEditing": .text("Modification"),
         "deleteMessagesTitle": .text("Supprimer les messages"),
@@ -2499,7 +2509,9 @@ extension ConduitStrings {
         "thread": .text("Fil"),
         "fileRefusalImagesNotTaken": .text("Ce serveur Hermes ne peut pas lire les images. Retirez-les pour envoyer votre message."),
         "fileRefusalModelReadsNoImages": .text("Ce modèle ne lit pas les images. Retirez l'image ou choisissez un modèle qui les lit."),
+        "fileRefusalImageModelTakesNoImages": .text("Le modèle de génération d'images ne crée des images qu'à partir de mots. Retirez l'image ou choisissez un autre modèle de génération d'images dans les réglages."),
         "fileRefusalPdfNotTaken": .text("Ce serveur Hermes ne peut pas lire les PDF. Joignez plutôt un fichier texte ou DOCX."),
+        "fileRefusalPictureNeedsWords": .text("Écrivez ce que l'image doit montrer. Le modèle de génération d'images ne peut pas travailler à partir d'une image jointe seule."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Vous pouvez joindre 1 image.", .many: "Vous pouvez joindre jusqu’à %1$ld images.", .other: "Vous pouvez joindre jusqu’à %1$ld images."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Vous pouvez joindre 1 fichier.", .many: "Vous pouvez joindre jusqu’à %1$ld fichiers.", .other: "Vous pouvez joindre jusqu’à %1$ld fichiers."])]),
         "fileRefusalTooLargeTogether": .format("Ces fichiers dépassent %1$ld Mo au total. Retirez-en un ou joignez-en de plus petits."),
@@ -2797,6 +2809,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Una risposta è ancora in corso. Interrompila, poi riprova."),
         "finishDirectSetup": .text("Inizia a chattare"),
         "libreChatTemporaryChatOff": .text("LibreChat salva ogni chat. Disattiva la chat temporanea per inviare."),
+        "temporaryChatNotAllowed": .text("Il tuo server ha disattivato le chat temporanee per il tuo account. Disattiva la chat temporanea per inviare."),
         "edit": .text("Modifica"),
         "nativeChatPageEditing": .text("Modifica in corso"),
         "deleteMessagesTitle": .text("Elimina messaggi"),
@@ -3127,7 +3140,9 @@ extension ConduitStrings {
         "thread": .text("Thread"),
         "fileRefusalImagesNotTaken": .text("Questo server Hermes non può leggere le immagini. Rimuovile per inviare il messaggio."),
         "fileRefusalModelReadsNoImages": .text("Questo modello non legge immagini. Rimuovi l'immagine o scegli un modello che le legge."),
+        "fileRefusalImageModelTakesNoImages": .text("Il modello per la generazione di immagini crea immagini solo a partire da parole. Rimuovi l'immagine o scegli un altro modello per la generazione di immagini nelle impostazioni."),
         "fileRefusalPdfNotTaken": .text("Questo server Hermes non può leggere i PDF. Allega invece un file di testo o DOCX."),
+        "fileRefusalPictureNeedsWords": .text("Scrivi cosa deve mostrare l'immagine. Il modello per la generazione di immagini non può lavorare solo con un'immagine allegata."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Puoi allegare 1 immagine.", .many: "Puoi allegare fino a %1$ld immagini.", .other: "Puoi allegare fino a %1$ld immagini."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Puoi allegare 1 file.", .many: "Puoi allegare fino a %1$ld file.", .other: "Puoi allegare fino a %1$ld file."])]),
         "fileRefusalTooLargeTogether": .format("Insieme questi file superano %1$ld MB. Rimuovine uno o allegane di più piccoli."),
@@ -3425,6 +3440,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("返信がまだ実行中です。停止してから、もう一度お試しください。"),
         "finishDirectSetup": .text("チャットを始める"),
         "libreChatTemporaryChatOff": .text("LibreChat はすべてのチャットを保存します。送信するには一時チャットをオフにしてください。"),
+        "temporaryChatNotAllowed": .text("サーバーがこのアカウントの一時チャットをオフにしています。送信するには一時チャットをオフにしてください。"),
         "edit": .text("編集"),
         "nativeChatPageEditing": .text("編集中"),
         "deleteMessagesTitle": .text("メッセージを削除"),
@@ -3755,7 +3771,9 @@ extension ConduitStrings {
         "thread": .text("スレッド"),
         "fileRefusalImagesNotTaken": .text("この Hermes サーバーは画像を読み取れません。メッセージを送信するには画像を削除してください。"),
         "fileRefusalModelReadsNoImages": .text("このモデルは画像を読み込めません。画像を削除するか、画像を読み込めるモデルを選んでください。"),
+        "fileRefusalImageModelTakesNoImages": .text("この画像生成モデルは言葉だけから画像を作ります。画像を削除するか、設定で別の画像生成モデルを選んでください。"),
         "fileRefusalPdfNotTaken": .text("この Hermes サーバーは PDF を読み取れません。代わりにテキストまたは DOCX ファイルを添付してください。"),
+        "fileRefusalPictureNeedsWords": .text("画像に何を表示するかを書いてください。画像生成モデルは、添付された画像だけでは画像を作成できません。"),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "添付できる画像は %1$ld 枚までです。"])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "添付できるファイルは %1$ld 件までです。"])]),
         "fileRefusalTooLargeTogether": .format("ファイルの合計が %1$ld MB を超えています。1 件削除するか、より小さいファイルを添付してください。"),
@@ -4053,6 +4071,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("답변이 아직 진행 중입니다. 중지한 후 다시 시도하세요."),
         "finishDirectSetup": .text("채팅 시작"),
         "libreChatTemporaryChatOff": .text("LibreChat는 모든 채팅을 저장합니다. 보내려면 임시 채팅을 끄세요."),
+        "temporaryChatNotAllowed": .text("서버에서 이 계정의 임시 채팅을 껐습니다. 보내려면 임시 채팅을 끄세요."),
         "edit": .text("편집"),
         "nativeChatPageEditing": .text("편집 중"),
         "deleteMessagesTitle": .text("메시지 삭제"),
@@ -4383,7 +4402,9 @@ extension ConduitStrings {
         "thread": .text("스레드"),
         "fileRefusalImagesNotTaken": .text("이 Hermes 서버는 이미지를 읽을 수 없습니다. 메시지를 보내려면 이미지를 제거하세요."),
         "fileRefusalModelReadsNoImages": .text("이 모델은 이미지를 읽지 않습니다. 이미지를 제거하거나 이미지를 읽는 모델을 선택하세요."),
+        "fileRefusalImageModelTakesNoImages": .text("이 이미지 생성 모델은 글로만 이미지를 만듭니다. 이미지를 제거하거나 설정에서 다른 이미지 생성 모델을 선택하세요."),
         "fileRefusalPdfNotTaken": .text("이 Hermes 서버는 PDF를 읽을 수 없습니다. 대신 텍스트 또는 DOCX 파일을 첨부하세요."),
+        "fileRefusalPictureNeedsWords": .text("이미지에 무엇을 담을지 적어 주세요. 이미지 생성 모델은 첨부된 이미지만으로는 작업할 수 없습니다."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "이미지는 최대 %1$ld개까지 첨부할 수 있습니다."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "파일은 최대 %1$ld개까지 첨부할 수 있습니다."])]),
         "fileRefusalTooLargeTogether": .format("파일 크기의 합이 %1$ldMB를 넘습니다. 하나를 제거하거나 더 작은 파일을 첨부하세요."),
@@ -4681,6 +4702,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Er loopt nog een reactie. Stop die en probeer het opnieuw."),
         "finishDirectSetup": .text("Beginnen met chatten"),
         "libreChatTemporaryChatOff": .text("LibreChat bewaart elke chat. Zet tijdelijke chat uit om te verzenden."),
+        "temporaryChatNotAllowed": .text("Je server heeft tijdelijke chats uitgeschakeld voor je account. Zet tijdelijke chat uit om te verzenden."),
         "edit": .text("Bewerken"),
         "nativeChatPageEditing": .text("Bewerken"),
         "deleteMessagesTitle": .text("Berichten verwijderen"),
@@ -5011,7 +5033,9 @@ extension ConduitStrings {
         "thread": .text("Thread"),
         "fileRefusalImagesNotTaken": .text("Deze Hermes-server kan geen afbeeldingen lezen. Verwijder ze om je bericht te versturen."),
         "fileRefusalModelReadsNoImages": .text("Dit model leest geen afbeeldingen. Verwijder de afbeelding of kies een model dat ze leest."),
+        "fileRefusalImageModelTakesNoImages": .text("Het model voor afbeeldingsgeneratie maakt afbeeldingen alleen uit woorden. Verwijder de afbeelding of kies in Instellingen een ander model voor afbeeldingsgeneratie."),
         "fileRefusalPdfNotTaken": .text("Deze Hermes-server kan geen pdf's lezen. Voeg in plaats daarvan een tekst- of DOCX-bestand toe."),
+        "fileRefusalPictureNeedsWords": .text("Schrijf wat de afbeelding moet laten zien. Het model voor afbeeldingsgeneratie kan niet met alleen een bijgevoegde afbeelding werken."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Je kunt 1 afbeelding toevoegen.", .other: "Je kunt maximaal %1$ld afbeeldingen toevoegen."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Je kunt 1 bestand toevoegen.", .other: "Je kunt maximaal %1$ld bestanden toevoegen."])]),
         "fileRefusalTooLargeTogether": .format("Deze bestanden zijn samen groter dan %1$ld MB. Verwijder er een of voeg kleinere toe."),
@@ -5309,6 +5333,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Odpowiedź jest nadal generowana. Zatrzymaj ją i spróbuj ponownie."),
         "finishDirectSetup": .text("Rozpocznij czat"),
         "libreChatTemporaryChatOff": .text("LibreChat zapisuje każdy czat. Wyłącz czat tymczasowy, aby wysłać."),
+        "temporaryChatNotAllowed": .text("Twój serwer wyłączył czaty tymczasowe dla Twojego konta. Wyłącz czat tymczasowy, aby wysłać."),
         "edit": .text("Edytuj"),
         "nativeChatPageEditing": .text("Edycja"),
         "deleteMessagesTitle": .text("Usuń wiadomości"),
@@ -5639,7 +5664,9 @@ extension ConduitStrings {
         "thread": .text("Wątek"),
         "fileRefusalImagesNotTaken": .text("Ten serwer Hermes nie odczytuje obrazów. Usuń je, aby wysłać wiadomość."),
         "fileRefusalModelReadsNoImages": .text("Ten model nie odczytuje obrazów. Usuń obraz lub wybierz model, który je odczytuje."),
+        "fileRefusalImageModelTakesNoImages": .text("Model generowania obrazów tworzy obrazy tylko na podstawie słów. Usuń obraz lub wybierz w Ustawieniach inny model generowania obrazów."),
         "fileRefusalPdfNotTaken": .text("Ten serwer Hermes nie odczytuje plików PDF. Załącz zamiast tego plik tekstowy lub DOCX."),
+        "fileRefusalPictureNeedsWords": .text("Napisz, co ma przedstawiać obraz. Model generowania obrazów nie może pracować na samym załączonym obrazie."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Możesz załączyć 1 obraz.", .few: "Możesz załączyć maksymalnie %1$ld obrazy.", .many: "Możesz załączyć maksymalnie %1$ld obrazów.", .other: "Możesz załączyć maksymalnie %1$ld obrazu."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Możesz załączyć 1 plik.", .few: "Możesz załączyć maksymalnie %1$ld pliki.", .many: "Możesz załączyć maksymalnie %1$ld plików.", .other: "Możesz załączyć maksymalnie %1$ld pliku."])]),
         "fileRefusalTooLargeTogether": .format("Te pliki mają razem ponad %1$ld MB. Usuń jeden lub załącz mniejsze."),
@@ -5937,6 +5964,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Ответ ещё формируется. Остановите его и повторите попытку."),
         "finishDirectSetup": .text("Начать общение"),
         "libreChatTemporaryChatOff": .text("LibreChat сохраняет все чаты. Чтобы отправить сообщение, выключите временный чат."),
+        "temporaryChatNotAllowed": .text("Ваш сервер отключил временные чаты для вашего аккаунта. Чтобы отправить сообщение, выключите временный чат."),
         "edit": .text("Редактировать"),
         "nativeChatPageEditing": .text("Редактирование"),
         "deleteMessagesTitle": .text("Удалить сообщения"),
@@ -6267,7 +6295,9 @@ extension ConduitStrings {
         "thread": .text("Ветка"),
         "fileRefusalImagesNotTaken": .text("Этот сервер Hermes не умеет читать изображения. Удалите их, чтобы отправить сообщение."),
         "fileRefusalModelReadsNoImages": .text("Эта модель не читает изображения. Удалите изображение или выберите модель, которая их читает."),
+        "fileRefusalImageModelTakesNoImages": .text("Модель генерации изображений создаёт изображения только по словам. Удалите изображение или выберите в настройках другую модель генерации изображений."),
         "fileRefusalPdfNotTaken": .text("Этот сервер Hermes не умеет читать PDF. Приложите вместо него текстовый файл или DOCX."),
+        "fileRefusalPictureNeedsWords": .text("Напишите, что должно быть на изображении. Модель генерации изображений не может работать только с прикреплённым изображением."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Можно приложить не более %1$ld изображения.", .few: "Можно приложить не более %1$ld изображений.", .many: "Можно приложить не более %1$ld изображений.", .other: "Можно приложить не более %1$ld изображения."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Можно приложить не более %1$ld файла.", .few: "Можно приложить не более %1$ld файлов.", .many: "Можно приложить не более %1$ld файлов.", .other: "Можно приложить не более %1$ld файла."])]),
         "fileRefusalTooLargeTogether": .format("Вместе эти файлы больше %1$ld МБ. Удалите один из них или приложите файлы поменьше."),
@@ -6565,6 +6595,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("Odpoveď sa ešte generuje. Zastavte ju a skúste to znova."),
         "finishDirectSetup": .text("Začať chatovať"),
         "libreChatTemporaryChatOff": .text("LibreChat ukladá každý chat. Na odoslanie vypnite dočasný chat."),
+        "temporaryChatNotAllowed": .text("Váš server vypol dočasné chaty pre váš účet. Na odoslanie vypnite dočasný chat."),
         "edit": .text("Upraviť"),
         "nativeChatPageEditing": .text("Úprava"),
         "deleteMessagesTitle": .text("Odstrániť správy"),
@@ -6895,7 +6926,9 @@ extension ConduitStrings {
         "thread": .text("Vlákno"),
         "fileRefusalImagesNotTaken": .text("Tento server Hermes nedokáže čítať obrázky. Odstráňte ich, aby sa správa dala odoslať."),
         "fileRefusalModelReadsNoImages": .text("Tento model nečíta obrázky. Odstráňte obrázok alebo vyberte model, ktorý ich číta."),
+        "fileRefusalImageModelTakesNoImages": .text("Model na generovanie obrázkov tvorí obrázky len zo slov. Odstráňte obrázok alebo v Nastaveniach vyberte iný model na generovanie obrázkov."),
         "fileRefusalPdfNotTaken": .text("Tento server Hermes nedokáže čítať PDF. Priložte namiesto toho textový súbor alebo DOCX."),
+        "fileRefusalPictureNeedsWords": .text("Napíšte, čo má byť na obrázku. Model na generovanie obrázkov nemôže pracovať len s priloženým obrázkom."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Môžete priložiť 1 obrázok.", .few: "Môžete priložiť najviac %1$ld obrázky.", .many: "Môžete priložiť najviac %1$ld obrázka.", .other: "Môžete priložiť najviac %1$ld obrázkov."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "Môžete priložiť 1 súbor.", .few: "Môžete priložiť najviac %1$ld súbory.", .many: "Môžete priložiť najviac %1$ld súboru.", .other: "Môžete priložiť najviac %1$ld súborov."])]),
         "fileRefusalTooLargeTogether": .format("Tieto súbory majú spolu viac ako %1$ld MB. Odstráňte niektorý alebo priložte menšie."),
@@ -7193,6 +7226,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("仍有回复正在生成。请先停止，然后重试。"),
         "finishDirectSetup": .text("开始聊天"),
         "libreChatTemporaryChatOff": .text("LibreChat 会保存所有聊天。请关闭临时聊天后再发送。"),
+        "temporaryChatNotAllowed": .text("您的服务器已为您的账户关闭临时聊天。请关闭临时聊天后再发送。"),
         "edit": .text("编辑"),
         "nativeChatPageEditing": .text("正在编辑"),
         "deleteMessagesTitle": .text("删除消息"),
@@ -7523,7 +7557,9 @@ extension ConduitStrings {
         "thread": .text("话题串"),
         "fileRefusalImagesNotTaken": .text("此 Hermes 服务器无法读取图片。请移除图片后再发送消息。"),
         "fileRefusalModelReadsNoImages": .text("此模型无法读取图片。请移除图片，或选择能读取图片的模型。"),
+        "fileRefusalImageModelTakesNoImages": .text("此图像生成模型只能根据文字生成图片。请移除图片，或在设置中选择其他图像生成模型。"),
         "fileRefusalPdfNotTaken": .text("此 Hermes 服务器无法读取 PDF。请改为附加文本或 DOCX 文件。"),
+        "fileRefusalPictureNeedsWords": .text("请写下图片应显示的内容。图像生成模型无法仅凭附加的图片生成图片。"),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "最多可以附加 %1$ld 张图片。"])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "最多可以附加 %1$ld 个文件。"])]),
         "fileRefusalTooLargeTogether": .format("这些文件合计超过 %1$ld MB。请移除一个，或附加更小的文件。"),
@@ -7821,6 +7857,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("仍有回覆正在產生。請先停止，然後再試一次。"),
         "finishDirectSetup": .text("開始聊天"),
         "libreChatTemporaryChatOff": .text("LibreChat 會儲存所有聊天。請關閉暫時聊天後再傳送。"),
+        "temporaryChatNotAllowed": .text("您的伺服器已為您的帳戶關閉暫時聊天。請關閉暫時聊天後再傳送。"),
         "edit": .text("編輯"),
         "nativeChatPageEditing": .text("正在編輯"),
         "deleteMessagesTitle": .text("刪除消息"),
@@ -8151,7 +8188,9 @@ extension ConduitStrings {
         "thread": .text("討論串"),
         "fileRefusalImagesNotTaken": .text("此 Hermes 伺服器無法讀取圖片。請移除圖片後再傳送訊息。"),
         "fileRefusalModelReadsNoImages": .text("此模型無法讀取圖片。請移除圖片，或選擇能讀取圖片的模型。"),
+        "fileRefusalImageModelTakesNoImages": .text("此圖像生成模型只能依文字生成圖片。請移除圖片，或在設定中選擇其他圖像生成模型。"),
         "fileRefusalPdfNotTaken": .text("此 Hermes 伺服器無法讀取 PDF。請改為附加文字或 DOCX 檔案。"),
+        "fileRefusalPictureNeedsWords": .text("請寫下圖片應顯示的內容。圖像生成模型無法僅憑附加的圖片產生圖像。"),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "最多可以附加 %1$ld 張圖片。"])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.other: "最多可以附加 %1$ld 個檔案。"])]),
         "fileRefusalTooLargeTogether": .format("這些檔案合計超過 %1$ld MB。請移除一個，或附加較小的檔案。"),
@@ -8449,6 +8488,7 @@ extension ConduitStrings {
         "chatDataControlsResponseRunning": .text("A reply is still running. Stop it, then try again."),
         "finishDirectSetup": .text("Start Chatting"),
         "libreChatTemporaryChatOff": .text("LibreChat saves every chat. Turn off Temporary Chat to send."),
+        "temporaryChatNotAllowed": .text("Your server has turned off temporary chats for your account. Turn off Temporary Chat to send."),
         "edit": .text("Edit"),
         "nativeChatPageEditing": .text("Editing"),
         "deleteMessagesTitle": .text("Delete Messages"),
@@ -8779,7 +8819,9 @@ extension ConduitStrings {
         "thread": .text("Thread"),
         "fileRefusalImagesNotTaken": .text("This Hermes server can't read images. Remove them to send your message."),
         "fileRefusalModelReadsNoImages": .text("This model doesn't read pictures. Remove the picture, or choose a model that reads them."),
+        "fileRefusalImageModelTakesNoImages": .text("The image generation model makes pictures from words alone. Remove the picture, or choose another image generation model in Settings."),
         "fileRefusalPdfNotTaken": .text("This Hermes server can't read PDFs. Attach a text or DOCX file instead."),
+        "fileRefusalPictureNeedsWords": .text("Write what the picture should show. The image generation model can't work from an attached picture alone."),
         "fileRefusalTooManyImages": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "You can attach 1 image.", .other: "You can attach up to %1$ld images."])]),
         "fileRefusalTooManyFiles": .plural("%1$#@count_1@", [.init(name: "count_1", argument: 1, cases: [.one: "You can attach 1 file.", .other: "You can attach up to %1$ld files."])]),
         "fileRefusalTooLargeTogether": .format("These files are larger than %1$ld MB together. Remove one or attach smaller ones."),
@@ -9054,6 +9096,7 @@ extension ConduitStrings {
     ("chatDataControlsResponseRunning", \.chatDataControlsResponseRunning),
     ("finishDirectSetup", \.finishDirectSetup),
     ("libreChatTemporaryChatOff", \.libreChatTemporaryChatOff),
+    ("temporaryChatNotAllowed", \.temporaryChatNotAllowed),
     ("edit", \.edit),
     ("nativeChatPageEditing", \.nativeChatPageEditing),
     ("deleteMessagesTitle", \.deleteMessagesTitle),
@@ -9353,7 +9396,9 @@ extension ConduitStrings {
     ("thread", \.thread),
     ("fileRefusalImagesNotTaken", \.fileRefusalImagesNotTaken),
     ("fileRefusalModelReadsNoImages", \.fileRefusalModelReadsNoImages),
+    ("fileRefusalImageModelTakesNoImages", \.fileRefusalImageModelTakesNoImages),
     ("fileRefusalPdfNotTaken", \.fileRefusalPdfNotTaken),
+    ("fileRefusalPictureNeedsWords", \.fileRefusalPictureNeedsWords),
     ("fileRefusalTooMuchText", \.fileRefusalTooMuchText),
     ("fileRefusalTooMuchChatPdfText", \.fileRefusalTooMuchChatPdfText),
     ("fileRefusalAttachedElsewhere", \.fileRefusalAttachedElsewhere),
@@ -10774,6 +10819,11 @@ extension ConduitStrings {
   ///
   /// Shown when a new LibreChat chat is not sent because temporary chat is on: LibreChat saves every chat.
   public var libreChatTemporaryChatOff: String { self.table.text("libreChatTemporaryChatOff") }
+
+  /// Your server has turned off temporary chats for your account. Turn off Temporary Chat to send.
+  ///
+  /// Shown when a new temporary chat is not sent, because the Open WebUI server's administrator has switched off temporary chats for this account. The switch is named as in temporaryChat.
+  public var temporaryChatNotAllowed: String { self.table.text("temporaryChatNotAllowed") }
 
   /// Edit
   ///
@@ -12487,10 +12537,20 @@ extension ConduitStrings {
   /// Shown as a notice when a message with files is not sent, on the file itself, or as an answer's error. The chosen model takes no pictures.
   public var fileRefusalModelReadsNoImages: String { self.table.text("fileRefusalModelReadsNoImages") }
 
+  /// The image generation model makes pictures from words alone. Remove the picture, or choose another image generation model in Settings.
+  ///
+  /// Shown as a notice when a message with files is not sent, on the file itself, or as an answer's error. A picture was asked for with a picture attached, and the model chosen in Settings (Default Image Generation Model) can't take one.
+  public var fileRefusalImageModelTakesNoImages: String { self.table.text("fileRefusalImageModelTakesNoImages") }
+
   /// This Hermes server can't read PDFs. Attach a text or DOCX file instead.
   ///
   /// Shown as a notice when a message with files is not sent, on the file itself, or as an answer's error. The Hermes server the message goes to takes no PDFs. 'Hermes' is a product name; keep it.
   public var fileRefusalPdfNotTaken: String { self.table.text("fileRefusalPdfNotTaken") }
+
+  /// Write what the picture should show. The image generation model can't work from an attached picture alone.
+  ///
+  /// Shown as a notice when a message with files is not sent, or as an answer's error. A picture was asked for with a picture attached and no words, and the model that makes pictures needs some.
+  public var fileRefusalPictureNeedsWords: String { self.table.text("fileRefusalPictureNeedsWords") }
 
   /// {count, plural, one{You can attach 1 image.} other{You can attach up to {count} images.}}
   ///

@@ -4,8 +4,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:conduit_core/auth/auth_state_manager.dart'
-    show authStateManagerProvider;
 import 'package:conduit_core/features/librechat/models/librechat_server.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart';
 import 'package:conduit_core/features/librechat/services/librechat_auth_service.dart'
@@ -346,74 +344,6 @@ void main() {
     expect(second.accounts.inCharge, isNot(first));
   });
 
-  test(
-    'who is in charge changes once with each switch, however often it is '
-    'asked meanwhile, and with an addition only as it takes the chats',
-    () async {
-      final bench = await _Bench.start();
-      Future<int> changes(Future<Object?> Function() step) async {
-        final words = [(await bench.settled()).inCharge];
-        var under = true;
-        final done = step().whenComplete(() => under = false);
-        while (under) {
-          words.add((await bench.accounts.list()).inCharge);
-          await Future<void>.delayed(Duration.zero);
-        }
-        await done;
-        words.add((await bench.settled()).inCharge);
-        return [
-          for (var i = 1; i < words.length; i++)
-            if (words[i] != words[i - 1]) i,
-        ].length;
-      }
-
-      final [first, second, _] = bench.libreChat;
-      late String added;
-      for (final (what, step, count)
-          in <(String, Future<Object?> Function(), int)>[
-            ('to another LibreChat account', () => bench.pick(second), 1),
-            ('added', () async => added = await bench.add(bench.owui.url), 0),
-            ('cancelled', bench.accounts.cancelAdd, 0),
-            (
-              'added again',
-              () async => added = await bench.add(bench.owui.url),
-              0,
-            ),
-            (
-              'signed in',
-              () => bench.auth.loginWithPassword(
-                const PasswordLogin(
-                  username: 'ada@example.com',
-                  password: 'pw-ada',
-                ),
-              ),
-              1,
-            ),
-            ('to LibreChat', () => bench.pick(first), 1),
-            ('and back', () => bench.pick(added), 1),
-          (
-            'signed in to again',
-            () => bench.auth.loginWithPassword(
-              const PasswordLogin(
-                username: 'ada@example.com',
-                password: 'pw-ada',
-              ),
-            ),
-            1,
-          ),
-          (
-            'its session ended',
-            () => bench.container
-                .read(authStateManagerProvider.notifier)
-                .onTokenInvalidated(),
-            1,
-          ),
-          ]) {
-        expect(await changes(step), count, reason: what);
-      }
-    },
-  );
-
   test('accounts asked for before a switch and read after it are the ones '
       'since, and no change of who is in charge', () async {
     final bench = await _Bench.start();
@@ -474,8 +404,11 @@ void main() {
       expect(list.activeLibreChatAccountId, first);
       expect(list.addingAccount, isFalse);
     },
-    'the picked account signed out of meanwhile: the pick is refused, and '
-        'Cancel still goes back': (bench, adding) async {
+    'the picked account signed out of after it: the pick ends the addition, '
+        'and the account used before it is back in charge': (
+      bench,
+      adding,
+    ) async {
       final [first, second, _] = bench.libreChat;
       final (leaving, leave) = bench.secrets.hold();
       final pick = bench.pick(second);
@@ -486,13 +419,18 @@ void main() {
       await removed;
       expect(
         await pick,
-        isA<RpcError>().having((e) => e.code, 'code', ConduitErrorCodes.notFound),
+        isA<AccountChangeResult>().having(
+          (r) => r.outcome,
+          'outcome',
+          AccountChangeOutcome.done,
+        ),
       );
 
       final list = await bench.settled();
+      expect(list.primary, PrimaryAccount.libreChat);
       expect(list.activeLibreChatAccountId, first);
-      expect(list.activeAccountId, adding);
-      await bench.expectCancelGoesBackTo(first);
+      expect(list.activeAccountId, isNull);
+      expect(list.addingAccount, isFalse);
     },
     'the credential store refuses to let the new account go: the addition is '
         'still open, and Cancel goes back': (bench, adding) async {

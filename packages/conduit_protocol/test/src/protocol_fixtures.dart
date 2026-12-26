@@ -947,6 +947,9 @@ final Map<String, Object> protocolFixtures = <String, Object>{
       ),
     ],
     recoveredFrom: 'n0',
+    conflictCopyId: 'n3',
+    conflictCopyFill: 4,
+    conflictFills: 5,
   ),
   'noteOpen': const NoteOpen(id: 'n2', pageId: 'p2'),
   'notePage': const NotePageDto(id: 'p2', title: 'Beds'),
@@ -1293,6 +1296,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     handle: 'h1',
     cwd: '/home/ada',
     supported: false,
+    listsShells: true,
     portsOpenIn: TerminalPortsOpen.computer,
   ),
   'terminalPath': const TerminalPath(handle: 'h1', path: '/home/ada/'),
@@ -1315,7 +1319,9 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     path: '/srv/logo.png',
     text: 'hello',
     base64: 'iVBORw0K',
+    html: TerminalHtmlFile(missesParts: true),
   ),
+  'terminalHtmlFile': const TerminalHtmlFile(tooLong: true, missesParts: true),
   'terminalFileAction': const TerminalFileAction(
     handle: 'h1',
     op: TerminalFileOp.move,
@@ -1326,6 +1332,16 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'terminalPorts': const TerminalPorts(
     ports: <TerminalPort>[TerminalPort(port: 8080)],
   ),
+  'terminalShell': const TerminalShellDto(
+    id: 's-1',
+    startedAtMs: 1767225600000,
+    program: 'vim',
+    shown: true,
+  ),
+  'terminalShells': const TerminalShells(
+    shells: <TerminalShellDto>[TerminalShellDto(id: 's-1')],
+  ),
+  'terminalShellRef': const TerminalShellRef(handle: 'h1', shellId: 's-1'),
   'terminalHandleRef': const TerminalHandleRef(handle: 'h1'),
   'terminalPortRef': const TerminalPortRef(handle: 'h1', port: 3000),
   'terminalPreview': const TerminalPreview(
@@ -2401,6 +2417,11 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'recordingChunk': const RecordingChunk(id: 'rec-2', pcm: 'AAABAAIA'),
   'recordingSaved': const RecordingSaved(id: 'rec-2', savedBytes: 32000),
   'recordingRef': const RecordingRef(id: 'rec-1', chatId: 'chat-1'),
+  'recordingFailureRef': const RecordingFailureRef(
+    id: 'rec-1',
+    chatId: 'chat-1',
+    noted: 2,
+  ),
   'recordingTranscribe': const RecordingTranscribe(
     id: 'rec-1',
     chatId: 'chat-1',
@@ -2572,6 +2593,15 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     id: 'kb-1',
     name: 'Handbook',
     description: 'Team policies',
+  ),
+  'comparisonQuery': const ComparisonQuery(
+    chatId: 'chat-1',
+    models: <String>['tide', 'pebble'],
+    chatParams: <String, dynamic>{'function_calling': 'native'},
+  ),
+  'comparisonFeatures': const ComparisonFeaturesDto(
+    webSearch: <String>['tide'],
+    images: <String>['pebble'],
   ),
   'knowledgeQuery': const KnowledgeQuery(query: 'hand', page: 2),
   'knowledgeList': const KnowledgeList(
@@ -3310,7 +3340,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     citationBackground: false,
     advancedFeaturesEnabled: true,
     defaultModel: 'fake-model',
-    openRouterImageGenerationModel: 'openai/gpt-5-image',
+    openRouterImageGenerationModel: 'openai/gpt-5.4-image-2',
     socketTransportMode: 'polling',
     voiceCallMode: 'standard',
     sttPreference: 'serverOnly',
@@ -3680,14 +3710,37 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     artifact: MadeArtifactDto(id: 'artifact-1', title: 'Gift card'),
     theme: 'dark',
     locale: 'de',
+    saves: true,
+  ),
+  'artifactPageMessage': const ArtifactPageMessage(
+    pageId: 'page-1',
+    payload: 'one message of the page, as JSON',
+  ),
+  'artifactPageMessageAnswered': const ArtifactPageMessage(
+    pageId: 'page-1',
+    allow: true,
+  ),
+  'artifactPageAnswer': const ArtifactPageAnswer(
+    deliver: ['one message for the page, as JSON'],
+  ),
+  'artifactPageAnswerAsks': const ArtifactPageAnswer(ask: 'Gift card'),
+  'artifactPageAnswerClosed': const ArtifactPageAnswer(closed: true),
+  'artifactPageMessageLink': const ArtifactPageMessage(
+    pageId: 'page-1',
+    link: 'https://tides.example/harbour',
+  ),
+  'artifactPageAnswerLink': const ArtifactPageAnswer(
+    link: 'https://tides.example/harbour',
   ),
   'artifactDocument': const ArtifactDocument(
     html: '<!doctype html><p>Gift card</p>',
     baseUrl: 'https://embed.conduit.local/',
     hosts: ['https://chat.example.com'],
-    anySite: true,
+    frameScripts: '(() => {})();',
+    contentRules: '[]',
     loadsOtherSites: true,
     webAddress: 'https://chat.example.com/artifacts/artifact-1',
+    pageId: 'page-1',
   ),
   'queuedCompletion': const QueuedCompletionDto(
     failed: true,
@@ -5143,6 +5196,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     transcript: 'No, stop',
     modelMissedWords: true,
     canStopWork: true,
+    workRequest: 3,
     canPause: true,
   ),
   'callStateError': const CallState(
@@ -5160,6 +5214,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   ),
   'callStateIdle': const CallState(),
   'callStart': const CallStart(chatId: 'chat-harbour'),
+  'callStopWork': const CallStopWork(request: 3),
   'queueRetryAgreed': const QueueRetry(
     id: 'local:harbour',
     earlierMessages: 'account local:harbour msg-1',
@@ -5195,6 +5250,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     listen: 2,
     text: 'When does the tide turn',
     done: true,
+    language: 'en-GB',
   ),
   'callReportAnswer': const CallReport(id: 4, value: true),
   'callReportFailed': const CallReport(
