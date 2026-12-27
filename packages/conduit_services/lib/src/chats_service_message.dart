@@ -46,7 +46,7 @@ extension _ChatsServiceMessage on ChatsService {
       content: message.content,
       timestampMs: message.timestamp.millisecondsSinceEpoch,
       model: message.model,
-      modelName: answerModelNameOf(message),
+      modelName: answers.modelNameOf(message),
       questionActions: answers.questionActionsAt(index),
       streaming: written.contains(message.id),
       errorCode: message.error == null ? null : ConduitErrorCodes.serverError,

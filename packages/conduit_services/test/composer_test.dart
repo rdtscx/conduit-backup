@@ -258,6 +258,69 @@ void main() {
     }
   });
 
+  test("the code interpreter is offered by the window's model, whatever the app "
+      'has selected', () async {
+    PreferencesStore.debugOverride(InMemoryKeyValueStore());
+    addTearDown(PreferencesStore.debugReset);
+    final api = ApiService(
+      serverConfig: const ServerConfig(
+        id: 'tide',
+        name: 'Tide server',
+        url: 'https://tide.invalid',
+      ),
+      workerManager: WorkerManager(),
+    );
+    api.dio.interceptors.clear();
+    api.dio.httpClientAdapter = _NotFound();
+    const able = core.Model(id: 'heron', name: 'Heron');
+    const plain = core.Model(
+      id: 'pebble',
+      name: 'Pebble',
+      capabilities: {'code_interpreter': false},
+    );
+    final container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        apiServiceProvider.overrideWithValue(api),
+        activeServerProvider.overrideWith((ref) async => null),
+        isAuthenticatedProvider2.overrideWithValue(true),
+        authTokenProvider3.overrideWithValue('token'),
+        currentUserProvider2.overrideWithValue(null),
+        optimizedStorageServiceProvider.overrideWithValue(_KeptTools()),
+        modelsProvider.overrideWithBuild((_, _) => const [able, plain]),
+        userPermissionsProvider.overrideWith(
+          (ref) async => const {
+            'features': {'code_interpreter': true},
+          },
+        ),
+        backendConfigProvider.overrideWithBuild(
+          (_, _) => const BackendConfig(
+            serverId: 'tide',
+            enableCodeInterpreter: true,
+            codeInterpreterEngine: 'pyodide',
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    for (final selected in [null, able, plain]) {
+      container.read(selectedModelProvider.notifier).set(selected);
+      for (final (shown, offered, why) in [
+        (able, true, 'unsupportedEngine'),
+        (plain, false, 'modelUnsupported'),
+      ]) {
+        final options = await ComposerService(
+          container,
+        ).options(ComposerOptionsQuery(modelId: shown.id));
+        expect(
+          (options.codeInterpreter, options.codeInterpreterBlock),
+          (offered, why),
+          reason: '${shown.id} shown, ${selected?.id} selected',
+        );
+      }
+    }
+  });
+
   test(
     'Send Link says what it could not read, and whether it is a video',
     () async {
@@ -393,11 +456,15 @@ void main() {
     const plain = core.Model(
       id: 'pebble',
       name: 'Pebble',
-      capabilities: {'image_generation': false, 'web_search': false},
+      capabilities: {
+        'image_generation': false,
+        'web_search': false,
+        'file_upload': false,
+      },
     );
     const able = core.Model(id: 'tide', name: 'Tide');
     final hermes = hermesSyntheticModel();
-    Future<(bool, bool, bool)> offered(
+    Future<(bool, bool, bool, {bool files, bool images})> offered(
       core.Model selected,
       core.Model? shown,
     ) async {
@@ -434,14 +501,26 @@ void main() {
       final options = await ComposerService(
         container,
       ).options(ComposerOptionsQuery(modelId: shown?.id));
-      return (options.imageGeneration, options.webSearch, options.voiceCall);
+      return (
+        options.imageGeneration,
+        options.webSearch,
+        options.voiceCall,
+        files: options.attachments.files,
+        images: options.attachments.images,
+      );
     }
 
-    expect(await offered(able, plain), (false, false, false));
-    expect(await offered(plain, able), (true, true, false));
+    const none = (false, false, false, files: false, images: true);
+    const all = (true, true, false, files: true, images: true);
+    expect(await offered(able, plain), none);
+    expect(await offered(plain, able), all);
     // A Hermes turn takes neither: its agent has tools of its own.
-    expect(await offered(able, hermes), (false, false, true));
-    expect(await offered(hermes, able), (true, true, false));
+    final (draws, searches, calls, files: _, images: _) = await offered(
+      able,
+      hermes,
+    );
+    expect((draws, searches, calls), (false, false, true));
+    expect(await offered(hermes, able), all);
     // A call in a window without a model starts with the app's.
     expect((await offered(hermes, null)).$3, isTrue);
   });

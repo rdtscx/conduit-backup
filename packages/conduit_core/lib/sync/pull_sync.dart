@@ -25,6 +25,7 @@ import 'package:conduit_core/sync/chat_merger.dart' show answerAt;
 import 'package:conduit_core/models/unlisted_chat.dart';
 import 'package:conduit_core/sync/empty_answers.dart' show answerParts;
 import 'package:conduit_core/sync/id_remapper.dart';
+import 'package:conduit_core/sync/missing_chat_bodies.dart' show UnreadBodies;
 import 'package:conduit_core/sync/sent_chat_lookup.dart';
 import 'package:conduit_core/database/daos/outbox_sent_creates.dart';
 import 'package:conduit_core/sync/pin_archive_sync.dart';
@@ -197,16 +198,25 @@ int? _parseServerEpochSeconds(Object? value) {
 /// session rebind re-fetches once more, an additional self-heal. Callers
 /// must still verify the LOCAL row is clean/synced at the stamp before
 /// honoring a skip.
+///
+/// One memo is for one kind: chats' stamps are seconds, notes' nanoseconds.
 class PullFetchMemo {
-  PullFetchMemo({@visibleForTesting int Function()? elapsedMs})
-    : _elapsedMs = elapsedMs ?? _monotonicElapsedMs();
+  PullFetchMemo({
+    @visibleForTesting int Function()? elapsedMs,
+    @visibleForTesting this.maxEntries = 32768,
+  }) : _elapsedMs = elapsedMs ?? _monotonicElapsedMs();
 
   static int Function() _monotonicElapsedMs() {
     final stopwatch = Stopwatch()..start();
     return () => stopwatch.elapsedMilliseconds;
   }
 
-  static const int _maxEntries = 128;
+  /// How many are remembered at most, about 6 MB. Between pulls it holds
+  /// only what the next one lists again ([keepAfter]), so only a batch of more
+  /// than this, written at one moment, fills it. Then those it has stay, and
+  /// the rest of the batch is read in each cycle: making room for them would
+  /// leave none of the batch confirmed.
+  final int maxEntries;
 
   /// Minimum monotonic spacing between the first and the confirming fetch.
   ///
@@ -224,8 +234,6 @@ class PullFetchMemo {
   final int Function() _elapsedMs;
 
   // id -> (stamp, monotonic time of FIRST fetch at this stamp, confirmed).
-  // Insertion-ordered for cheap oldest-first eviction; the overlap window
-  // realistically holds a handful of items.
   final Map<String, ({int updatedAt, int firstFetchedAtMs, bool confirmed})>
   _entries =
       <String, ({int updatedAt, int firstFetchedAtMs, bool confirmed})>{};
@@ -247,7 +255,8 @@ class PullFetchMemo {
   /// the same stamp confirms it.
   void recordFetched(String id, int updatedAt) {
     final now = _elapsedMs();
-    final entry = _entries.remove(id);
+    final entry = _entries[id];
+    if (entry == null && _entries.length >= maxEntries) return;
     final sameStamp = entry != null && entry.updatedAt == updatedAt;
     final confirmsPrior =
         sameStamp && now - entry.firstFetchedAtMs >= _confirmSpacingMs;
@@ -256,10 +265,12 @@ class PullFetchMemo {
       firstFetchedAtMs: sameStamp ? entry.firstFetchedAtMs : now,
       confirmed: confirmsPrior || (sameStamp && entry.confirmed),
     );
-    while (_entries.length > _maxEntries) {
-      _entries.remove(_entries.keys.first);
-    }
   }
+
+  /// Forgets what the next pull does not list: all that is not newer than its
+  /// [threshold].
+  void keepAfter(int threshold) =>
+      _entries.removeWhere((_, entry) => entry.updatedAt <= threshold);
 
   /// The chats the last cycle got a 404 for, by their dates. Open WebUI
   /// answers 401 for a chat it does not have: a 404 can be a proxy's, for a
@@ -268,6 +279,12 @@ class PullFetchMemo {
 
   /// The same for notes ([runPullFor]).
   final Map<String, int> missingNotes = {};
+
+  /// The listed chats `readMissingChatBodies` got no body for.
+  final withoutBody = UnreadBodies();
+
+  /// The listed notes the deletion reconcile got one 404 for.
+  final Set<String> notesGoneOnce = {};
 
   ({int server, int local})? _unsettledArchivedCounts;
 
@@ -309,6 +326,7 @@ class PullResult {
     required this.success,
     this.changedChats = 0,
     this.failedFetches = 0,
+    this.listFailed = false,
     required this.watermarkAdvanced,
     this.foldersFeatureEnabled,
   });
@@ -317,6 +335,9 @@ class PullResult {
   final bool success;
   final int changedChats;
   final int failedFetches;
+
+  /// A list of chats, the archived one included, could not be read.
+  final bool listFailed;
   final bool watermarkAdvanced;
 
   /// Null when the folders fetch errored (feature state unknown).
@@ -589,7 +610,11 @@ class PullSync {
         error: error,
         stackTrace: stackTrace,
       );
-      return const PullResult(success: false, watermarkAdvanced: false);
+      return const PullResult(
+        success: false,
+        listFailed: true,
+        watermarkAdvanced: false,
+      );
     }
 
     // 3. Archived loop (Q-03 default: metadata only). A list-page error here
@@ -833,6 +858,7 @@ class PullSync {
     final watermarkAdvanced = advances && maxSeen > watermark;
     if (advances) {
       await _db.syncMetaDao.setPullWatermark(maxSeen);
+      _fetchMemo?.keepAfter(maxSeen - kPullOverlapSeconds);
     }
 
     final changedCount =
@@ -853,6 +879,7 @@ class PullSync {
       success: success,
       changedChats: changedCount,
       failedFetches: failedFetches,
+      listFailed: archivedListFailed,
       watermarkAdvanced: watermarkAdvanced,
       foldersFeatureEnabled: foldersFeatureEnabled,
     );

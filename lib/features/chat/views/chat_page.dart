@@ -142,6 +142,7 @@ import '../widgets/model_selector_sheet.dart';
 import '../widgets/openwebui_chat_settings_sheet.dart';
 import '../widgets/modern_chat_input.dart';
 import '../widgets/chat_send_flight.dart';
+import '../widgets/context_compaction_line.dart';
 import '../widgets/server_written_rows.dart';
 import '../widgets/user_message_bubble.dart';
 import '../widgets/assistant_message_widget.dart' as assistant;
@@ -1896,8 +1897,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             (contextAttachments != null || chatSendTrayIsCurrent(ref, owner)),
       );
       if (!mounted || model == ModelForSend.overtaken) return null;
-      if (model == ModelForSend.none) {
-        showNoModelToSendWith(context);
+      if (model != ModelForSend.taken) {
+        showNoModelToSendWith(context, unread: model == ModelForSend.unread);
         return false;
       }
       selectedModel = ref.read(selectedModelProvider);
@@ -1918,6 +1919,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               container,
               temporary: owner.temporary,
               agreed: yes,
+              question: owner.question,
             );
             if (preparing != null) await preparing;
           },
@@ -3540,7 +3542,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   /// Builds a styled container with high-contrast background for app bar
   /// widgets, matching the floating chat input styling.
-  Widget _buildScrollToBottomButton(BuildContext context) {
+  Widget _buildScrollToBottomButton(BuildContext context, String name) {
     final icon = Platform.isIOS
         ? CupertinoIcons.chevron_down
         : Icons.keyboard_arrow_down;
@@ -3561,6 +3563,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           color: theme.textPrimary,
         ),
         dimension: buttonSize,
+        semanticLabel: name,
       );
     }
 
@@ -3575,7 +3578,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       padding: EdgeInsets.zero,
       borderRadius: BorderRadius.circular(buttonSize),
       useSmoothRectangleBorder: false,
-      child: Icon(icon, size: iconSize, color: theme.textPrimary),
+      child: Icon(
+        icon,
+        size: iconSize,
+        color: theme.textPrimary,
+        semanticLabel: name,
+      ),
     );
   }
 
@@ -4151,7 +4159,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           );
           if (latestMessage == null) return const SizedBox.shrink();
           final serverRows = serverWrittenRowsFor(latestMessage);
-          if (serverRows != null) return serverRows;
+          if (serverRows != null) {
+            return ContextCompactionLine.above(latestMessage, serverRows);
+          }
           final bubble = UserMessageBubble(
             message: latestMessage,
             isUser: true,
@@ -4460,9 +4470,22 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     } on ChatBackendNotReadyException catch (error) {
       if (mounted) showChatBackendNotReady(context, error.reason);
     } catch (e) {
-      if (mounted && _onScreen) showFilesRefused(context, e);
+      if (mounted && _onScreen && !showFilesRefused(context, e)) {
+        _sayHermesHistoryChanged(e);
+      }
       DebugLogger.log('Regenerate failed: $e', scope: 'chat/page');
     }
+  }
+
+  /// The answer asked for again is as it was, so nothing in the chat says
+  /// that the new one was not asked for.
+  void _sayHermesHistoryChanged(Object error) {
+    if (error is! HermesHistoryChanged) return;
+    AdaptiveSnackBar.show(
+      context,
+      message: AppLocalizations.of(context)!.channelSendError,
+      type: AdaptiveSnackBarType.error,
+    );
   }
 
   // Inline editing handled by UserMessageBubble. Dialog flow removed.
@@ -5217,7 +5240,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         dimension: _kScrollToLatestButtonSize,
                         child: AdaptiveTooltip(
                           message: l10n.scrollToBottom,
-                          child: _buildScrollToBottomButton(context),
+                          excludeFromSemantics: true,
+                          child: _buildScrollToBottomButton(
+                            context,
+                            l10n.scrollToBottom,
+                          ),
                         ),
                       );
                     },

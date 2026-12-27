@@ -110,16 +110,6 @@ final class CallsService {
     late final int call;
     bool wanted() => _call == call && _active;
     final asked = _turns.ask(request.chatId, wanted: wanted);
-    // The call owns the speaker: a reading stops.
-    try {
-      await _speech?.stop();
-    } on Object catch (error) {
-      DebugLogger.warning(
-        'call-reading-stop-failed',
-        scope: 'daemon/calls',
-        data: {'error': error.toString()},
-      );
-    }
     call = ++_call;
     _publish(
       CallState(
@@ -154,6 +144,12 @@ final class CallsService {
       return _state;
     }
     _hold = hold;
+    hold.onClosed = () => _ended(call);
+    // The call owns the speaker from here on: a reading stops. Not before, as
+    // a start that is refused, or asked about first, leaves it alone.
+    await _stopReading();
+    // Ended meanwhile: its end let the chat go.
+    if (!wanted()) return _state;
     final scope = hold.scope.container;
     final controller = scope.read(chatVoiceModeControllerProvider.notifier);
     _controller = controller;
@@ -202,6 +198,18 @@ final class CallsService {
     return _state;
   }
 
+  Future<void> _stopReading() async {
+    try {
+      await _speech?.stop();
+    } on Object catch (error) {
+      DebugLogger.warning(
+        'call-reading-stop-failed',
+        scope: 'daemon/calls',
+        data: {'error': error.toString()},
+      );
+    }
+  }
+
   void _started(int call, ChatVoiceModeStartResult result) {
     if (call != _call) return;
     final controller = _controller;
@@ -227,7 +235,8 @@ final class CallsService {
     final controller = _controller;
     final call = _call;
     if (controller == null) {
-      if (_active) _publish(_state.copyWith(phase: CallPhase.ended));
+      // Not begun yet: a chat it holds already is let go at once.
+      if (_active) _ended(call);
       return _state;
     }
     try {

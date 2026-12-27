@@ -10,8 +10,12 @@ part 'dictation.g.dart';
 @freezed
 abstract class DictationTarget with _$DictationTarget {
   const factory DictationTarget({
-    /// The chat's model, or null for the account's default.
+    /// The chat's model, or null for the one stored chat [chatId] was saved
+    /// with, else the account's default.
     String? modelId,
+
+    /// The stored chat, for a window that shows no model in it.
+    String? chatId,
   }) = _DictationTarget;
 
   factory DictationTarget.fromJson(Map<String, dynamic> json) =>
@@ -69,7 +73,8 @@ abstract class DictationStatus with _$DictationStatus {
     /// The whisper model chosen, by id (`base.en`).
     String? localModel,
 
-    /// The transcription language (`de`, `pt-BR`), or null for automatic.
+    /// The transcription language (`de`, `pt-BR`), or null for automatic. With
+    /// `local` and an English-only model it is `en`, whatever is chosen.
     String? language,
 
     /// How long a pause ends dictation, in milliseconds.
