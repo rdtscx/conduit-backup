@@ -772,7 +772,10 @@ impl ChannelPane {
             let Ok(Ok(Some(path))) = rx.await else {
                 return;
             };
-            if let Err(e) = std::fs::write(&path, reply.content.as_bytes()) {
+            let saved = cx.background_spawn(async move {
+                crate::stores::files::save_bytes_marked(reply.content.as_bytes(), &path)
+            });
+            if let Err(e) = saved.await {
                 log::warn!("app report not saved: {e}");
                 cx.update(|cx| {
                     let text = cx.l10n().desktop_channel_download_failed();
@@ -863,6 +866,7 @@ impl ChannelPane {
             div()
                 .id("channel-replying")
                 .role(Role::Status)
+                .aria_label(SharedString::from(l.replying_to_user(&name)))
                 .mx(px(4.))
                 .mb(px(6.))
                 .px(px(10.))
@@ -1073,6 +1077,7 @@ impl Render for ChannelPane {
             return div()
                 .id("channel-unavailable")
                 .role(Role::Status)
+                .aria_label(SharedString::from(l.desktop_channel_unavailable()))
                 .flex_1()
                 .min_h_0()
                 .flex()

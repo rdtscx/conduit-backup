@@ -54,6 +54,7 @@ import 'speech.dart';
 import 'apple.dart';
 import 'location.dart';
 import 'calls.dart';
+import 'folders.dart';
 import 'voice.dart';
 import 'web_search.dart';
 import 'webhooks.dart';
@@ -705,6 +706,12 @@ abstract final class ConduitMethodSpecs {
     params: ChatRef.fromJson,
     result: ChatOlderResult.fromJson,
   );
+  static const chatsAnswerNames =
+      ConduitMethodSpec<AnswerNamesQuery, AnswerNames>(
+        ConduitMethods.chatsAnswerNames,
+        params: AnswerNamesQuery.fromJson,
+        result: AnswerNames.fromJson,
+      );
   static const chatsSearch =
       ConduitMethodSpec<ChatSearchQuery, ChatSearchResults>(
         ConduitMethods.chatsSearch,
@@ -1180,6 +1187,12 @@ abstract final class ConduitMethodSpecs {
     params: HeldFileIds.fromJson,
     result: OkResult.fromJson,
   );
+  static const filesResolveLink =
+      ConduitMethodSpec<FileLinkRef, FileLinkTarget>(
+        ConduitMethods.filesResolveLink,
+        params: FileLinkRef.fromJson,
+        result: FileLinkTarget.fromJson,
+      );
 
   static const promptsList = ConduitMethodSpec<void, PromptList>(
     ConduitMethods.promptsList,
@@ -3252,6 +3265,7 @@ abstract final class ConduitMethodSpecs {
         chatsRefresh,
         chatsGet,
         chatsLoadOlder,
+        chatsAnswerNames,
         chatsSearch,
         chatsMove,
         chatsFolder,
@@ -3340,6 +3354,7 @@ abstract final class ConduitMethodSpecs {
         contextFetchUrl,
         filesList,
         filesReleaseHeld,
+        filesResolveLink,
         promptsList,
         promptsRender,
         directList,

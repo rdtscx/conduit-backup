@@ -4,7 +4,6 @@ import 'package:conduit_core/network/network_address.dart';
 import 'package:conduit_core/auth/auth_state_manager.dart';
 import 'package:conduit_core/auth/https_address_offer.dart';
 import 'package:conduit_core/auth/openwebui_server_address.dart' as core;
-import 'package:conduit_core/auth/proxy_renewal.dart';
 import 'package:conduit_core/auth/proxy_session.dart'
     show withCapturedProxyCookies;
 import 'package:conduit_core/models/openwebui_registry.dart';
@@ -14,7 +13,10 @@ import 'package:conduit_core/features/tailscale/services/tailscale_route_refused
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/openwebui_accounts_controller.dart'
-    show addressChangeReplyGuardProvider, addressChangeStopRepliesProvider;
+    show
+        addressChangeRepliesProvider,
+        addressChangeReplyGuardProvider,
+        addressChangeStopRepliesProvider;
 import 'package:conduit_core/providers/openwebui_route_resolver.dart'
     show OpenWebUiRouteStatus, openWebUiRouteResolverProvider;
 import 'package:conduit_core/providers/server_version_warning_controller.dart';
@@ -29,12 +31,13 @@ import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:uuid/uuid.dart';
 
-import 'account_scope.dart';
 import 'asked_https_move.dart';
 import 'event_bus.dart';
 import 'settled.dart';
 import 'tailscale_refusal_error.dart';
 import 'voice_service.dart';
+
+export 'asked_https_move.dart' show AddressReplies;
 
 /// Implements `servers.*` over the core: editing the server an account is
 /// on, a saved server's addresses (`servers.addresses.*`, over the core's
@@ -626,10 +629,12 @@ final class ServersService {
         },
         confirmChangingInUse: () async {
           if (!_replyArrives()) return true;
-          if (request.stopReplies) {
+          final arriving = _arriving();
+          if (request.stopReplies && checked.replies.cover(arriving)) {
             await _stopReplies();
             return true;
           }
+          checked.replies.ask(arriving);
           asked = ServerAddressConfirmation.replyInProgress;
           return false;
         },
@@ -639,6 +644,7 @@ final class ServersService {
     } on core.ServerAddressReplyArriving {
       // A reply started through the address while Save waited to write:
       // asked about, never cut off; the check stays for the answer.
+      checked.replies.ask(_arriving());
       return ServerAddressSaveResult(
         outcome: ServerAddressChangeOutcome.needsConfirmation,
         confirmation: ServerAddressConfirmation.replyInProgress,
@@ -671,7 +677,7 @@ final class ServersService {
           outcome: ServerAddressChangeOutcome.done,
           addresses: addresses,
         );
-      case core.ServerAddressNotSaved(:final problem):
+      case core.ServerAddressNotSaved(:final problem, :final savedAs):
         final question = asked;
         if (problem == null && question != null) {
           // Kept for the call that answers it.
@@ -685,6 +691,7 @@ final class ServersService {
         return ServerAddressSaveResult(
           outcome: ServerAddressChangeOutcome.notSaved,
           problem: problem == null ? null : _code(problem),
+          savedAs: savedAs,
           addresses: await _addressesNow(checked.serverId),
         );
     }
@@ -758,6 +765,9 @@ final class ServersService {
     return null;
   }
 
+  /// The addresses whose removal waits for an answer.
+  final _askedToRemove = <String, AskedReplies>{};
+
   /// Removes [request]'s address. The address in use asks first while a
   /// reply arrives through it.
   Future<ServerAddressEditResult> remove(
@@ -778,13 +788,18 @@ final class ServersService {
     bool replyThroughIt() =>
         _addressInUse(server.id, registry) == request.endpointId &&
         _replyArrives();
-    ServerAddressEditResult ask() => ServerAddressEditResult(
-      outcome: ServerAddressChangeOutcome.needsConfirmation,
-      confirmation: ServerAddressConfirmation.replyInProgress,
-      addresses: _addressesOf(server, registry),
-    );
+    final asked = _askedToRemove.remove(request.endpointId) ?? AskedReplies();
+    ServerAddressEditResult ask() {
+      _askedToRemove[request.endpointId] = asked..ask(_arriving());
+      return ServerAddressEditResult(
+        outcome: ServerAddressChangeOutcome.needsConfirmation,
+        confirmation: ServerAddressConfirmation.replyInProgress,
+        addresses: _addressesOf(server, registry),
+      );
+    }
+
     if (replyThroughIt()) {
-      if (!request.stopReplies) return ask();
+      if (!request.stopReplies || !asked.cover(_arriving())) return ask();
       await _stopReplies();
     }
     try {
@@ -859,6 +874,7 @@ final class ServersService {
         ),
         serverId: request.serverId,
         endpointId: request.endpointId,
+        typedScheme: core.hasExplicitHttpScheme(request.url),
       ),
     );
   }
@@ -905,18 +921,19 @@ final class ServersService {
     }
   }
 
-  /// The https addresses to use in place of [server]'s http one, each asked for
-  /// once the ones before were not it: the one saved beside it, and what
-  /// [signInHttps] and [httpsOffer] give.
-  Stream<String> _httpsOf(HttpsMove move, {String? accountId}) async* {
-    final server = move.server;
-    if (await savedHttpsAddress(_container, move) case final saved?) {
-      yield saved;
-    }
+  /// [address] as [server] was offered it in place of its http one, by
+  /// [signInHttps] or [httpsOffer]; null when neither offers it.
+  Future<String?> _offered(
+    ServerConfig server,
+    String address, {
+    String? accountId,
+  }) async {
+    String? it(String? https) =>
+        https != null && sameServerAddress(https, address) ? https : null;
     if (accountId != null) {
       for (final ldap in [false, true]) {
-        if (await _foundBySignIn(server, ldap: ldap) case final found?) {
-          yield found;
+        if (it(await _foundBySignIn(server, ldap: ldap)) case final found?) {
+          return found;
         }
       }
     }
@@ -935,14 +952,14 @@ final class ServersService {
                 ?.selectedEndpoint(_storage.endpointSelection[serverId])
                 .id,
     );
-    if (offered != null) yield offered;
-    if (accountId != null) {
-      for (final ldap in [false, true]) {
-        if (await _askedForSignIn(server, ldap: ldap) case final asked?) {
-          yield asked;
-        }
+    if (it(offered) case final found?) return found;
+    if (accountId == null) return null;
+    for (final ldap in [false, true]) {
+      if (it(await _askedForSignIn(server, ldap: ldap)) case final found?) {
+        return found;
       }
     }
+    return null;
   }
 
   Future<ServerAddressSaveResult> useHttps(
@@ -967,11 +984,9 @@ final class ServersService {
       joining: added != null,
     );
     final address = request.address;
-    String? to;
-    await for (final https in _httpsOf(move, accountId: accountId)) {
-      if (address != null && !sameServerAddress(https, address)) continue;
-      to = https;
-      break;
+    var to = await httpsAddressInItsPlace(_container, move);
+    if (address != null && (to == null || !sameServerAddress(to, address))) {
+      to = await _offered(server, address, accountId: accountId);
     }
     if (to == null) {
       if (address != null) {
@@ -1015,10 +1030,13 @@ final class ServersService {
         confirmChangingInUse: () async {
           if (!_replyArrives()) return true;
           const question = ServerAddressConfirmation.replyInProgress;
-          if (agreed(question, request.stopReplies)) {
+          final arriving = _arriving();
+          if (agreed(question, request.stopReplies) &&
+              asking.replies.cover(arriving)) {
             await _stopReplies();
             return true;
           }
+          asking.replies.ask(arriving);
           asked = question;
           return false;
         },
@@ -1058,6 +1076,9 @@ final class ServersService {
       return ServerAddressSaveResult(
         outcome: ServerAddressChangeOutcome.notSaved,
         problem: unusable.problem,
+        savedAs: failure is core.ServerAddressProblemFailure
+            ? failure.savedAs
+            : null,
         errorText: unusable.errorText,
       );
     }
@@ -1111,6 +1132,20 @@ final class ServersService {
     } on Object {
       return false;
     }
+  }
+
+  /// The replies [_replyArrives] is about; the session they belong to, where
+  /// they can't be told.
+  Set<Object> _arriving() {
+    final arriving = <Object>{...?replies?.addressAnswers};
+    try {
+      arriving.addAll(_container.read(addressChangeRepliesProvider)());
+    } on Object {
+      // Counted as the session's below.
+    }
+    return arriving.isNotEmpty
+        ? arriving
+        : {_container.read(openWebUiAuthSessionEpochProvider)};
   }
 
   Future<void> _stopReplies() async {
@@ -1178,9 +1213,6 @@ final class ServersService {
     // the provider it depends on has not resolved yet. Reading it directly
     // here reported "unknown" for a server that was about to work.
     await readSettled(_container, activeServerProvider.future);
-    // What the checks below find belongs to the account whose client is
-    // read here, taken once its server has settled.
-    final account = AccountScope.capture(_container);
     final api = _container.read(apiServiceProvider);
     if (api == null) {
       return ServerStatus(
@@ -1214,7 +1246,6 @@ final class ServersService {
         if (health == HealthCheckResult.unreachable) {
           return _unreachable(activeId, null);
         }
-        _noteProxySession(health, account);
       } on Object catch (error) {
         return _unreachable(activeId, error);
       }
@@ -1259,26 +1290,6 @@ final class ServersService {
           ),
         );
     return const OkResult(ok: true);
-  }
-
-  /// A signed-in account whose server sits behind a sign-in proxy, which now
-  /// sends it to its sign-in page: the proxy's session expired. Told to the
-  /// core as its client tells it a redirect on the session endpoint, so the
-  /// account keeps its session and the window offers to renew the proxy's
-  /// (`auth.renewProxy`) instead of signing out.
-  ///
-  /// Only for the account the check was made for ([account]): another
-  /// account's server answering meanwhile is no word on this one's proxy.
-  void _noteProxySession(HealthCheckResult health, AccountScope account) {
-    if (!account.isCurrent) return;
-    final server = _container.read(activeServerProvider).asData?.value;
-    final auth = _container.read(authStateManagerProvider).asData?.value;
-    if (auth == null ||
-        !auth.isAuthenticated ||
-        !proxySessionExpired(server, health)) {
-      return;
-    }
-    _container.read(authStateManagerProvider.notifier).onAuthIssue();
   }
 
   static ServerStatus _unreachable(String activeId, Object? error) =>
@@ -1433,14 +1444,6 @@ final class _ReplyStarted implements Exception {
   const _ReplyStarted();
 }
 
-/// The daemon's own Open WebUI answers, which arrive through the active
-/// account's address: whether one is being written, and stopping them once
-/// the user has agreed to change that address anyway.
-abstract interface class AddressReplies {
-  bool get addressAnswering;
-  Future<void> stopAddressAnswers();
-}
-
 /// An address checked by `servers.addresses.check`, waiting for its save.
 final class _CheckedAddress {
   _CheckedAddress({
@@ -1465,6 +1468,7 @@ final class _CheckedAddress {
   ServerConfig config;
   final int sessionRevision;
   bool behindProxy;
+  final replies = AskedReplies();
 
   /// The account the proxy's sign-in window was for, when it named one:
   /// its cookie is kept for that account alone.

@@ -4,6 +4,7 @@ use conduit_daemon::http::TranscribeFor;
 
 use super::*;
 use crate::stores::accounts::AccountsStore;
+use crate::stores::files::save_marked;
 
 /// Whether `opened`, the account a file was uploaded for, is the one in use. A
 /// change of accounts under way is waited for: it can be about another one.
@@ -102,9 +103,13 @@ impl NotePane {
                 return;
             };
             let result = match staged.await {
-                Ok(path) => std::fs::copy(&path, &target)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string()),
+                Ok(path) => {
+                    cx.background_executor()
+                        .spawn(
+                            async move { save_marked(&path, &target).map_err(|e| e.to_string()) },
+                        )
+                        .await
+                }
                 Err(e) => Err(e),
             };
             if let Err(e) = result {
@@ -127,6 +132,7 @@ impl NotePane {
             page: self.page_asked,
         };
         self.ai = None;
+        let account = self.account_of_note(cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result: Result<String, String> = async {
                 let path = staged.await?;
@@ -134,8 +140,11 @@ impl NotePane {
                 let http = http.ok_or("the daemon is not running")?;
                 let (tx, rx) = futures::channel::oneshot::channel();
                 conduit_daemon::runtime::shared().spawn(async move {
+                    let whose = TranscribeFor::Note {
+                        account: account.as_deref(),
+                    };
                     let result = http
-                        .transcribe(bytes.into(), Some("server"), TranscribeFor::Note)
+                        .transcribe(bytes.into(), Some("server"), whose)
                         .await
                         .map_err(|e| e.to_string());
                     let _ = tx.send(result);

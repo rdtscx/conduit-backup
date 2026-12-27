@@ -4,10 +4,14 @@ import 'package:meta/meta.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/database/app_database.dart';
+import 'package:conduit_core/database/chat_database_repository.dart'
+    show ChatStorageIdentity, ChatStorageKind;
 import 'package:conduit_core/database/daos/outbox_timed_deferral.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/database/fts/fts_ddl.dart' show kFtsBuiltKey;
 import 'package:conduit_core/models/conversation.dart';
+import 'package:conduit_core/features/chat/composer/draft_boxes.dart'
+    show draftBoxesProvider;
 import 'package:conduit_core/features/notes/services/note_audio_upload_service.dart';
 import 'package:conduit_core/features/notifications/services/notification_thread_clearer.dart';
 import 'package:conduit_core/persistence/persistence_providers.dart';
@@ -29,6 +33,7 @@ import 'package:conduit_core/sync/clock.dart';
 import 'package:conduit_core/sync/deletion_reconcile.dart';
 import 'package:conduit_core/sync/id_remapper.dart';
 import 'package:conduit_core/sync/missing_chat_bodies.dart';
+import 'package:conduit_core/sync/more_chats_on_server.dart';
 import 'package:conduit_core/sync/note_adapter.dart';
 import 'package:conduit_core/sync/note_deletion_reconcile.dart';
 import 'package:conduit_core/sync/hive_cache_migrator.dart';
@@ -52,6 +57,7 @@ export 'package:conduit_core/sync/sync_status.dart';
 part 'sync_engine.g.dart';
 part 'sync_engine_missing_chats.dart';
 part 'sync_engine_notes.dart';
+part 'sync_engine_reconcile.dart';
 part 'sync_engine_session.dart';
 
 /// Debounce window for [SyncEngine.requestPull] (RFC §7.6).
@@ -135,6 +141,9 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
   /// `fts_built` flag is still unset.
   bool _ftsBuildInFlight = false;
   Future<void>? _missingChatsRead;
+
+  /// The app started or came back since the last cycle looked.
+  bool _looksForMoreChats = false;
 
   /// Completer for the cycle callers are currently joining (debouncing or
   /// queued behind a running cycle).
@@ -587,6 +596,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     }
     DebugLogger.log('request', scope: 'sync/engine', data: {'reason': reason});
 
+    if (_returns.contains(reason)) _looksForMoreChats = true;
     final joinable = _joinable ??= Completer<PullResult?>();
     if (_running) {
       // Queued cycle starts as soon as the running one finishes.
@@ -767,7 +777,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
       currentAccountId: () =>
           ref.mounted ? ref.read(currentUserProvider2)?.id : null,
       notePagesServer: () => ref.read(notePagesServerProvider),
-      serverAnswers: _serverAnswers,
+      serverAnswers: ref._serverAnswers,
       onDeleteRefused: (title) {
         if (!ref.mounted) return;
         requestPull(reason: 'note-delete-refused').ignore();
@@ -796,7 +806,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
           db: db!,
           locks: locks!,
           pull: pull,
-          serverAnswers: _serverAnswers,
+          serverAnswers: ref._serverAnswers,
           session: () =>
               ref.mounted && identical(ref.read(appDatabaseProvider), db)
               ? ref.read(openWebUiAuthSessionEpochProvider)
@@ -812,12 +822,6 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
       NoteAdapter(pull: notePull, push: notePush),
     ];
   }
-
-  Future<bool> _serverAnswers({bool refused = true}) async =>
-      ref.mounted &&
-      await ref
-          .read(proxySignInNeededProvider.notifier)
-          .serverAnswers(refused: refused);
 
   /// Engine-internal: the engine's SINGLE outbox drainer, cached per notifier
   /// instance (db identity, like [_remapper]) so both drain entry points share
@@ -887,7 +891,12 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
           _authEpoch == drainerAuthEpoch &&
           ref.read(proxySignInNeededProvider) == null &&
           ref.read(isOnlineProvider),
-      serverAnswers: _serverAnswers,
+      serverAnswers: ref._serverAnswers,
+      needsHttps: ref._needsHttps,
+      isCurrent: () =>
+          ref.mounted &&
+          identical(_boundDb, db) &&
+          identical(_boundClient, client),
       completion: completion,
       adapters: adapters,
       onWait: ({timed, retry}) {
@@ -1041,64 +1050,6 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     }
   }
 
-  /// Engine-internal: the §7.5 deletion reconcile, sharing the engine's
-  /// db/client/chatLocks/clock. Its own 24h throttle gates the [background]
-  /// reason; [reconcileNow] drives [ReconcileReason.manualRefresh].
-  DeletionReconcile? _buildReconcile() {
-    final db = _boundDb;
-    final client = db == null ? null : _boundClient?.ownedBy(db);
-    final chatLocks = _boundChatLocks;
-    final clock = _boundClock;
-    if (db == null || client == null || chatLocks == null || clock == null) {
-      return null;
-    }
-    return DeletionReconcile(
-      client: client,
-      db: db,
-      locks: chatLocks,
-      clock: clock,
-      onPurged: ref.read(chatPurgesProvider).report,
-    );
-  }
-
-  /// Engine-internal: the §7.5 NOTE deletion reconcile (own throttle key + note
-  /// list/probe endpoints + note lock domain). Mirrors [_buildReconcile].
-  NoteDeletionReconcile? _buildNoteReconcile() {
-    final db = _boundDb;
-    final client = db == null ? null : _boundClient?.ownedBy(db);
-    final noteLocks = _boundNoteLocks;
-    final clock = _boundClock;
-    if (db == null || client == null || noteLocks == null || clock == null) {
-      return null;
-    }
-    // A refusal is evidence about the account signed in when the run is built.
-    // The API client and database outlive a sign-in change on the same server,
-    // so the epoch of the authentication session is fenced as well as the
-    // engine's own dependency epoch: a held probe or lock wait must not
-    // attribute its answer to whoever signed in meanwhile.
-    final boundSessionEpoch = _sessionEpoch;
-    final readerId = ref.read(currentUserProvider2)?.id;
-    final authSession = ref.read(openWebUiAuthSessionEpochProvider);
-    return NoteDeletionReconcile(
-      adapter: _buildNoteAdapterForPull(boundSessionEpoch),
-      goneOnce: _noteFetchMemo.notesGoneOnce,
-      recordingWaits: _recordingWaits(ref, readerId),
-      client: client,
-      db: db,
-      locks: noteLocks,
-      clock: clock,
-      readerAccountId: () =>
-          ref.mounted &&
-              boundSessionEpoch == _sessionEpoch &&
-              identical(
-                ref.read(openWebUiAuthSessionEpochProvider),
-                authSession,
-              )
-          ? readerId
-          : null,
-    );
-  }
-
   /// Manual pull-to-refresh deletion reconcile (bypasses the 24h throttle) for
   /// both chats and notes. Safe to call ad hoc; no-op until db/client are ready.
   @override
@@ -1127,7 +1078,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     // Independent try/catch per entity: an unexpected error from the chat
     // reconcile must NOT skip the note reconcile (and vice versa).
     try {
-      await _buildReconcile()?.run(ReconcileReason.manualRefresh);
+      await _buildReconcile(ref)?.run(ReconcileReason.manualRefresh);
     } catch (error, stackTrace) {
       DebugLogger.error(
         'reconcile-manual-failed',
@@ -1138,7 +1089,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     }
     _readMissingChats(ref);
     try {
-      await _buildNoteReconcile()?.run(ReconcileReason.manualRefresh);
+      await _buildNoteReconcile(ref)?.run(ReconcileReason.manualRefresh);
     } catch (error, stackTrace) {
       DebugLogger.error(
         'note-reconcile-manual-failed',
@@ -1307,6 +1258,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     final noteAdapter = _buildNoteAdapterForPull(cycleEpoch);
     AdapterPullResult? noteResult;
     int? previousNotesWatermark;
+    var notesLacking = const <String>{};
     if (noteAdapter != null) {
       try {
         previousNotesWatermark = await db.syncMetaDao.getNotesPullWatermark();
@@ -1322,6 +1274,12 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
           missing: _noteFetchMemo.missingNotes,
           memo: _noteFetchMemo,
         );
+        // Before the outbox: a note whose delete goes out there was held.
+        final listed = noteAdapter.listedIds;
+        if (listed.isNotEmpty) {
+          final held = await db.notesDao.heldNoteDates();
+          notesLacking = listed.difference(held.keys.toSet());
+        }
         DebugLogger.log(
           'note-cycle-done',
           scope: 'sync/notes',
@@ -1399,28 +1357,10 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     // how often it actually enumerates). A failure here must not abort the
     // cycle — it self-throttles and retries on a later cycle. Independent
     // try/catch per entity so a chat-reconcile error can't skip the note one.
-    try {
-      await _buildReconcile()?.run(ReconcileReason.background);
-    } catch (error, stackTrace) {
-      DebugLogger.error(
-        'reconcile-background-failed',
-        scope: 'sync/engine',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+    await _reconcileChatsInCycle(ref, result);
     if (!_cycleStillBound(cycleEpoch, 'after-chat-reconcile')) return null;
     _readMissingChats(ref);
-    try {
-      await _buildNoteReconcile()?.run(ReconcileReason.background);
-    } catch (error, stackTrace) {
-      DebugLogger.error(
-        'note-reconcile-background-failed',
-        scope: 'sync/engine',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+    await _reconcileNotesInCycle(ref, notesLacking);
     if (!_cycleStillBound(cycleEpoch, 'after-note-reconcile')) return null;
 
     final foldersEnabled = result.foldersFeatureEnabled;

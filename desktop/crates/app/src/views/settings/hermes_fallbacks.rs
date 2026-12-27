@@ -17,14 +17,14 @@ use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, div, px};
 
-use conduit_components::ActiveConduitTheme as _;
-
 use crate::actions::SettingsChoice;
 use crate::l10n::L10n;
 use crate::stores::Stores;
 use crate::stores::hermes_admin::Opened;
 use crate::stores::hermes_agent_settings::Section;
 use crate::stores::hermes_fallbacks::{FALLBACK_LIMIT, FallbackEdit};
+
+use super::controls;
 
 /// A row menu's pick: `hermes-fallback:<epoch>`, the value
 /// `<action>\u{1f}<place>\u{1f}<provider>\u{1f}<model>` (the row as drawn).
@@ -68,14 +68,14 @@ pub fn fallback_section(
     let options = admin.model.options();
     let names = |c: &HermesGatewayModelChoiceDto| fallback_label(c, options);
     if let Some(notice) = list.notice() {
-        rows.push(note(
+        rows.push(controls::note_row(
             super::hermes_model::notice_text(notice, &title, l),
             cx,
         ));
     }
     let lines = fallback_lines(list.entries().len(), list.legacy());
     if lines.contains(&FallbackLine::Empty) {
-        rows.push(note(l.desktop_hermes_fallback_empty(), cx));
+        rows.push(controls::note_row(l.desktop_hermes_fallback_empty(), cx));
     }
     let epoch = drawn.agent_epoch();
     for (i, choice) in list.entries().iter().enumerate() {
@@ -124,12 +124,19 @@ pub fn fallback_section(
                 .into_any_element(),
         );
     }
-    for line in lines {
+    for (i, line) in lines.into_iter().enumerate() {
         match line {
-            FallbackLine::Legacy(legacy) => {
-                rows.push(note(l.desktop_hermes_fallback_legacy(&names(legacy)), cx))
-            }
-            FallbackLine::Limit => rows.push(note(
+            // `note_row` is named by the place that calls it: one a line.
+            FallbackLine::Legacy(legacy) => rows.push(
+                div()
+                    .id(("hermes-fallback-legacy", i))
+                    .child(controls::note_row(
+                        l.desktop_hermes_fallback_legacy(&names(legacy)),
+                        cx,
+                    ))
+                    .into_any_element(),
+            ),
+            FallbackLine::Limit => rows.push(controls::note_row(
                 l.desktop_hermes_fallback_limit(FALLBACK_LIMIT as i64),
                 cx,
             )),
@@ -283,17 +290,6 @@ pub fn choose(stores: &Stores, epoch: &str, value: &str, cx: &mut App) {
         .update(cx, |a, cx| a.change_fallbacks(&drawn, &edit, cx));
 }
 
-fn note(text: String, cx: &App) -> AnyElement {
-    let t = cx.conduit();
-    div()
-        .px(px(12.))
-        .py(px(10.))
-        .text_size(px(t.metrics.control))
-        .text_color(t.roles.text_subtle)
-        .child(text)
-        .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
     use conduit_protocol::{
@@ -301,10 +297,11 @@ mod tests {
         HermesGatewayModelDto, HermesGatewayModelOptionDto, HermesSettingOutcome,
         HermesSettingReason, methods,
     };
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{Context, TestAppContext, Window};
     use serde_json::json;
 
     use super::*;
+    use crate::l10n::ActiveL10n as _;
     use crate::stores::hermes_tasks::TaskEdit;
     use crate::stores::rpc::fake::FakeDaemon;
     use crate::views::settings::hermes_model::ModelPicker;
@@ -796,6 +793,38 @@ mod tests {
             model: "lumen-7b".into(),
         };
         assert_eq!(fallback_label(&other, &options), "lumen-7b · lumen-ai");
+    }
+
+    /// VoiceOver finds every model of the older setting, not only the first.
+    #[gpui_kit::test]
+    fn each_older_model_has_its_own_line(cx: &mut TestAppContext) {
+        struct Section(Stores);
+        impl Render for Section {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let drawn = self.0.hermes_admin.read(cx).opened();
+                let l = cx.l10n().clone();
+                div()
+                    .size_full()
+                    .children(fallback_section(&self.0, &drawn, &l, cx))
+            }
+        }
+        let (daemon, stores) = setup(cx, "fallback-legacy", made(&["a"]));
+        daemon.returns::<methods::HermesGatewayFallbacksGet>(HermesGatewayFallbacksDto {
+            legacy: vec![c("kestrel-old"), c("lumen-old")],
+            ..fallbacks(&["a"])
+        });
+        stores
+            .hermes_admin
+            .update(cx, |a, cx| a.refresh_agent_settings(cx));
+        cx.run_until_parked();
+        let (_, vcx) = cx.add_window_view(|_, _| Section(stores));
+        let nodes = crate::views::test_nodes(vcx);
+        let l = vcx.update(|_, cx| cx.l10n().clone());
+        for model in ["kestrel-old", "lumen-old"] {
+            let line = l.desktop_hermes_fallback_legacy(&format!("{model} · Harbor Labs"));
+            let found = nodes.iter().filter(|(_, label)| *label == line).count();
+            assert_eq!(found, 1, "{line}: {nodes:?}");
+        }
     }
 
     /// The empty line is drawn only when nothing else is said: never above

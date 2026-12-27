@@ -51,7 +51,7 @@ extension _TurnColumns on TurnsService {
     chatId: turn.chatId,
     messageId: turn.messageId,
     openWebUiLinks: _openWebUiLinks(session, turn),
-    blocks: turn.lastBlocks,
+    blocks: _opened(session, turn.lastBlocks),
     artifacts: turn.lastArtifacts,
     tasks: _tasksOf(session),
   );
@@ -67,10 +67,20 @@ extension _TurnColumns on TurnsService {
       chatId: turn.chatId,
       messageId: id,
       openWebUiLinks: _openWebUiLinks(session, turn, id),
-      blocks: companion.lastBlocks,
+      blocks: _opened(session, companion.lastBlocks),
       artifacts: companion.lastArtifacts,
     );
   }
+
+  List<MessageBlockDto> _opened(
+    _ChatSession session,
+    List<MessageBlockDto> blocks,
+  ) => session.scope.isDisposed
+      ? blocks
+      : MessageBlocks.opened(
+          blocks,
+          session.scope.container.read(madeItemOpeningProvider),
+        );
 
   /// Whose the links in one of [turn]'s answers are ([answerLinksAreOpenWebUi]);
   /// null once that answer can't be read.
@@ -99,14 +109,32 @@ extension _TurnColumns on TurnsService {
                   _endsAlone(turn, answer))
             id,
     ],
+    displayNames: _answerNames(session, turn),
   );
+
+  Map<String, String> _writtenNames(_ChatSession? session) =>
+      switch ((session, session?.turn)) {
+        (final session?, final turn?) => _answerNames(session, turn),
+        _ => const <String, String>{},
+      };
+
+  Map<String, String> _answerNames(_ChatSession session, _Turn turn) =>
+      writtenAnswerNames(_container, session.scope.conversation, {
+        for (final id in turn.answers)
+          if (TurnsService._answerOf(session, turn, id) case final answer?)
+            // Its placeholder may not name it yet; another column's never
+            // goes by this one.
+            id: answer.model == null && id == turn.messageId
+                ? answer.copyWith(model: turn.model)
+                : answer,
+      });
 
   /// The first column is over while others run on: it says so as each of them
   /// will, and `turn.finished` still waits for the last.
   void _endOwnColumn(_ChatSession session, _Turn turn, ChatMessage answer) {
     if (turn.finished || turn.expiring) return;
     final before = turn.told;
-    final told = _ownEnd(session, turn, answer);
+    final told = _ownEnd(session, turn, answer, over: false);
     turn.told = told;
     if (!identical(told, before)) _tellOwnEnd(session, turn, told.end);
   }
@@ -118,6 +146,7 @@ extension _TurnColumns on TurnsService {
     _Turn turn,
     ChatMessage? answer, {
     String? failure,
+    bool over = true,
   }) {
     final told = turn.told;
     // Over by itself before the turn was: a stop or a loss is the others'.
@@ -129,7 +158,7 @@ extension _TurnColumns on TurnsService {
     if (told != null && told.from == from) return told;
     turn.blocksEpoch++;
     _blockParser.releaseStream(turn.streamId);
-    if (answer != null) turn.text = answer.content;
+    if (answer != null) turn.text = _wordsOf(answer, turn.chatId, over: over);
     if (answer != null && !answer.isStreaming) turn.settled.add(answer.id);
     // The whole answer, parsed reusing the worker's closed prefix.
     final blocks = _blocksSync(session, turn, finished: true);
@@ -276,3 +305,32 @@ extension _TurnColumns on TurnsService {
     }
   }
 }
+
+/// [answer]'s words as the windows of chat [chatId] get them. Once its turn is
+/// [over] no more come, also where it was not stored as finished.
+String _wordsOf(ChatMessage answer, String chatId, {bool over = false}) =>
+    shownAnswerText(
+      answer.content,
+      chatId: chatId,
+      model: answer.model,
+      streaming: answer.isStreaming && !over,
+    );
+
+/// The same of what [turn]'s answer has [written] so far, made anew only once
+/// more is.
+String? _liveWords(String? written, _Turn turn) {
+  if (written == turn.written) return turn.live;
+  turn.written = written;
+  return turn.live = written == null
+      ? null
+      : shownAnswerText(
+          written,
+          chatId: turn.chatId,
+          model: turn.model,
+          streaming: true,
+        );
+}
+
+/// The metadata of a message with the name an answer's version was kept under.
+Map<String, dynamic>? _keptName(String? modelName) =>
+    modelName == null ? null : <String, dynamic>{'modelName': modelName};

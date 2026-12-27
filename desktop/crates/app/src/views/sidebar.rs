@@ -69,10 +69,10 @@ use conduit_components::views::overlays::card_marker;
 use conduit_components::views::palette::{find_words, match_highlight};
 use conduit_components::views::primitives::{TreePlace, heading_turn};
 use conduit_components::views::sidebar::{
-    AccountBadge, BOTTOM_FADE, BackendSlot, BackendSwitcher, FaceLine, FolderLine, GROUP_GAP,
-    ItemLine, ROW_ACTION_SLOT, ROW_CONTENT_INSET, ROW_STATUS_GUTTER, RowAction, RowState,
-    SidebarFrame, chat_row, face_row, folder_row, heading_row, item_row, item_row_at, more_row,
-    spoken_selection,
+    AccountBadge, BOTTOM_FADE, BackendSlot, BackendSwitcher, DETAIL_LINE, FaceLine, FolderLine,
+    GROUP_GAP, ItemLine, ROW_ACTION_SLOT, ROW_CONTENT_INSET, ROW_STATUS_GUTTER, RowAction,
+    RowState, SidebarFrame, chat_row, face_row, folder_row, heading_row, item_row, item_row_at,
+    more_row, spoken_selection,
 };
 use conduit_protocol::{
     BulkChatAction, ChatSearchHit, ChatSummary, FolderSummary, HermesBotDto, HermesRoomDto,
@@ -178,6 +178,7 @@ use crate::stores::session;
 use crate::views::accounts::account_row;
 use crate::views::forms::host_of;
 use crate::views::privacy;
+use crate::views::words;
 use conduit_components::views::focus::ControlExt as _;
 
 mod area_hint;
@@ -185,6 +186,7 @@ mod chat_marks;
 mod folder_empty;
 mod hermes_commands;
 mod hermes_footer;
+mod schedules;
 use area_hint::area_hint_text;
 pub use hermes_footer::hermes_caption;
 
@@ -1140,12 +1142,13 @@ impl SidebarView {
         let text = match e {
             ChatListEvent::Failed {
                 action: ChatAction::Share,
+                error,
                 ..
-            } => l.desktop_share_failed(),
+            } => words::failed_or_not_reached(error, l.desktop_share_failed(), &l),
             // A fixed sentence; the reason goes to the log.
             ChatListEvent::Failed { action, error, .. } => {
                 log::warn!("chat change {action:?} failed: {error}");
-                l.desktop_chat_change_failed()
+                words::failed_or_not_reached(error, l.desktop_chat_change_failed(), &l)
             }
             ChatListEvent::PartlyFailed { failed, .. } => {
                 l.desktop_bulk_partly_failed(failed.len() as i64)
@@ -1186,7 +1189,7 @@ impl SidebarView {
     pub fn top(&self, cx: &App) -> Vec<TopRow> {
         top_rows(
             &self.areas(cx),
-            hermes_jobs_shown(self.stores.hermes_admin.read(cx)),
+            schedules::hermes_jobs_shown(self.stores.hermes_admin.read(cx)),
             self.shown_history(cx) == Some(History::Hermes),
         )
     }
@@ -2470,12 +2473,14 @@ impl SidebarView {
         let l = cx.l10n().clone();
         let key = KeyRow::Top(row);
         let id = format!("top-{}", row.id());
+        let detail = (row == TopRow::HermesJobs).then(|| self.schedules_line(&l, cx));
         let line = ItemLine {
             id: id.clone().into(),
             icon: top_icon(row),
             title: top_label(row, &l).into(),
+            detail: detail.clone(),
             trailing: None,
-            description: None,
+            description: detail,
             pinned: false,
             emphasized: false,
         };
@@ -2809,6 +2814,7 @@ impl SidebarView {
             id: id.clone().into(),
             icon: row.icon.unwrap_or_else(|| item_icon(&item)),
             title: item_title(&item, Some(&row.title), &l).into(),
+            detail: None,
             trailing: trailing.map(Into::into),
             description: description.map(Into::into),
             pinned: row.pinned,
@@ -3571,7 +3577,7 @@ impl SidebarView {
                         l.desktop_hermes_mark_all_read_partly(marked.not_marked)
                     }
                     Ok(_) => return,
-                    Err(_) => l.desktop_chat_change_failed(),
+                    Err(e) => words::failed_or_not_reached(&e, l.desktop_chat_change_failed(), &l),
                 };
                 toasts.update(cx, |t, cx| t.show(NoticeLevel::Error, text, cx));
             });
@@ -5907,12 +5913,12 @@ impl SidebarView {
                 Err(e) => {
                     log::warn!("chats.clone: {e}");
                     let l = cx.l10n().clone();
-                    let words = match e.args.get("reason").map(String::as_str) {
+                    let text = match e.args.get("reason").map(String::as_str) {
                         Some("responseRunning") => l.chat_branch_wait_for_response(),
                         Some("responseWaiting") => l.chat_branch_wait_for_send(),
-                        _ => l.libre_chat_copy_failed(),
+                        _ => words::failed_or_not_reached(&e, l.libre_chat_copy_failed(), &l),
                     };
-                    s.toast(NoticeLevel::Error, words, cx);
+                    s.toast(NoticeLevel::Error, text, cx);
                 }
             });
         })
@@ -6303,20 +6309,6 @@ fn footer_button(
         })
 }
 
-/// Whether the sidebar lists Hermes's Scheduled Agents: the connection
-/// in use is reachable for jobs (as far as its status says; until it is
-/// read, as long as one is in use).
-fn hermes_jobs_shown(admin: &crate::stores::hermes_admin::HermesAdminStore) -> bool {
-    if admin.active().is_none() || !admin.connections.as_ref().is_some_and(|l| l.enabled) {
-        return false;
-    }
-    admin
-        .status
-        .as_ref()
-        .and_then(crate::stores::hermes_admin::Loaded::ready)
-        .is_none_or(|s| s.capabilities.jobs || !s.reachable)
-}
-
 /// The Hermes section's switcher row: the connection in use, by its
 /// initials and name, and with more than one saved, the pop-up's ⌃⌄.
 fn hermes_connection_row(
@@ -6529,6 +6521,7 @@ fn row_height(item: &SidebarItem, previous: Option<&SidebarItem>, t: &ConduitThe
         }
         SidebarItem::Hairline => HAIRLINE_ROW,
         SidebarItem::SearchHit(hit) if visible_snippet(hit).is_some() => row + SNIPPET_LINE,
+        SidebarItem::Top { row: top, .. } if *top == TopRow::HermesJobs => row + DETAIL_LINE,
         SidebarItem::Hint(_) => 52.,
         _ => row,
     }
@@ -6898,6 +6891,8 @@ mod selection_tests {
     mod hermes_footer;
     mod more_menu_cases;
     mod name_field;
+    mod not_reached;
+    mod schedules;
     mod select_names;
     mod two_rows;
     mod unread_mark;

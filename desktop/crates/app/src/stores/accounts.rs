@@ -20,6 +20,7 @@ use conduit_protocol::{
     AccountSummary, AddAccount, ErrorCode, LibreChatAccountSummary, LibreChatSessionPhase,
     NoParams, PrimaryAccount, ServerDraft, methods,
 };
+use futures::channel::oneshot;
 use gpui_kit::{App, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
 
 use super::composer::UploadTo;
@@ -259,6 +260,8 @@ pub struct AccountsStore {
     /// The daemon's process the session is of.
     daemon: Option<u32>,
     _fetch: Option<Task<()>>,
+    /// Who waits for the change in flight ([`Self::settled`]).
+    settling: Vec<oneshot::Sender<()>>,
 }
 
 type SessionOf = (Option<String>, bool, Option<String>);
@@ -309,6 +312,7 @@ impl AccountsStore {
             session_of: SessionOf::default(),
             daemon: None,
             _fetch: None,
+            settling: vec![],
         }
     }
 
@@ -388,6 +392,21 @@ impl AccountsStore {
             .map_or(&[], |l| l.libre_chat_accounts.as_slice())
     }
 
+    /// Whether `id` is a saved LibreChat account's.
+    pub fn is_libre_chat(&self, id: &str) -> bool {
+        self.libre_chat_accounts().iter().any(|a| a.id == id)
+    }
+
+    /// Account `id`'s display name, and what Server Settings opens for it:
+    /// its Open WebUI server's id, or a LibreChat account's own.
+    pub fn named(&self, id: &str) -> Option<(String, String)> {
+        let open_web_ui = self.accounts().iter().find(|a| a.id == id);
+        let libre_chat = self.libre_chat_accounts().iter().find(|a| a.id == id);
+        open_web_ui
+            .map(|a| (display_name(a), a.server_id.clone()))
+            .or_else(|| libre_chat.map(|a| (libre_chat_display_name(a), a.id.clone())))
+    }
+
     /// Whether a LibreChat account owns the chats.
     pub fn libre_chat_in_charge(&self) -> bool {
         self.list
@@ -433,7 +452,17 @@ impl AccountsStore {
         self.busy = None;
         self.blocked = None;
         self.blocked_over = None;
+        self.settling.clear();
         cx.notify();
+    }
+
+    /// Ends, one way or the other, once the change in flight is over and the
+    /// list read after it tells who is in charge. None: no change is.
+    pub fn settled(&mut self) -> Option<oneshot::Receiver<()>> {
+        self.busy.as_ref()?;
+        let (sender, settled) = oneshot::channel();
+        self.settling.push(sender);
+        Some(settled)
     }
 
     /// Refetches `accounts.list`. Answers that arrive after a newer fetch or
@@ -460,6 +489,9 @@ impl AccountsStore {
                             cx.notify();
                         }
                     }
+                    if s.busy.is_none() {
+                        s.settling.clear();
+                    }
                 });
             }),
         );
@@ -477,6 +509,7 @@ impl AccountsStore {
         self._fetch = None;
         self.load_error = None;
         self.set_list(list, cx);
+        self.settling.clear();
         true
     }
 

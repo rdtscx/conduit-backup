@@ -5,6 +5,8 @@ import 'markdown_compile_service.dart';
 
 import 'package:meta/meta.dart';
 import 'package:conduit_core/utils/streaming_markdown_preparation.dart';
+import 'package:conduit_markdown/conduit_markdown.dart'
+    show continuesParagraph, openingDetailsTags;
 
 typedef MarkdownDocumentControllerListener = void Function(
   CompiledMarkdownDocument? document,
@@ -31,22 +33,17 @@ final RegExp _streamingDetailsOpenPattern = RegExp(
   caseSensitive: false,
 );
 // The details parser counts nested opens ANYWHERE in a line with the
-// complete-tag pattern (details_block_syntax.dart _openingTagPattern), not
+// complete-tag rule ([openingDetailsTags]), not
 // just at line starts. Depth counting must match it, or an inline nested
 // open makes the first close exit scanner details mode one level early.
-final RegExp _streamingDetailsInlineOpenPattern = RegExp(
-  r'<details(?:\s+[^>]*)?>',
-  caseSensitive: false,
-);
-
+//
 // Complete tags only, exactly like the parser: crediting a partial
 // line-leading `<details` here left scanner depth permanently stale when a
 // body contained a literal `<details` that never completed, keeping the
 // scanner "inside" a block the parser had already closed. Incomplete ENTRY
 // tags are handled structurally instead (the tail stays mutable until the
 // tag completes).
-int _streamingDetailsOpenCount(String line) =>
-    _streamingDetailsInlineOpenPattern.allMatches(line).length;
+int _streamingDetailsOpenCount(String line) => openingDetailsTags(line).length;
 
 // Must match exactly what the details parser recognizes as a close
 // (details_block_syntax.dart uses the literal `</details>`): counting a
@@ -859,7 +856,7 @@ _StreamingPreparedSplit _splitStreamingPreparedContent(String preparedContent) {
   // model, but they cannot affect blocks before them, so freezing is capped
   // at the first HTML block start instead of keeping the whole document
   // mutable.
-  final unsafe = _firstStreamingUnsafeLine(lines);
+  final unsafe = _firstStreamingUnsafeLine(preparedContent, lines);
   if (unsafe != null && unsafe.isReferenceDefinition) {
     return _StreamingPreparedSplit(
       frozenPrefix: '',
@@ -932,12 +929,15 @@ List<_StreamingPreparedLine> _splitStreamingPreparedLines(String content) {
 }
 
 ({int offset, bool isReferenceDefinition})? _firstStreamingUnsafeLine(
+  String content,
   List<_StreamingPreparedLine> lines,
 ) {
   String? fenceCharacter;
   var fenceLength = 0;
   var detailsDepth = 0;
   int? firstRawHtmlOffset;
+  // The parser ends a quote at a definition, where any other line goes on.
+  var inQuote = false;
 
   // Reference definitions must be detected across the whole region — one
   // after a raw HTML block still rebinds links before it — so the scan never
@@ -956,6 +956,7 @@ List<_StreamingPreparedLine> _splitStreamingPreparedLines(String content) {
   // inside a details body must not open a phantom outer fence that would hide
   // a definition appearing after the block.
   for (final line in lines) {
+    if (line.isBlank) inQuote = false;
     if (detailsDepth > 0) {
       // The parser counts nested opens/closes on the RAW line — indentation
       // is irrelevant inside a details block — so this must not go through
@@ -980,6 +981,7 @@ List<_StreamingPreparedLine> _splitStreamingPreparedLines(String content) {
     if (candidate == null) {
       continue;
     }
+    if (candidate.startsWith('>')) inQuote = true;
 
     if (firstRawHtmlOffset != null) {
       if (_streamingReferenceDefinitionPattern.hasMatch(candidate)) {
@@ -1015,7 +1017,8 @@ List<_StreamingPreparedLine> _splitStreamingPreparedLines(String content) {
       continue;
     }
 
-    if (_streamingReferenceDefinitionPattern.hasMatch(candidate)) {
+    if (_streamingReferenceDefinitionPattern.hasMatch(candidate) &&
+        (inQuote || !continuesParagraph(content, line.start))) {
       return (offset: line.start, isReferenceDefinition: true);
     }
     if (_streamingRawHtmlBlockPattern.hasMatch(candidate)) {

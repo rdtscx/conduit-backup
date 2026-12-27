@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/src/diagrams_service.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:mermaid_core/mermaid_core.dart' as mermaid;
 import 'package:test/test.dart';
 
 Matcher _refused(String code, [String? reason]) => isA<RpcError>()
@@ -44,6 +45,95 @@ void main() {
         if (op.kind == DiagramOpKind.rect) op.fill,
     };
     expect(fills(dark), isNot(fills(light)));
+  });
+
+  test('the words of a table stay in their place, with room around them', () {
+    final scene = DiagramsService.layOut('''
+erDiagram
+  HARBOURMASTER ||--o{ FERRY_TIMETABLE : keeps
+  FERRY_TIMETABLE {
+    string hour
+    int berth
+  }''', dark: false);
+    DiagramOpDto text(String word) => scene.ops.singleWhere(
+      (op) => op.kind == DiagramOpKind.text && op.text == word,
+    );
+    final boxes = scene.ops.where((op) => op.kind == DiagramOpKind.rect);
+    double middle(DiagramOpDto op) => op.y! + op.height! / 2;
+    // One without rows: in the middle.
+    final alone = text('HARBOURMASTER');
+    final box = boxes.singleWhere(
+      (op) => op.height! > 60 && op.y! < alone.y! && middle(op) < 100,
+    );
+    expect(middle(alone), closeTo(middle(box), 0.01));
+
+    // Rows under a name of their own.
+    final type = text('string'), column = text('hour');
+    final row = boxes.singleWhere(
+      (op) => op.height! < 60 && (middle(op) - middle(type)).abs() < 0.01,
+    );
+    final name = text('FERRY_TIMETABLE');
+    expect(name.y! + name.height!, lessThan(row.y!));
+    final left = type.x! - row.x!;
+    expect(left, greaterThan(3));
+    // The next column begins as far after the word as the word is in from its
+    // own line.
+    final line = column.x! - left;
+    expect(line - (type.x! + type.width!), closeTo(left, 0.01));
+  });
+
+  test('drawn by hand, a table has its words in the same places', () {
+    List<DiagramOpDto> texts(String look) => [
+      ...DiagramsService.layOut('''
+%%{init: {"look": "$look"}}%%
+erDiagram
+  HARBOURMASTER ||--o{ FERRY_TIMETABLE : keeps
+  FERRY_TIMETABLE {
+    string hour
+  }''', dark: false).ops.where((op) => op.kind == DiagramOpKind.text),
+    ];
+    final plain = texts('classic'), byHand = texts('handDrawn');
+    expect(byHand.map((op) => op.text), plain.map((op) => op.text));
+    for (final (n, op) in byHand.indexed) {
+      // Its lines waver by a point or two.
+      expect(op.x, closeTo(plain[n].x!, 2), reason: op.text);
+      expect(op.y, closeTo(plain[n].y!, 2), reason: op.text);
+    }
+  });
+
+  test('a card is as high as its words need between its margins', () {
+    // Wider than the room in the card, and not than the card.
+    const words = 'Paint the lamp room now';
+    final scene = DiagramsService.layOut(
+      'kanban\n  todo[To do]\n    a[$words]',
+      dark: false,
+    );
+    final title = scene.ops.singleWhere((op) => op.text == words);
+    const measurer = mermaid.ApproximateTextMeasurer();
+    final needs = measurer.measure(
+      words,
+      mermaid.TextStyleSpec(fontFamily: '', fontSize: title.fontSize!),
+      maxWidth: title.width,
+    );
+    expect(needs.height, greaterThan(title.fontSize! * 2));
+    expect(title.height, needs.height);
+  });
+
+  test('a column\'s title can be read on the page as its cards can', () {
+    int? colour(String word, {required bool dark, String look = ''}) =>
+        DiagramsService.layOut(
+          '${look}kanban\n  todo[To do]\n    a[Mend the net]',
+          dark: dark,
+        ).ops.singleWhere((op) => op.text == word).fill;
+    for (final dark in [false, true]) {
+      expect(colour('To do', dark: dark), colour('Mend the net', dark: dark));
+    }
+    // Its own light ground keeps its dark title.
+    const forest = '%%{init: {"theme": "forest"}}%%\n';
+    expect(
+      colour('To do', dark: true, look: forest),
+      colour('To do', dark: false, look: forest),
+    );
   });
 
   test('a scene larger than any host draws is refused as too large', () async {

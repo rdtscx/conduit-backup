@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:checks/checks.dart';
 import 'package:conduit_core/database/database_provider.dart'
     show appDatabaseProvider, openWebUiCertifiedDatabaseServerProvider;
+import 'package:conduit_core/features/chat/providers/openwebui_ran_out_questions.dart';
 import 'package:conduit_core/providers/app_providers.dart' show modelsProvider;
 import 'package:conduit_core/sync/sync_engine.dart' show syncEngineProvider;
 import 'package:conduit_protocol/conduit_protocol.dart';
@@ -184,6 +185,26 @@ void main() {
         .read(syncEngineProvider.notifier)
         .pullChatNow(chatId);
   }
+
+  test('an answer whose question ran out on this device says so, from an '
+      'earlier run, too', () async {
+    await signIn();
+    await chatWithReports();
+    // Kept by an earlier run: nothing has read it yet.
+    await runtime.container
+        .read(appDatabaseProvider)!
+        .syncMetaDao
+        .keepRanOutQuestion(chatId, 'a2');
+    Future<List<String>> ranOut() async => [
+      for (final message in (await chats.get(chatId))!.messages)
+        if (message.questionRanOut) message.id,
+    ];
+    check(await ranOut()).deepEquals(['a2']);
+    await runtime.container
+        .read(openWebUiRanOutQuestionsProvider.notifier)
+        .note(chatId, 'a1');
+    check(await ranOut()).deepEquals(['a1', 'a2']);
+  });
 
   test('an answer that grows past its first reply has its row moved to the '
       'last part, and the first reply read again owns none', () async {
@@ -365,7 +386,14 @@ void main() {
             unpaired,
             meta: {'internal': true, 'type': 'subagent'},
           ),
-          msg('b3', 'bx', 'assistant', 'Four buoys.'),
+          msg(
+            'b3',
+            'bx',
+            'assistant',
+            'Four<details type="reasoning" done="true">\n'
+                '<summary>Thought</summary>\nTwo and two.\n</details>\n'
+                'buoys.',
+          ),
         ])
           m['id'] as String: m,
       },
@@ -400,6 +428,9 @@ void main() {
       'bp': ServerWrittenKind.process,
       'bx': ServerWrittenKind.subagent,
     });
+    // Its lines are the words alone, without what the model thought.
+    check(tree.nodes.singleWhere((n) => n.id == 'b3').preview)
+        .equals('Four buoys.');
     // One answer, its row on the last reply.
     check({for (final m in detail.messages) m.id: m.answerParts}).deepEquals({
       'bq': null,

@@ -541,7 +541,8 @@ class MainActivity : FlutterFragmentActivity() {
                 reconcileInterruptedShareImportIfNeeded()
             }
         }
-        sanitizeLaunchIntent(intent)?.let { setIntent(it) }
+        sanitizeLaunchIntent(intent, isRecreated = savedInstanceState != null)
+            ?.let { setIntent(it) }
         PushBridge.captureLaunchIntent(this, intent, isRecreated = savedInstanceState != null)
         enableEdgeToEdge()
         keepRunningAfterBack()
@@ -588,7 +589,6 @@ class MainActivity : FlutterFragmentActivity() {
     private val SHARE_TEXT_CHANNEL = "conduit/share_receiver_text"
     private val KEYBOARD_INSETS_CHANNEL = "app.cogwheel.conduit/keyboard_insets"
     private val PLATFORM_ENVIRONMENT_CHANNEL = "app.cogwheel.conduit/platform_environment"
-    private val HOME_WIDGET_LAUNCH_ACTION = "es.antonborri.home_widget.action.LAUNCH"
     private val SHARE_TEXT_PREFS_NAME = "conduit_share_receiver_text"
     private val PENDING_MULTIPLE_SHARE_TEXT_KEY = "pending_multiple_share_text"
     private val PENDING_STAGED_SHARE_PAYLOAD_KEY = "pending_staged_share_payload"
@@ -599,6 +599,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val maxSharedFileCount = 6
     private var methodChannel: MethodChannel? = null
     private val assistantLaunches = AssistantLaunchQueue()
+    private val conduitLinks = ConduitLinks()
     private var shareChannel: MethodChannel? = null
     private var pendingStagedShareInProgress: Boolean
         get() = PendingShareImportRuntime.isImportInProgress
@@ -668,6 +669,7 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        conduitLinks.attach(flutterEngine.dartExecutor.binaryMessenger)
         shareChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             SHARE_TEXT_CHANNEL
@@ -801,7 +803,7 @@ class MainActivity : FlutterFragmentActivity() {
         if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
             reconcileInterruptedShareImportIfNeeded()
         }
-        val sanitizedIntent = sanitizeLaunchIntent(intent) ?: intent
+        val sanitizedIntent = sanitizeLaunchIntent(intent, isRecreated = false) ?: intent
         setIntent(sanitizedIntent)
         super.onNewIntent(sanitizedIntent)
         if (::pushBridge.isInitialized) {
@@ -812,22 +814,9 @@ class MainActivity : FlutterFragmentActivity() {
         handleIntent(sanitizedIntent)
     }
 
-    private fun sanitizeLaunchIntent(intent: Intent?): Intent? {
-        return sanitizeShareIntent(sanitizeHistoryHomeWidgetIntent(intent))
-    }
-
-    private fun sanitizeHistoryHomeWidgetIntent(intent: Intent?): Intent? {
-        if (intent == null || intent.action != HOME_WIDGET_LAUNCH_ACTION) {
-            return intent
-        }
-        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
-            return intent
-        }
-
-        return Intent(intent).apply {
-            action = Intent.ACTION_MAIN
-            data = null
-        }
+    private fun sanitizeLaunchIntent(intent: Intent?, isRecreated: Boolean): Intent? {
+        val launch = conduitLinks.keep(intent, isRecreated)
+        return sanitizeShareIntent(sanitizeHistoryHomeWidgetIntent(launch))
     }
 
     private fun sanitizeShareIntent(intent: Intent?): Intent? {

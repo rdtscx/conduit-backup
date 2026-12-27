@@ -258,6 +258,10 @@ abstract final class ConduitMethods {
   /// Fetches the next older page of messages for a remotely paged chat.
   static const String chatsLoadOlder = 'chats.loadOlder';
 
+  /// The names answers go by now ([AnswerNamesQuery]), for a chat a window
+  /// has open: asked on `models.renamed`, in place of the whole chat.
+  static const String chatsAnswerNames = 'chats.answerNames';
+
   /// Full-text search over titles and message bodies.
   static const String chatsSearch = 'chats.search';
 
@@ -616,6 +620,14 @@ abstract final class ConduitMethods {
   /// Lets go of files held on this computer for a message not sent
   /// ([ConduitHttpRoutes.directFiles], [ConduitHttpRoutes.hermesFiles]).
   static const String filesReleaseHeld = 'files.releaseHeld';
+
+  /// The file on the account's own Open WebUI server that a link clicked in a
+  /// message names, with its name and type. Only reads: its bytes come from
+  /// `/files/{server}/{id}`. Refused with `resource.notFound` when the account
+  /// may not see the file, or it is gone. Asked only for a link in words Open
+  /// WebUI holds (`ChatMessageDto.openWebUiLinks`, a channel's message, a row
+  /// the server wrote).
+  static const String filesResolveLink = 'files.resolveLink';
 
   /// The account's saved prompts, for the composer's `/` menu.
   static const String promptsList = 'prompts.list';

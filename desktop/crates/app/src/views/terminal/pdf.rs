@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use conduit_components::ActiveConduitTheme as _;
+use conduit_components::announce::Says as _;
 use conduit_components::assets::IconName;
 use conduit_components::views::kit::IconButton;
 #[cfg(target_os = "macos")]
@@ -193,7 +194,10 @@ impl PdfViewer {
             let Ok(Ok(Some(path))) = asked.await else {
                 return;
             };
-            let failed = std::fs::write(&path, bytes.as_slice()).is_err();
+            let saved = cx.background_spawn(async move {
+                crate::stores::files::save_bytes_marked(&bytes, &path)
+            });
+            let failed = saved.await.is_err();
             let _ = this.update(cx, |s: &mut Self, cx| {
                 s.save_failed = failed;
                 cx.notify();
@@ -288,7 +292,7 @@ impl Render for PdfViewer {
                                     .role(Role::Status)
                                     .text_size(px(m.small))
                                     .text_color(r.text_subtle)
-                                    .child(SharedString::from(position)),
+                                    .says(SharedString::from(position)),
                             ),
                     )
                     .when(self.save_failed, |d| {
@@ -298,7 +302,7 @@ impl Render for PdfViewer {
                                 .role(Role::Status)
                                 .text_size(px(m.small))
                                 .text_color(r.danger)
-                                .child(SharedString::from(l10n.desktop_preview_save_failed())),
+                                .says(SharedString::from(l10n.desktop_preview_save_failed())),
                         )
                     })
                     .child(

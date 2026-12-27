@@ -8,7 +8,10 @@ import 'dart:typed_data';
 
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     show chatSessionRegistryProvider;
+import 'package:conduit_core/features/chat/read_aloud/tts_manager.dart'
+    show TtsManager;
 import 'package:conduit_core/features/chat/realtime_call/realtime_call_ports.dart';
+import 'package:conduit_core/features/chat/server_speech/server_speech.dart';
 import 'package:conduit_core/features/chat/services/chat_draft_queue.dart'
     show
         ChatDraftQueue,
@@ -21,6 +24,7 @@ import 'package:conduit_core/features/chat/services/chat_turn_gate.dart'
 import 'package:conduit_core/features/chat/voice_mode/chat_voice_send.dart';
 
 import 'package:conduit_core/features/direct_connections/services/direct_model_registry.dart';
+import 'package:conduit_core/models/model.dart' show Model;
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/settings_service.dart';
 import 'package:conduit_core/voice/voice_events.dart'
@@ -232,6 +236,24 @@ void main() {
     },
   );
 
+  test('a call whose service does not speak is said here, not by the server '
+      'an answer was read aloud with before', () async {
+    final settings = runtime.container.read(appSettingsProvider.notifier);
+    await settings.setTtsEngine(TtsEngine.server);
+    addTearDown(() => settings.setTtsEngine(TtsEngine.device));
+    final another = _AnotherServer();
+    TtsManager.instance.setServerSpeech(another);
+    addTearDown(() => TtsManager.instance.setServerSpeech(null));
+
+    await calls.start(CallStart(model: model));
+    await window.until(() => window.listens.isNotEmpty);
+    window.say(window.listens.single.listen, 'is the soil warm yet');
+    await window.until(
+      () => window.spoken.isNotEmpty || another.given.isNotEmpty,
+    );
+    expect(another.given, isEmpty);
+  });
+
   /// Every send's turn starts, in order, each with its own answer, and the
   /// chat is left with nothing running once they are done. (The scope then
   /// lingers out on its own timer; a send's future completes only after its
@@ -281,6 +303,33 @@ void main() {
       ]);
     },
   );
+
+  test('words go to the model they were said to, whatever is picked while they '
+      'wait', () async {
+    final hold = await turns.holdForCall(model: model);
+    addTearDown(hold.release);
+    final scope = hold.scope.container;
+    final send = scope.read(chatVoiceSendProvider);
+    await send(null, 'is the soil warm yet');
+    final chatId = hold.scope.conversation!.id;
+
+    final working = Completer<void>();
+    final work = scope
+        .read(chatTurnHoldsProvider.notifier)
+        .holding(chatId, () => working.future);
+    final asked = provider.asked('and the beans');
+    final words = send(null, 'and the beans');
+    await pumpEventQueue();
+    expect(turns.isRunning(chatId), isTrue);
+    scope
+        .read(selectedModelProvider.notifier)
+        .set(const Model(id: 'harbor', name: 'Harbor'), allowHidden: true);
+    scope.read(isManualModelSelectionProvider.notifier).set(true);
+    working.complete();
+    await work;
+    await words;
+    expect(DirectModelId.decode(model)!.remoteModelId, (await asked)['model']);
+  });
 
   test('a queued batch that comes while words wait goes after them', () async {
     final hold = await turns.holdForCall(model: model);
@@ -591,6 +640,68 @@ void main() {
     window.say(window.listens.last.listen, 'Oh.');
     await window.until(asked);
   });
+
+  for (final (what, written, transcribed) in [
+    ('an engine that writes them as they are said', true, true),
+    ('an engine that never finishes them', true, false),
+    ('an engine that transcribes afterwards', false, true),
+  ]) {
+    test('words said just before a mute are sent once, with $what, and the '
+        'call stays muted', () async {
+      final said = 'when does the heron nest, $what';
+      await calls.start(CallStart(model: model));
+      await window.until(() => window.last?.phase == CallPhase.listening);
+      final listen = window.listens.single.listen;
+      if (written) {
+        calls.report(
+          CallReport(kind: CallReportKind.words, listen: listen, text: said),
+        );
+      }
+      await calls.mute();
+      await window.until(() => window.finished.isNotEmpty);
+      expect(window.finished, [listen]);
+      expect(window.stopped, isEmpty);
+      if (transcribed) {
+        window.say(listen, said);
+      } else {
+        calls.report(CallReport(kind: CallReportKind.ended, listen: listen));
+      }
+      Iterable<Object?> sent() => provider.requests.where(
+        (messages) => messages.last['content'] == said,
+      );
+      await window.until(() => sent().isNotEmpty);
+      await window.until(() => window.spoken.isNotEmpty);
+      expect(sent(), hasLength(1));
+      expect(window.last?.muted, isTrue);
+      expect(window.listens, hasLength(1));
+    });
+  }
+
+  test(
+    'a call muted and hung up waits for no last words, and sends nothing',
+    () async {
+      final asked = provider.requests.length;
+      await calls.start(CallStart(model: model));
+      await window.reaches(
+        () =>
+            window.listens.isNotEmpty &&
+            window.last?.phase == CallPhase.listening,
+      );
+      calls.report(
+        CallReport(
+          kind: CallReportKind.words,
+          listen: window.listens.single.listen,
+          text: 'the heron is',
+        ),
+      );
+      // What a mute asks for; the window says no more once the call is over.
+      final last = runtime.calls.input.finishListening().words;
+      await calls.mute();
+      await calls.end();
+      expect(await last, '');
+      expect(provider.requests, hasLength(asked));
+    },
+  );
 
   test('with barge-in the user talks over the answer', () async {
     await runtime.container
@@ -955,4 +1066,36 @@ void main() {
       ),
     );
   });
+}
+
+/// The server of another chat, and what it was given to say.
+final class _AnotherServer implements ServerSpeechProvider {
+  final given = <String>[];
+
+  @override
+  ServerSpeechSource get source => ServerSpeechSource.openWebUi;
+  @override
+  bool get canTranscribe => true;
+  @override
+  bool get canSynthesize => true;
+  @override
+  bool get offersVoiceChoice => false;
+
+  @override
+  Future<String> transcribe(
+    Uint8List audio, {
+    required String fileName,
+    required String mimeType,
+    String? language,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<SynthesizedSpeech> synthesize(
+    String text, {
+    String? preferredVoice,
+    double? speed,
+  }) async {
+    given.add(text);
+    return (bytes: Uint8List(3), mimeType: 'audio/mpeg');
+  }
 }

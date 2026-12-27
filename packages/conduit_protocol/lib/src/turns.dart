@@ -46,7 +46,8 @@ abstract class SendTurn with _$SendTurn {
     @Default(<ContextAttachmentDto>[]) List<ContextAttachmentDto> context,
 
     /// `@` users and channels and `$` skills in [text], which the daemon
-    /// writes in Open WebUI's wire format.
+    /// writes in Open WebUI's wire format for a model on its server. Any other
+    /// is sent [text] as it is.
     @Default(<ComposerMentionDto>[]) List<ComposerMentionDto> mentions,
 
     /// Open WebUI toggle filters chosen in the + menu.
@@ -106,19 +107,22 @@ abstract class SendTurn with _$SendTurn {
     /// (`invalidParams`).
     @Default(false) bool followUp,
 
-    /// In a temporary chat a Direct connection or an Apple model was asked in
-    /// last, a turn on a model of the account's is refused (`conflict`,
-    /// `earlierMessagesNotSent`), writing nothing: everything said in the chat
-    /// would go to that account's server, which has not been sent it. The
-    /// refusal's args are what to ask the person: `server`, its saved name;
-    /// `serverHost`, where another account has that name too; `model`;
-    /// `documents`, where the chat has some, whose text stays on this device;
-    /// and `onlyTemporary`, where every chat of the account is temporary.
+    /// In a temporary chat, a turn on a model that runs elsewhere than the one
+    /// asked last is refused (`conflict`, `earlierMessagesNotSent`), writing
+    /// nothing: everything said in the chat would go to the account's server, or
+    /// to that Direct connection or Private Cloud Compute, which has not been
+    /// sent it. Not on Apple's on-device model, which sends nothing. The
+    /// refusal's args are what to ask the person: `server`, the name of the
+    /// account's server or of the connection; `serverHost`, where another one has
+    /// that name too; `model`; `documents`, where the chat has some, whose text
+    /// stays on this device; `documentsSent`, where their text goes along; and
+    /// `onlyTemporary`, where every chat of the account is temporary.
     ///
     /// After a yes, the same message with this set to the refusal's
-    /// `agreement`. The chat goes on as another temporary chat, the account's:
-    /// `route.remap` names it, as does the answer. A yes holds for the chat as
-    /// it was then: one that has changed is refused again.
+    /// `agreement`. On a model of the account's the chat goes on as another
+    /// temporary chat, the account's: `route.remap` names it, as does the answer.
+    /// A yes holds for the chat as it was then: one that has changed is refused
+    /// again.
     String? earlierMessages,
   }) = _SendTurn;
 
@@ -299,6 +303,10 @@ abstract class TurnStarted with _$TurnStarted {
     /// The answers of these already over, told to a window that comes while
     /// the others are still written: it did not wait for them.
     @Default(<String>[]) List<String> over,
+
+    /// The name each of its answers shows, by id, as
+    /// `AnswerPresentationDto.displayName`: once stored, it is the same.
+    @Default(<String, String>{}) Map<String, String> displayNames,
   }) = _TurnStarted;
 
   factory TurnStarted.fromJson(Map<String, dynamic> json) =>

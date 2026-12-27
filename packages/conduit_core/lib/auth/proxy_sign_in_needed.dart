@@ -9,6 +9,8 @@ import 'package:conduit_core/auth/sign_in_failure.dart'
     show isConfirmedAuthFailure, turnedAwayByProxy;
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart'
     show isAuthenticatedProvider2;
+import 'package:conduit_core/network/same_origin_redirect_interceptor.dart'
+    show failedForHttps;
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/api_service.dart' show ApiService;
 
@@ -72,8 +74,10 @@ final class ProxySignInNeeded extends Notifier<String?> {
   /// with none, once another client is in use, which was refused nothing, or
   /// when it is the session that the server refuses: the next sign-in may do
   /// it. Where [ask] would not ask, only that last counts against it, and a
-  /// failure that is not [refused] says nothing of it.
-  Future<bool> serverAnswers({bool refused = true}) async {
+  /// failure that is not [refused] says nothing of it. A question that was sent
+  /// on to https at another port counts only for a request that was [sentOn]
+  /// too: a proxy may have refused any other.
+  Future<bool> serverAnswers({bool refused = true, bool sentOn = false}) async {
     final api = _askable();
     if (api == null) return !refused || await _takesTheSession(ref.read(apiServiceProvider));
     // One already out may have been answered before the refusal.
@@ -88,7 +92,25 @@ final class ProxySignInNeeded extends Notifier<String?> {
       _pause = null;
       _seen = true;
     }
-    return await _putQuestion(api) == _Answer.server;
+    return switch (await _putQuestion(api)) {
+      _Answer.server => true,
+      _Answer.sentOn => sentOn,
+      _ => false,
+    };
+  }
+
+  /// Whether it is the server's http address that keeps something waiting: it
+  /// leads to https, where neither what is sent follows nor what renews a
+  /// session that has run out. A proxy that asks for its sign-in comes first.
+  Future<bool> needsHttps() async {
+    final api = ref.read(apiServiceProvider);
+    return api != null &&
+        state == null &&
+        await api.leadsToHttps() &&
+        ref.mounted &&
+        identical(api, ref.read(apiServiceProvider)) &&
+        // It may have asked meanwhile.
+        state == null;
   }
 
   Future<bool> _takesTheSession(ApiService? api) async {
@@ -126,7 +148,7 @@ final class ProxySignInNeeded extends Notifier<String?> {
       final answer = await _askWho(api);
       if (!identical(question, _question)) return _Answer.none;
       _question = null;
-      if (answer != _Answer.none) {
+      if (answer != _Answer.none && answer != _Answer.sentOn) {
         state = answer == _Answer.proxy ? api.serverConfig.id : null;
       }
       _putQuestion(api).ignore();
@@ -139,6 +161,7 @@ final class ProxySignInNeeded extends Notifier<String?> {
       await api.getCurrentUser();
       return _Answer.server;
     } catch (error) {
+      if (failedForHttps(error)) return _Answer.sentOn;
       if (turnedAwayByProxy(error)) return _Answer.proxy;
       return error is DioException && isConfirmedAuthFailure(error)
           ? _Answer.sessionRefused
@@ -158,6 +181,10 @@ enum _Answer {
 
   /// A proxy in its place.
   proxy,
+
+  /// Its http address, which leads to https at another port, where the question
+  /// may not follow.
+  sentOn,
 
   /// Nobody whose answer tells: none came, or the server is in trouble.
   none,

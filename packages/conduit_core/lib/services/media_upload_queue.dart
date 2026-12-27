@@ -121,6 +121,39 @@ replaceOwnedStagingFileWithConvertedUpload({
 }
 
 extension _UploadExecution on MediaUploadCoordinator {
+  /// The files of every chat's box.
+  Iterable<FileUploadState> get _everywhere => _box.everywhere;
+
+  AttachedFilesNotifier get _box {
+    // As the open chat has it now.
+    _ref.read(attachedFilesProvider);
+    return _ref.read(attachedFilesProvider.notifier);
+  }
+
+  /// The chat of [files] is deleted: they go as if each was taken out.
+  void _forget(List<FileUploadState> files) {
+    _deleteUnsentCopies(files);
+    for (final file in files) {
+      final path = file.file.path;
+      if (file.isRemote || _currentAttachment(path) != null) continue;
+      if (_sentHolds(path)) {
+        _removedWhileSent.add(path);
+        continue;
+      }
+      unawaited(
+        cancelUploadsForFile(path, givenUp: true)
+            .catchError((Object error, StackTrace stackTrace) {
+              DebugLogger.error(
+                'deleted-chat-attachment-cleanup-failed',
+                scope: 'media/upload',
+                error: error,
+                stackTrace: stackTrace,
+              );
+            }),
+      );
+    }
+  }
+
   /// A chat whose send refuses its message: its files go nowhere. A new chat
   /// is refused by LibreChat, or as a temporary one its account may not have,
   /// whether or not its model is chosen. Hermes's own refusal is said where its
@@ -142,37 +175,61 @@ extension _UploadExecution on MediaUploadCoordinator {
     }
   }
 
-  /// The model of [chat] once one is chosen: with none, nobody knows where the
-  /// file goes. Throws when [chat] is left, or the file taken off, before.
-  Future<Model> _modelOnceChosen(
-    Conversation? chat,
+  /// The chat of the file at [filePath], and its model once one is chosen: with
+  /// none, nobody knows where the file goes. Left for another chat, the file
+  /// waits with its own, whatever is chosen there. Throws when it is taken off,
+  /// or its chat goes.
+  Future<({Conversation? chat, Model model})> _modelOnceChosen(
     String filePath,
     UploadAttempt inflight,
   ) async {
-    final owner = captureChatMutationOwner(_ref, chat);
     while (true) {
       final done = Completer<void>();
-      void finish() {
-        if (!done.isCompleted) done.complete();
+      void look() {
+        final over =
+            inflight.isCancelled ||
+            _ref.read(selectedModelProvider) != null &&
+                !_box.isAside(inflight.attachmentOwner);
+        // Asking can bring the box up to date, which calls this again.
+        if (over && !done.isCompleted) done.complete();
       }
 
       // Through the container: Riverpod pauses the listeners of a provider
       // nothing listens to.
-      final choice = _ref.container.listen(selectedModelProvider, (_, model) {
-        if (model != null) finish();
-      }, fireImmediately: true);
-      inflight.abortRequest = finish;
-      if (inflight.isCancelled) finish();
+      final heard = [
+        _ref.container.listen(selectedModelProvider, (_, _) => look()),
+        _ref.container.listen(attachedFilesProvider, (_, _) => look()),
+      ];
+      inflight.abortRequest = look;
+      look();
       try {
         await done.future;
       } finally {
-        choice.close();
+        for (final subscription in heard) {
+          subscription.close();
+        }
         inflight.abortRequest = null;
       }
       _throwIfOperationNotActive(filePath, inflight);
-      final model = await chatTurnModel(_ref, chat, askedAs: owner);
+      final chat = _ref.read(activeConversationProvider);
+      final model = await _modelWhileShown(chat, inflight);
       _throwIfOperationNotActive(filePath, inflight);
-      if (model != null) return model;
+      if (model != null) return (chat: chat, model: model);
+    }
+  }
+
+  /// [chatTurnModel] of [chat], the open one; null when it is left before that
+  /// is known, with the file at [inflight] put aside.
+  Future<Model?> _modelWhileShown(
+    Conversation? chat,
+    UploadAttempt inflight, [
+    FutureOr<Model?>? asked,
+  ]) async {
+    try {
+      return await (asked ?? chatTurnModel(_ref, chat));
+    } on ChatSendNotSent {
+      if (_box.isAside(inflight.attachmentOwner)) return null;
+      rethrow;
     }
   }
 
@@ -196,9 +253,14 @@ extension _UploadExecution on MediaUploadCoordinator {
     final bool isImage = allSupportedImageFormats.any(lowerName.endsWith);
 
     // The model decides where the file goes: that of the chat it was added in.
-    final chat = _ref.read(activeConversationProvider);
-    final asked = nativeShareIdentity?.model ?? chatTurnModel(_ref, chat);
-    final known = asked is Future<Model?> ? await asked : asked;
+    final left = _box.leftIn(inflight.attachmentOwner);
+    var chat = left == null ? _ref.read(activeConversationProvider) : left.chat;
+    final asked =
+        nativeShareIdentity?.model ??
+        (left == null ? chatTurnModel(_ref, chat) : left.model);
+    final known = asked is Future<Model?>
+        ? await _modelWhileShown(chat, inflight, asked)
+        : asked;
     _throwIfOperationNotActive(filePath, inflight);
     // One tried again has its place, and a share is not taken without a model.
     final waits =
@@ -206,14 +268,14 @@ extension _UploadExecution on MediaUploadCoordinator {
         nativeShareIdentity == null &&
         inflight.attachedFor == null;
     if (waits) {
-      _throwIfSendRefused(chat, null);
+      if (left == null) _throwIfSendRefused(chat, null);
       onLocalOwnershipAcquired?.call(inflight);
       _captureCurrentAttachment(filePath, inflight);
       inflight.markAccepted();
     }
-    final selectedModel = waits
-        ? await _modelOnceChosen(chat, filePath, inflight)
-        : known;
+    final chosen = waits ? await _modelOnceChosen(filePath, inflight) : null;
+    if (chosen != null) chat = chosen.chat;
+    final selectedModel = chosen?.model ?? known;
     final place = attachedForNow(_ref.read, selectedModel);
     if ((inflight.attachedFor ??= place) != place) {
       throw OtherModelFileException(fileName);
@@ -226,18 +288,24 @@ extension _UploadExecution on MediaUploadCoordinator {
             NativeShareOwnership.durableQueue) {
       throw const NativeShareDurableOwnershipUnavailable();
     }
-    _throwIfSendRefused(chat, selectedModel);
+    if (left == null || waits || chat != null) {
+      _throwIfSendRefused(chat, selectedModel);
+    }
+    // Its chat can be left from here on, and another model selected.
+    Model? modelNow() => _box.isAside(inflight.attachmentOwner)
+        ? selectedModel
+        : _ref.read(selectedModelProvider);
     if (selectedModel != null && isHermesModel(selectedModel)) {
       // An Open WebUI (or any other server's) chat is pushed with its
       // messages' files: refused before anything of the file is read.
-      _throwIfHermesFilesRefusedHere();
+      _throwIfHermesFilesRefusedIn(chat, inflight);
       await _localAttachmentPreparationLock.synchronized(() async {
         _throwIfOperationNotActive(filePath, inflight);
-        _throwIfHermesFilesRefusedHere();
+        _throwIfHermesFilesRefusedIn(chat, inflight);
         // A local attachment must never fall through to a different backend
         // after a model switch: it may contain private bytes intended only for
         // the selected Hermes connection.
-        final currentModel = _ref.read(selectedModelProvider);
+        final currentModel = modelNow();
         if (currentModel == null || !isHermesModel(currentModel)) {
           throw const HermesChatInputException(
             FileRefusal(FileRefusalReason.attachedElsewhere),
@@ -267,7 +335,7 @@ extension _UploadExecution on MediaUploadCoordinator {
         // The file goes to the LibreChat server the selected model belongs
         // to; a model or account switch while it waited must not send it
         // elsewhere.
-        final currentModel = _ref.read(selectedModelProvider);
+        final currentModel = modelNow();
         if (currentModel == null || !isLibreChatModel(currentModel)) {
           throw const LibreChatApiException(
             message: 'The selected model changed while preparing this file.',
@@ -449,6 +517,9 @@ extension _UploadExecution on MediaUploadCoordinator {
     // is memory-bounded for large iOS photos/documents and lets restore-time
     // cleanup reject a pathname that was replaced while the app was dead.
     final int queuedFileSize;
+    // Failed, a file is what it was before it was converted, as the attachment
+    // still points at that: another try converts it again.
+    final ({String name, int size}) source;
     final String queuedChecksum;
     final String id;
     final bool insertedQueueRow;
@@ -458,6 +529,9 @@ extension _UploadExecution on MediaUploadCoordinator {
       final identity = await _streamUploadFileIdentity(File(uploadPath));
       queuedFileSize = identity.fileSize;
       queuedChecksum = identity.checksum;
+      source = convertedTempPath == null
+          ? (name: uploadFileName, size: queuedFileSize)
+          : (name: fileName, size: await File(filePath).length());
       _throwIfOperationNotActive(filePath, inflight);
       if (checksum != null && checksum != queuedChecksum) {
         DebugLogger.warning(
@@ -588,35 +662,9 @@ extension _UploadExecution on MediaUploadCoordinator {
           }
         }
 
-        // A photo compressed as it was picked is the tray's own copy, which
-        // its preview, and a send that took it, read until the attachment is
-        // sent or removed and that send is done; those delete it. The row
-        // stays to clean it up after a restart.
-        if (pickedConversion &&
-            entry?.status == QueuedAttachmentStatus.completed &&
-            (_currentAttachment(filePath) != null || _sentHolds(filePath))) {
-          _trayHeldRows[filePath] = (queue: uploader, id: id);
-          return;
-        }
-
         // Keep the durable terminal row until every app-owned source/temp path
         // is confirmed absent. A failed cleanup is retried when this server's
         // queue is restored on a later launch.
-        final sourceCleaned = await _cleanupAttachmentForGeneration(
-          targetPath: filePath,
-          ownershipPath: filePath,
-          inflight: inflight,
-          fencePathIdentity: true,
-        );
-        if (!sourceCleaned) {
-          DebugLogger.warning(
-            'terminal-upload-cleanup-deferred',
-            scope: 'media/upload',
-            data: {'id': id, 'fileName': displayFileName},
-          );
-          return;
-        }
-
         if (tempFilePath != null) {
           final tempCleaned = await _cleanupAttachmentForGeneration(
             targetPath: tempFilePath,
@@ -632,6 +680,30 @@ extension _UploadExecution on MediaUploadCoordinator {
             );
             return;
           }
+        }
+
+        // The file belongs to its attachment: the tray shows it, and a send that
+        // took it reads it, until that is sent or taken out, which deletes it.
+        // The row stays to clean it up after a restart.
+        if (entry?.status == QueuedAttachmentStatus.completed &&
+            (_currentAttachment(filePath) != null || _sentHolds(filePath))) {
+          _trayHeldRows[filePath] = (queue: uploader, id: id);
+          return;
+        }
+
+        final sourceCleaned = await _cleanupAttachmentForGeneration(
+          targetPath: filePath,
+          ownershipPath: filePath,
+          inflight: inflight,
+          fencePathIdentity: true,
+        );
+        if (!sourceCleaned) {
+          DebugLogger.warning(
+            'terminal-upload-cleanup-deferred',
+            scope: 'media/upload',
+            data: {'id': id, 'fileName': displayFileName},
+          );
+          return;
         }
 
         await uploader.acknowledgeTerminal(id);
@@ -690,14 +762,20 @@ extension _UploadExecution on MediaUploadCoordinator {
 
           final newState = FileUploadState(
             file: File(filePath),
-            fileName: displayFileName,
-            fileSize: queuedFileSize,
+            fileName: status == FileUploadStatus.failed
+                ? source.name
+                : displayFileName,
+            fileSize: status == FileUploadStatus.failed
+                ? source.size
+                : queuedFileSize,
             progress: status == FileUploadStatus.completed
                 ? 1.0
                 : existing.progress,
             status: status,
             fileId: entry.fileId ?? existing.fileId,
             error: entry.lastError,
+            refusedForGood: uploader.wasRefused(id),
+            serverReason: uploader.serverReason(id),
             isImage: isImage,
           );
           _updateAttachmentIfOwned(filePath, inflight, newState);

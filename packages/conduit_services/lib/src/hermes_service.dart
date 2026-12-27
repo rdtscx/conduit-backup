@@ -7,6 +7,8 @@ import 'package:conduit_core/features/tailscale/models/tailscale_models.dart';
 import 'package:conduit_core/features/hermes/models/hermes_connection_contract.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_list_rows.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_read_state.dart'
+    show hermesReadMarksProvider;
 import 'package:conduit_core/features/hermes/providers/hermes_session_search_providers.dart'
     show hermesSessionTitleMatches, hermesSessionsHiddenHere;
 import 'package:conduit_core/features/hermes/services/hermes_api_service.dart';
@@ -641,6 +643,7 @@ final class HermesService {
     _shown[view] = sessionId;
     // Shown again: a mark of unread made while it was on screen is spent.
     _unreadHere.remove(sessionId);
+    _container.read(hermesReadMarksProvider).shownAgain([sessionId]);
     final known = _known[sessionId];
     if (known != null && _onPage.containsKey(sessionId)) {
       _readOnScreen(known);
@@ -768,8 +771,12 @@ final class HermesService {
       final id = session.id;
       final read = () async {
         try {
-          await _sessions().setUnread(session, false);
-          if (generation != _serverGeneration) return;
+          final read = await _sessions().setUnread(
+            session,
+            false,
+            automatic: true,
+          );
+          if (!read || generation != _serverGeneration) return;
           if (_known[id] case final known?) {
             _known[id] = known.copyWith(unread: false);
           }
@@ -1421,7 +1428,7 @@ final class HermesService {
               connectionIdentity: identity,
               sessionId: sessionId,
             ),
-      sensitiveValues: service.config.sensitiveValues,
+      sensitiveValues: hermesSentSecrets(service),
     );
     // Hermes's rows carry no ids of their own, so each read names them
     // anew: what a window or a chat's scope already calls a message keeps
@@ -1558,7 +1565,7 @@ final class HermesService {
           paging.loadedRaw,
           modelId: kHermesDefaultModelId,
           trustedLocalDocumentKeys: trustedKeys,
-          sensitiveValues: service.config.sensitiveValues,
+          sensitiveValues: hermesSentSecrets(service),
         ),
       );
       return (
@@ -1622,7 +1629,7 @@ final class HermesService {
       prepended.raw,
       modelId: kHermesDefaultModelId,
       trustedLocalDocumentKeys: trustedKeys,
-      sensitiveValues: service.config.sensitiveValues,
+      sensitiveValues: hermesSentSecrets(service),
     );
     if (prepended.reset || !prepended.hasOlder) {
       // Nothing older remains (or the server reset its rows): the answer is
@@ -1875,18 +1882,24 @@ final class HermesService {
         debugMessage: error.message,
       );
     } on DioException catch (error) {
-      final status = error.response?.statusCode;
-      throw RpcError(
-        code: switch (status) {
-          401 || 403 => ConduitErrorCodes.unauthorized,
-          404 => ConduitErrorCodes.notFound,
-          null => ConduitErrorCodes.connectionFailed,
-          _ => ConduitErrorCodes.serverError,
-        },
-        args: <String, String>{'status': '${status ?? ''}'},
-        debugMessage: 'Hermes request failed ($status)',
-        retryable: status == null || status >= 500,
-      );
+      throw _failed(error.response?.statusCode);
+    } on HermesDesktopHttpException catch (error) {
+      throw _failed(error.status);
     }
   }
+
+  /// A request answered with [status], or with nothing.
+  static RpcError _failed(int? status) => RpcError(
+    code: switch (status) {
+      401 || 403 => ConduitErrorCodes.unauthorized,
+      404 => ConduitErrorCodes.notFound,
+      // The last three: a proxy that can't reach the server behind it, or a
+      // gateway that is starting.
+      null || 502 || 503 || 504 => ConduitErrorCodes.connectionFailed,
+      _ => ConduitErrorCodes.serverError,
+    },
+    args: <String, String>{'status': '${status ?? ''}'},
+    debugMessage: 'Hermes request failed ($status)',
+    retryable: status == null || status >= 500,
+  );
 }

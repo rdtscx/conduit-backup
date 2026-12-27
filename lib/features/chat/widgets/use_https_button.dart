@@ -48,14 +48,22 @@ class _UseHttpsButtonState extends ConsumerState<UseHttpsButton> {
     try {
       final server = await container.read(activeServerProvider.future);
       if (!page.mounted) return null;
-      final to = server == null ? null : httpsOfHttpAddress(server.url);
+      if (server == null) return l10n.errorMessage;
+      final move = await beginHttpsMove(
+        container,
+        server: server,
+        joining: false,
+      );
+      final to = await httpsAddressInItsPlace(container, move);
       if (to == null) return l10n.errorMessage;
+      if (!page.mounted) return null;
       final failure = await moveToHttps(
         page,
         container,
-        server: server!,
+        server: server,
         to: to,
         joining: false,
+        begun: Future.value(move),
       );
       return failure == null ? null : serverAddressFailureText(failure, l10n);
     } on HttpsMoveDeclined {

@@ -280,6 +280,41 @@ fn a_notification_is_not_posted_for_a_chat_seen_by_then(cx: &mut TestAppContext)
     assert_eq!(asked(&daemon), [true, true]);
 }
 
+/// macOS takes no notification (here there is none to give it to): the chat's
+/// next question, told by the server, shows its own banner.
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn an_alert_macos_refused_stands_for_no_other_question(cx: &mut TestAppContext) {
+    let (daemon, stores, _view, vcx) = held(cx);
+    let answers = |surface: NotifySurface| {
+        daemon.returns::<methods::NotificationsRoute>(NotificationRoute {
+            surface,
+            ..Default::default()
+        });
+    };
+    answers(NotifySurface::System);
+    front(false, vcx);
+    vcx.deactivate_window();
+    settle(vcx);
+    assert_eq!(asked(&daemon), [false]);
+
+    answers(NotifySurface::Banner);
+    front(true, vcx);
+    let note = AreaItem::Note("n1".into());
+    stores.navigation.update(vcx, |n, cx| n.open_item(note, cx));
+    let notice = conduit_protocol::WaitingNotice {
+        key: "k1".into(),
+        chat_id: "c1".into(),
+        open: true,
+    };
+    vcx.update(|_, cx| alerts::told(&notice, cx));
+    vcx.executor()
+        .advance_clock(crate::shell::notify::WAITING_GRACE);
+    vcx.run_until_parked();
+    assert_eq!(asked(&daemon), [false, true]);
+    assert_eq!(notices(&stores, vcx), ["waiting:c1"]);
+}
+
 /// Asked while its chat had an id of this device, and due once it has the
 /// server's: the chat in view holds it back, and it alerts under the new id.
 #[gpui_kit::test]
@@ -367,4 +402,65 @@ fn an_alert_follows_a_chat_that_moves_while_it_is_routed(cx: &mut TestAppContext
         .navigation
         .read_with(vcx, |n, _| n.selection().chat_id());
     assert_eq!(shown.as_deref(), Some("c43"));
+}
+
+/// A new chat's first answer that fails at once is told before the answer to
+/// its send, which opens the chat, and a channel can be opened while the core
+/// is asked about a message in it: nothing is said over what is on screen, and
+/// what the user is not in is told as ever.
+#[gpui_kit::test]
+fn what_opens_meanwhile_gets_no_notice_over_it(cx: &mut TestAppContext) {
+    let (daemon, stores, _view, vcx) = held(cx);
+    daemon.on::<methods::NotificationsRoute>(|params| {
+        let surface = if params["viewing"] == true {
+            "suppressed"
+        } else {
+            "banner"
+        };
+        Ok(serde_json::json!({"surface": surface, "cue": false, "systemSound": false}))
+    });
+    let notices = |vcx: &mut VisualTestContext| {
+        stores.toasts.read_with(vcx, |t, _| {
+            let about = t.toasts.iter().filter_map(|t| t.about.clone());
+            about
+                .filter(|a| a.starts_with("chat:") || a.starts_with("channel:"))
+                .collect::<Vec<_>>()
+        })
+    };
+    for (chat, opens, told) in [("n1", true, vec![]), ("n2", false, vec!["chat:n2"])] {
+        let routing = daemon.hold::<methods::NotificationsRoute>();
+        let failed: conduit_protocol::TurnFinished = serde_json::from_value(
+            serde_json::json!({"chatId": chat, "messageId": "a1", "ok": false}),
+        )
+        .unwrap();
+        vcx.update(|_, cx| {
+            let asked = crate::desktop::notification_scope(cx);
+            crate::desktop::notify_turn_finished(&failed, asked, cx)
+        });
+        vcx.run_until_parked();
+        if opens {
+            stores.navigation.update(vcx, |n, cx| n.open(chat, cx));
+        }
+        drop(routing);
+        vcx.run_until_parked();
+        assert_eq!(notices(vcx), told, "{chat}");
+    }
+    stores.toasts.update(vcx, |t, _| t.toasts.clear());
+    for (channel, opens, told) in [("p1", true, vec![]), ("p2", false, vec!["channel:p2"])] {
+        let routing = daemon.hold::<methods::NotificationsRoute>();
+        let posted: conduit_protocol::ChannelPosted = serde_json::from_value(
+            serde_json::json!({"channelId": channel, "messageId": "m1", "author": "Wren"}),
+        )
+        .unwrap();
+        vcx.update(|_, cx| crate::desktop::on_channel_posted(&posted, cx));
+        vcx.run_until_parked();
+        if opens {
+            stores.navigation.update(vcx, |n, cx| {
+                n.open_item(AreaItem::Channel(channel.into()), cx)
+            });
+        }
+        drop(routing);
+        vcx.run_until_parked();
+        assert_eq!(notices(vcx), told, "{channel}");
+    }
 }

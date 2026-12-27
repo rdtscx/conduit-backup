@@ -17,7 +17,8 @@ fn refusal(code: &str, args: &[(&str, &str)]) -> conduit_daemon::RpcError {
 }
 
 /// Each refusal with the words the window should say. The bench's list
-/// names `k` Kestrel; `owl` is not listed, so it goes by its id.
+/// names `k` Kestrel; `owl` is not listed, and called what it was as it was
+/// chosen.
 fn cases(l10n: &crate::l10n::L10n) -> Vec<(conduit_daemon::RpcError, String)> {
     let compare = |reason: &str, models: &str| {
         refusal("invalidParams", &[("reason", reason), ("models", models)])
@@ -41,11 +42,11 @@ fn cases(l10n: &crate::l10n::L10n) -> Vec<(conduit_daemon::RpcError, String)> {
         ),
         (
             compare("modelUnavailable", r#"["owl"]"#),
-            l10n.chat_compare_error_model_unavailable("owl", 1),
+            l10n.chat_compare_error_model_unavailable("Owl", 1),
         ),
         (
             compare("visionUnsupported", r#"["k","owl"]"#),
-            l10n.chat_compare_error_vision("Kestrel and owl", 2),
+            l10n.chat_compare_error_vision("Kestrel and Owl", 2),
         ),
         // An id may hold a comma.
         (
@@ -295,6 +296,50 @@ fn a_regenerate_a_file_stopped_says_why(cx: &mut TestAppContext) {
             t.toasts.iter().map(|t| t.message.clone()).collect()
         });
         assert_eq!(said, vec![want], "{action:?} {:?}", e.args);
+    }
+}
+
+/// Branch in New Chat says when the server wasn't reached, for a chat of either
+/// server, and tells that from a refusal.
+#[gpui_kit::test]
+fn a_branch_says_whether_the_server_was_reached(cx: &mut TestAppContext) {
+    let l10n = crate::l10n::L10n::new("en");
+    let (daemon, stores, pane, vcx) = bench(cx);
+    stores.navigation.update(vcx, |n, cx| n.open("c1", cx));
+    vcx.run_until_parked();
+    for (code, reason, want) in [
+        (
+            "net.connectionFailed",
+            None,
+            l10n.desktop_couldnt_reach_server(),
+        ),
+        (
+            "net.connectionFailed",
+            Some("forkFailed"),
+            l10n.desktop_couldnt_reach_server(),
+        ),
+        (
+            "net.connectionFailed",
+            Some("offline"),
+            l10n.chat_fork_offline(),
+        ),
+        ("net.serverError", None, l10n.chat_fork_failed()),
+        (
+            "net.serverError",
+            Some("forkFailed"),
+            l10n.chat_fork_failed(),
+        ),
+    ] {
+        let args: Vec<_> = reason.iter().map(|r| ("reason", *r)).collect();
+        daemon.once::<methods::ChatsFork>(Err(refusal(code, &args)));
+        stores.toasts.update(vcx, |t, _| t.toasts.clear());
+        let store = pane.read_with(vcx, |p, _| p.chat.as_ref().unwrap().store.clone());
+        store.update(vcx, |s, cx| s.fork("a1", cx)).detach();
+        vcx.run_until_parked();
+        let said: Vec<_> = stores.toasts.read_with(vcx, |t, _| {
+            t.toasts.iter().map(|t| t.message.clone()).collect()
+        });
+        assert_eq!(said, [want], "{code} {reason:?}");
     }
 }
 

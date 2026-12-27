@@ -20,13 +20,14 @@ const int kComparisonMinimumModels = 2;
 
 enum ComparisonAdmissionFailure {
   /// The turn cannot be a durable Open WebUI comparison: no database, reviewer
-  /// or temporary chat, or a Direct/Apple/Hermes model or chat.
+  /// or temporary chat, or a Direct/Apple/Hermes chat.
   unavailable,
 
   /// Fewer than two models were chosen.
   wrongModelCount,
 
-  /// A chosen model is not on the server's list.
+  /// A chosen model is not one of the server's: a Direct, Apple, Hermes or
+  /// LibreChat one, or no longer on its list.
   modelUnavailable,
 
   /// An image is attached and a chosen model cannot read images.
@@ -47,6 +48,7 @@ final class ComparisonAdmissionException implements Exception {
   const ComparisonAdmissionException(
     this.reason, {
     this.modelIds = const <String>[],
+    this.chosen = const <Model>[],
     this.conflict,
   });
 
@@ -54,6 +56,9 @@ final class ComparisonAdmissionException implements Exception {
 
   /// The models the reason is about.
   final List<String> modelIds;
+
+  /// The models chosen, which name one that is in no list any more.
+  final List<Model> chosen;
 
   /// Set for [ComparisonAdmissionFailure.settingsConflict].
   final ComparisonSettingsConflict? conflict;
@@ -109,7 +114,7 @@ Future<List<ChatSendPlaceholderHandle>> durableCompareSend(
 
   /// As for [durableSend].
   List<FileUploadState>? attachmentStates,
-}) => _whileNewChatSettingsTaken(ref, () async {
+}) => _whileNewChatSettingsTaken(ref, () => onItsWay(ref, () async {
   final activeAtSendStart = ref.read(activeConversationProvider);
   // The files' states the Hermes check reads are the ones the send takes.
   final sentStates =
@@ -142,20 +147,21 @@ Future<List<ChatSendPlaceholderHandle>> durableCompareSend(
       ref.read(reviewerModeProvider) ||
       _comparisonWouldBeTemporary(ref.read, activeAtSendStart) ||
       (activeAtSendStart != null &&
-          !conversationUsesOpenWebUiStorage(activeAtSendStart)) ||
-      models.any((model) => !_comparisonTakes(ref.read, model))) {
+          !conversationUsesOpenWebUiStorage(activeAtSendStart))) {
     throw const ComparisonAdmissionException(
       ComparisonAdmissionFailure.unavailable,
     );
   }
 
-  // A slot whose model the server does not list is refused up front, so a
-  // stale picker entry can never become a placeholder that nothing answers.
-  final missing = _comparisonUnlisted(ref.read, models);
+  // A slot whose model is another backend's, or that the server does not list,
+  // is refused up front by its name, so a stale picker entry can never become a
+  // placeholder that nothing answers.
+  final missing = comparisonLeavesOut(ref.read, models);
   if (missing.isNotEmpty) {
     throw ComparisonAdmissionException(
       ComparisonAdmissionFailure.modelUnavailable,
       modelIds: missing,
+      chosen: models,
     );
   }
 
@@ -179,6 +185,7 @@ Future<List<ChatSendPlaceholderHandle>> durableCompareSend(
           for (final model in models)
             if (!supporting.contains(model.id)) model.id,
         ],
+        chosen: models,
       );
     }
   }
@@ -192,6 +199,7 @@ Future<List<ChatSendPlaceholderHandle>> durableCompareSend(
       throw ComparisonAdmissionException(
         ComparisonAdmissionFailure.interpreterUnsupported,
         modelIds: blocked,
+        chosen: models,
       );
     }
   }
@@ -216,6 +224,7 @@ Future<List<ChatSendPlaceholderHandle>> durableCompareSend(
       throw ComparisonAdmissionException(
         ComparisonAdmissionFailure.settingsConflict,
         modelIds: conflict.modelIds,
+        chosen: models,
         conflict: conflict,
       );
     }
@@ -291,6 +300,7 @@ Future<List<ChatSendPlaceholderHandle>> durableCompareSend(
       throw ComparisonAdmissionException(
         ComparisonAdmissionFailure.visionUnsupported,
         modelIds: blind,
+        chosen: models,
       );
     }
   }
@@ -556,10 +566,9 @@ Future<List<ChatSendPlaceholderHandle>> durableCompareSend(
     committed = true;
     handles.first.accepted = true;
     final presentingTurn = handles.first.ownsActiveChat(ref);
-    if (presentingTurn &&
-        identical(ref.read(contextAttachmentsProvider), contextAttachments)) {
-      ref.read(contextAttachmentsProvider.notifier).clear();
-    }
+    ref
+        .read(contextAttachmentsProvider.notifier)
+        .removeTaken(contextAttachments);
     if (presentingTurn) onCommitted?.call();
     if (openWebUiCompletionContextIsCurrent(ref, durableContextOwner)) {
       try {
@@ -582,7 +591,7 @@ Future<List<ChatSendPlaceholderHandle>> durableCompareSend(
   } finally {
     await databaseLease?.release();
   }
-});
+}));
 
 Map<String, dynamic> _durableComparisonAssistantPayload({
   required ComparisonSlotSnapshot slot,
@@ -812,13 +821,18 @@ Future<void> runComparisonCompletion(
     // Several answers arrive only as socket tasks. Without a connection the
     // server would answer one model synchronously, which is not a comparison;
     // nothing has been sent, so a later drain may try again.
+    final httpsOnly = await api.leadsToHttps();
+    requireOwner();
     await _refuseComparison(
       ref,
       owner: owner,
       slotIds: slotIds,
-      error: const ChatMessageError(
-        content: 'Comparing models needs a live connection to the server.',
-      ),
+      error: httpsOnly
+          ? answerErrorFor(AnswerErrorCode.httpsOnly, _openWebUiSource(ref))
+          : const ChatMessageError(
+              content:
+                  'Comparing models needs a live connection to the server.',
+            ),
       live: live,
     );
     throw const _QueuedCompletionDeferred(
@@ -953,12 +967,13 @@ Future<void> runComparisonCompletion(
         viaTether: viaTether.contains(primary.assistantMessageId),
         authSnapshot: owner.authSnapshot,
       );
-    } on ChatCompletionStopped {
+    } on ChatCompletionStopped catch (stop) {
       await settleStoppedOpenWebUiCompletion(
         ref,
         api: api,
         owner: owner,
         assistantMessageIds: slotIds,
+        held: stop.held,
       );
       return;
     } on ChatCompletionHeld {

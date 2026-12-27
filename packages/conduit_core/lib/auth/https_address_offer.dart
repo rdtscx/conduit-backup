@@ -4,7 +4,10 @@ import '../features/tailscale/models/tailscale_models.dart'
     show ServerTailscaleRouting;
 import '../models/openwebui_registry.dart';
 import '../models/server_config.dart';
+import '../models/server_names.dart';
 import '../network/network_address.dart';
+import '../network/same_origin_redirect_interceptor.dart'
+    show HttpsOnlyOrigins;
 import '../providers/app_providers.dart' show optimizedStorageServiceProvider;
 import '../providers/openwebui_route_resolver.dart';
 import '../services/api_service.dart';
@@ -13,7 +16,7 @@ import '../utils/debug_logger.dart';
 import 'openwebui_server_address.dart';
 
 /// The https address to offer for [address], an http one whose server
-/// redirects to https on the same host and default port, once Open WebUI
+/// redirects to https on the same host, at whatever port, once Open WebUI
 /// answered there; else null. Over http each request sends the session and
 /// the headers in the clear before the redirect, and only a read follows it:
 /// whatever is sent (a sign-in, a message) fails, and pictures, which carry
@@ -27,12 +30,15 @@ import 'openwebui_server_address.dart';
 /// [serverId] is the saved server [address] is for, in place of its address
 /// [endpointId] or as a new one; nothing is offered when the https address is
 /// saved elsewhere. Without one a server is connected to, and one saved at
-/// [address] is moved first ([moveSavedAddressToHttps]).
+/// [address] is moved first ([moveSavedAddressToHttps]). One typed without a
+/// scheme ([typedScheme]) is offered none that it is taken to by itself
+/// ([resolveServerAddressInput]).
 Future<String?> httpsAddressToOffer(
   ProviderContainer container,
   ServerConfig address, {
   String? serverId,
   String? endpointId,
+  bool typedScheme = true,
 }) async {
   AddressCheckRoute routeAt(String url) => addressCheckRoute(
     container,
@@ -44,18 +50,25 @@ Future<String?> httpsAddressToOffer(
   );
   ApiService? api;
   try {
-    if (!_mayRedirect(address.url)) return null;
-    if (serverId != null) {
-      final secure = Uri.parse(address.url).replace(scheme: 'https');
-      final registry = await container
-          .read(optimizedStorageServiceProvider)
-          .getOpenWebUiRegistryStrict();
-      if (_savedAt(registry, secure, but: (serverId, endpointId)) != null) {
-        return null;
-      }
+    final typed = Uri.parse(address.url);
+    if (!typed.isScheme('http')) return null;
+    final registry = serverId == null
+        ? null
+        : await container
+              .read(optimizedStorageServiceProvider)
+              .getOpenWebUiRegistryStrict();
+    bool isSaved(Uri secure) =>
+        registry != null &&
+        _savedAt(registry, secure, but: (serverId, endpointId)) != null;
+    if (_mayRedirect(address.url) && isSaved(typed.replace(scheme: 'https'))) {
+      return null;
     }
     final secure = await _redirectTarget(address.url, routeAt(address.url));
-    if (secure == null) return null;
+    if (secure == null || isSaved(Uri.parse(secure))) return null;
+    if (!typedScheme &&
+        isCredentialSafeRedirectTarget(typed, Uri.parse(secure))) {
+      return null;
+    }
     final check = api = buildAddressCheckApi(
       container,
       // Its trust and its routing alone.
@@ -101,7 +114,7 @@ final httpsSignInAddressProvider = FutureProvider.autoDispose
     .family<String?, HttpsSignInServer>((ref, server) async {
       ApiService? api;
       try {
-        if (!_mayRedirect(server.url)) return null;
+        if (!Uri.parse(server.url).isScheme('http')) return null;
         final asking = api = buildAddressCheckApi(
           ref.container,
           ServerConfig(
@@ -195,6 +208,11 @@ Future<HttpsMove> beginHttpsMove(
 /// in use, or the one that moves reached otherwise since [move] began, that is a
 /// [ServerAddressProblem.serverMissing].
 ///
+/// The headers and client certificate of the address go along as [to] is
+/// checked, so one that may not have them ([isCredentialSafeRedirectTarget]) is
+/// asked about before that, not only before the session goes there
+/// ([confirmSendingSession]).
+///
 /// A reply arriving through the address in use ([replyArrives]) is asked about
 /// first, and again when one began before the write. Throws [HttpsMoveDeclined]
 /// when the user said no to one of the questions, or left.
@@ -249,14 +267,29 @@ Future<ServerAddressFailure?> moveSavedAddressToHttps(
     );
     return used ? null : changed;
   }
-  if (_allReachedAs(registry.servers, atHttps).isNotEmpty) {
+  if (_allReachedAs(registry.servers, atHttps).firstOrNull case (
+    final other,
+    _,
+  )?) {
     return joining
         ? null
-        : const ServerAddressProblemFailure(
-            ServerAddressProblem.differentServer,
+        : ServerAddressProblemFailure(
+            ServerAddressProblem.savedOnAnotherServer,
+            savedAs: serverDisplayName(other, others: registry.servers),
           );
   }
   final draft = ServerAddressDraft.of(endpoint)..url = to;
+  var maySend = false;
+  Future<bool> maySendTo(Uri address) async =>
+      maySend = maySend || await confirmSendingSession(address);
+  if (draft.headers.isNotEmpty || draft.hasMutualTlsInput) {
+    final address = Uri.parse(to);
+    if (!isCredentialSafeRedirectTarget(Uri.parse(endpoint.url), address)) {
+      if (!await maySendTo(address) || !stillWanted()) {
+        throw const HttpsMoveDeclined();
+      }
+    }
+  }
   final check = await checkServerAddressDraft(
     container,
     serverId: saved.id,
@@ -271,7 +304,6 @@ Future<ServerAddressFailure?> moveSavedAddressToHttps(
         ServerAddressProblem.needsSignIn,
       );
     case ServerAddressAnswered(:final config, :final sessionRevision):
-      var maySend = false;
       final outcome = await _untilNoReplyIsCut(
         () => saveVerifiedServerAddress(
           container,
@@ -282,8 +314,7 @@ Future<ServerAddressFailure?> moveSavedAddressToHttps(
           verified: config,
           editedFrom: endpoint,
           sessionRevision: sessionRevision,
-          confirmSendingSession: (address) async =>
-              maySend = maySend || await confirmSendingSession(address),
+          confirmSendingSession: maySendTo,
           confirmChangingInUse: confirmChangingInUse,
           replyArrives: replyArrives,
           stillWanted: stillWanted,
@@ -294,32 +325,92 @@ Future<ServerAddressFailure?> moveSavedAddressToHttps(
       return switch (outcome) {
         ServerAddressSaved() => null,
         ServerAddressNotSaved(problem: null) => throw const HttpsMoveDeclined(),
-        ServerAddressNotSaved(:final problem?) => ServerAddressProblemFailure(
-          problem,
-        ),
+        ServerAddressNotSaved(:final problem?, :final savedAs) =>
+          ServerAddressProblemFailure(problem, savedAs: savedAs),
       };
   }
 }
 
-/// The https address saved beside the http one [move] began with, with the
-/// same settings; null when there is none.
+/// The https address saved beside the http one [move] began with, on its host
+/// and with the same settings; null when there is none. One at the default port
+/// comes before others.
 Future<String?> savedHttpsAddress(
   ProviderContainer container,
   HttpsMove move,
 ) async {
   final HttpsMove(:server, :from) = move;
-  if (from == null || !_mayRedirect(server.url)) return null;
+  final http = Uri.parse(server.url);
+  if (from == null || !http.isScheme('http')) return null;
   final storage = container.read(optimizedStorageServiceProvider);
   final registry = await storage.getOpenWebUiRegistryStrict();
   final saved = registry.server(from.serverId);
   if (saved == null) return null;
-  final secure = Uri.parse(server.url).replace(scheme: 'https');
-  return _reachedAs(
-    [saved],
-    server.copyWith(url: '$secure'),
-    storage.endpointSelection,
-  )?.$2.url;
+  final secure = '${http.replace(scheme: 'https', port: 443)}';
+  final beside = [
+    for (final endpoint in saved.endpoints)
+      if (Uri.tryParse(endpoint.url) case final url?
+          when url.isScheme('https') &&
+              sameServerAddress('${url.replace(port: 443)}', secure) &&
+              endpoint.carries(server.copyWith(url: endpoint.url)))
+        endpoint.url,
+  ];
+  return beside.where((url) => Uri.parse(url).port == 443).firstOrNull ??
+      beside.firstOrNull;
 }
+
+/// Where the http address [move] began with sends its requests on, at https on
+/// its host and whatever port, or else where it did last, or where it sends a
+/// sign-in; null when none of them says so. Asked now, with nothing of the
+/// user's. [moveSavedAddressToHttps] asks before anything of theirs goes to
+/// another port.
+Future<String?> httpsAddressSentOnTo(
+  ProviderContainer container,
+  HttpsMove move,
+) async {
+  final HttpsMove(:server, :from) = move;
+  if (from == null || !Uri.parse(server.url).isScheme('http')) return null;
+  final url = server.url.split(RegExp('[?#]')).first;
+  final (:routing, :routerFor) = addressCheckRoute(
+    container,
+    url,
+    serverId: from.serverId,
+    endpointId: from.endpoint.id,
+    editedFrom: from.endpoint,
+    routing: server.tailscaleRouting,
+  );
+  final to = await upgradeSchemeLessServerUrl(
+    url,
+    routing: routing,
+    routerFor: routerFor,
+  );
+  if (to != url) return to;
+  if (HttpsOnlyOrigins.httpsOf(url) case final last?) return last;
+  for (final ldap in [false, true]) {
+    final asking = httpsSignInAddressProvider((
+      url: url,
+      routing: server.tailscaleRouting,
+      selfSigned: server.allowSelfSignedCertificates,
+      headers: server.customHeaders.isNotEmpty,
+      ldap: ldap,
+    ));
+    final kept = container.listen(asking, (_, _) {});
+    try {
+      if (await container.read(asking.future) case final there?) return there;
+    } finally {
+      kept.close();
+    }
+  }
+  return null;
+}
+
+/// The https address to use in place of the http one [move] began with: the one
+/// saved beside it, or where its server sends requests on to; null with neither.
+Future<String?> httpsAddressInItsPlace(
+  ProviderContainer container,
+  HttpsMove move,
+) async =>
+    await savedHttpsAddress(container, move) ??
+    await httpsAddressSentOnTo(container, move);
 
 /// Uses the server of [start] at its address [there] from now on, and puts that
 /// first. False, with nothing changed, when either is another by now.
@@ -385,16 +476,7 @@ bool _mayRedirect(String url) {
   return typed.isScheme('http') && typed.port == 80;
 }
 
-/// [url], a server's http address, at https on the same host: where one that
-/// sends its requests on has to be reached. Null for any other address. Not
-/// asked for: [moveSavedAddressToHttps] checks what answers there.
-String? httpsOfHttpAddress(String url) => _mayRedirect(url)
-    ? Uri.parse(
-        url.split(RegExp('[?#]')).first,
-      ).replace(scheme: 'https').toString()
-    : null;
-
-/// Where [url] redirects on its host, at https and its default port.
+/// Where [typed] redirects on its host, at https.
 Future<String?> _redirectTarget(String typed, AddressCheckRoute route) async {
   // A query or fragment is no part of a server's address.
   final url = typed.split(RegExp('[?#]')).first;
@@ -403,10 +485,7 @@ Future<String?> _redirectTarget(String typed, AddressCheckRoute route) async {
     routing: route.routing,
     routerFor: route.routerFor,
   );
-  return secure != url &&
-          isCredentialSafeRedirectTarget(Uri.parse(url), Uri.parse(secure))
-      ? secure
-      : null;
+  return secure == url ? null : secure;
 }
 
 /// The saved server, and its address, at [address], [but] the one being

@@ -21,7 +21,7 @@
 //! a file: `.html`, `.mmd` or `.json`) and Open in Browser (the same
 //! sandboxed page, written to a temporary file).
 
-use gpui_kit::{App, Window};
+use gpui_kit::{App, AppContext as _, Window};
 
 use super::held_page::NETWORK_SCRIPT;
 
@@ -362,11 +362,19 @@ pub fn preview_document(kind: PreviewKind, code: &str, theme: &PreviewTheme) -> 
     }
 }
 
-/// An embed's reported height is kept in these bounds (the phone's
-/// `kWebEmbedMinHeight`/`kWebEmbedMaxHeight`), and starts at the default.
-pub const EMBED_MIN_HEIGHT: f32 = 48.;
-pub const EMBED_MAX_HEIGHT: f32 = 900.;
+/// An embed's height until its page says one.
 pub const EMBED_DEFAULT_HEIGHT: f32 = 360.;
+
+/// How high a page is shown that says it is `height` high: the core's
+/// `webEmbedShownHeight`. One a little over the limit is shown whole.
+pub fn shown_height(height: f32) -> f32 {
+    const MAX: f32 = 900.;
+    if height > MAX * 1.25 {
+        MAX
+    } else {
+        height.max(48.)
+    }
+}
 
 /// A string as a JavaScript literal that cannot close a `<script>` or start
 /// markup inside one (the core's `jsonForInlineScript`).
@@ -379,14 +387,24 @@ pub fn js_string(value: &str) -> String {
 }
 
 /// Runs in the embed's own frame. Its height is told by the core's script, as
-/// on the phones, and a link the user clicked goes to the app.
+/// on the phones, and a link the user clicked goes to the app. So does the place
+/// of a part of the page that one leads to, once the browser has gone there.
 pub const EMBED_FRAME_SCRIPT: &str = concat!(
     include_str!("../../../assets/embed/height.js"),
-    "(()=>{\
+    "(()=>{const tellPart=",
+    include_str!("../../../assets/embed/part.js"),
+    ";\
+const partOf=(name)=>{let id=name;try{id=decodeURIComponent(name);}catch(_){}\
+const find=(id)=>document.getElementById(id)||\
+[...document.getElementsByName(id)].find((n)=>n.localName==='a');\
+return find(name)||find(id)||(/^(top)?$/i.test(id)?document.documentElement:null);};\
 addEventListener('click',(e)=>{if(!e.isTrusted||parent===window)return;\
 const a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;\
-const url=a.href;if(!/^https?:/i.test(url))return;\
-if(url.includes('#')&&url.split('#')[0]===location.href.split('#')[0])return;e.preventDefault();\
+const url=a.href,at=String(url).indexOf('#');\
+if(at>=0&&url.slice(0,at)===location.href.split('#')[0]){\
+if(a.target&&!/^_self$/i.test(a.target))return;setTimeout(()=>{\
+const part=e.defaultPrevented?null:partOf(url.slice(at+1));if(part)tellPart(part);},0);return;}\
+if(!/^https?:/i.test(url))return;e.preventDefault();\
 parent.postMessage({type:'conduit-open-link',url},'*');},true);})();"
 );
 
@@ -402,8 +420,9 @@ window.webkit.messageHandlers.conduitHost.postMessage('{\"type\":\"escape\"}');}
 
 /// The host page's half: what the embed's frame posts goes on to the app
 /// through its own handler (the top document's only: see `web_guard`), as
-/// `{"type":"height","height":N}` or `{"type":"open","url":"…"}`. The app
-/// opens a link only after a click or key press it saw in the web view.
+/// `{"type":"height","height":N}`, `{"type":"open","url":"…"}` or
+/// `{"type":"part","top":N}`. The app opens a link, or moves to a part, only
+/// after a click or key press it saw in the web view.
 const EMBED_HOST_SCRIPT: &str = "<script>window.addEventListener('message',(e)=>{\
 const f=document.getElementById('embed-frame');if(!f||e.source!==f.contentWindow)return;\
 const d=e.data||{};\
@@ -411,7 +430,9 @@ const host=(m)=>window.webkit.messageHandlers.conduitHost.postMessage(JSON.strin
 if(d.type==='conduit-embed-height'){const h=Number(d.height);\
 if(Number.isFinite(h)&&h>0)host({type:'height',height:h});}\
 else if(d.type==='conduit-open-link'&&typeof d.url==='string'){\
-host({type:'open',url:d.url});}});</script>";
+host({type:'open',url:d.url});}\
+else if(d.type==='conduit-embed-part'){const top=Number(d.top);\
+if(Number.isFinite(top))host({type:'part',top});}});</script>";
 
 /// The core's scripts that keep the text of an answer's page readable, as on
 /// the phones: what is seen of it is told by the page itself, before its own
@@ -792,7 +813,11 @@ pub fn save_code(
         let Ok(Ok(Some(path))) = asked.await else {
             return;
         };
-        let result = match std::fs::write(&path, code) {
+        let target = path.clone();
+        let saved = cx.background_spawn(async move {
+            crate::stores::files::save_bytes_marked(code.as_bytes(), &target)
+        });
+        let result = match saved.await {
             Ok(()) => false,
             Err(e) => {
                 log::warn!("preview: save to {}: {e}", path.display());
@@ -810,6 +835,7 @@ mod macos {
     use std::time::Duration;
 
     use conduit_components::ActiveConduitTheme as _;
+    use conduit_components::announce::Says as _;
     use conduit_components::assets::IconName;
     use conduit_components::views::kit::IconButton;
     use conduit_components::window::{
@@ -983,7 +1009,7 @@ mod macos {
                             .pr(px(6.))
                             .text_size(px(m.small))
                             .text_color(r.danger)
-                            .child(SharedString::from(said)),
+                            .says(SharedString::from(said)),
                     )
                 })
                 .child(
@@ -1050,7 +1076,7 @@ mod macos {
                         .p(px(20.))
                         .text_size(px(m.body))
                         .text_color(r.text_subtle)
-                        .child(SharedString::from(l10n.desktop_embed_load_failed()))
+                        .says(SharedString::from(l10n.desktop_embed_load_failed()))
                         .into_any_element()
                 } else {
                     div()
@@ -1137,6 +1163,16 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_is_as_high_as_the_core_shows_it() {
+        for case in crate::shared_cases::cases("web_embed/shown_height.json") {
+            let f = case.take(&["height", "shown"]);
+            let number = |key: &str| f[key].as_f64().unwrap() as f32;
+            let shown = super::shown_height(number("height"));
+            assert_eq!(shown, number("shown"), "{}", case.name);
+        }
+    }
+
     /// Open in Browser's pages: a folder only this user can read, a file
     /// made afresh (never written through one already there), and at the
     /// next launch only that app's own pages from earlier runs cleared.

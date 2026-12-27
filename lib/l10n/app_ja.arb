@@ -559,6 +559,7 @@
   "recordingDiscardFailed": "この録音を破棄できませんでした。もう一度お試しください。",
   "recordingCaptureInterrupted": "録音が中断されました。保存された音声は一部が欠けている可能性があります。",
   "transcribeOnDeviceNeedsNewerIos": "iOS 26 以降が必要です",
+  "transcribeOnDeviceNeedsNewerAndroid": "Android 12 以降が必要です",
   "transcribeOnDeviceLanguageNotSupported": "この言語では使用できません",
   "transcribeOnDeviceNotAvailable": "このデバイスでは使用できません",
   "transcribeOnDeviceSpeechRecognitionOff": "設定で Conduit の音声認識がオフになっています",
@@ -724,16 +725,6 @@
       "fileName": {
         "type": "String",
         "example": "image.txt"
-      }
-    }
-  },
-  "failedToLoadImage": "画像の読み込みに失敗しました: {error}",
-  "@failedToLoadImage": {
-    "description": "Error including the underlying reason when image loading fails.",
-    "placeholders": {
-      "error": {
-        "type": "String",
-        "example": "Network error"
       }
     }
   },
@@ -950,6 +941,8 @@
   "@failedToUpdateArchive": {
     "description": "Error notice when archiving/unarchiving fails."
   },
+  "markAllAsRead": "すべて既読にする",
+  "hermesMarkAllReadPartly": "{count}件のチャットを既読にできませんでした。",
   "markAsRead": "既読にする",
   "markAsUnread": "未読にする",
   "@markAsUnread": {
@@ -2184,6 +2177,8 @@
   "@noteNotFound": {
     "description": "Error message when a note cannot be found."
   },
+  "noteNotOnDevice": "このノートはまだこのデバイスにありません。開くには接続してください。",
+  "madeItemCanvas": "キャンバス",
   "untitled": "無題",
   "@untitled": {
     "description": "Default title for notes without a title."
@@ -2688,6 +2683,9 @@
   "@fileRemoved": {
     "description": "Success message after removing a file attachment."
   },
+  "noteSaveFailed": "このノートを保存できませんでした。入力したテキストはここに残っています。ノートを開いたまま、もう一度お試しください。",
+  "noteRefreshFailed": "ノートを更新できませんでした。",
+  "noteFileRemoveFailed": "ファイルを削除できませんでした。",
   "playAudio": "音声を再生",
   "@playAudio": {
     "description": "Tooltip for audio play button."
@@ -3060,6 +3058,11 @@
   "terminalShells": "シェル",
   "terminalShellsNote": "シェルは、ページを閉じていても、終了するまでサーバーで動き続けます。",
   "terminalShellsNone": "このページで実行中のシェルはありません。",
+  "terminalShellsOtherChats": "ほかのチャット",
+  "terminalShellAnotherChat": "別のチャット",
+  "terminalShellDeletedChat": "削除されたチャット",
+  "terminalShellNoChat": "チャットなし",
+  "terminalShellElsewhere": "その他の場所",
   "terminalShellsFailed": "実行中のシェルを一覧にできませんでした。",
   "terminalShellUnnamed": "シェル",
   "terminalShellStarted": "開始: {when}",
@@ -6398,6 +6401,11 @@
   "queuedDraftStopFailed": "現在の回答を停止できませんでした。メッセージはキューに残っています。",
   "queuedDraftRemoved": "キューから削除しました",
   "queuedDraftUndo": "取り消す",
+  "chatExportIncludeThinking": "トランスクリプトに思考を含める",
+  "chatExportNoBackup": "この種類のチャットはバックアップできません。",
+  "chatExportHermesBackupDescription": "セッションのすべてのメッセージを、Hermes Desktopと同じ形式で保存します。",
+  "chatExportHermesNoTranscript": "Hermesのチャットでは利用できません。",
+  "chatExportHermesNoFile": "このHermesサーバーではチャットを書き出せません。Desktop Gatewayなら書き出せます。",
   "chatExportPreparing": "エクスポートを準備しています…",
   "chatStopResponseFailed": "この回答を停止できませんでした。",
   "calendarStartsAt": "{time} 開始",
@@ -6525,11 +6533,12 @@
   "accountsAddressName": "名前（任意）",
   "accountsAddressNameHint": "自宅ネットワーク、Tailscale…",
   "accountsAddressDifferentServer": "このアドレスは別のサーバー、またはそのサーバー上の別のアカウントにつながります。",
+  "accountsAddressSavedAs": "このアドレスは「{server}」としてすでに保存されています。使用するには、「設定 › アカウント」でそのサーバーのアカウントに切り替えてください。",
   "accountsAddressNeedsSignIn": "アドレスを確認できるよう、先にこのサーバーのアカウントにサインインしてください。",
   "accountsRemoveAddress": "アドレスを削除",
   "accountsRemoveAddressMessage": "Conduit はこのアドレスを試さなくなります。アカウントはサインインしたままです。",
   "accountsAddressConfirmTitle": "このアドレスを確認しますか？",
-  "accountsAddressConfirmMessage": "{host} がこのサーバーであることを確かめるため、Conduit はこのデバイスに保存されたアカウントのセッションをそこへ送信します。このアドレスを信頼できる場合のみ続行してください。",
+  "accountsAddressConfirmMessage": "{host} がこのサーバーであることを確かめるため、Conduit は次のうちこのサーバー用にこのデバイスに保存されているものをそこへ送信します：アカウントのセッション、アドレスのカスタムヘッダーとクライアント証明書。このアドレスを信頼できる場合のみ続行してください。",
   "accountsAddressConfirmAction": "アドレスを確認",
   "serverHttpsOfferTitle": "https を使用しますか？",
   "serverHttpsOfferMessage": "このサーバーは {address} で応答します。メッセージの送信と画像の表示はこのアドレスでのみ行え、サインイン情報は暗号化されて送信されます。",
@@ -6694,6 +6703,8 @@
   "libreChatInvalidAddress": "chat.example.com のようなサーバーアドレスを入力してください。",
   "libreChatUnreachable": "サーバーに接続できませんでした。アドレスと接続を確認してください。",
   "libreChatNotLibreChat": "このサーバーは LibreChat ではありません。アドレスを確認してください。",
+  "libreChatRoutingNotSavedUnreachable": "変更されていません。この設定ではサーバーに接続できませんでした。接続を確認してください。",
+  "libreChatRoutingNotSavedNotLibreChat": "変更されていません。この設定では、このアドレスで LibreChat サーバーが応答しません。",
   "libreChatIsOpenWebUi": "これは Open WebUI サーバーです。Open WebUI タブから追加してください。",
   "libreChatPasswordSignInOff": "このサーバーではシングルサインオンでのみサインインできます。",
   "libreChatGoogleUnsupported": "Google はアプリ内でのサインインを許可していません。別の方法でサインインしてください。",
@@ -7134,6 +7145,33 @@
   "appIntentUnableSendText": "テキストを送信できません",
   "appIntentUnableSendLink": "リンクを送信できません",
   "appIntentUnableSendImage": "画像を送信できません",
+  "appIntentSentPage": "Conduit に Web ページを添付しました",
+  "appIntentSentVideo": "Conduit に YouTube 動画を添付しました",
+  "appIntentSentLinkUnread": "リンクを入れて Conduit を開いています（内容を読み取れませんでした）",
+  "appIntentImageAttached": "Conduit に画像を添付しました",
+  "appIntentNoText": "テキストが指定されていません。",
+  "appIntentNoLink": "リンクが指定されていません。",
+  "appIntentLinkPromptPage": "このページを要約または分析してください：",
+  "appIntentLinkPromptVideo": "この動画を要約または分析してください：",
+  "appIntentFailed": "Conduit で実行できませんでした。もう一度お試しください。",
+  "appIntentBusy": "Conduit は以前のリクエストをまだ処理しています。もう一度お試しください。",
+  "appIntentAlreadyDone": "Conduit はすでにこれを実行しました。",
+  "appIntentEarlierUnsure": "Conduit で完了していない可能性があります。Conduit を確認してから、もう一度お試しください。",
+  "appIntentPhraseAsk": "{applicationName}に質問",
+  "appIntentPhraseStartChat": "{applicationName}で新しいチャットを開始",
+  "appIntentPhraseOpenComposer": "{applicationName}でメッセージ欄を開く",
+  "appIntentPhraseStartVoiceCall": "{applicationName}で音声通話を開始",
+  "appIntentPhraseCall": "{applicationName}に電話",
+  "appIntentPhraseVoiceChat": "{applicationName}で音声チャットを始める",
+  "appIntentPhraseSendText": "{applicationName}にテキストを送信",
+  "appIntentPhraseShareText": "{applicationName}とテキストを共有",
+  "appIntentPhraseSummarizeText": "{applicationName}でこれを要約",
+  "appIntentPhraseSummarizeLink": "{applicationName}でリンクを要約",
+  "appIntentPhraseAnalyzeLink": "{applicationName}でリンクを分析",
+  "appIntentPhraseSendLink": "{applicationName}にリンクを送信",
+  "appIntentPhraseSendImage": "{applicationName}に画像を送信",
+  "appIntentPhraseAnalyzeImage": "{applicationName}で画像を分析",
+  "appIntentPhraseSharePhoto": "{applicationName}に写真を共有",
   "iosProfileAvatar": "アバター",
   "iosChooseModel": "モデルを選択",
   "iosClear": "クリア",
@@ -7442,6 +7480,7 @@
   "@chatHeldMessageWaiting": {
     "description": "Caption under a message the server holds because a reply in the same chat is still running (started on another device, say); the server answers the message once that reply finishes."
   },
+  "chatQuestionRanOut": "この質問は、回答する前に期限切れになりました。",
   "personalConnectionsMovedToTether": "このサーバーは、個人用のツールとターミナルを Tether 経由でお使いのデバイスから取得するようになりました。",
   "@personalConnectionsMovedToTether": {
     "description": "Shown in Settings › Personal Connections when the Open WebUI server is 0.13.4 or later, which replaced personal tool servers and terminals with Tether, Open WebUI's companion app that connects the user's own computers. Keep 'Tether' untranslated."
@@ -7687,7 +7726,7 @@
   "artifactSaveDeclined": "選択どおり、変更は保存されません。許可するには、このページを閉じてもう一度開いてください。",
   "artifactSaveFailed": "保存されなかった変更があります。",
   "artifactSaveTitle": "「{title}」に変更の保存を許可しますか？",
-  "artifactSaveMessage": "このページでの変更はサーバーに保存され、ページを開けるすべての人に表示されます。この選択はページを閉じるまで有効です。",
+  "artifactSaveMessage": "このページでの変更はサーバーに保存され、ページを開けるすべての人に表示されます。誰かがチャットでこのページを使うと、モデルもその内容を読むことがあります。この選択はページを閉じるまで有効です。",
   "answerErrorUnreachable": "{name} に接続できませんでした。接続を確認してから、もう一度お試しください。",
   "answerErrorTimedOut": "{name} の応答に時間がかかりすぎました。もう一度お試しください。",
   "answerErrorCutOff": "回答が途中で止まりました。もう一度お試しください。",
@@ -7837,11 +7876,15 @@
   "commandLost": "コマンドとの接続切れ",
   "commandNoOutput": "出力なし",
   "tailscaleAlwaysNotConnected": "このサーバーは常に Tailscale を使うよう設定されていますが、Tailscale が接続されていません。",
+  "queuedNeedsHttps": "このサーバーは https のアドレスでのみメッセージを受け付けます。",
   "serverTakesHttpsOnly": "このサーバーは https のアドレスでのみメッセージを受け付けます。「設定 › アカウント › アドレス」でアドレスを変更してください。",
   "tailscaleAlwaysNotInBuild": "このサーバーは常に Tailscale を使うよう設定されていますが、Tailscale はこのビルドに含まれていません。",
   "tailscaleAlwaysNoRoute": "このサーバーは常に Tailscale を使うよう設定されていますが、Tailscale にはこのアドレスへの経路がありません。",
   "savedServersUnread": "保存済みサーバーの一覧を読み取れなかったため、Conduit は接続できません。Conduit を再起動するか、このサーバーの「Tailscale ルーティング」を「直接接続のみ」に設定してください。",
   "webPageServersUnread": "保存済みサーバーの一覧を読み取れなかったため、このページを表示できません。Conduit を再起動してください。",
+  "tailscaleAlwaysNotSavedNotConnected": "変更されていません。「常に使用」には Tailscale が必要ですが、Tailscale が接続されていません。",
+  "tailscaleAlwaysNotSavedNotInBuild": "変更されていません。「常に使用」には Tailscale が必要ですが、Tailscale はこのビルドに含まれていません。",
+  "tailscaleAlwaysNotSavedNoRoute": "変更されていません。「常に使用」には Tailscale が必要ですが、Tailscale にはこのサーバーへの経路がありません。",
   "tailscaleAlwaysNote": "Conduit はこのサーバーに Tailscale 経由でのみ接続します。Tailscale が接続されていない間は、まったく接続しません。このサーバーのウェブページでは、一部のライブ映像を表示できません。",
   "toolSignInNotSetUp": "このツールのサインインがサーバーで正しく設定されていません。管理者に問い合わせてください。",
   "toolSignInMessageSentWithout": "{tool} にはサインインが必要なため、メッセージはこのツールなしで送信されました。",
@@ -7854,5 +7897,37 @@
   "earlierMessagesMessage": "{model} は {server} で動作しています。ここで続けるには、このチャットのこれまでの内容がすべてそこに送信されます。",
   "earlierMessagesStaysTemporary": "チャットは一時的なままです。",
   "earlierMessagesDocuments": "書類の本文はこのデバイスに残ります。",
-  "terminalFileTooLongToCopy": "このファイルは長すぎてコピーできません。代わりにダウンロードしてください。"
+  "terminalFileTooLongToCopy": "このファイルは長すぎてコピーできません。代わりにダウンロードしてください。",
+  "fileMayHaveArrived": "アップロードが途中で切れました。ファイルはすでにサーバーにある可能性があります。",
+  "mermaidPreviewTitle": "Mermaid のプレビュー",
+  "mermaidPreviewOpen": "Mermaid のプレビューを開く",
+  "mermaidPreviewClose": "Mermaid のプレビューを閉じる",
+  "mermaidDiagramInteractive": "操作できる Mermaid の図",
+  "mermaidRenderFailed": "この Mermaid の図を描画できませんでした。",
+  "mermaidPanZoomLock": "移動と拡大/縮小をロック",
+  "mermaidPanZoomEnable": "移動と拡大/縮小を有効にする",
+  "mermaidPanUp": "上へ移動",
+  "mermaidPanDown": "下へ移動",
+  "mermaidPanLeft": "左へ移動",
+  "mermaidPanRight": "右へ移動",
+  "mermaidZoomOut": "縮小",
+  "mermaidResetPosition": "図の位置をリセット",
+  "chartRenderFailed": "このグラフを描画できませんでした: {error}",
+  "pdfFirstPagePreview": "最初のページのプレビュー: {title}",
+  "pdfOpen": "PDF を開く: {title}",
+  "pdfLoadFailed": "PDF を読み込めませんでした: {title}",
+  "pdfLoading": "PDF を読み込み中: {title}",
+  "pdfPagePosition": "{page} / {count} ページ",
+  "pdfNoPages": "表示するページがありません。",
+  "hermesDashboardHeadersUnsupported": "このデバイスではダッシュボードのサインインでカスタムヘッダーを送信できません。ネイティブ PKCE を使うか、ヘッダーを削除してください。",
+  "ttsVoicePersonal": "パーソナルボイス",
+  "ttsVoiceNovelty": "おもしろい声",
+  "applePccNeedsNewerIos": "Apple Private Cloud Compute には iOS 27 と対応するデバイスが必要です。",
+  "applePccNotInBuild": "このバージョンの Conduit では Apple Private Cloud Compute を利用できません。",
+  "applePccNotReady": "このデバイスでは Apple Private Cloud Compute の準備がまだできていません。",
+  "appleOnDeviceNeedsNewerIos": "Apple On-Device には iOS 26 と Apple Intelligence に対応したデバイスが必要です。",
+  "appleIntelligenceUnsupported": "このデバイスでは Apple Intelligence を利用できません。",
+  "appleIntelligenceOff": "Apple On-Device を使うには Apple Intelligence をオンにしてください。",
+  "appleOnDeviceNotReady": "Apple のオンデバイスモデルはダウンロード中か、まだ準備ができていません。",
+  "serverTakesFilesHttpsOnly": "このサーバーは https のアドレスでのみファイルを受け付けます。「設定 › アカウント › アドレス」でアドレスを変更してください。"
 }

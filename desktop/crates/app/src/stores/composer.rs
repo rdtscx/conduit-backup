@@ -52,11 +52,15 @@ use gpui_kit::{
 mod aside;
 mod comparison;
 mod kind;
+mod model_lines;
 mod new_chat;
+mod no_model;
 mod owed;
 mod pins;
+mod search;
 mod settings;
 pub use aside::RequestTicket;
+pub use model_lines::{match_models, model_description, picker_row_line};
 pub use new_chat::Turn;
 pub(crate) mod tool_sign_in;
 
@@ -809,6 +813,10 @@ pub enum ComposerEvent {
     ControlNotSaved(String),
     /// `models.select` was refused.
     ModelNotSelected(String),
+    /// Send, in a new chat that has no model: whether there is one to choose.
+    NoModelChosen { any: bool },
+    /// The new chat has a model by now: what was said of it goes.
+    ModelChosen,
     /// What came from outside is left for another chat: the box still shows it
     /// ([`ComposerStore::leave_mentions`]).
     OutsideLeft,
@@ -865,6 +873,11 @@ pub struct ComposerStore {
     /// The query whose list read failed last, with none shown for it: Send
     /// asks for it again ([`Self::ask_list_again`]).
     list_failed: Option<conduit_protocol::ModelListQuery>,
+    /// A new chat was just opened: with no model in its list, the servers are
+    /// asked again, once ([`Self::look_for_model`]).
+    looks_for_model: bool,
+    /// [`ComposerEvent::NoModelChosen`] was said, and is not taken back yet.
+    said_no_model: bool,
     /// The chat, model and new chat's folder the options shown answered
     /// ([`Self::options_key`]): Regenerate and the other agent-chat rules
     /// follow the options of the chat and model on screen, and a folder's
@@ -962,6 +975,9 @@ pub struct ComposerStore {
     pub skill_results: Vec<SkillSummary>,
     /// The query each list answers, once it has answered.
     searched: [Option<String>; 5],
+    search_states: [SearchState; 5],
+    /// The read of [`Self::prompts`]: until it is answered they are none.
+    prompts_state: SearchState,
     pub attachments: Vec<Attachment>,
     /// Files still being read or uploaded when their draft was taken
     /// ([`Self::take_draft`]): their upload lands here, and they go back
@@ -1037,10 +1053,9 @@ pub struct ComposerStore {
     temporary: bool,
     aside: Option<aside::Aside>,
     outside: Option<aside::Outside>,
-    /// What the stored draft holds is not known: its read failed. This
-    /// composer then writes no draft at all (not while open, not on
-    /// leaving): the stored draft stays as it was, and a chat opened again
-    /// reads it afresh.
+    /// What the stored draft holds is not known: its read failed. Nothing is
+    /// written over it meanwhile. It is read again ([`Self::read_again`]), and
+    /// what was typed until then goes below it.
     draft_unknown: bool,
     /// The draft read still on its way (its number), until it lands or
     /// fails: the composer takes no input and sends nothing until then.
@@ -1098,9 +1113,19 @@ pub struct CompositionTicket {
     round: u64,
 }
 
+/// What the last search for a list says of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchState {
+    Searching,
+    #[default]
+    Answered,
+    /// Whether something matches is not known; typing on asks again.
+    Failed,
+}
+
 /// Which list a search fills.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Search {
+pub enum Search {
     Mentions = 0,
     Context = 1,
     Skills = 2,
@@ -1140,6 +1165,8 @@ impl ComposerStore {
             models_for: None,
             picker_list: None,
             list_failed: None,
+            looks_for_model: false,
+            said_no_model: false,
             options_for: None,
             mention_route: None,
             _mention_route: None,
@@ -1170,6 +1197,8 @@ impl ComposerStore {
             context_results: vec![],
             skill_results: vec![],
             searched: [None, None, None, None, None],
+            search_states: Default::default(),
+            prompts_state: SearchState::default(),
             attachments: vec![],
             parked: vec![],
             web_search: false,
@@ -1277,12 +1306,10 @@ impl ComposerStore {
 
     // ── Models and options ──────────────────────────────────────────────
 
-    /// The model new turns use: the account's selection, else the first
-    /// model offered, which is what the daemon runs a turn with when none
-    /// is selected (right after sign-in nothing is, until the first send).
-    /// The composer shows that model rather than "Choose a model". A chat
-    /// with a model of its own shows none its list does not name
-    /// ([`Self::keeps_own_model`]).
+    /// The model new turns use, as the daemon says it for this chat: its own
+    /// pick, the account's selection or its default. None where the daemon
+    /// has none, such as while Open WebUI's models can't be read: the first
+    /// one listed may be another service's, and nobody chose it.
     pub fn selected_model(&self) -> Option<&ModelSummary> {
         let list = self.models.as_ref()?;
         // A new chat in a folder starts on the folder's model.
@@ -1297,16 +1324,11 @@ impl ComposerStore {
         list.selected_id
             .as_deref()
             .and_then(|id| find_model(list, id))
-            .or_else(|| {
-                (!self.keeps_own_model())
-                    .then(|| list.models.first())
-                    .flatten()
-            })
     }
 
-    /// Whether the first model offered may not stand in for one the list
-    /// does not name: in an open chat, and in a new one with a pick (its
-    /// `revision`). Theirs may be gone, and that one another service's.
+    /// Whether a turn may go without a model though the list names none: in an
+    /// open chat, and in a new one with a pick (its `revision`). Theirs may be
+    /// gone, and the daemon says so.
     fn keeps_own_model(&self) -> bool {
         self.chat_id().is_some() || self.models.as_ref().is_some_and(|l| l.revision > 0)
     }
@@ -1329,17 +1351,6 @@ impl ComposerStore {
     /// session: what every new turn waits for.
     pub fn list_answered(&self) -> bool {
         self.models_for.as_ref() == Some(&self.list_query())
-    }
-
-    /// Send, or a follow-up, while the open chat's list read has failed:
-    /// asks for it again. One still on its way is waited for.
-    pub fn ask_list_again(&mut self, cx: &mut Context<Self>) {
-        if self.channel.is_none()
-            && !self.list_answered()
-            && self.list_failed.as_ref() == Some(&self.list_query())
-        {
-            self.refresh_models(cx);
-        }
     }
 
     /// Whether the options shown are the answer for the chat and model on
@@ -1368,6 +1379,31 @@ impl ComposerStore {
     /// its own answer, never another chat's, model's or daemon session's.
     pub fn answered_options(&self) -> Option<&ComposerOptions> {
         (self.channel.is_some() || self.options_answered()).then_some(&self.options)
+    }
+
+    /// The model's name for the empty message box, or a Hermes bot's title, with
+    /// Settings › Chats › Show Model Name in Message Box on: the core's, once
+    /// it is for the chat and model on screen.
+    pub fn placeholder_name(&self) -> Option<&str> {
+        let named = self.prefs.show_model_name && self.channel.is_none();
+        self.answered_options()
+            .filter(|_| named)?
+            .placeholder_name
+            .as_deref()
+    }
+
+    /// Chat `id` changed (none: any may have). A Hermes bot's title comes with
+    /// the options, and only with them.
+    pub fn chats_changed(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let open = self.chat_id();
+        let bot = self.selected_model().is_some_and(is_hermes_agent);
+        if self.prefs.show_model_name
+            && bot
+            && open.is_some()
+            && (id.is_none() || id == open.as_deref())
+        {
+            self.refresh_options(cx);
+        }
     }
 
     /// Whether a voice call can start with the model shown: its options
@@ -1506,6 +1542,10 @@ impl ComposerStore {
                     Ok(list) => {
                         s.set_models(list, query, seq, cx);
                         s.refresh_options(cx);
+                        if std::mem::take(&mut s.looks_for_model) {
+                            s.look_for_model(cx);
+                        }
+                        s.model_may_have_come(cx);
                     }
                     Err(e) => {
                         log::warn!("models.list: {e}");
@@ -1569,10 +1609,7 @@ impl ComposerStore {
     pub fn picker_opened(&mut self, cx: &mut Context<Self>) {
         self.picker_list = None;
         self.keep_picker_list();
-        let read = self
-            .rpc
-            .call::<methods::ModelsRefresh>(&conduit_protocol::RefreshModels { asked: false });
-        cx.background_spawn(read).detach();
+        self.ask_servers_for_models(false, cx);
         self.refresh_models(cx);
         self.refresh_model_options(cx);
         self.refresh_approval_mode(cx);
@@ -2135,6 +2172,7 @@ impl ComposerStore {
         self.arg_results = None;
         for slot in [Search::HermesPaths, Search::HermesArgs] {
             self.searched[slot as usize] = None;
+            self.search_states[slot as usize] = SearchState::default();
             self._searches[slot as usize] = None;
         }
     }
@@ -2155,6 +2193,8 @@ impl ComposerStore {
         self.hermes_catalog_round += 1;
         if self.prompts_hermes {
             self.prompts = None;
+            // Read anew with the next letter typed: not known until then.
+            self.prompts_state = SearchState::Searching;
             self.hermes_commands.clear();
         }
         if self.options.hermes_paths {
@@ -2186,6 +2226,21 @@ impl ComposerStore {
             .as_ref()
             .filter(|(answered, _)| *answered == key)
             .map(|(_, list)| list)
+    }
+
+    /// Whether the gateway may have something for the command words `text`,
+    /// which it is being asked for: not once it had nothing for the words
+    /// typed before after the same command. Those are just words, and a menu
+    /// would come and go with every letter of them.
+    pub fn may_complete_hermes_args(&self, text: &str) -> bool {
+        // Of a [`Self::hermes_key`]: the chat, and the command by itself.
+        fn command(key: &str) -> Option<(&str, &str)> {
+            let (chat, words) = key.split_once('\u{1f}')?;
+            Some((chat, words.split_whitespace().next().unwrap_or_default()))
+        }
+        !self.arg_results.as_ref().is_some_and(|(asked, list)| {
+            list.items.is_empty() && command(asked) == command(&self.hermes_key(text))
+        })
     }
 
     // ── Hermes: commands, completions, approval mode ───────────────────
@@ -2242,7 +2297,9 @@ impl ComposerStore {
                 let asked = s.searched[Search::HermesArgs as usize]
                     .clone()
                     .unwrap_or_default();
-                s.arg_results = Some((asked, list));
+                // The empty list of a failed one is no answer.
+                let answered = s.search_state(Search::HermesArgs) == SearchState::Answered;
+                s.arg_results = answered.then_some((asked, list));
             },
         );
     }
@@ -2768,6 +2825,7 @@ impl ComposerStore {
             return;
         }
         self.prompts = Some(vec![]);
+        self.prompts_state = SearchState::Searching;
         self.prompts_hermes = hermes;
         self.prompts_connection = hermes.then(|| hermes_connection.clone()).flatten();
         let scope = self.scope;
@@ -2790,12 +2848,14 @@ impl ComposerStore {
                     match result {
                         Ok(catalog) => {
                             s.prompts = Some(hermes_prompts(&catalog));
+                            s.prompts_state = SearchState::Answered;
                             s.hermes_commands = catalog.commands;
                             s.hermes_commands_failed = false;
                         }
                         Err(e) => {
                             log::info!("hermes.catalog: {e}");
                             s.prompts = None;
+                            s.prompts_state = SearchState::Failed;
                             s.hermes_commands.clear();
                             s.hermes_commands_failed = true;
                         }
@@ -2816,10 +2876,14 @@ impl ComposerStore {
                     return;
                 }
                 match result {
-                    Ok(list) => s.prompts = Some(list.prompts),
+                    Ok(list) => {
+                        s.prompts = Some(list.prompts);
+                        s.prompts_state = SearchState::Answered;
+                    }
                     Err(e) => {
                         log::info!("prompts.list: {e}");
                         s.prompts = None;
+                        s.prompts_state = SearchState::Failed;
                     }
                 }
                 cx.notify();
@@ -2894,6 +2958,14 @@ impl ComposerStore {
         );
     }
 
+    pub fn search_state(&self, search: Search) -> SearchState {
+        self.search_states[search as usize]
+    }
+
+    pub fn prompts_state(&self) -> SearchState {
+        self.prompts_state
+    }
+
     /// Asks `M` 150 ms after `query` last changed, and keeps its answer.
     /// Replacing the task drops a search still waiting: only the query
     /// typed last is asked, once its pause is over. A failed one empties
@@ -2916,6 +2988,7 @@ impl ComposerStore {
             return;
         }
         self.searched[slot] = Some(query.to_string());
+        self.search_states[slot] = SearchState::Searching;
         let rpc = self.rpc.clone();
         let scope = self.scope;
         self._searches[slot] = Some(cx.spawn(
@@ -2929,9 +3002,13 @@ impl ComposerStore {
                         return;
                     }
                     match result {
-                        Ok(r) => keep(s, r),
+                        Ok(r) => {
+                            s.search_states[slot] = SearchState::Answered;
+                            keep(s, r)
+                        }
                         Err(e) => {
                             log::info!("composer search: {e}");
+                            s.search_states[slot] = SearchState::Failed;
                             keep(s, M::Result::default());
                             // The same query may be asked again.
                             s.searched[slot] = None;
@@ -4424,6 +4501,20 @@ impl ComposerStore {
         }
     }
 
+    /// The options of a message that is not the composer's own, as a suggested
+    /// follow-up is: the chat's model, tools and switches, with nothing of what
+    /// the composer holds for its next message.
+    pub fn words_alone(&self) -> TurnOptions {
+        TurnOptions {
+            model: self.selected_model().map(|m| m.id.clone()),
+            knowledge: vec![],
+            context: vec![],
+            file_ids: vec![],
+            compare_models: vec![],
+            ..self.turn_options(vec![])
+        }
+    }
+
     /// Compare Models: the models the next message goes to, the one it goes
     /// to first, each once; none unless at least two answer. Never beside a
     /// coding agent, which answers alone.
@@ -4446,6 +4537,7 @@ impl ComposerStore {
     /// Compare Models: the next message is also answered by `model`, side by
     /// side with the others chosen; chosen again, it no longer is.
     pub fn toggle_compare_with(&mut self, model: ModelSummary, cx: &mut Context<Self>) {
+        self.chosen_to_compare(&model);
         match self.compare_with.iter().position(|m| m.id == model.id) {
             Some(at) => {
                 self.compare_with.remove(at);
@@ -4591,6 +4683,7 @@ impl ComposerStore {
                                 s.draft_model = found.model_ids.first().cloned();
                                 s.refresh_options(cx);
                                 s.follow_model_options(cx);
+                                s.model_may_have_come(cx);
                             }
                             Err(e) => log::info!("folders.draftModel: {e}"),
                         }
@@ -4697,6 +4790,7 @@ impl ComposerStore {
     /// follows it, and its list is read again under the new id (the daemon
     /// moved the chat's pick with it).
     pub fn rekey_chat(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        self.owed.rekey(from, to);
         // A followed chat (Quick Ask's) moves the same way.
         if self.draft.is_none() && self.followed_chat.as_deref() == Some(from) {
             self.followed_chat = Some(to.to_string());
@@ -4718,7 +4812,6 @@ impl ComposerStore {
             chat_id: Some(to.to_string()),
             folder_id: draft.folder_id.clone(),
         };
-        self.owed.rekey(draft, moved.clone());
         self.draft = Some(moved);
         self.follow_moved_queries(from, to);
         if self.channel.is_none() {
@@ -4840,17 +4933,20 @@ impl ComposerStore {
         if same {
             return;
         }
+        let outside = self.from_outside();
         self.leave_outside(text, cx);
-        // Left while its read is on its way, or unknown: nothing is
-        // written, and the stored draft stays as it was (what was typed
-        // then is not kept).
+        // Left while its read is on its way: the stored draft stays as it was
+        // (the field took no typing).
         if let Some(old) = self.draft.take()
             && self.draft_reading.is_none()
             && self.may_store(text)
             && text != self.draft_saved
-            && !self.draft_unknown
         {
-            self.save_now(&old, text, cx);
+            if !self.draft_unknown {
+                self.save_now(&old, text, cx);
+            } else if !outside {
+                self.save_below(old, text, cx);
+            }
         }
         self._draft = None;
         self._draft_read = None;
@@ -4880,6 +4976,7 @@ impl ComposerStore {
             self.resolve_draft_model(folder, cx);
         }
         cx.emit(ComposerEvent::DraftSwitched);
+        self.looks_for_model = !opened;
         // The chat's coding agents, whether it is one's (Regenerate and
         // Edit follow it) and the agent it was saved with are the new
         // chat's. Asked even while the first list is on its way: that one
@@ -4892,6 +4989,7 @@ impl ComposerStore {
         {
             self.read_draft(key, cx);
         }
+        self.put_unsent_back(cx);
     }
 
     fn read_draft(&mut self, key: DraftKey, cx: &mut Context<Self>) {
@@ -4920,6 +5018,7 @@ impl ComposerStore {
                         (_, Err(e)) => {
                             log::warn!("drafts.get: {e}");
                             s.draft_unknown = true;
+                            s.read_again(cx);
                         }
                         // Read for a composition started over since (shared
                         // text started fresh): it lands nowhere, and the
@@ -4927,6 +5026,7 @@ impl ComposerStore {
                         _ => s.draft_unknown = true,
                     }
                     s.end_draft_read(cx);
+                    s.put_unsent_back(cx);
                 });
             },
         ));
@@ -4977,7 +5077,9 @@ impl ComposerStore {
     /// chat's, for [`Self::put_draft_back`].
     pub fn clear_draft(&mut self, cx: &mut Context<Self>) -> Option<(DraftKey, String)> {
         self._draft = None;
-        self._draft_read = None;
+        if !self.draft_unknown {
+            self._draft_read = None;
+        }
         self.end_draft_read(cx);
         let stored = std::mem::take(&mut self.draft_saved);
         // Unknown, the stored draft is left as it is: never cleared unseen.
@@ -5115,6 +5217,10 @@ impl ComposerStore {
             .find(|a| a.held_id().as_ref() == Some(held))
             .map(|a| a.local_id)
         else {
+            let refusal = UploadError::from_rpc(e);
+            if refusal.reason.as_deref() == Some("heldFileGone") {
+                self.gone_from_unsent(held, &refusal.message);
+            }
             return false;
         };
         let mut refusal = UploadError::from_rpc(e);
@@ -5260,6 +5366,8 @@ impl ComposerStore {
         self.context_results.clear();
         self.skill_results.clear();
         self.searched = [None, None, None, None, None];
+        self.search_states = Default::default();
+        self.prompts_state = SearchState::default();
         // Held copies only: a LibreChat copy is the last account's, and its
         // id is never sent once another account is in use.
         let held = self
@@ -5284,7 +5392,7 @@ impl ComposerStore {
         self.code_interpreter = false;
         self.draft = None;
         (self.asked_temporary, self.temporary) = (None, true);
-        self.owed.forget();
+        self.drop_owed(cx);
         self.drop_aside(cx);
         self.new_chat_folder = None;
         self.draft_saved = String::new();
@@ -5484,28 +5592,6 @@ pub fn mentions_in(
         .collect()
 }
 
-/// The most of a model's name the empty message box shows, in characters
-/// as a reader counts them (mobile's `kChatComposerPlaceholderMaxNameLength`).
-pub const PLACEHOLDER_NAME_MAX: usize = 24;
-
-/// `name` as the empty message box names the model (mobile's
-/// `chatComposerPlaceholder`): its runs of white space as one space, and a
-/// name past [`PLACEHOLDER_NAME_MAX`] characters cut to one less and an
-/// ellipsis. None for a name with nothing to show.
-pub fn placeholder_model_name(name: &str) -> Option<String> {
-    use unicode_segmentation::UnicodeSegmentation as _;
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() {
-        return None;
-    }
-    let graphemes: Vec<&str> = name.graphemes(true).collect();
-    if graphemes.len() <= PLACEHOLDER_NAME_MAX {
-        return Some(name);
-    }
-    let kept = graphemes[..PLACEHOLDER_NAME_MAX - 1].concat();
-    Some(format!("{}\u{2026}", kept.trim_end()))
-}
-
 /// What Regenerate With offers under an answer, by id and name: the models
 /// of `list`, less the Hermes agents. An answer that offers it is not a
 /// Hermes chat's, and a regenerate runs on its chat's own server, which knows
@@ -5528,27 +5614,6 @@ pub fn find_model<'a>(list: &'a ModelList, id: &str) -> Option<&'a ModelSummary>
 /// LibreChat's, which have rules of their own.
 pub fn beyond_account_rights(model: &ModelSummary) -> bool {
     model.from_device || is_hermes_agent(model) || model.id.starts_with("librechat:")
-}
-
-/// An answer's model, `id`, as its header names it: as the picker names it
-/// (a coding agent as "Codex · gpt-5.1", even once its terminal no longer
-/// offers it); else by the name the answer kept when it was written
-/// (`fallback`, a Hermes answer's agent id after a confirmed model switch,
-/// as the phone's header falls back to it); else as it is. A Hermes agent's
-/// id is the same on every connection: there the kept name comes first, unless
-/// it is only the id.
-pub fn answer_model_name(list: Option<&ModelList>, id: &str, fallback: Option<&str>) -> String {
-    let kept = fallback.map(str::trim).filter(|f| !f.is_empty());
-    if let Some(kept) = kept.filter(|kept| is_hermes_agent_id(id) && *kept != id) {
-        return kept.to_string();
-    }
-    list.and_then(|list| {
-        find_model(list, id)
-            .map(|m| m.name.clone())
-            .or_else(|| list.agent_names.get(id).cloned())
-    })
-    .or_else(|| kept.map(str::to_string))
-    .unwrap_or_else(|| id.to_string())
 }
 
 /// How a model is named on screen: with its direct connection, when it
@@ -5593,38 +5658,6 @@ pub fn picker_row_name(model: &ModelSummary) -> String {
 /// Apple adapter lists (`apple_on_device` among its capabilities).
 pub fn is_apple_on_device(model: &ModelSummary) -> bool {
     model.connection.is_some() && model.capabilities.iter().any(|c| c == "apple_on_device")
-}
-
-/// What the core says of `model`, in the app's language: of the Hermes agent it
-/// offers itself (`kHermesDefaultModelId`) and of Apple's models.
-fn core_description(model: &ModelSummary, l10n: &crate::l10n::L10n) -> Option<String> {
-    if model.id == "hermes:agent:default" {
-        Some(l10n.model_picker_hermes_subtitle())
-    } else if is_apple_on_device(model) {
-        Some(l10n.model_picker_apple_on_device_subtitle())
-    } else if model.connection.is_some() && model.capabilities.iter().any(|c| c == "apple_pcc") {
-        Some(l10n.model_picker_apple_pcc_subtitle())
-    } else {
-        None
-    }
-}
-
-/// `model`'s description, as the `@` menu shows it ([`core_description`]).
-pub fn model_description(model: &ModelSummary, l10n: &crate::l10n::L10n) -> String {
-    core_description(model, l10n)
-        .or_else(|| model.description.clone())
-        .unwrap_or_default()
-}
-
-/// The line under `model`'s name in the picker: where it runs, as on the phone
-/// (Apple's model, a coding agent, a device's model), else its connection.
-pub fn picker_row_line(model: &ModelSummary, l10n: &crate::l10n::L10n) -> String {
-    if is_apple_on_device(model) {
-        return l10n.desktop_apple_on_this_mac();
-    }
-    model_place(model)
-        .or_else(|| model.connection.clone())
-        .unwrap_or_default()
 }
 
 /// The list an open picker keeps, and whose it is.
@@ -5721,40 +5754,6 @@ pub fn picker_rows(
         agents_section(&mut rows, agents);
     }
     rows
-}
-
-/// Models whose name, id, or a line the picker or the `@` menu shows with them
-/// matches `query` (a server's own description of one doesn't count): those
-/// that start with it first, and last those only a line names.
-pub fn match_models<'a>(
-    query: &str,
-    models: &'a [ModelSummary],
-    limit: usize,
-    l10n: &crate::l10n::L10n,
-) -> Vec<&'a ModelSummary> {
-    let query = query.to_lowercase();
-    let (mut starts, mut contains, mut beside) = (vec![], vec![], vec![]);
-    for m in models {
-        let (name, id) = (m.name.to_lowercase(), m.id.to_lowercase());
-        if name.starts_with(&query) || id.starts_with(&query) {
-            starts.push(m);
-        } else if name.contains(&query) || id.contains(&query) {
-            contains.push(m);
-        } else if m
-            .connection
-            .iter()
-            .cloned()
-            .chain([picker_row_line(m, l10n)])
-            .chain(core_description(m, l10n))
-            .any(|at| at.to_lowercase().contains(&query))
-        {
-            beside.push(m);
-        }
-    }
-    starts.extend(contains);
-    starts.extend(beside);
-    starts.truncate(limit);
-    starts
 }
 
 /// A Hermes catalog's `/` commands as the menu lists prompts: `/name`,
@@ -5916,6 +5915,7 @@ mod tests {
     fn summary(id: &str, pinned: bool) -> ModelSummary {
         ModelSummary {
             from_device: false,
+            comparable: false,
             id: id.into(),
             name: id.into(),
             description: None,
@@ -6092,58 +6092,6 @@ mod tests {
                 .any(|r| matches!(r, PickerRow::Model(m) if m.id == "hidden")),
             "{rows:?}"
         );
-    }
-
-    #[test]
-    fn an_answer_falls_back_to_the_name_it_kept_for_a_model_not_on_offer() {
-        let mut list = laid_out();
-        list.models[1].name = "Basil 7B".into();
-        // On offer: as the picker names it, whatever the answer kept.
-        assert_eq!(
-            answer_model_name(Some(&list), "b", Some("Older Name")),
-            "Basil 7B"
-        );
-        // Not on offer (a Hermes agent id after a confirmed switch): the
-        // name the answer kept.
-        let agent_id = "hermes:agent:desktop:7f3a9c";
-        assert_eq!(
-            answer_model_name(Some(&list), agent_id, Some(" Demo Model Large ")),
-            "Demo Model Large"
-        );
-        assert_eq!(
-            answer_model_name(None, agent_id, Some("Demo Model Large")),
-            "Demo Model Large"
-        );
-        // Nothing kept: the id as it is.
-        assert_eq!(
-            answer_model_name(Some(&list), agent_id, Some("  ")),
-            agent_id
-        );
-        assert_eq!(answer_model_name(Some(&list), agent_id, None), agent_id);
-    }
-
-    #[test]
-    fn the_message_box_names_a_model_in_at_most_24_characters() {
-        assert_eq!(placeholder_model_name("  "), None);
-        assert_eq!(
-            placeholder_model_name(" Kestrel\n  8B ").as_deref(),
-            Some("Kestrel 8B")
-        );
-        let exact = "a".repeat(24);
-        assert_eq!(
-            placeholder_model_name(&exact).as_deref(),
-            Some(exact.as_str())
-        );
-        // Cut to 23 and an ellipsis, with no space before it.
-        assert_eq!(
-            placeholder_model_name("Harbour Pilot Assistant Long Edition").as_deref(),
-            Some("Harbour Pilot Assistant\u{2026}")
-        );
-        // A flag is one character, as a reader counts it.
-        let flags = "\u{1F1F3}\u{1F1F4}".repeat(30);
-        let shown = placeholder_model_name(&flags).unwrap();
-        assert_eq!(shown.chars().filter(|c| *c == '\u{2026}').count(), 1);
-        assert_eq!(shown.chars().count(), 23 * 2 + 1);
     }
 
     #[test]
@@ -6375,6 +6323,7 @@ mod tests {
     pub(super) fn model(id: &str, name: &str) -> ModelSummary {
         ModelSummary {
             from_device: false,
+            comparable: false,
             id: id.into(),
             name: name.into(),
             description: None,
@@ -6568,6 +6517,7 @@ mod tests {
         };
         let model = |id: &str, name: &str| conduit_protocol::ModelSummary {
             from_device: false,
+            comparable: false,
             id: id.into(),
             name: name.into(),
             description: None,
@@ -6877,7 +6827,7 @@ mod tests {
             .count()
     }
 
-    fn events(
+    pub(super) fn events(
         store: &Entity<ComposerStore>,
         cx: &mut TestAppContext,
     ) -> Arc<Mutex<Vec<ComposerEvent>>> {
@@ -7162,7 +7112,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(*asked.lock().unwrap(), Vec::<String>::new());
         store.read_with(cx, |s, _| assert_eq!(s.files(), Files::Unknown));
-        store.update(cx, |s, cx| s.ask_list_again(cx));
+        store.update(cx, |s, cx| s.ask_list_again(true, cx));
         cx.run_until_parked();
         assert_eq!(*asked.lock().unwrap(), vec!["Tide table.txt".to_string()]);
     }
@@ -8290,37 +8240,6 @@ mod tests {
         assert_eq!(lists.last().expect("a list")["temporary"], false);
     }
 
-    /// Right after sign-in the daemon has selected nothing yet and runs the
-    /// first turn with the first model offered: the composer names that
-    /// model instead of asking to choose one.
-    #[gpui_kit::test]
-    fn with_nothing_selected_the_first_model_is_the_one_in_use(cx: &mut TestAppContext) {
-        let daemon = FakeDaemon::new();
-        daemon.returns::<methods::ModelsList>(ModelList {
-            models: vec![model("k", "Kestrel"), model("b", "B")],
-            selected_id: None,
-            ..Default::default()
-        });
-        daemon.on::<methods::ComposerOptions>(verdicts_with(ComposerOptions::default()));
-        let store = store(&daemon, Arc::default(), cx);
-        store.update(cx, |s, cx| s.refresh_models(cx));
-        cx.run_until_parked();
-        store.read_with(cx, |s, _| {
-            assert_eq!(s.selected_model().map(|m| m.id.as_str()), Some("k"));
-        });
-        // A selection the list no longer has falls back the same way.
-        daemon.returns::<methods::ModelsList>(ModelList {
-            models: vec![model("b", "B")],
-            selected_id: Some("gone".into()),
-            ..Default::default()
-        });
-        store.update(cx, |s, cx| s.refresh_models(cx));
-        cx.run_until_parked();
-        store.read_with(cx, |s, _| {
-            assert_eq!(s.selected_model().map(|m| m.id.as_str()), Some("b"));
-        });
-    }
-
     /// An open chat whose list shows none (its model is gone): no other model
     /// is shown or named, and the daemon answers for the turn.
     #[gpui_kit::test]
@@ -8349,15 +8268,18 @@ mod tests {
         });
     }
 
-    /// A new chat whose picked model is gone (its list has a pick and shows
-    /// none) names no other either; one with no pick shows the first.
+    /// A new chat whose list shows no model names none of those listed: one
+    /// whose pick is gone sends all the same, and hears why; one with no pick
+    /// waits for one.
     #[gpui_kit::test]
     fn a_new_chat_whose_pick_is_gone_names_none(cx: &mut TestAppContext) {
-        for (revision, shown) in [(0, Some("k")), (3, None)] {
+        for (selected, revision, sends) in
+            [(None, 0, false), (Some("gone"), 0, false), (None, 3, true)]
+        {
             let daemon = FakeDaemon::new();
             daemon.returns::<methods::ModelsList>(ModelList {
                 models: vec![model("k", "Kestrel")],
-                selected_id: None,
+                selected_id: selected.map(str::to_string),
                 revision,
                 ..Default::default()
             });
@@ -8366,9 +8288,22 @@ mod tests {
             store.update(cx, |s, cx| s.refresh_models(cx));
             cx.run_until_parked();
             store.read_with(cx, |s, _| {
-                assert_eq!(s.selected_model().map(|m| m.id.as_str()), shown);
+                assert_eq!(s.selected_model(), None);
+                assert_eq!(s.can_name_model(), sends);
+                assert_eq!(s.turn_options(vec![]).model, None);
+            });
+            // Picking one sends on it.
+            daemon.returns::<methods::ModelsSelect>(ModelList {
+                models: vec![model("k", "Kestrel")],
+                selected_id: Some("k".into()),
+                revision: revision + 1,
+                ..Default::default()
+            });
+            store.update(cx, |s, cx| s.select_model("k", cx));
+            cx.run_until_parked();
+            store.read_with(cx, |s, _| {
                 assert!(s.can_name_model());
-                assert_eq!(s.turn_options(vec![]).model.as_deref(), shown);
+                assert_eq!(s.turn_options(vec![]).model.as_deref(), Some("k"));
             });
         }
     }

@@ -1340,7 +1340,15 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     shown: true,
   ),
   'terminalShells': const TerminalShells(
-    shells: <TerminalShellDto>[TerminalShellDto(id: 's-1')],
+    shells: <TerminalShellDto>[
+      TerminalShellDto(id: 's-1'),
+      TerminalShellDto(
+        id: 's-2',
+        chatId: 'chat-1',
+        chatTitle: 'Tide tables',
+        chatKind: TerminalShellChat.saved,
+      ),
+    ],
   ),
   'terminalShellRef': const TerminalShellRef(handle: 'h1', shellId: 's-1'),
   'terminalHandleRef': const TerminalHandleRef(handle: 'h1'),
@@ -2409,6 +2417,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     modelId: 'fake-model',
     chatId: 'chat-1',
   ),
+  'dictationTargetNote': const DictationTarget(note: true),
   'dictationStatus': const DictationStatus(
     engine: 'server',
     serverAvailable: true,
@@ -2797,6 +2806,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     timestampMs: 1758412800000,
     model: 'llama3.2:1b',
     modelName: 'Llama 3.2 1B',
+    displayName: 'Llama 3.2 1B',
     openWebUiLinks: true,
     blocks: <MessageBlockDto>[
       MessageBlockDto(
@@ -3174,6 +3184,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
         role: 'user',
         content: 'How does the outbox order writes?',
         questionActions: ['copy'],
+        timeLineMs: 1700000000000,
         timestampMs: 1758412700000,
       ),
     ],
@@ -3312,6 +3323,17 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   ),
   // `chat` stays on the wire as null rather than being left out.
   'chatResultMissing': const ChatResult(),
+  'answerNamesQuery': const AnswerNamesQuery(
+    chatId: 'chat-1',
+    answers: <AnswerToName>[
+      AnswerToName(model: 'juniper-7b', modelName: 'Older Name'),
+    ],
+  ),
+  'answerToName': const AnswerToName(model: 'juniper-7b'),
+  'answerNames': const AnswerNames(
+    names: <String>['Juniper'],
+    written: <String, String>{'a2': 'Cedar'},
+  ),
   'chatOlderResult': const ChatOlderResult(
     messages: <ChatMessageDto>[
       ChatMessageDto(
@@ -3721,6 +3743,13 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     baseUrl: 'https://embed.conduit.local/',
   ),
   'madeArtifact': const MadeArtifactDto(id: 'artifact-1', title: 'Gift card'),
+  'madeItem': const MadeItemDto(
+    kind: MadeItemKindDto.canvas,
+    id: 'canvas-1',
+    title: 'Harbour plan',
+    opens: true,
+    webAddress: 'https://chat.example.com/canvases/canvas-1',
+  ),
   'artifactDocumentQuery': const ArtifactDocumentQuery(
     artifact: MadeArtifactDto(id: 'artifact-1', title: 'Gift card'),
     theme: 'dark',
@@ -4195,6 +4224,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     items: <AccessPrincipal>[
       AccessPrincipal(type: 'group', id: 'group-1', name: 'Gardeners'),
     ],
+    notReached: <String>['user'],
   ),
   'modelListFeatured': const ModelList(
     models: <ModelSummary>[
@@ -4603,6 +4633,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     messageId: 'msg-a1',
     model: 'fake-model',
     companionIds: <String>['msg-b1'],
+    displayNames: <String, String>{'msg-a1': 'Fake', 'msg-b1': 'Fake B'},
   ),
   'handoffRequest': const HandoffRequest(
     requestId: 'handoff-1',
@@ -5109,6 +5140,17 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     kind: MessageBlockKind.madeArtifacts,
     madeArtifacts: <MadeArtifactDto>[
       MadeArtifactDto(id: 'artifact-1', title: 'Gift card'),
+    ],
+  ),
+  'messageBlockMadeItems': const MessageBlockDto(
+    kind: MessageBlockKind.madeItems,
+    madeItems: <MadeItemDto>[
+      MadeItemDto(
+        kind: MadeItemKindDto.note,
+        id: 'note-1',
+        title: 'Tide times',
+        opens: true,
+      ),
     ],
   ),
   'hermesError': const HermesErrorDto(

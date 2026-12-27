@@ -12,6 +12,8 @@ import 'package:conduit_core/features/chat/providers/attached_files_provider.dar
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
 import 'package:conduit_core/features/chat/models/chat_context_attachment.dart';
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
+import 'package:conduit_core/features/chat/services/chat_draft_queue.dart';
+import 'package:conduit_core/features/chat/services/chat_message_actions.dart';
 import 'package:conduit_core/features/chat/services/historical_message_regeneration.dart';
 import 'package:conduit_core/features/direct_connections/models/direct_completion.dart';
 import 'package:conduit_core/features/direct_connections/models/direct_connection_profile.dart';
@@ -33,6 +35,7 @@ import 'package:conduit_core/models/model.dart';
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/models/user.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
+import 'package:conduit_core/providers/account_change_chats.dart' show asToldTo;
 import 'package:conduit_core/providers/account_change_reset.dart';
 import 'package:conduit_core/providers/answering_chats.dart';
 import 'package:conduit_core/providers/app_providers.dart';
@@ -44,9 +47,13 @@ import 'package:conduit_core/services/worker_manager.dart';
 import 'package:conduit_core/sync/id_remapper.dart';
 import 'package:conduit_core/sync/sync_engine.dart';
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
+
+part 'direct_send_changed_meanwhile_cases.dart';
+part 'direct_send_first_waits_cases.dart';
 
 final class _OpenDatabaseAccess extends OpenWebUiDatabaseAccessNotifier {
   @override
@@ -69,10 +76,14 @@ base class _WaitingAdapter implements DirectProviderAdapter {
       StreamController<DirectStreamEvent>();
   Completer<void> done = Completer<void>();
   final requests = <DirectCompletionRequest>[];
+  final addresses = <String>[];
   var runs = 0;
 
   /// Completes when the current reply is asked for.
   Completer<void> asked = Completer<void>();
+
+  /// What it lists once the test lets it.
+  Completer<List<DirectRemoteModel>>? listing;
 
   void prepareNextRun() {
     events = StreamController<DirectStreamEvent>();
@@ -88,7 +99,7 @@ base class _WaitingAdapter implements DirectProviderAdapter {
   @override
   Future<List<DirectRemoteModel>> listModels(
     DirectConnectionProfile profile,
-  ) async => const [];
+  ) async => await listing?.future ?? const [];
 
   @override
   Future<DirectConnectionProbe> probe(DirectConnectionProfile profile) async =>
@@ -101,6 +112,7 @@ base class _WaitingAdapter implements DirectProviderAdapter {
   ) {
     runs++;
     requests.add(request);
+    addresses.add(profile.baseUrl);
     if (!asked.isCompleted) asked.complete();
     return DirectCompletionRun(
       id: 'run-$runs',
@@ -173,6 +185,8 @@ ProviderContainer _directContainer(
   Future<List<int>> Function()? trustKey,
   _Account? account,
   bool drawsOnOpenRouter = false,
+  ChatMessagesNotifier Function()? messages,
+  void Function()? onQueueGoes,
 }) {
   final profile = DirectConnectionProfile(
     id: 'profile-one',
@@ -213,6 +227,23 @@ ProviderContainer _directContainer(
         directHistoryPolicyProvider.overrideWith(_SyncWithOpenWebUiPolicy.new),
       ],
       socketServiceProvider.overrideWithValue(null),
+      if (messages != null) chatMessagesProvider.overrideWith(messages),
+      if (onQueueGoes != null)
+        chatDraftQueueSendProvider.overrideWithValue((
+          ref,
+          text,
+          fileIds, {
+          required attachmentStates,
+          toolIds,
+          contextAttachments,
+          onAssistantPlaceholderCreated,
+          onCommitted,
+          agreed,
+          askedBy,
+        }) {
+          onQueueGoes();
+          return durableSend(ref, text, fileIds, onCommitted: onCommitted);
+        }),
       selectedModelProvider.overrideWith(() => _FixedSelectedModel(model)),
       reviewerModeProvider.overrideWithValue(false),
       directConnectionProfilesProvider.overrideWith(
@@ -279,6 +310,16 @@ bool _answering(ProviderContainer container, Conversation chat) =>
     conversationIsAmong(chat, container.read(answeringChatIdsProvider));
 
 void main() {
+  // Many short apps follow each other here, each with stores of its own.
+  late bool warned;
+  setUpAll(() {
+    warned = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  });
+  tearDownAll(
+    () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warned,
+  );
+
   setUp(() => PreferencesStore.debugOverride(InMemoryKeyValueStore()));
   tearDown(PreferencesStore.debugReset);
 
@@ -315,6 +356,9 @@ void main() {
     check(steps).deepEquals(['placeholder', 'started']);
     check(_answering(container, chat)).isFalse();
   });
+
+  group('while it is prepared,', _changedMeanwhileCases);
+  group('before it is prepared,', _firstWaitsCases);
 
   ({
     ProviderContainer container,
@@ -1076,13 +1120,18 @@ void main() {
     container
         .read(activeConversationProvider.notifier)
         .set(
-          Conversation(
-            id: 'local:snow',
-            title: 'Snow',
-            createdAt: DateTime.utc(2026),
-            updatedAt: DateTime.utc(2026),
-            messages: messages,
-            metadata: const {'backend': 'direct'},
+          asToldTo(
+            Conversation(
+              id: 'local:snow',
+              title: 'Snow',
+              createdAt: DateTime.utc(2026),
+              updatedAt: DateTime.utc(2026),
+              messages: messages,
+            ),
+            container
+                .read(effectiveDirectConnectionProfilesProvider)
+                .requireValue
+                .single,
           ),
         );
     container.read(chatMessagesProvider.notifier).setMessages(messages);

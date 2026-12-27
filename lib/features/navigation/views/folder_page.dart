@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart';
 import 'package:conduit_core/features/chat/services/chat_send_route.dart';
 import 'package:conduit_core/features/chat/services/url_context.dart';
@@ -77,7 +78,6 @@ import '../../chat/widgets/hermes_files_refused_notice.dart';
 import '../../chat/widgets/temporary_chat_refused_notice.dart';
 import '../../chat/widgets/model_selector_sheet.dart';
 import '../../chat/widgets/context_attachment_widget.dart';
-import '../../chat/widgets/file_attachment_widget.dart';
 import '../../chat/widgets/modern_chat_input.dart';
 import '../../chat/widgets/server_file_picker_sheet.dart';
 import '../../chat/voice_call/presentation/voice_call_launcher.dart';
@@ -163,8 +163,6 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
     ref.read(pendingFolderIdProvider.notifier).set(widget.folderId);
     ref.read(chat.chatMessagesProvider.notifier).clearMessages();
     ref.read(activeConversationProvider.notifier).clear();
-    ref.read(contextAttachmentsProvider.notifier).clear();
-    _clearAttachmentsForConversationBoundary();
     try {
       ref.read(chat.prefilledInputTextProvider.notifier).clear();
     } catch (_) {}
@@ -525,13 +523,6 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
     }
   }
 
-  void _clearAttachmentsForConversationBoundary() {
-    _cleanUp(
-      ref.read(mediaUploadControllerProvider).clearAttachments(),
-      'attachment-boundary-cleanup-failed',
-    );
-  }
-
   void _toggleDrawer() {
     final layout = SidebarDrawerControllerScope.maybeOf(context);
     if (layout == null) {
@@ -547,7 +538,6 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
   void _handleNewChat() {
     ConduitHaptics.selectionClick();
     _dismissComposerFocus();
-    _clearAttachmentsForConversationBoundary();
     try {
       ref.read(chat.prefilledInputTextProvider.notifier).clear();
     } catch (_) {}
@@ -708,7 +698,8 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
     void Function(chat.ChatSendPlaceholderHandle)? onPrepared,
     MediaAttachmentOwnershipSnapshot? sentFiles,
     void Function(chat.ChatSendPlaceholderHandle)? onDraftCommitted,
-  }) async {
+    // Its model and its backend are waited for before the core's send counts it.
+  }) => onItsWay(ref, () async {
     final media = ref.read(mediaUploadControllerProvider);
     final files = sentFiles ?? media.captureSentAttachments();
     if (_isSendingComposerMessage ||
@@ -738,7 +729,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
       // refusal leaves the user on this page with the draft.
       await requireChatBackendReady(
         container,
-        container.read(selectedModelProvider),
+        owner.model.now(container),
         temporary: owner.temporary,
       );
       if (!mounted || !chat.chatSendOwnerIsCurrent(container, owner)) {
@@ -757,24 +748,26 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
         text: text,
         attachmentIds: uploadedFileIds,
         attachmentStates: files.attachments,
+        model: owner.model.now(container),
       );
       await untilUncovered();
       if (!_isShowing || !stillSends()) return null;
       final toolIds = container.read(selectedToolIdsProvider);
-      final sendingModel = container.read(selectedModelProvider);
+      final sendingModel = owner.model.now(container);
       ensureHermesFilesStayInHermesChats(
         toHermes: sendingModel != null && isHermesModel(sendingModel),
         chatId: null,
         attachmentIds: uploadedFileIds,
         states: files.attachments,
       );
-      chat.refuseContextNotTaken(container, chat: null);
+      chat.refuseContextNotTaken(container, chat: null, model: sendingModel);
       container.read(pendingFolderIdProvider.notifier).set(widget.folderId);
       container.read(activeConversationProvider.notifier).clear();
       container.read(chat.chatMessagesProvider.notifier).clearMessages();
       final routeFacts = chat.chatSendRouteFactsFor(
         container,
         chat: null,
+        model: sendingModel,
         temporary: owner.temporary,
       );
       final signalsTurnStart = chatSendSignalsTurnStart(routeFacts);
@@ -858,7 +851,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
         setState(() => _isSendingComposerMessage = false);
       }
     }
-  }
+  });
 
   /// Sends the composer's message to [models] as one comparison turn that
   /// starts a chat in this folder. The result names the committed turn, or is
@@ -965,6 +958,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
               true,
         ),
       );
+      if (!mounted) return await discardPicks(attachments);
       if (attachments.isEmpty) {
         return;
       }
@@ -972,7 +966,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
       for (final attachment in attachments) {
         final fileSize = await attachment.file.length();
         if (attachment.isImage && !chat.validateFileSize(fileSize, 20)) {
-          return;
+          return await discardPicks(attachments);
         }
       }
 
@@ -1093,6 +1087,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
         );
       }
 
+      if (!mounted) return await discardPicks(attachments);
       if (attachments.isEmpty) {
         return;
       }
@@ -1102,7 +1097,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
         final imageSize = await attachment.file.length();
         imageSizes[attachment] = imageSize;
         if (!chat.validateFileSize(imageSize, 20)) {
-          return;
+          return await discardPicks(attachments);
         }
       }
 
@@ -1663,8 +1658,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: Spacing.xl),
-              const FileAttachmentWidget(),
-              const ContextAttachmentWidget(),
+              const ComposerAttachments(),
               RepaintBoundary(
                 child: ModernChatInput(
                   key: ValueKey<String>(
@@ -1818,7 +1812,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
                 child: ConversationTile(
                   key: ValueKey<String>('folder-chat-${conversation.id}'),
                   title: conversation.title.isEmpty
-                      ? 'Chat'
+                      ? l10n.untitled
                       : conversation.title,
                   pinned: conversation.pinned,
                   selected: false,

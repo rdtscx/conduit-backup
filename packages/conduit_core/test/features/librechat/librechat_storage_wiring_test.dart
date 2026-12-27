@@ -15,6 +15,7 @@ import 'package:conduit_core/features/librechat/providers/librechat_providers.da
 import 'package:conduit_core/features/librechat/providers/librechat_sync_providers.dart';
 import 'package:conduit_core/features/librechat/services/librechat_auth_service.dart';
 import 'package:conduit_core/features/librechat/services/librechat_errors.dart';
+import 'package:conduit_core/features/navigation/providers/conversation_selection.dart';
 import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
@@ -63,16 +64,15 @@ final class _Preferred extends PreferredBackendController {
 }
 
 /// Which LibreChat account's database is open: the test's own, or another.
-final class _OtherAccount extends Notifier<bool> {
+final class _Flag extends Notifier<bool> {
   @override
   bool build() => false;
 
   void set(bool value) => state = value;
 }
 
-final _otherAccountProvider = NotifierProvider<_OtherAccount, bool>(
-  _OtherAccount.new,
-);
+final _otherAccountProvider = NotifierProvider<_Flag, bool>(_Flag.new);
+final _storeOpeningProvider = NotifierProvider<_Flag, bool>(_Flag.new);
 
 final class _ActiveConversation extends ActiveConversationNotifier {
   @override
@@ -199,6 +199,7 @@ void main() {
         libreChatDatabaseProvider.overrideWith((ref) {
           final session = ref.watch(libreChatSessionProvider).asData?.value;
           if (session is! LibreChatSignedInState) return null;
+          if (ref.watch(_storeOpeningProvider)) return null;
           return ref.watch(_otherAccountProvider) ? otherAccountDb : libreChatDb;
         }),
         directLocalDatabaseProvider.overrideWithValue(directDb),
@@ -409,6 +410,45 @@ void main() {
     check(
       fake.requests.map((request) => request.path),
     ).contains('/api/messages/lc-2');
+  });
+
+  test('a chat named by its id alone opens from LibreChat, or from the chats '
+      'kept on the device alone', () async {
+    final selection =
+        NotifierProvider<
+          ConversationSelectionController,
+          ConversationSelectionState
+        >(ConversationSelectionController.new);
+    Future<SharedLinkOpening> open(String id) =>
+        container.read(selection.notifier).selectById(id);
+    String? shown() => container.read(activeConversationProvider)?.id;
+
+    check(await open('lc-2')).equals(SharedLinkOpening.opened);
+    check(shown()).equals('lc-2');
+
+    await directDb.chatsDao.upsertServerChat(rows: _owuiRows('kept-here'));
+    check(await open('kept-here')).equals(SharedLinkOpening.opened);
+    check(chatStorageKindOf(container.read(activeConversationProvider)!))
+        .equals(ChatStorageKind.directLocal);
+
+    // Open WebUI's store is open too, and is not this account's.
+    check(await open('owui-chat')).equals(SharedLinkOpening.unavailable);
+    check(shown()).equals('kept-here');
+  });
+
+  test('a chat named by its id waits for the store that is still opening', () async {
+    final selection =
+        NotifierProvider<
+          ConversationSelectionController,
+          ConversationSelectionState
+        >(ConversationSelectionController.new);
+    container.read(_storeOpeningProvider.notifier).set(true);
+    final opening = container.read(selection.notifier).selectById('lc-2');
+    await pumpEventQueue();
+    check(container.read(activeConversationProvider)).isNull();
+    container.read(_storeOpeningProvider.notifier).set(false);
+    check(await opening).equals(SharedLinkOpening.opened);
+    check(container.read(activeConversationProvider)?.id).equals('lc-2');
   });
 
   test('a long chat not stored yet is read on a worker', () async {

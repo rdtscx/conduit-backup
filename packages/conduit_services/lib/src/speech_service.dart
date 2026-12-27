@@ -4,23 +4,17 @@ import 'dart:typed_data';
 import 'package:conduit_core/features/chat/read_aloud/device_speech_engine.dart';
 import 'package:conduit_core/features/chat/read_aloud/text_to_speech_controller.dart';
 import 'package:conduit_core/features/chat/read_aloud/tts_manager.dart';
-import 'package:conduit_core/features/chat/server_speech/server_speech.dart';
-import 'package:conduit_core/features/chat/server_speech/server_speech_providers.dart'
-    show serverSpeechProviderFor, serverSpeechProviderProvider;
-import 'package:conduit_core/models/model.dart';
+import 'package:conduit_core/features/chat/server_speech/own_speech.dart';
 import 'package:conduit_core/ports/audio_playback_port.dart';
-import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
-import 'package:conduit_core/features/librechat/models/librechat_model.dart'
-    show isLibreChatModel;
-import 'package:conduit_core/features/chat/server_speech/server_speech_providers.dart'
-    show libreChatServerSpeechProvider;
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:riverpod/riverpod.dart';
 
 import 'event_bus.dart';
-import 'settled.dart';
 import 'voice_service.dart';
+
+/// An answer's words, and whose they are.
+typedef ReadAloudAnswer = ({String content, AnswerOwner owner});
 
 /// `speech.*`: read aloud.
 ///
@@ -36,15 +30,10 @@ final class SpeechService {
     this._container, {
     required EventBus events,
     required VoiceService voice,
-    Future<({String content, String? model})> Function(
-      String chatId,
-      String messageId,
-    )?
+    Future<ReadAloudAnswer> Function(String chatId, String messageId)?
     answerFor,
-    Future<ServerSpeechProvider?> Function(String? modelId)? speechFor,
   }) : _events = events,
        _answerFor = answerFor,
-       _speechForModel = speechFor,
        bridge = SpeechBridge(events) {
     // The manager is made once, on first use, from these factories.
     bridge.attach();
@@ -59,15 +48,8 @@ final class SpeechService {
 
   final ProviderContainer _container;
   final EventBus _events;
-  final Future<({String content, String? model})> Function(
-    String chatId,
-    String messageId,
-  )?
+  final Future<ReadAloudAnswer> Function(String chatId, String messageId)?
   _answerFor;
-
-  /// The speech of a model's backend (the core's rule unless a test says).
-  final Future<ServerSpeechProvider?> Function(String? modelId)?
-  _speechForModel;
 
   /// The window's speech engine, as the core's ports.
   final SpeechBridge bridge;
@@ -125,15 +107,12 @@ final class SpeechService {
         debugMessage: 'that answer has nothing to read',
       );
     }
-    // Text is only spoken by the backend of the model that wrote it.
-    final speechFor = await _speechFor(answer.model);
-    if (toggle != _toggles) return get();
-    TtsManager.instance.setServerSpeech(speechFor);
     unawaited(
       _controller.readAloud(
         messageId: request.messageId,
         text: text,
         chatId: request.chatId,
+        owner: answer.owner,
       ),
     );
     await Future<void>.delayed(Duration.zero);
@@ -190,12 +169,9 @@ final class SpeechService {
       await _controller.stop();
       return get();
     }
-    TtsManager.instance.setServerSpeech(
-      _container.read(serverSpeechProviderProvider),
-    );
     unawaited(
       _controller.toggleForMessage(
-        messageId: previewMessageId,
+        messageId: kSpeechPreviewId,
         text: request.text,
       ),
     );
@@ -221,45 +197,6 @@ final class SpeechService {
     _subscription?.close();
     _subscription = null;
     await _controller.stop();
-  }
-
-  /// The message id of Settings' preview, as the phone names it.
-  static const String previewMessageId = 'tts_preview';
-
-  Future<ServerSpeechProvider?> _speechFor(String? modelId) async {
-    if (_speechForModel case final speechFor?) return speechFor(modelId);
-    return speechForModel(_container, modelId);
-  }
-
-  /// Speech for model [modelId]'s backend, by the core's rule.
-  static Future<ServerSpeechProvider?> speechForModel(
-    ProviderContainer container,
-    String? modelId,
-  ) async {
-    Model? model;
-    if (modelId != null && modelId.isNotEmpty) {
-      try {
-        final models = await readSettled(container, modelsProvider.future);
-        model = models.where((m) => m.id == modelId).firstOrNull;
-      } on Object {
-        model = null;
-      }
-    }
-    // A LibreChat server's engines load once per account: wait for that
-    // read, as dictation does, or the reading falls back to this Mac.
-    if (model != null && isLibreChatModel(model)) {
-      try {
-        await readSettled(
-          container,
-          libreChatServerSpeechProvider.future,
-        ).timeout(const Duration(seconds: 10));
-      } on Object {
-        return null;
-      }
-    }
-    // A model no longer listed is the Open WebUI server's, as the core's
-    // rule for an unknown model says.
-    return serverSpeechProviderFor(container.read, model);
   }
 
   void _changed(TextToSpeechState next) {

@@ -6,13 +6,18 @@ import 'dart:io';
 
 import 'package:checks/checks.dart';
 import 'package:conduit_core/auth/auth_state_manager.dart';
+import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/auth/api_auth_interceptor.dart'
     show AuthFailureKind;
 import 'package:conduit_core/database/app_database.dart' show AppDatabase;
 import 'package:conduit_core/database/database_provider.dart'
     show appDatabaseProvider, openWebUiCertifiedDatabaseServerProvider;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
-    show chatMessagesProvider;
+    show chatMessagesProvider, durableSend;
+import 'package:conduit_core/features/chat/services/chat_draft_queue.dart'
+    show chatDraftQueueSendProvider;
+import 'package:conduit_core/features/chat/voice_mode/chat_voice_send.dart'
+    show chatVoiceSendProvider;
 import 'package:conduit_core/models/model.dart' show Model;
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/sync/pull_sync.dart' show PullResult;
@@ -22,7 +27,8 @@ import 'package:conduit_core/sync/chat_locks.dart'
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
 import 'package:conduit_services/src/queued_completions_service.dart';
-import 'package:riverpod/riverpod.dart' show ProviderSubscription;
+import 'package:riverpod/riverpod.dart'
+    show ProviderContainer, ProviderSubscription;
 import 'package:test/test.dart';
 
 import 'support/core.dart';
@@ -76,6 +82,12 @@ void main() {
   late EventBus events;
   late String account;
 
+  /// While set, the outbox sends nothing until it completes.
+  Completer<void>? holdOutbox;
+
+  /// Completes once a session's end waits for a message on its way.
+  Completer<void>? endWaits;
+
   const chatId = 'chat-heron';
   const draft = 'And what do egrets eat?';
 
@@ -83,11 +95,24 @@ void main() {
     final temporary = Directory.systemTemp.createTempSync('message-session');
     addTearDown(() => temporary.deleteSync(recursive: true));
     locks = _Locks();
+    clock = StepClock();
+    endWaits = holdOutbox = null;
     runtime = await startTestCore(
       temporary,
+      outboxDrainGate: () => holdOutbox?.future ?? Future.value(),
       overrides: [
         chatLocksProvider.overrideWithValue(locks),
         syncEngineProvider.overrideWith(() => engine = _Engine()),
+        messagesOnTheirWayProvider.overrideWithValue(
+          MessagesOnTheirWay(
+            pause: (limit) {
+              if (endWaits case final waits? when !waits.isCompleted) {
+                waits.complete();
+              }
+              return clock.pause(limit);
+            },
+          ),
+        ),
       ],
     );
     addTearDown(runtime.dispose);
@@ -115,7 +140,6 @@ void main() {
     auth = AuthService(runtime.container);
     addTearDown(auth.dispose);
     drafts = DraftsService(runtime.container, temporary: TemporaryChats());
-    clock = StepClock();
     final queued = QueuedCompletionsService(runtime.container, events);
     addTearDown(queued.dispose);
     turns = TurnsService(
@@ -178,11 +202,14 @@ void main() {
     turns.send(SendTurn(chatId: to, model: 'harbor-model', text: text)),
   );
 
-  /// Ada, signed in with a token, with one answer in the chat and a draft.
-  Future<void> chatWithAnAnswer() async {
-    await auth.loginWithApiKey(
-      ApiKeyLogin(apiKey: owui.sessionFor('ada@example.com')),
-    );
+  /// Ada, signed in with a token unless [signedIn] otherwise, with one answer
+  /// in the chat and a draft.
+  Future<void> chatWithAnAnswer({Future<void> Function()? signedIn}) async {
+    signedIn == null
+        ? await auth.loginWithApiKey(
+            ApiKeyLogin(apiKey: owui.sessionFor('ada@example.com')),
+          )
+        : await signedIn();
     await openedFor('user-ada');
     final answered = Completer<void>();
     events.attach('window', (event) {
@@ -223,13 +250,17 @@ void main() {
     check(owui.chats.completions).length.equals(1);
   }
 
-  /// The session ends as anything else is refused, not the message.
+  /// The session ends as anything else is refused, not the message. One on
+  /// its way is waited for no longer than the limit.
   Future<void> endSession() async {
     final ended = theEnd();
+    final waits = endWaits = Completer<void>();
     owui.revokeSessions();
     runtime.container
         .read(authStateManagerProvider.notifier)
         .onAuthIssue(AuthFailureKind.sessionRejected);
+    await Future.any([ended, waits.future]);
+    if (waits.isCompleted) clock.advance(MessagesOnTheirWay.limit);
     await ended;
   }
 
@@ -300,6 +331,46 @@ void main() {
     );
   }
 
+  /// Asks for a turn, and has the server refuse the session while the turn
+  /// waits for the first answer's stored copy, which comes after that.
+  Future<void> refusedMeanwhile(
+    Future<void> Function(String question) ask, {
+    Future<void> Function()? signedIn,
+    void Function()? over,
+    Future<void> Function()? meanwhile,
+    Future<void> Function()? after,
+  }) async {
+    final reads = owui.chats.holdChatReads = Completer<void>();
+    owui.chats.chatReadsToPass = 1; // As the chat opens.
+    addTearDown(() {
+      if (!reads.isCompleted) reads.complete();
+    });
+    await chatWithAnAnswer(signedIn: signedIn);
+    final (question, _) = await firstTurn();
+    final ended = theEnd();
+    final waits = endWaits = Completer<void>();
+    owui.revokeSessions();
+    over?.call();
+    final going = ask(question);
+    runtime.container
+        .read(authStateManagerProvider.notifier)
+        .onAuthIssue(AuthFailureKind.sessionRejected);
+    await Future.any([going, waits.future]);
+    check(waits.isCompleted).isTrue();
+    await meanwhile?.call();
+    owui.chats.holdChatReads = null;
+    reads.complete();
+    await clock.during(going);
+    await ended;
+    await after?.call();
+    check(owui.chats.completions).length.equals(1);
+
+    await signIn('ada');
+    await outboxEmpties(await openedFor('user-ada'));
+    check(owui.chats.completions).length.equals(2);
+    check('${owui.chats.stored[chatId]}').contains('Do herons fly?');
+  }
+
   /// Nothing of the second message is here or went out, after a sign-in too.
   Future<void> neverStored() async {
     await signIn('ada');
@@ -322,6 +393,176 @@ void main() {
     check(owui.chats.completions).length.equals(2);
     check('${owui.chats.stored[chatId]}').contains('Do herons fly?');
     check(await draftInTheBox()).equals(draft);
+  });
+
+  test('a message asked for before the session is found over goes once after '
+      'signing in again', () async {
+    await refusedMeanwhile(
+      (_) => turns.send(
+        const SendTurn(
+          chatId: chatId,
+          model: 'harbor-model',
+          text: 'Do herons fly?',
+        ),
+      ),
+    );
+  });
+
+  // What is saved could sign in again, until the server refuses that, too: it
+  // is asked once, and what it said then ends the session after the wait.
+  for (final (how, route) in [
+    ('a saved password', 'POST /api/v1/auths/signin'),
+    ('a session the app renews', 'POST /api/v1/auths/sessions/refresh'),
+  ]) {
+    test('so does one sent with $how, which is tried once', () async {
+      final tried = <String>[];
+      await refusedMeanwhile(
+        (_) => turns.send(
+          const SendTurn(
+            chatId: chatId,
+            model: 'harbor-model',
+            text: 'Do herons fly?',
+          ),
+        ),
+        signedIn: () {
+          owui.sessionRoutes.enabled = !how.contains('password');
+          return signIn('ada');
+        },
+        over: () {
+          owui.sessionRoutes.endAll();
+          owui.changePassword('ada@example.com', 'pw-ada-new');
+          owui.onRequest = (request) {
+            if (request == route) tried.add(request);
+          };
+        },
+        // Refused again meanwhile, as any request is.
+        meanwhile: () async {
+          runtime.container
+              .read(authStateManagerProvider.notifier)
+              .onAuthIssue(AuthFailureKind.sessionRejected);
+          await pumpEventQueue();
+        },
+        after: () async {
+          check(tried).length.equals(1);
+          // Nor does the refused session come back with the app.
+          final storage = runtime.container.read(
+            optimizedStorageServiceProvider,
+          );
+          check(await storage.getAuthToken()).isNull();
+          owui.onRequest = null;
+          owui.changePassword('ada@example.com', 'pw-ada');
+        },
+      );
+    });
+  }
+
+  test('a sign-in made while the end waits is left as it is', () async {
+    await signIn('ada');
+    await openedFor('user-ada');
+    final container = runtime.container;
+    final message = Completer<void>();
+    final going = container
+        .read(messagesOnTheirWayProvider)
+        .during(() => message.future);
+    final waits = endWaits = Completer<void>();
+    owui.revokeSessions();
+    owui.changePassword('ada@example.com', 'pw-ada-new');
+    container
+        .read(authStateManagerProvider.notifier)
+        .onAuthIssue(AuthFailureKind.sessionRejected);
+    await waits.future;
+    owui.changePassword('ada@example.com', 'pw-ada');
+    await signIn('ada');
+    message.complete();
+    await going;
+    await pumpEventQueue();
+
+    check((await auth.status()).isAuthenticated).isTrue();
+    check(
+      await container
+          .read(optimizedStorageServiceProvider)
+          .getSavedCredentialsStrict(),
+    ).isNotNull()['password'].equals('pw-ada');
+  });
+
+  test('so does an edit', () async {
+    await refusedMeanwhile(
+      (question) => turns.edit(
+        EditTurn(
+          chatId: chatId,
+          messageId: question,
+          model: 'harbor-model',
+          text: 'Do herons fly?',
+        ),
+      ),
+    );
+  });
+
+  // The core's own sends, which no window asked for.
+  for (final (what, say)
+      in <(String, Future<void> Function(ProviderContainer))>[
+        (
+          'words said in a call',
+          (scope) => scope.read(chatVoiceSendProvider)(null, 'Do herons fly?'),
+        ),
+        (
+          'a queued batch',
+          (scope) => scope.read(chatDraftQueueSendProvider)(
+            null,
+            'Do herons fly?',
+            const [],
+            attachmentStates: const [],
+          ),
+        ),
+      ]) {
+    test('so does $what', () async {
+      await refusedMeanwhile((_) async {
+        final hold = await turns.holdForCall(
+          chatId: chatId,
+          model: 'harbor-model',
+        );
+        addTearDown(hold.release);
+        await say(hold.scope.container);
+      });
+    });
+  }
+
+  test('so does one the app itself sends, which goes to no service', () async {
+    await chatWithAnAnswer();
+    await clock.during(turns.settled(chatId));
+    final container = runtime.container;
+    container
+        .read(activeConversationProvider.notifier)
+        .set(await container.read(loadConversationProvider(chatId).future));
+    final page = container.listen(chatMessagesProvider, (_, _) {});
+    addTearDown(page.close);
+    container
+        .read(selectedModelProvider.notifier)
+        .set(
+          (await container.read(modelsProvider.future))
+              .singleWhere((model) => model.id == 'harbor-model'),
+        );
+    final rows = Completer<void>();
+    final holding = locks.runExclusive(chatId, () => rows.future);
+    final asked = locks.nextAsked = Completer<void>();
+    final sending = durableSend(container, 'Do herons fly?', null);
+    await asked.future;
+    final ended = theEnd();
+    final waits = endWaits = Completer<void>();
+    owui.revokeSessions();
+    container
+        .read(authStateManagerProvider.notifier)
+        .onAuthIssue(AuthFailureKind.sessionRejected);
+    await Future.any([ended, waits.future]);
+    check(waits.isCompleted).isTrue();
+    rows.complete();
+    await holding;
+    await sending;
+    await ended;
+
+    await signIn('ada');
+    await outboxEmpties(await openedFor('user-ada'));
+    check(owui.chats.completions).length.equals(2);
   });
 
   test('so is the first message of a new chat, which goes once', () async {
@@ -348,10 +589,9 @@ void main() {
     // Signed out, no chat is read: the sign-in page is up.
     check(await chats.get(accepted.chatId)).isNull();
 
-    final made = owui.chats.holdNewChats = Completer<void>();
-    addTearDown(() {
-      if (!made.isCompleted) made.complete();
-    });
+    // Read before the message is on its way: then its answer is being written.
+    final outbox = holdOutbox = Completer<void>();
+    addTearDown(outbox.complete);
     await signIn('ada');
     await openedFor('user-ada');
     final waiting = (await chats.get(accepted.chatId))!.messages.last;

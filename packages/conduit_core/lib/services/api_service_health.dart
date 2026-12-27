@@ -85,6 +85,7 @@ mixin _HealthApi on _ApiServiceBase {
             cancelToken: initialRequestCancelToken,
           )
           .timeout(deadline.remaining());
+      HttpsOnlyOrigins.note(response);
       if (response.statusCode == HttpStatus.ok) return true;
       if (!publicHealthRedirectStatusCodes.contains(response.statusCode)) {
         return false;
@@ -95,7 +96,7 @@ mixin _HealthApi on _ApiServiceBase {
       if (!initialRequestCancelToken.isCancelled) {
         initialRequestCancelToken.cancel('Initial health response complete');
       }
-      await _cancelPublicHealthResponse(response);
+      await dropUnread(response);
       response = null;
       healthDio.close(force: true);
       return await _followPublicHealthRedirect(
@@ -119,7 +120,7 @@ mixin _HealthApi on _ApiServiceBase {
       if (!initialRequestCancelToken.isCancelled) {
         initialRequestCancelToken.cancel('Initial health response complete');
       }
-      await _cancelPublicHealthResponse(response);
+      await dropUnread(response);
       healthDio.close(force: true);
     }
   }
@@ -138,7 +139,8 @@ mixin _HealthApi on _ApiServiceBase {
   /// transport failure instead of a collapsed [HealthCheckResult.unreachable].
   ///
   /// An http address that only sends the app on to its https one is no proxy:
-  /// what answers there is looked at in its place, and a proxy there is one.
+  /// what answers there is looked at in its place, and a proxy there is one. One
+  /// that sends it on to another port is no address of Open WebUI's.
   Future<HealthCheckResult> checkHealthWithProxyDetection({
     bool throwOnConnectionError = false,
   }) async {
@@ -163,18 +165,23 @@ mixin _HealthApi on _ApiServiceBase {
         '/health',
         options: Options(responseType: ResponseType.stream),
       );
-      if (redirectsToHttps(response)) {
+      HttpsOnlyOrigins.note(response);
+      // The headers of the server go along.
+      if (redirectsToDefaultHttps(response)) {
         final secure = response.requestOptions.uri.replace(
           scheme: 'https',
           port: 443,
         );
-        await _cancelPublicHealthResponse(response);
+        await dropUnread(response);
         response = null;
         response = await tempDio.getUri<dynamic>(
           secure,
           options: Options(responseType: ResponseType.stream),
         );
       }
+      // To another port they may not, so nothing follows there: this address is
+      // not one to use, whatever that one is.
+      if (redirectsToHttps(response)) return HealthCheckResult.notOpenWebUI;
       final statusCode = response.statusCode ?? 0;
 
       DebugLogger.log(
@@ -291,7 +298,7 @@ mixin _HealthApi on _ApiServiceBase {
       }
       return HealthCheckResult.unreachable;
     } finally {
-      await _cancelPublicHealthResponse(response);
+      await dropUnread(response);
       tempDio.close(force: true);
     }
   }

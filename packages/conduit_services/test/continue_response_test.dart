@@ -242,6 +242,8 @@ void main() {
     final end = ended('glaze-a');
     await turns.continueAnswer(ref);
     await owui.chats.taskStarted.future;
+    final first = turns.addressAnswers;
+    check(first).length.equals(1);
     await turns.stop(chatId);
     await end;
     await turns.settled(chatId);
@@ -252,6 +254,12 @@ void main() {
     check(shown.last.content)
       ..startsWith('A day.')
       ..not((it) => it.equals('A day. Then fire it slowly.'));
+
+    // Continued once more it is another reply, though the same message.
+    owui.chats.holdStream = Completer<void>();
+    await turns.continueAnswer(ref);
+    check(turns.addressAnswers).length.equals(1);
+    check(turns.addressAnswers.intersection(first)).isEmpty();
   });
 
   /// The model list read again from the server and held there, with no
@@ -393,6 +401,52 @@ void main() {
     check(await otherEnded).equals('completed');
     check(owui.chats.completions).length.equals(1);
     check((await shownAnswer()).content).equals('Brush it on thin.');
+  });
+
+  test('a Stop naming the answer while it waits for the chat is told as '
+      'stopped, though another turn runs there by then', () async {
+    await signIn();
+    // Its first wait is the continuation's, and lasts until the test says.
+    final waits = Completer<void>();
+    final goOn = Completer<void>();
+    var now = DateTime(2026, 12, 27, 9);
+    turns = TurnsService(
+      runtime.container,
+      events,
+      now: () => now,
+      pause: (wait) {
+        if (!waits.isCompleted) {
+          waits.complete();
+          return goOn.future;
+        }
+        now = now.add(wait);
+        return Future<void>(() {});
+      },
+    );
+    addTearDown(turns.dispose);
+    await answeredChat();
+    final continuing = check(turns.continueAnswer(ref)).throws<RpcError>(
+      (it) => it.has((e) => e.args['reason'], 'reason').equals('stopped'),
+    );
+    await waits.future;
+
+    final firstWord = owui.chats.holdFirstWord = Completer<void>();
+    addTearDown(() {
+      if (!firstWord.isCompleted) firstWord.complete();
+    });
+    owui.chats.answer = 'Brush it on thin.';
+    final other = await turns.send(
+      const SendTurn(chatId: chatId, text: 'And how thick?'),
+    );
+    final otherEnded = ended(other.assistantMessageId);
+    await owui.chats.taskStarted.future;
+
+    check(await turns.stopAnswer(chatId, ref.messageId)).isTrue();
+    goOn.complete();
+    await continuing;
+    firstWord.complete();
+    check(await otherEnded).equals('completed');
+    check(owui.chats.completions).length.equals(1);
   });
 
   test('a Stop while it reads the model list keeps the request from going '

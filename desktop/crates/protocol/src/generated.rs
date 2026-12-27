@@ -169,12 +169,16 @@ pub struct AccessPrincipalQuery {
     pub query: String,
 }
 
-/// Reply to `access.principals`.
+/// Reply to `access.principals`. Users and groups are looked up apart: the
+/// kinds (`user`, `group`) whose lookup didn't reach the server are in
+/// `notReached`, beside what the other one found.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessPrincipals {
     #[serde(default)]
     pub items: Vec<AccessPrincipal>,
+    #[serde(default)]
+    pub not_reached: Vec<String>,
 }
 
 /// Who an account is, as the account list shows it: the name, email and
@@ -2295,6 +2299,11 @@ pub struct AuthSnapshot {
     /// in to again in place (`auth.renewProxy`) rather than signed out of.
     #[serde(default)]
     pub can_renew_proxy: bool,
+    /// That proxy asks for its sign-in now. The account stays signed in
+    /// (`isAuthenticated`): what is stored here can be read, and nothing reaches
+    /// the server until `auth.renewProxy`. `auth.changed` tells of it.
+    #[serde(default)]
+    pub proxy_asks: bool,
     /// Shown on the sign-in page until the next sign-in begins: why the
     /// session ended, as a code the UI words (`twoStepCodesNotShown`: new
     /// recovery codes may have been made, but could not be shown). Unknown
@@ -2972,7 +2981,7 @@ pub struct AutomationDraftState {
 ///    `reasoning`, `toolCalls`, `codeInterpreter` and `details`, any number
 ///    of each; reasoning, tool calls and code-interpreter runs with nothing
 ///    between them may show as one group (`MessageBlockDto.group`);
-/// 5. `madeArtifacts` -- at most one;
+/// 5. `madeArtifacts`, then `madeItems` -- at most one of each;
 /// 6. `error` -- at most one;
 /// 7. `codeExecution` -- one per execution;
 /// 8. `sources` -- at most one;
@@ -3072,10 +3081,49 @@ pub enum MessageBlockKind {
     /// into the answer's text.
     #[serde(rename = "madeArtifacts")]
     MadeArtifacts,
+    /// The notes and canvases the answer made or changed with Open WebUI's
+    /// `manage_note` and `manage_canvas` tools, which its server keeps
+    /// (`MessageBlockDto.madeItems`): one chip each, under those of
+    /// `madeArtifacts`.
+    #[serde(rename = "madeItems")]
+    MadeItems,
     /// A value this build does not know, from a newer daemon. It decodes
     /// only: it encodes as `"unknown"`, which the daemon refuses.
     #[serde(other, rename = "unknown")]
     Unknown,
+}
+
+/// What a `MadeItemDto` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MadeItemKindDto {
+    #[serde(rename = "note")]
+    Note,
+    #[serde(rename = "canvas")]
+    Canvas,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+/// A note or a canvas Open WebUI's server keeps, as an answer names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MadeItemDto {
+    pub kind: MadeItemKindDto,
+    pub id: String,
+    /// The model's words: plain text on one line, never markdown. May be
+    /// empty.
+    pub title: String,
+    /// Whether a click opens it: a note in the app's own Notes, by `id`; a
+    /// canvas in the browser, at `webAddress`. Otherwise the chip is its title
+    /// alone, and not a button.
+    #[serde(default)]
+    pub opens: bool,
+    /// The canvas in the server's web client, which asks for a sign-in; null
+    /// for a note, and where no browser can reach the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_address: Option<String>,
 }
 
 /// An artifact Open WebUI's server keeps, as an answer names it.
@@ -3290,6 +3338,9 @@ pub struct MessageBlockDto {
     /// `madeArtifacts`: in the order the answer last changed them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_artifacts: Option<Vec<MadeArtifactDto>>,
+    /// `madeItems`: in the order the answer last changed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_items: Option<Vec<MadeItemDto>>,
     /// `changedFiles`: each changed file, in the order the tools changed
     /// them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4248,6 +4299,10 @@ pub enum CallCommandKind {
     /// Stop listen `CallCommand.listen` and drop what it heard.
     #[serde(rename = "stopListen")]
     StopListen,
+    /// Stop listen `CallCommand.listen` at a mute, and still report the words
+    /// said in it, then its end. Another listen may begin before they come.
+    #[serde(rename = "finishListen")]
+    FinishListen,
     /// Open the realtime audio: the microphone and the speaker on one
     /// echo-cancelled engine, over `WS` `CallCommand.path`. Answered once
     /// the audio runs, or with why it cannot.
@@ -6239,6 +6294,11 @@ pub struct ChatMessageDto {
     /// message.
     #[serde(default)]
     pub held: bool,
+    /// This answer asked the person something, and its time ran out on this
+    /// device before they answered. Known to this device only, and kept here
+    /// with the answer. It can be set while the answer is still being written.
+    #[serde(default)]
+    pub question_ran_out: bool,
     /// Open WebUI's summary of the messages before this one: the chat was
     /// compacted here, and requests send the summary in their place. Plain
     /// text written by the model; null where the chat was not compacted.
@@ -6279,21 +6339,12 @@ pub struct ChatMessageDto {
     /// own answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regenerate_from: Option<String>,
-}
-
-/// One model's column of a Compare Models answer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ComparisonSlotDto {
-    /// Open WebUI's `modelIdx`.
-    pub index: i64,
-    /// The column's answers, oldest first: regenerating one column adds to
-    /// its own. The last is the one it shows.
-    #[serde(default)]
-    pub answer_ids: Vec<String>,
-    /// The model that answered, by id.
+    /// When this message was written, where a line saying so stands above it:
+    /// the chat's first message, the first of a day, and one after a pause.
+    /// Null for every other message, and for one whose time isn't known. The
+    /// host words it, so that "Today" stays right after midnight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
+    pub time_line_ms: Option<i64>,
 }
 
 /// One source an answer cites.
@@ -6407,17 +6458,19 @@ pub struct ChatMessageVersionDto {
     pub timestamp_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Its model's name when it answered, as `ChatMessageDto.modelName`.
+    /// Its model's name when it answered, as `ChatMessageDto.modelName`, and
+    /// the one its row shows, as `AnswerPresentationDto.displayName`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_name: Option<String>,
-    /// This version's own sources (a regenerated answer searches again),
-    /// then those of earlier answers it cites, as `ChatMessageDto.sources`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Its own sources, then those of earlier answers it cites, as
+    /// `ChatMessageDto.sources`.
     #[serde(default)]
     pub sources: Vec<ChatSourceDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<ChatUsageDto>,
-    /// This answer, ready to draw, as `ChatMessageDto.blocks`. A version
-    /// keeps no status timeline.
+    /// Ready to draw, as `ChatMessageDto.blocks`; no status timeline.
     #[serde(default)]
     pub blocks: Vec<MessageBlockDto>,
     /// This answer's artifacts, as `ChatMessageDto.artifacts`.
@@ -6429,8 +6482,7 @@ pub struct ChatMessageVersionDto {
     /// Its saved merged response, as `ChatMessageDto.merged`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged: Option<String>,
-    /// The server still reports it as being written (another column of a
-    /// comparison that is still answering).
+    /// Still being written (another column of a comparison).
     #[serde(default)]
     pub streaming: bool,
     /// Set when this answer failed.
@@ -6847,266 +6899,6 @@ pub struct ChatCurrent {
     /// answer to the same message in the same role, or nothing changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alternative_to: Option<String>,
-}
-
-/// Params for `chats.folder`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderRef {
-    pub folder_id: String,
-}
-
-/// An automation that files its chats in a folder (Open WebUI's folder
-/// page), whoever made it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderAutomationDto {
-    pub id: String,
-    pub name: String,
-    /// Who made it.
-    #[serde(default)]
-    pub user_name: String,
-    /// It runs on its schedule (not paused).
-    #[serde(default = "default_folder_automation_dto_active")]
-    pub active: bool,
-    /// When it last ran, in epoch milliseconds, and how that run ended
-    /// (`success`, `error`, ...).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_run_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_run_status: Option<String>,
-    /// When it runs next, in epoch milliseconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_run_at: Option<i64>,
-    /// This account made it, so may edit it.
-    #[serde(default)]
-    pub can_edit: bool,
-}
-
-fn default_folder_automation_dto_active() -> bool {
-    true
-}
-
-/// Someone who owns or wrote in a folder's chats, and in how many.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderParticipantDto {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub count: i64,
-    /// The signed-in account.
-    #[serde(default)]
-    pub you: bool,
-}
-
-/// A tag on a folder's chats, and on how many.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderTagCountDto {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub count: i64,
-}
-
-/// Reply to `folders.overview`: what a folder's page shows beside its
-/// settings. A list the server does not offer (an older server, automations
-/// turned off or not allowed) is empty and its flag false.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderOverview {
-    pub folder_id: String,
-    #[serde(default)]
-    pub automations_available: bool,
-    #[serde(default)]
-    pub automations: Vec<FolderAutomationDto>,
-    #[serde(default)]
-    pub participants_available: bool,
-    #[serde(default)]
-    pub participants: Vec<FolderParticipantDto>,
-    #[serde(default)]
-    pub tags_available: bool,
-    #[serde(default)]
-    pub tags: Vec<FolderTagCountDto>,
-}
-
-/// One of the icons a folder may take.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderIconChoice {
-    /// The shortcode alias the folder saves.
-    pub alias: String,
-    /// What it draws as.
-    pub emoji: String,
-}
-
-/// A model a folder may start its chats on.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderModelChoice {
-    pub id: String,
-    pub name: String,
-}
-
-/// One item of a folder's project knowledge.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderKnowledgeItem {
-    /// `collection`, `file` or `note`.
-    #[serde(default = "default_folder_knowledge_item_type")]
-    pub r#type: String,
-    pub id: String,
-    #[serde(default)]
-    pub name: String,
-    /// The server says the file is gone.
-    #[serde(default)]
-    pub missing: bool,
-}
-
-fn default_folder_knowledge_item_type() -> String {
-    "file".to_owned()
-}
-
-/// Settings returned by `folders.get` and `folders.update`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderSettings {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    /// Applied by the server to every chat in the folder.
-    #[serde(default)]
-    pub system_prompt: String,
-    /// The models new chats in the folder start on, in slot order.
-    #[serde(default)]
-    pub model_ids: Vec<String>,
-    /// Knowledge applied to every chat in the folder.
-    #[serde(default)]
-    pub knowledge: Vec<FolderKnowledgeItem>,
-    /// Owned by another user and shared with this account.
-    #[serde(default)]
-    pub shared: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_name: Option<String>,
-    /// The name and icon may be changed (the account owns the folder).
-    #[serde(default)]
-    pub can_rename: bool,
-    /// The owner or a writer can change the models and knowledge.
-    #[serde(default)]
-    pub can_write: bool,
-    /// System prompts also require the account's chat permission.
-    #[serde(default)]
-    pub can_edit_system_prompt: bool,
-    /// Its access may be changed (Share Folder).
-    #[serde(default)]
-    pub can_share: bool,
-    #[serde(default)]
-    pub icon_choices: Vec<FolderIconChoice>,
-    /// Only server models can be folder defaults.
-    #[serde(default)]
-    pub model_choices: Vec<FolderModelChoice>,
-}
-
-/// Params for `folders.update`: what changed; a null field stays as it is.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderUpdate {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// An empty alias clears the icon.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system_prompt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_ids: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub knowledge: Option<Vec<FolderKnowledgeItem>>,
-}
-
-/// Reply to `folders.draftModel`: what a new chat in the folder starts on.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderDraftModel {
-    pub folder_id: String,
-    /// Available slots in order. Use the first or the account default if empty.
-    #[serde(default)]
-    pub model_ids: Vec<String>,
-    /// The folder saved models, but the server offers none of them.
-    #[serde(default)]
-    pub missing: bool,
-    /// Start a stored draft with both slots, even with Advanced off.
-    #[serde(default)]
-    pub compare: bool,
-    /// Warn that some saved slots could not be used, even if two remain.
-    #[serde(default)]
-    pub comparison_fallback: bool,
-}
-
-/// Reply to `chats.folder`: every conversation in a folder, newest first.
-///
-/// All of them, rather than the part of the sidebar's list that happens to
-/// be loaded: a folder page that stops at the sidebar's page size would
-/// look complete and not be. The account's own chats come from the local
-/// database; other users' chats in a folder shared with the account, or
-/// written into one of its own by a user with a write grant, come from the
-/// server, as a phone lists them, and are `ChatSummary.readOnly`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderContents {
-    pub folder: FolderSummary,
-    #[serde(default)]
-    pub chats: Vec<ChatSummary>,
-}
-
-/// Params for `folders.create`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateFolder {
-    pub name: String,
-    /// The folder it goes in, or null for the top level. Another user's
-    /// folder takes one only with a write grant
-    /// (`FolderSummary.canWrite`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_id: Option<String>,
-}
-
-/// Reply to `folders.create`: the folder as the server made it, and the
-/// list afterwards (which holds it).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderCreated {
-    pub folder: FolderSummary,
-    pub list: ChatList,
-}
-
-/// Params for `folders.rename`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RenameFolder {
-    pub id: String,
-    pub name: String,
-}
-
-/// Params for `folders.move`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MoveFolder {
-    pub id: String,
-    /// Another of the account's own folders, or null for the top level.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_id: Option<String>,
-}
-
-/// Params for `folders.setExpanded`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetFolderExpanded {
-    pub id: String,
-    pub expanded: bool,
 }
 
 /// Params for `chats.setSystemPrompt`.
@@ -7537,6 +7329,41 @@ pub struct ChatOlderResult {
     pub reset: bool,
 }
 
+/// Params for `chats.answerNames`: what the stored answers of `chatId` a
+/// window shows, their older versions too, are named by. Those being written
+/// need no asking for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerNamesQuery {
+    pub chat_id: String,
+    #[serde(default)]
+    pub answers: Vec<AnswerToName>,
+}
+
+/// What an answer is named by: its model and `modelName`, as `chats.get` gave
+/// them. No id: an answer and an older version of it can have the same one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerToName {
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
+}
+
+/// Reply to `chats.answerNames`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerNames {
+    /// The name for each of what was asked for, in that order, as
+    /// `AnswerPresentationDto.displayName`. Empty where the chat names its
+    /// answers itself: they keep the names they have.
+    #[serde(default)]
+    pub names: Vec<String>,
+    /// The names of the answers being written, by the ids `turn.started` gave.
+    #[serde(default)]
+    pub written: BTreeMap<String, String>,
+}
+
 /// Params for `chats.fork`: a new chat from the start of `chatId` to
 /// `messageId`, as Open WebUI's fork makes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -7706,6 +7533,21 @@ pub struct ShownChat {
     pub view: ChatView,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+}
+
+/// One model's column of a Compare Models answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparisonSlotDto {
+    /// Open WebUI's `modelIdx`.
+    pub index: i64,
+    /// The column's answers, oldest first: regenerating one column adds to
+    /// its own. The last is the one it shows.
+    #[serde(default)]
+    pub answer_ids: Vec<String>,
+    /// The model that answered, by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// A tool the server offers for a turn.
@@ -8326,9 +8168,9 @@ pub enum MentionKind {
     Unknown,
 }
 
-/// A mention in a message: the core's `ComposerMention`. The daemon turns
-/// the text into Open WebUI's wire format (`<@U:id|Name>`, `<$id|Name>`)
-/// with the core's tracker.
+/// A mention in a message: the core's `ComposerMention`. For a channel and a
+/// model on Open WebUI's server, the daemon turns the text into its wire format
+/// (`<@U:id|Name>`, `<$id|Name>`) with the core's tracker.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposerMentionDto {
@@ -8839,12 +8681,16 @@ pub struct DiagramGradientDto {
 #[serde(rename_all = "camelCase")]
 pub struct DictationTarget {
     /// The chat's model, or null for the one stored chat `chatId` was saved
-    /// with, else the account's default.
+    /// with. Named neither, and no `note`, no server is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
     /// The stored chat, for a window that shows no model in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+    /// Dictation into a note, which only its account's Open WebUI server may
+    /// write down, whatever else is named.
+    #[serde(default)]
+    pub note: bool,
 }
 
 /// Why transcribing on the device cannot run here now
@@ -9572,6 +9418,286 @@ pub struct UploadedFile {
 pub struct HeldFileIds {
     #[serde(default)]
     pub ids: Vec<String>,
+}
+
+/// Params for `files.resolveLink`: a link as the message holds it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileLinkRef {
+    pub url: String,
+    /// The account the message is shown for, whose server the link can name:
+    /// no other account in charge is asked.
+    pub account_id: String,
+}
+
+/// Reply to `files.resolveLink`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FileLinkTarget {
+    /// The file to open, as one attached to a message; null for a link that
+    /// opens as any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<ChatFileDto>,
+}
+
+/// Params for `chats.folder`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRef {
+    pub folder_id: String,
+}
+
+/// An automation that files its chats in a folder (Open WebUI's folder
+/// page), whoever made it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderAutomationDto {
+    pub id: String,
+    pub name: String,
+    /// Who made it.
+    #[serde(default)]
+    pub user_name: String,
+    /// It runs on its schedule (not paused).
+    #[serde(default = "default_folder_automation_dto_active")]
+    pub active: bool,
+    /// When it last ran, in epoch milliseconds, and how that run ended
+    /// (`success`, `error`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_status: Option<String>,
+    /// When it runs next, in epoch milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_at: Option<i64>,
+    /// This account made it, so may edit it.
+    #[serde(default)]
+    pub can_edit: bool,
+}
+
+fn default_folder_automation_dto_active() -> bool {
+    true
+}
+
+/// Someone who owns or wrote in a folder's chats, and in how many.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderParticipantDto {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub count: i64,
+    /// The signed-in account.
+    #[serde(default)]
+    pub you: bool,
+}
+
+/// A tag on a folder's chats, and on how many.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderTagCountDto {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub count: i64,
+}
+
+/// Reply to `folders.overview`: what a folder's page shows beside its
+/// settings. A list the server does not offer (an older server, automations
+/// turned off or not allowed) is empty and its flag false.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderOverview {
+    pub folder_id: String,
+    #[serde(default)]
+    pub automations_available: bool,
+    #[serde(default)]
+    pub automations: Vec<FolderAutomationDto>,
+    #[serde(default)]
+    pub participants_available: bool,
+    #[serde(default)]
+    pub participants: Vec<FolderParticipantDto>,
+    #[serde(default)]
+    pub tags_available: bool,
+    #[serde(default)]
+    pub tags: Vec<FolderTagCountDto>,
+}
+
+/// One of the icons a folder may take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderIconChoice {
+    /// The shortcode alias the folder saves.
+    pub alias: String,
+    /// What it draws as.
+    pub emoji: String,
+}
+
+/// A model a folder may start its chats on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderModelChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// One item of a folder's project knowledge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderKnowledgeItem {
+    /// `collection`, `file` or `note`.
+    #[serde(default = "default_folder_knowledge_item_type")]
+    pub r#type: String,
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// The server says the file is gone.
+    #[serde(default)]
+    pub missing: bool,
+}
+
+fn default_folder_knowledge_item_type() -> String {
+    "file".to_owned()
+}
+
+/// Settings returned by `folders.get` and `folders.update`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSettings {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Applied by the server to every chat in the folder.
+    #[serde(default)]
+    pub system_prompt: String,
+    /// The models new chats in the folder start on, in slot order.
+    #[serde(default)]
+    pub model_ids: Vec<String>,
+    /// Knowledge applied to every chat in the folder.
+    #[serde(default)]
+    pub knowledge: Vec<FolderKnowledgeItem>,
+    /// Owned by another user and shared with this account.
+    #[serde(default)]
+    pub shared: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    /// The name and icon may be changed (the account owns the folder).
+    #[serde(default)]
+    pub can_rename: bool,
+    /// The owner or a writer can change the models and knowledge.
+    #[serde(default)]
+    pub can_write: bool,
+    /// System prompts also require the account's chat permission.
+    #[serde(default)]
+    pub can_edit_system_prompt: bool,
+    /// Its access may be changed (Share Folder).
+    #[serde(default)]
+    pub can_share: bool,
+    #[serde(default)]
+    pub icon_choices: Vec<FolderIconChoice>,
+    /// Only server models can be folder defaults.
+    #[serde(default)]
+    pub model_choices: Vec<FolderModelChoice>,
+}
+
+/// Params for `folders.update`: what changed; a null field stays as it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderUpdate {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// An empty alias clears the icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge: Option<Vec<FolderKnowledgeItem>>,
+}
+
+/// Reply to `folders.draftModel`: what a new chat in the folder starts on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderDraftModel {
+    pub folder_id: String,
+    /// Available slots in order. Use the first or the account default if empty.
+    #[serde(default)]
+    pub model_ids: Vec<String>,
+    /// The folder saved models, but the server offers none of them.
+    #[serde(default)]
+    pub missing: bool,
+    /// Start a stored draft with both slots, even with Advanced off.
+    #[serde(default)]
+    pub compare: bool,
+    /// Warn that some saved slots could not be used, even if two remain.
+    #[serde(default)]
+    pub comparison_fallback: bool,
+}
+
+/// Reply to `chats.folder`: every conversation in a folder, newest first.
+///
+/// All of them, rather than the part of the sidebar's list that happens to
+/// be loaded: a folder page that stops at the sidebar's page size would
+/// look complete and not be. The account's own chats come from the local
+/// database; other users' chats in a folder shared with the account, or
+/// written into one of its own by a user with a write grant, come from the
+/// server, as a phone lists them, and are `ChatSummary.readOnly`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderContents {
+    pub folder: FolderSummary,
+    #[serde(default)]
+    pub chats: Vec<ChatSummary>,
+}
+
+/// Params for `folders.create`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFolder {
+    pub name: String,
+    /// The folder it goes in, or null for the top level. Another user's
+    /// folder takes one only with a write grant
+    /// (`FolderSummary.canWrite`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+}
+
+/// Reply to `folders.create`: the folder as the server made it, and the
+/// list afterwards (which holds it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderCreated {
+    pub folder: FolderSummary,
+    pub list: ChatList,
+}
+
+/// Params for `folders.rename`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameFolder {
+    pub id: String,
+    pub name: String,
+}
+
+/// Params for `folders.move`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveFolder {
+    pub id: String,
+    /// Another of the account's own folders, or null for the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+}
+
+/// Params for `folders.setExpanded`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetFolderExpanded {
+    pub id: String,
+    pub expanded: bool,
 }
 
 /// Payload of `handoff.requested`: the server (an Open WebUI function, with
@@ -14624,6 +14750,10 @@ pub struct ModelSummary {
     /// for every other model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// Compare Models offers it (the core's `comparisonOffers`): one of the
+    /// account's own that the pickers show, which a comparison can hold.
+    #[serde(default)]
+    pub comparable: bool,
 }
 
 /// Reply to `models.list`.
@@ -15986,7 +16116,8 @@ fn default_draft_stored() -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct QueuedDraftDto {
     pub id: String,
-    /// The text as it will be sent (mentions in Open WebUI's wire format).
+    /// The text as it will be sent (mentions in Open WebUI's wire format, for
+    /// a model on its server).
     pub text: String,
     #[serde(default)]
     pub files: Vec<ChatFileDto>,
@@ -16790,6 +16921,10 @@ pub enum ServerAddressProblemCode {
     ServerMissing,
     #[serde(rename = "differentServer")]
     DifferentServer,
+    /// Another saved server is reached there exactly so:
+    /// `ServerAddressSaveResult.savedAs`.
+    #[serde(rename = "savedOnAnotherServer")]
+    SavedOnAnotherServer,
     #[serde(rename = "needsSignIn")]
     NeedsSignIn,
     #[serde(rename = "proxySessionRevoked")]
@@ -17061,6 +17196,10 @@ pub struct ServerAddressSaveResult {
     pub confirmation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<ServerAddressProblemCode>,
+    /// What Accounts calls the server the address is saved on
+    /// (`ServerAddressProblemCode.savedOnAnotherServer`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_as: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_text: Option<String>,
     /// The server's addresses after the change; not told by
@@ -19450,6 +19589,30 @@ pub struct TerminalPorts {
     pub ports: Vec<TerminalPort>,
 }
 
+/// The chat a shell was made in, when that isn't the page's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TerminalShellChat {
+    /// A saved chat, with its title where the core has it.
+    #[serde(rename = "saved")]
+    Saved,
+    /// Gone from the server, which lets nobody join its shells: one can only be
+    /// ended.
+    #[serde(rename = "deleted")]
+    Deleted,
+    #[serde(rename = "temporary")]
+    Temporary,
+    /// None: a terminal page beside no chat.
+    #[serde(rename = "none")]
+    None,
+    /// A channel, a folder, or a chat of another backend.
+    #[serde(rename = "other")]
+    Other,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
 /// A shell that runs on the terminal's server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19463,10 +19626,19 @@ pub struct TerminalShellDto {
     /// Whether the handle's page shows it.
     #[serde(default)]
     pub shown: bool,
+    /// The chat it was made in, as the server names it, that chat's title and
+    /// what it is. All null for a shell of the handle's own page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_kind: Option<TerminalShellChat>,
 }
 
-/// Reply to `terminal.shells`: the live shells of the handle's page, newest
-/// first. Empty without `TerminalAttached.listsShells`.
+/// Reply to `terminal.shells`: the live shells of the handle's page, then the
+/// account's others (`TerminalShellDto.chatKind`), each newest first. Empty
+/// without `TerminalAttached.listsShells`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalShells {
@@ -19627,7 +19799,8 @@ pub struct SendTurn {
     #[serde(default)]
     pub context: Vec<ContextAttachmentDto>,
     /// `@` users and channels and `$` skills in `text`, which the daemon
-    /// writes in Open WebUI's wire format.
+    /// writes in Open WebUI's wire format for a model on its server. Any other
+    /// is sent `text` as it is.
     #[serde(default)]
     pub mentions: Vec<ComposerMentionDto>,
     /// Open WebUI toggle filters chosen in the + menu.
@@ -19687,19 +19860,22 @@ pub struct SendTurn {
     /// (`invalidParams`).
     #[serde(default)]
     pub follow_up: bool,
-    /// In a temporary chat a Direct connection or an Apple model was asked in
-    /// last, a turn on a model of the account's is refused (`conflict`,
-    /// `earlierMessagesNotSent`), writing nothing: everything said in the chat
-    /// would go to that account's server, which has not been sent it. The
-    /// refusal's args are what to ask the person: `server`, its saved name;
-    /// `serverHost`, where another account has that name too; `model`;
-    /// `documents`, where the chat has some, whose text stays on this device;
-    /// and `onlyTemporary`, where every chat of the account is temporary.
+    /// In a temporary chat, a turn on a model that runs elsewhere than the one
+    /// asked last is refused (`conflict`, `earlierMessagesNotSent`), writing
+    /// nothing: everything said in the chat would go to the account's server, or
+    /// to that Direct connection or Private Cloud Compute, which has not been
+    /// sent it. Not on Apple's on-device model, which sends nothing. The
+    /// refusal's args are what to ask the person: `server`, the name of the
+    /// account's server or of the connection; `serverHost`, where another one has
+    /// that name too; `model`; `documents`, where the chat has some, whose text
+    /// stays on this device; `documentsSent`, where their text goes along; and
+    /// `onlyTemporary`, where every chat of the account is temporary.
     ///
     /// After a yes, the same message with this set to the refusal's
-    /// `agreement`. The chat goes on as another temporary chat, the account's:
-    /// `route.remap` names it, as does the answer. A yes holds for the chat as
-    /// it was then: one that has changed is refused again.
+    /// `agreement`. On a model of the account's the chat goes on as another
+    /// temporary chat, the account's: `route.remap` names it, as does the answer.
+    /// A yes holds for the chat as it was then: one that has changed is refused
+    /// again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier_messages: Option<String>,
 }
@@ -19855,6 +20031,10 @@ pub struct TurnStarted {
     /// the others are still written: it did not wait for them.
     #[serde(default)]
     pub over: Vec<String>,
+    /// The name each of its answers shows, by id, as
+    /// `AnswerPresentationDto.displayName`: once stored, it is the same.
+    #[serde(default)]
+    pub display_names: BTreeMap<String, String>,
 }
 
 /// What a session that asked for `ConduitFeatures.turnDeltaAppend` is sent
@@ -23340,6 +23520,19 @@ pub mod methods {
         type Result = super::ChatOlderResult;
     }
 
+    /// The names answers go by now (`AnswerNamesQuery`), for a chat a window
+    /// has open: asked on `models.renamed`, in place of the whole chat.
+    ///
+    /// `chats.answerNames`: AnswerNamesQuery -> AnswerNames.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct ChatsAnswerNames;
+
+    impl RpcMethod for ChatsAnswerNames {
+        const NAME: &'static str = "chats.answerNames";
+        type Params = super::AnswerNamesQuery;
+        type Result = super::AnswerNames;
+    }
+
     /// Full-text search over titles and message bodies.
     ///
     /// `chats.search`: ChatSearchQuery -> ChatSearchResults.
@@ -24457,6 +24650,23 @@ pub mod methods {
         const NAME: &'static str = "files.releaseHeld";
         type Params = super::HeldFileIds;
         type Result = super::OkResult;
+    }
+
+    /// The file on the account's own Open WebUI server that a link clicked in a
+    /// message names, with its name and type. Only reads: its bytes come from
+    /// `/files/{server}/{id}`. Refused with `resource.notFound` when the account
+    /// may not see the file, or it is gone. Asked only for a link in words Open
+    /// WebUI holds (`ChatMessageDto.openWebUiLinks`, a channel's message, a row
+    /// the server wrote).
+    ///
+    /// `files.resolveLink`: FileLinkRef -> FileLinkTarget.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct FilesResolveLink;
+
+    impl RpcMethod for FilesResolveLink {
+        const NAME: &'static str = "files.resolveLink";
+        type Params = super::FileLinkRef;
+        type Result = super::FileLinkTarget;
     }
 
     /// The account's saved prompts, for the composer's `/` menu.
@@ -29111,6 +29321,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("ChatOlderResult"),
     },
     MethodSpec {
+        name: "chats.answerNames",
+        params: Some("AnswerNamesQuery"),
+        result: Some("AnswerNames"),
+    },
+    MethodSpec {
         name: "chats.search",
         params: Some("ChatSearchQuery"),
         result: Some("ChatSearchResults"),
@@ -29549,6 +29764,11 @@ pub const METHODS: &[MethodSpec] = &[
         name: "files.releaseHeld",
         params: Some("HeldFileIds"),
         result: Some("OkResult"),
+    },
+    MethodSpec {
+        name: "files.resolveLink",
+        params: Some("FileLinkRef"),
+        result: Some("FileLinkTarget"),
     },
     MethodSpec {
         name: "prompts.list",
@@ -31309,6 +31529,11 @@ pub mod events {
     /// model the next turn runs with changed (a new Default Model, say). No
     /// payload; `models.list` says what they are.
     pub const MODELS_CHANGED: &str = "models.changed";
+    /// The models on offer give other names than before: the first list with a
+    /// model in it was read, a model was renamed, came or went. No payload; a
+    /// window asks `chats.answerNames` for the answers it shows. A pick says
+    /// nothing here.
+    pub const MODELS_RENAMED: &str = "models.renamed";
     /// The daemon needs a page opened in the system browser: an MCP
     /// server's OAuth sign-in. Payload `OpenUrl`. The first window to hear it
     /// opens it.
@@ -31541,6 +31766,11 @@ pub const EVENTS: &[EventSpec] = &[
     },
     EventSpec {
         name: "models.changed",
+        payload: None,
+        scoped: false,
+    },
+    EventSpec {
+        name: "models.renamed",
         payload: None,
         scoped: false,
     },
@@ -31829,6 +32059,13 @@ pub enum Event {
     ///
     /// `models.changed`.
     ModelsChanged,
+    /// The models on offer give other names than before: the first list with a
+    /// model in it was read, a model was renamed, came or went. No payload; a
+    /// window asks `chats.answerNames` for the answers it shows. A pick says
+    /// nothing here.
+    ///
+    /// `models.renamed`.
+    ModelsRenamed,
     /// The daemon needs a page opened in the system browser: an MCP
     /// server's OAuth sign-in. Payload `OpenUrl`. The first window to hear it
     /// opens it.
@@ -32043,6 +32280,7 @@ impl Event {
             events::UI_SETTLED => Self::UiSettled(serde_json::from_value(payload)?),
             events::CAPABILITIES_CHANGED => Self::CapabilitiesChanged,
             events::MODELS_CHANGED => Self::ModelsChanged,
+            events::MODELS_RENAMED => Self::ModelsRenamed,
             events::OPEN_URL => Self::OpenUrl(serde_json::from_value(payload)?),
             events::WORKSPACE_CHANGED => Self::WorkspaceChanged(serde_json::from_value(payload)?),
             events::HERMES_CHANGED => Self::HermesChanged(serde_json::from_value(payload)?),
@@ -32131,6 +32369,7 @@ impl Event {
             Self::UiSettled(_) => events::UI_SETTLED,
             Self::CapabilitiesChanged => events::CAPABILITIES_CHANGED,
             Self::ModelsChanged => events::MODELS_CHANGED,
+            Self::ModelsRenamed => events::MODELS_RENAMED,
             Self::OpenUrl(_) => events::OPEN_URL,
             Self::WorkspaceChanged(_) => events::WORKSPACE_CHANGED,
             Self::HermesChanged(_) => events::HERMES_CHANGED,
@@ -32223,6 +32462,7 @@ impl Event {
             | Self::SocketHealth
             | Self::CapabilitiesChanged
             | Self::ModelsChanged
+            | Self::ModelsRenamed
             | Self::AuthChanged
             | Self::SettingsChanged
             | Self::SettingsInterfaceChanged
@@ -32317,10 +32557,13 @@ pub mod conformance {
         "AdminUserRef",
         "AdminUserRow",
         "AnswerFooterActionDto",
+        "AnswerNames",
+        "AnswerNamesQuery",
         "AnswerNotice",
         "AnswerPresentationDto",
         "AnswerRef",
         "AnswerText",
+        "AnswerToName",
         "ApiKeyCreated",
         "ApiKeyLogin",
         "ApiKeyValue",
@@ -32553,6 +32796,8 @@ pub mod conformance {
         "ExternalAuthCompletion",
         "FetchUrl",
         "FetchedUrl",
+        "FileLinkRef",
+        "FileLinkTarget",
         "FolderAutomationDto",
         "FolderContents",
         "FolderCreated",
@@ -32761,6 +33006,7 @@ pub mod conformance {
         "LocationCommand",
         "LocationReport",
         "MadeArtifactDto",
+        "MadeItemDto",
         "MarkUnread",
         "McpAppContext",
         "McpAppDto",
@@ -33209,10 +33455,13 @@ pub mod conformance {
             "AdminUserRef" => roundtrip::<super::AdminUserRef>(json),
             "AdminUserRow" => roundtrip::<super::AdminUserRow>(json),
             "AnswerFooterActionDto" => roundtrip::<super::AnswerFooterActionDto>(json),
+            "AnswerNames" => roundtrip::<super::AnswerNames>(json),
+            "AnswerNamesQuery" => roundtrip::<super::AnswerNamesQuery>(json),
             "AnswerNotice" => roundtrip::<super::AnswerNotice>(json),
             "AnswerPresentationDto" => roundtrip::<super::AnswerPresentationDto>(json),
             "AnswerRef" => roundtrip::<super::AnswerRef>(json),
             "AnswerText" => roundtrip::<super::AnswerText>(json),
+            "AnswerToName" => roundtrip::<super::AnswerToName>(json),
             "ApiKeyCreated" => roundtrip::<super::ApiKeyCreated>(json),
             "ApiKeyLogin" => roundtrip::<super::ApiKeyLogin>(json),
             "ApiKeyValue" => roundtrip::<super::ApiKeyValue>(json),
@@ -33445,6 +33694,8 @@ pub mod conformance {
             "ExternalAuthCompletion" => roundtrip::<super::ExternalAuthCompletion>(json),
             "FetchUrl" => roundtrip::<super::FetchUrl>(json),
             "FetchedUrl" => roundtrip::<super::FetchedUrl>(json),
+            "FileLinkRef" => roundtrip::<super::FileLinkRef>(json),
+            "FileLinkTarget" => roundtrip::<super::FileLinkTarget>(json),
             "FolderAutomationDto" => roundtrip::<super::FolderAutomationDto>(json),
             "FolderContents" => roundtrip::<super::FolderContents>(json),
             "FolderCreated" => roundtrip::<super::FolderCreated>(json),
@@ -33657,6 +33908,7 @@ pub mod conformance {
             "LocationCommand" => roundtrip::<super::LocationCommand>(json),
             "LocationReport" => roundtrip::<super::LocationReport>(json),
             "MadeArtifactDto" => roundtrip::<super::MadeArtifactDto>(json),
+            "MadeItemDto" => roundtrip::<super::MadeItemDto>(json),
             "MarkUnread" => roundtrip::<super::MarkUnread>(json),
             "McpAppContext" => roundtrip::<super::McpAppContext>(json),
             "McpAppDto" => roundtrip::<super::McpAppDto>(json),
@@ -34043,7 +34295,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xf65d01ccefe1, // dto AccessGrantDto
     0xa2e8a45554be, // dto AccessPrincipal
     0xc4d3394e9cdc, // dto AccessPrincipalQuery
-    0x0728594b89ed, // dto AccessPrincipals
+    0x5535f85f0f11, // dto AccessPrincipals
     0xd82194a89a74, // dto AccessRef
     0x0cbe958e6070, // dto AccessState
     0x38687c4836d7, // dto AccountChangeRef
@@ -34109,10 +34361,13 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x79b3685cf0e5, // dto AdminUserRef
     0xf3c36da691d5, // dto AdminUserRow
     0x1e1a1c2d3f6b, // dto AnswerFooterActionDto
+    0x2d204a9d583f, // dto AnswerNames
+    0x55600a9edc38, // dto AnswerNamesQuery
     0x8cb1eaee1cbc, // dto AnswerNotice
     0xddc93d920ffe, // dto AnswerPresentationDto
     0x0b2349ac2782, // dto AnswerRef
     0x474bce45aeab, // dto AnswerText
+    0x503b9a8617d7, // dto AnswerToName
     0x23ea70f9b3d3, // dto ApiKeyCreated
     0xcde987882109, // dto ApiKeyLogin
     0x486ad13619ca, // dto ApiKeyValue
@@ -34136,7 +34391,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x9800219f642e, // dto ArtifactPageMessage
     0xcc44de578d52, // dto AttachmentAvailability
     0x3d495fb98a69, // dto AttachmentRouteDto
-    0xb9c1431ca81a, // dto AuthSnapshot
+    0x6a1bf41088e1, // dto AuthSnapshot
     0xfbfcf623c66b, // dto AuthUser
     0x1d6c8ea73ad9, // dto AutomationDetail
     0x42525286adaf, // dto AutomationDraftEdit
@@ -34242,8 +34497,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x115cd2bbfcba, // dto ChatForked
     0xa362ec6f1e1a, // dto ChatList
     0xa2d7dab0204b, // dto ChatMenuAbilities
-    0x9814f10d4214, // dto ChatMessageDto
-    0x13659068ef4a, // dto ChatMessageVersionDto
+    0x79b8889b4584, // dto ChatMessageDto
+    0xb93e4334f7fe, // dto ChatMessageVersionDto
     0x7ed9e5f85103, // dto ChatOlderResult
     0x2b48781db083, // dto ChatPromptAnswer
     0x7eb2e271c557, // dto ChatPromptAnswerItem
@@ -34315,7 +34570,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xefda541974e2, // dto DiagramQuery
     0x2d33ee41b8f6, // dto DiagramSceneDto
     0x26a13bf65f1b, // dto DictationStatus
-    0x785606d4823a, // dto DictationTarget
+    0xc187bddf1cbb, // dto DictationTarget
     0x0f4a9ea5d895, // dto DiffLineDto
     0x6a788db65439, // dto DirectAttachmentLimitsDto
     0x3dde62c49084, // dto DirectConnectionEdit
@@ -34345,6 +34600,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x62f848522534, // dto ExternalAuthCompletion
     0x4ebd93d6c606, // dto FetchUrl
     0x56e3925128c9, // dto FetchedUrl
+    0x736ecee38cb0, // dto FileLinkRef
+    0x637e5c29f80c, // dto FileLinkTarget
     0x347a147c5b36, // dto FolderAutomationDto
     0x4e5b21ccc10c, // dto FolderContents
     0xf8f1a2799393, // dto FolderCreated
@@ -34553,6 +34810,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xef27195931f6, // dto LocationCommand
     0xc80dffb92aae, // dto LocationReport
     0xc0098bb9f996, // dto MadeArtifactDto
+    0x9cf38f2ccc85, // dto MadeItemDto
     0x1563b49db164, // dto MarkUnread
     0x82b2b1d2e12b, // dto McpAppContext
     0x88e0fcae1bda, // dto McpAppDto
@@ -34587,7 +34845,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x7b0eefb814d0, // dto MergeProgress
     0x0cf1cef07a5b, // dto MergeStarted
     0x903c165da3d4, // dto MergeTurn
-    0x3e6d7abefb12, // dto MessageBlockDto
+    0xcd1447670715, // dto MessageBlockDto
     0x9021171d04b4, // dto MessageCopyRef
     0x2f635df5ad98, // dto MessageCopyText
     0xb430e5819542, // dto MessagePairAdded
@@ -34605,7 +34863,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x3bc68aa0f86f, // dto ModelPromptEdit
     0x8546f174f667, // dto ModelPromptRef
     0xa28700896de5, // dto ModelSection
-    0xfc0bb9255144, // dto ModelSummary
+    0x9fe0856786d3, // dto ModelSummary
     0x263b85ce2311, // dto MoveChat
     0x413360fa39d0, // dto MoveFolder
     0x216cb8e06f62, // dto NetworkReport
@@ -34714,7 +34972,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xa18b9b49c231, // dto ServerAddressRemoveRequest
     0x73ecd2759094, // dto ServerAddressReorderRequest
     0x3b323fe349e2, // dto ServerAddressSaveRequest
-    0x884fce236e6f, // dto ServerAddressSaveResult
+    0x14094b9009c8, // dto ServerAddressSaveResult
     0xb493e478180a, // dto ServerAddresses
     0x99a3c82ac044, // dto ServerDraft
     0xa73633c7fcf6, // dto ServerFile
@@ -34797,7 +35055,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xc06b0dcbce08, // dto TerminalSelect
     0x7cd119d5d2d5, // dto TerminalServerDto
     0x3b1cba052c34, // dto TerminalServers
-    0x5d1611dafdfd, // dto TerminalShellDto
+    0x6b7f387783df, // dto TerminalShellDto
     0x479ab655e0a5, // dto TerminalShellRef
     0x678e5298f17e, // dto TerminalShells
     0xc9168315765a, // dto TerminalWatch
@@ -34815,7 +35073,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x844025287f40, // dto TurnFailed
     0x5f146770049f, // dto TurnFeedback
     0xb64f29b0df11, // dto TurnFinished
-    0x8ea0c53a2438, // dto TurnStarted
+    0xc20aba6eb1e3, // dto TurnStarted
     0x9d7cca53db1e, // dto TwoStepChallenge
     0x66e65b3e4c8d, // dto TwoStepCode
     0x95436e0b0e2c, // dto TwoStepResetToken
@@ -34935,7 +35193,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xd28f4463ed6b, // enum ArtifactKindDto
     0x5c72bdde179b, // enum AuthPhase
     0xce3a0128714d, // enum BulkChatAction
-    0x663c207125f9, // enum CallCommandKind
+    0x6a4daabd1943, // enum CallCommandKind
     0xef9224decb8f, // enum CallErrorKind
     0x062555aec0f6, // enum CallListenFailure
     0x77f56efaf29e, // enum CallMode
@@ -34997,10 +35255,11 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xef7cd9f61cf3, // enum LocalTranscriptionUnavailable
     0x1ddb857248d1, // enum LocationCommandKind
     0x46e870e9663d, // enum LocationPermission
+    0xcfb09fb3dddd, // enum MadeItemKindDto
     0xaf8a6808ed66, // enum McpAppEventKind
     0x6c1b2794e586, // enum McpAuth
     0xe4baa7910119, // enum MentionKind
-    0xcec97d8544ac, // enum MessageBlockKind
+    0x2894e1398b93, // enum MessageBlockKind
     0x704df1b9c615, // enum NoteRecordingState
     0x04285c3a1116, // enum NoteSection
     0x378f5a2140d8, // enum NoticeLevel
@@ -35021,7 +35280,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x027c505b0b19, // enum ServerAddressChangeOutcome
     0x429edb4e4a1f, // enum ServerAddressCheckOutcome
     0x04ce5f581eea, // enum ServerAddressConfirmation
-    0x2aefc8283b96, // enum ServerAddressProblemCode
+    0x11fdfb5cd1d5, // enum ServerAddressProblemCode
     0x70925fd4cc34, // enum ServerReachability
     0xbebd540032cc, // enum ServerWrittenKind
     0xf014df815a68, // enum SettingsKeyboard
@@ -35040,6 +35299,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x1cf32c08e7af, // enum SubAgentOutcome
     0xf259e274e111, // enum TerminalFileOp
     0x5776ee96e3cc, // enum TerminalPortsOpen
+    0xb3fe5f2a162e, // enum TerminalShellChat
     0xef61374b838d, // enum TwoStepStage
     0x1e0baae83962, // enum UiInputType
     0x13603b5c6006, // enum UiRequestKind
@@ -35081,6 +35341,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x93e0c6225285, // event mcpApps.event
     0x7359f5a14689, // event messages.merge
     0x1ca05fe0fb0f, // event models.changed
+    0x3d355c0c6436, // event models.renamed
     0xa3b28fb4604d, // event notes.changed
     0x6dc8a8597ff8, // event notifications.answered
     0x89e9e78ac5cd, // event notifications.changed
@@ -35228,6 +35489,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x9e521ce0615c, // method chatSettings.check
     0x087ca471822b, // method chatSettings.get
     0x4846964b2c3c, // method chatSettings.save
+    0xc504f8f78c76, // method chats.answerNames
     0x959506cf4203, // method chats.bulk
     0x18deca49f529, // method chats.clone
     0x1b5fceb5841f, // method chats.cloneShared
@@ -35319,6 +35581,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x5587225f061b, // method events.subscribe
     0xf28020506177, // method files.list
     0xaaf4d81c969e, // method files.releaseHeld
+    0x8b7316eb0c5b, // method files.resolveLink
     0x85f333764bf1, // method folders.create
     0x2091c554faef, // method folders.delete
     0x505a5f92aaff, // method folders.draftModel
@@ -35719,6 +35982,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xd071c32a29bf, // name ConduitEvents.mcpAppsEvent
     0xdb1cd289a815, // name ConduitEvents.messagesMerge
     0xa7972f848483, // name ConduitEvents.modelsChanged
+    0x876697988d26, // name ConduitEvents.modelsRenamed
     0xe0520882fd50, // name ConduitEvents.notesChanged
     0x6ef8a86b80e8, // name ConduitEvents.notificationsAnswered
     0x64e0d24f84fa, // name ConduitEvents.notificationsChanged
@@ -35887,6 +36151,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xc94f9a982234, // name ConduitMethods.chatSettingsGet
     0x8a2d15ad98f2, // name ConduitMethods.chatSettingsPrefix
     0xbcd9e8350d91, // name ConduitMethods.chatSettingsSave
+    0xa7ab8d426bb7, // name ConduitMethods.chatsAnswerNames
     0xc72b7492f934, // name ConduitMethods.chatsBulk
     0x42490701452c, // name ConduitMethods.chatsClone
     0xcf6460f1a6ff, // name ConduitMethods.chatsCloneShared
@@ -35989,6 +36254,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x0f9ffe22f422, // name ConduitMethods.filesList
     0x971f5138b1a1, // name ConduitMethods.filesPrefix
     0xd9afe08860d3, // name ConduitMethods.filesReleaseHeld
+    0x37d1e7b6e890, // name ConduitMethods.filesResolveLink
     0x112afcb5c713, // name ConduitMethods.foldersCreate
     0x33a96dafa72e, // name ConduitMethods.foldersDelete
     0xda809c4ad3bf, // name ConduitMethods.foldersDraftModel

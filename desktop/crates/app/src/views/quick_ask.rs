@@ -60,6 +60,7 @@ pub struct QuickChat {
 
 mod render;
 mod requests;
+mod send_here;
 
 /// What the Quick Ask window asks the shell to do.
 #[derive(Clone, Debug)]
@@ -97,8 +98,8 @@ pub struct QuickAskView {
     window_visible: bool,
     /// The chat on screen as the daemon heard it ([`Self::report_shown`]).
     shown_report: crate::stores::chat_list::ShownReport,
-    /// The first message is on its way.
-    starting: bool,
+    /// The first message on its way, which shows at once.
+    first: Option<Entity<Transcript>>,
     /// Bumped by New Chat and by another account: a first message sent
     /// before it never opens its chat here.
     generation: u64,
@@ -255,6 +256,7 @@ impl QuickAskView {
                 // A file's notice goes with its chip.
                 if let ComposerEvent::FileGone { .. }
                 | ComposerEvent::ContextBack
+                | ComposerEvent::ModelChosen
                 | ComposerEvent::ToolSignInBegun = event
                 {
                     // Another file's going leaves this one's notice as it is.
@@ -291,7 +293,7 @@ impl QuickAskView {
             shown: false,
             window_visible: true,
             shown_report: crate::stores::chat_list::ShownReport::new(ChatView::QuickAsk),
-            starting: false,
+            first: None,
             generation: 0,
             scope,
             notice: None,
@@ -435,7 +437,7 @@ impl QuickAskView {
         self.generation += 1;
         self.chat = None;
         self.report_shown(cx);
-        self.starting = false;
+        self.first = None;
         self.notice = None;
         (self.subscribe_hook())(None, cx);
         self.composer.update(cx, |c, cx| {
@@ -466,7 +468,7 @@ impl QuickAskView {
     /// context beside it, or a send still on its way.
     fn holds_a_draft(&self, cx: &App) -> bool {
         let store = self.composer_store.read(cx);
-        self.starting
+        self.first.is_some()
             || !self.composer.read(cx).text(cx).trim().is_empty()
             || !store.attachments.is_empty()
             || !store.context.is_empty()
@@ -524,17 +526,25 @@ impl QuickAskView {
             ConnectionEvent::Daemon(event) => {
                 self.composer_store
                     .update(cx, |c, cx| c.comparison_heard(event, cx));
-                if matches!(
-                    event.as_ref(),
-                    Event::ModelsChanged | Event::AccountsChanged(_)
-                ) {
-                    self.composer_store.update(cx, |c, cx| c.models_changed(cx));
+                match event.as_ref() {
+                    Event::ModelsChanged | Event::AccountsChanged(_) => {
+                        self.composer_store.update(cx, |c, cx| c.models_changed(cx));
+                    }
+                    Event::ChatsChanged(changed) => {
+                        let id = changed.chat_id.as_deref();
+                        self.composer_store
+                            .update(cx, |c, cx| c.chats_changed(id, cx));
+                    }
+                    _ => {}
                 }
                 if let Some(chat) = &self.chat {
                     chat.store.update(cx, |s, cx| s.on_event(event, cx));
                 }
             }
-            ConnectionEvent::LocalDataReset { .. } | ConnectionEvent::Reachable => {}
+            ConnectionEvent::Reachable => {
+                self.composer_store.update(cx, |c, cx| c.look_for_model(cx))
+            }
+            ConnectionEvent::LocalDataReset { .. } => {}
         }
     }
 
@@ -568,22 +578,28 @@ impl QuickAskView {
         });
     }
 
-    pub(super) fn open_chat(
+    /// `pending` goes out as the first message, and shows until its chat is
+    /// made: only the answer names it.
+    fn first_begins(
         &mut self,
-        id: String,
-        window: &mut Window,
+        pending: PendingMessage,
+        model: Option<String>,
         cx: &mut Context<Self>,
-    ) -> Entity<ChatStore> {
-        // The composer follows the chat: its lists, options and next turns
-        // are the chat's (a first send's pick moved there with it).
-        self.composer_store
-            .update(cx, |c, cx| c.follow_chat(Some(id.clone()), cx));
+    ) {
         let rpc = self.stores.connection.read(cx).rpc();
-        let subscribe = self.subscribe_hook();
-        let store = cx.new(|cx| ChatStore::new(rpc, subscribe, id, cx));
-        // Regenerate and Edit go with this panel's own composer's switches.
-        let switches = ComposerStore::switches_reader(self.composer_store.downgrade());
-        store.update(cx, |s, _| s.set_switches(switches));
+        let store = cx.new(|cx| {
+            let mut store = ChatStore::unnamed(rpc, pending, cx);
+            store.model_hint = model;
+            store
+        });
+        self.first = Some(self.transcript_of(&store, cx));
+    }
+
+    fn transcript_of(
+        &self,
+        store: &Entity<ChatStore>,
+        cx: &mut Context<Self>,
+    ) -> Entity<Transcript> {
         let server_id = self
             .stores
             .accounts
@@ -600,14 +616,38 @@ impl QuickAskView {
         // On the Mac the panel masks its own layer at the transcript's edges
         // (see `body`): the transcript paints no fades of its own, which on
         // the translucent panel would never match what is beneath.
-        let transcript = cx.new(|cx| {
+        cx.new(|cx| {
             let t = Transcript::new(store.clone(), host, cx);
             if cfg!(target_os = "macos") {
                 t.without_painted_fades()
             } else {
                 t
             }
-        });
+        })
+    }
+
+    fn shown_transcript(&self) -> Option<&Entity<Transcript>> {
+        let chat = self.chat.as_ref().map(|chat| &chat.transcript);
+        chat.or(self.first.as_ref())
+    }
+
+    pub(super) fn open_chat(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ChatStore> {
+        // The composer follows the chat: its lists, options and next turns
+        // are the chat's (a first send's pick moved there with it).
+        self.composer_store
+            .update(cx, |c, cx| c.follow_chat(Some(id.clone()), cx));
+        let rpc = self.stores.connection.read(cx).rpc();
+        let subscribe = self.subscribe_hook();
+        let store = cx.new(|cx| ChatStore::new(rpc, subscribe, id, cx));
+        // Regenerate and Edit go with this panel's own composer's switches.
+        let switches = ComposerStore::switches_reader(self.composer_store.downgrade());
+        store.update(cx, |s, _| s.set_switches(switches));
+        let transcript = self.transcript_of(&store, cx);
         let subscriptions = vec![
             cx.observe(&store, |this, store, cx| {
                 this.report_shown(cx);
@@ -700,15 +740,16 @@ impl QuickAskView {
         if text.trim().is_empty() && !self.composer_store.read(cx).has_attachments() {
             return;
         }
-        // A follow-up from the transcript while a file still uploads would
-        // go without it, and one before the chat's own list answers would
-        // name another chat's model: it waits in the field instead.
+        // One while a file still uploads would go without it, and one before the
+        // chat's own list answers would name another chat's model: it waits in
+        // the field instead.
         let composer = self.composer_store.read(cx);
-        if (self.chat.is_none() && self.starting)
+        if (self.chat.is_none() && self.first.is_some())
             || composer.uploading()
             || !composer.can_name_model()
         {
-            self.composer_store.update(cx, |c, cx| c.ask_list_again(cx));
+            self.composer_store
+                .update(cx, |c, cx| c.ask_list_again(true, cx));
             self.composer
                 .update(cx, |c, cx| c.restore_with(&text, &mentions, window, cx));
             return;
@@ -742,38 +783,8 @@ impl QuickAskView {
             files,
             ..PendingMessage::new(text.clone())
         };
-        if let Some(chat) = &self.chat {
-            let turn = options.into_turn(text.clone(), None, false);
-            let task = chat.store.update(cx, |s, cx| {
-                s.model_hint = model;
-                s.send(turn.clone(), pending.clone(), cx)
-            });
-            let (asker, store) = (Asker::new(&self.stores, cx), chat.store.clone());
-            chat.transcript.update(cx, |t, cx| t.scroll_to_end(cx));
-            let composer = self.composer.downgrade();
-            let models = self.composer_store.downgrade();
-            cx.spawn_in(window, async move |this, cx| {
-                let sent = send_asking(&asker, store, turn, pending, task, cx).await;
-                if let Err(e) = sent {
-                    // Not after New Chat or another account (give_back). One
-                    // notice: on the file's chip, else the send's own.
-                    let marked = composer
-                        .update_in(cx, |c, window, cx| {
-                            c.send_failed(&text, used, &e, window, cx)
-                        })
-                        .unwrap_or(false);
-                    if !marked && e.args.contains_key("fileId") {
-                        let _ = this.update(cx, |v, cx| {
-                            let models = v.composer_store.read(cx).models.clone();
-                            v.notice = Some(send_failure_text(&e.args, models.as_ref(), cx.l10n()));
-                            cx.notify();
-                        });
-                    }
-                }
-                // The daemon may have picked the model just now.
-                let _ = models.update(cx, |m, cx| m.refresh_models(cx));
-            })
-            .detach();
+        if self.chat.is_some() {
+            self.send_here(options, pending, model, Some(used), window, cx);
             return;
         }
         let turn = options.into_turn(text.clone(), None, false);
@@ -783,7 +794,7 @@ impl QuickAskView {
             .read(cx)
             .rpc()
             .call::<methods::TurnsSend>(&turn);
-        self.starting = true;
+        self.first_begins(pending.clone(), model.clone(), cx);
         let generation = self.generation;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -794,7 +805,7 @@ impl QuickAskView {
                 if this.generation != generation {
                     return;
                 }
-                this.starting = false;
+                this.first = None;
                 match result {
                     Ok(accepted) => {
                         let store = this.open_chat(accepted.chat_id.clone(), window, cx);
@@ -847,8 +858,8 @@ impl QuickAskView {
     /// Whether the answer has scrolled from its start (some of it is under
     /// the header).
     fn scrolled(&self, cx: &App) -> bool {
-        self.chat.as_ref().is_some_and(|chat| {
-            let top = chat.transcript.read(cx).list_state().logical_scroll_top();
+        self.shown_transcript().is_some_and(|transcript| {
+            let top = transcript.read(cx).list_state().logical_scroll_top();
             top.item_ix > 0 || top.offset_in_item > px(0.)
         })
     }
@@ -858,7 +869,7 @@ impl QuickAskView {
         let t = cx.conduit().clone();
         let r = t.roles;
         let scrolled = self.scrolled(cx);
-        if let Some(chat) = &self.chat {
+        if let Some(transcript) = self.shown_transcript() {
             // Clipped: once the answer outgrows the panel, the list keeps
             // its end in view and would otherwise paint older rows under
             // the header. Its edges fade by the window's mask on GPUI's
@@ -898,7 +909,7 @@ impl QuickAskView {
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(chat.transcript.clone())
+                .child(transcript.clone())
                 .child(edges)
                 .into_any_element();
         }
@@ -1629,6 +1640,7 @@ mod tests {
         view.update_in(vcx, |v, window, cx| {
             v.send_text("First question".into(), vec![], window, cx);
             let _ = v.ask_about("> Prune in late winter.", window, cx);
+            assert!(v.shown_transcript().is_some(), "the question shows late");
         });
         held.release();
         vcx.run_until_parked();

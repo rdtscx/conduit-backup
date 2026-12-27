@@ -4,12 +4,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:riverpod/riverpod.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as path;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import 'package:conduit_core/services/share_staging_cleanup.dart'
+    show takePickedFile;
 import 'package:conduit_core/providers/chat_entry_readiness_providers.dart';
 
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
@@ -26,6 +27,7 @@ import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
 
 import 'app_intents_service.dart';
+import 'conduit_links.dart';
 import '../core/services/media_upload_controller.dart';
 import '../shared/services/navigation_service.dart';
 
@@ -86,7 +88,7 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
 
       // Handle widget clicks
       _widgetClickSubscription = HomeWidget.widgetClicked.listen(
-        _handleWidgetClick,
+        open,
         onError: (error) {
           DebugLogger.error(
             'home-widget-stream',
@@ -100,10 +102,7 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
       final initialUri = await HomeWidget.initiallyLaunchedFromHomeWidget();
       if (initialUri != null) {
         DebugLogger.log('Widget: launched the app', scope: 'widget');
-        // Store for later processing once app is ready
-        _pendingWidgetAction = initialUri;
-        // Try to process after a delay to allow router to initialize
-        _processInitialWidgetAction();
+        unawaited(openOnceReady(initialUri));
       }
 
       DebugLogger.log('Home widget service initialized', scope: 'widget');
@@ -117,9 +116,10 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
     }
   }
 
-  /// Process initial widget action after ensuring router and chat are ready.
-  Future<void> _processInitialWidgetAction() async {
-    if (_pendingWidgetAction == null) return;
+  /// [open]s [uri] once the router and chat are ready, as the app starts or
+  /// its account signs in. The last one asked for opens.
+  Future<void> openOnceReady(Uri uri) async {
+    _pendingWidgetAction = uri;
 
     // Wait for router to be attached first
     for (var i = 0; i < 50; i++) {
@@ -154,7 +154,7 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
           canBypassOpenWebUiAuth: voiceCallCanResolveWithoutOpenWebUiAuth(ref),
         )) {
       _pendingWidgetAction = null;
-      await _handleWidgetClick(pendingUri);
+      await open(pendingUri);
       return;
     }
 
@@ -180,7 +180,7 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
             ),
           )) {
         _pendingWidgetAction = null;
-        await _handleWidgetClick(pendingUri);
+        await open(pendingUri);
         return;
       }
 
@@ -193,7 +193,7 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
         );
         final uri = _pendingWidgetAction;
         _pendingWidgetAction = null;
-        await _handleWidgetClick(uri);
+        await open(uri);
         return;
       }
     }
@@ -205,7 +205,8 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
     _pendingWidgetAction = null;
   }
 
-  Future<void> _handleWidgetClick(Uri? uri) async {
+  /// Does what [uri], the widget's, asks for.
+  Future<void> open(Uri? uri) async {
     if (uri == null) return;
 
     // If router isn't ready yet, store for later
@@ -214,8 +215,7 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
         'Widget: Router not ready, storing action for later',
         scope: 'widget',
       );
-      _pendingWidgetAction = uri;
-      _processInitialWidgetAction();
+      unawaited(openOnceReady(uri));
       return;
     }
 
@@ -243,14 +243,17 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
         await _handleClipboard();
         break;
       default:
-        DebugLogger.log('Unknown widget action', scope: 'widget');
-        await _handleNewChat();
+        // A link that names the widget as its sender, or nothing this app
+        // opens, for which a new chat would be wrong.
+        ref.read(conduitLinksProvider).open('$uri');
     }
   }
 
   Future<void> _handleNewChat() async {
     DebugLogger.log('Widget: Starting new chat', scope: 'widget');
     await _waitForNavigation();
+    await uncoverApp();
+    if (!ref.mounted) return;
     await ref
         .read(appIntentCoordinatorProvider.notifier)
         .openChatFromExternal(focusComposer: true, resetChat: true);
@@ -310,7 +313,7 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
       );
 
       if (image != null) {
-        _attach(await compressPickedImage(_pickedAttachment(image)));
+        _attach(await compressPickedImage(await _pickedAttachment(image)));
         _focusComposer();
       }
     } catch (error, stackTrace) {
@@ -348,7 +351,9 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
 
       if (images.isNotEmpty) {
         final attachments = await Future.wait(
-          images.map((image) => compressPickedImage(_pickedAttachment(image))),
+          images.map(
+            (image) async => compressPickedImage(await _pickedAttachment(image)),
+          ),
         );
         attachments.forEach(_attach);
         _focusComposer();
@@ -408,10 +413,11 @@ class HomeWidgetCoordinator extends _$HomeWidgetCoordinator {
     await Future<void>.delayed(const Duration(milliseconds: 50));
   }
 
-  LocalAttachment _pickedAttachment(XFile image) => LocalAttachment(
-    file: File(image.path),
-    displayName: path.basename(image.path),
-  );
+  Future<LocalAttachment> _pickedAttachment(XFile image) async =>
+      LocalAttachment(
+        file: await takePickedFile(image.path),
+        displayName: path.basename(image.path),
+      );
 
   void _attach(LocalAttachment attachment) {
     if (!ref.mounted) return;
@@ -495,12 +501,3 @@ bool homeWidgetVoiceActionCanDispatch(
 }) {
   return homeWidgetActionOf(uri) == WidgetActions.mic && canBypassOpenWebUiAuth;
 }
-
-/// Provider to trigger home widget initialization at app startup.
-final homeWidgetInitializerProvider = Provider<void>((ref) {
-  if (kIsWeb) return;
-  if (!Platform.isIOS && !Platform.isAndroid) return;
-
-  // Initialize the coordinator which sets up widget click handling
-  ref.watch(homeWidgetCoordinatorProvider);
-});

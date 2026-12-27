@@ -27,6 +27,9 @@ import '../../../shared/widgets/sidebar_layout_constants.dart'
 
 import 'dart:async';
 
+import 'package:conduit_core/auth/messages_on_their_way.dart';
+import 'package:conduit_core/features/chat/server_speech/own_speech.dart'
+    show AnswerOwner;
 import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart';
 import 'package:conduit_core/features/native_screens/native_screen_choice.dart'
     show kNativeScreensBuilt;
@@ -130,6 +133,7 @@ import '../../navigation/widgets/chats_drawer.dart'
 import '../../navigation/widgets/drawer_shell_page.dart' show openAppSettings;
 import 'native_chat_page_link.dart';
 import '../widgets/chat_backend_not_ready_notice.dart';
+import '../widgets/chat_reading_direction.dart';
 import '../widgets/chat_send_refusal_notice.dart';
 import '../widgets/earlier_messages_question.dart';
 import '../widgets/shared_link_notice.dart';
@@ -146,7 +150,6 @@ import '../widgets/context_compaction_line.dart';
 import '../widgets/server_written_rows.dart';
 import '../widgets/user_message_bubble.dart';
 import '../widgets/assistant_message_widget.dart' as assistant;
-import '../widgets/file_attachment_widget.dart';
 import '../widgets/composer_notice_area.dart';
 import '../widgets/context_attachment_widget.dart';
 import '../widgets/server_file_picker_sheet.dart';
@@ -186,6 +189,8 @@ import '../../../shared/utils/adaptive_glass.dart';
 import '../../../shared/widgets/themed_dialogs.dart';
 import '../../../shared/widgets/themed_sheets.dart';
 import '../../../shared/widgets/measure_size.dart';
+import '../../../shared/widgets/page_touches.dart'
+    show PageOpenedNotification, PagePartNotification;
 import '../../../shared/widgets/server_version_warning_card.dart';
 import '../../../shared/widgets/adaptive_toolbar_components.dart';
 import '../../../shared/widgets/chrome_gradient_fade.dart';
@@ -197,9 +202,14 @@ import 'package:conduit_core/features/chat/views/chat_bottom_anchor_controller.d
 import 'package:conduit_core/features/chat/views/chat_page_rules.dart';
 import 'package:conduit_core/features/chat/views/chat_timeline_render_model.dart';
 import 'package:conduit_core/features/chat/views/chat_turn_render_state.dart';
+import 'package:conduit_core/features/hermes/services/hermes_answer_text.dart'
+    show withShownText;
 import 'package:conduit_core/features/chat/views/transcript_actions.dart';
 import 'package:conduit_core/features/chat/read_aloud/text_to_speech_controller.dart'
-    show readAloudTextOfMessages, textToSpeechControllerProvider;
+    show
+        readAloudTextOfMessages,
+        shownAnswerModel,
+        textToSpeechControllerProvider;
 import 'package:conduit_core/features/chat/views/transcript_rows.dart';
 
 import '../widgets/streaming_turn_footer.dart';
@@ -453,7 +463,7 @@ class _HermesBotActivityDotState extends State<_HermesBotActivityDot>
       child: DecoratedBox(
         key: const ValueKey('hermes-bot-activity-dot'),
         decoration: BoxDecoration(
-          color: context.conduitTheme.buttonPrimary,
+          color: context.conduitTheme.accentGraphic,
           shape: BoxShape.circle,
         ),
         child: const SizedBox.square(dimension: 6),
@@ -831,7 +841,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
   void startNewChat() {
     _attachGenerations.newChat();
-    clearHermesTrayForNewChat(ref);
     resetHermesForNewChat(ref);
     resetDirectRunsForNewChat(ref);
     clearSelectedFiltersForConversationBoundary(ref);
@@ -842,9 +851,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     ref.read(chatMessagesProvider.notifier).clearMessages();
     ref.read(activeConversationProvider.notifier).clear();
 
-    // Clear context attachments (web pages, YouTube, knowledge base docs)
-    ref.read(contextAttachmentsProvider.notifier).clear();
-
     // Clear any pending folder selection
     ref.read(pendingFolderIdProvider.notifier).clear();
 
@@ -852,7 +858,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     ref.read(pendingOpenWebUiChatSettingsProvider.notifier).replace(const {});
 
     // Reset to default model for new conversations (fixes #296)
-    restoreDefaultModelForNewChat(ref);
+    restoreDefaultModel(ref);
 
     if (_timelineViewportController.hasClients) {
       _timelineViewportController.jumpToLatest();
@@ -1324,7 +1330,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 merged.raw,
                 modelId: model.id,
                 trustedLocalDocumentKeys: trustedKeys,
-                sensitiveValues: service.config.sensitiveValues,
+                sensitiveValues: hermesSentSecrets(service),
               ),
               shownBefore,
             ),
@@ -1525,7 +1531,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             prepended.raw,
             modelId: model.id,
             trustedLocalDocumentKeys: trustedKeys,
-            sensitiveValues: service.config.sensitiveValues,
+            sensitiveValues: hermesSentSecrets(service),
           ),
           currentMessages,
         );
@@ -1538,7 +1544,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             prepended.raw,
             modelId: model.id,
             trustedLocalDocumentKeys: trustedKeys,
-            sensitiveValues: service.config.sensitiveValues,
+            sensitiveValues: hermesSentSecrets(service),
           ),
           currentMessages,
         );
@@ -1852,16 +1858,22 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     if (mounted) setState(() {});
     late final bool? dispatched;
     try {
-      dispatched = await _sendMessageAfterAdmission(
-        text,
-        owner: owner,
-        sentFiles: sentFiles,
-        contextAttachments: contextAttachments,
-        sendOwner: sendOwner,
-        compareModels: compareModels,
-        onSendPrepared: onSendPrepared,
-        onDraftCommitted: onDraftCommitted,
-      );
+      // Its model and its backend are waited for before the core's send counts
+      // it itself.
+      dispatched = await ref
+          .read(messagesOnTheirWayProvider)
+          .during(
+            () => _sendMessageAfterAdmission(
+              text,
+              owner: owner,
+              sentFiles: sentFiles,
+              contextAttachments: contextAttachments,
+              sendOwner: sendOwner,
+              compareModels: compareModels,
+              onSendPrepared: onSendPrepared,
+              onDraftCommitted: onDraftCommitted,
+            ),
+          );
     } finally {
       _releaseMessageSendAdmission(sendOwner);
     }
@@ -1920,6 +1932,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               temporary: owner.temporary,
               agreed: yes,
               question: owner.question,
+              model: owner.model,
             );
             if (preparing != null) await preparing;
           },
@@ -1928,7 +1941,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         if (!mounted || !chatMutationTokenStillActive(ref, owner.chat)) {
           return null;
         }
-        selectedModel = turnModelNow(ref, agreed);
+        selectedModel = turnModelNow(ref, agreed, owner.model);
       }
       // Collect uploaded file IDs (including data URLs for images)
       final attachedFiles = sentFiles?.attachments ?? const <FileUploadState>[];
@@ -2343,7 +2356,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       final attachments = await fileService.pickFiles(
         allowedExtensions: _localFilePickerExtensions(),
       );
-      if (attachments.isEmpty || !mounted) return;
+      if (!mounted) return await discardPicks(attachments);
+      if (attachments.isEmpty) return;
       await _acceptPicked(attachments, convertImages: false, owner: owner);
     } catch (e) {
       if (!mounted) return;
@@ -2472,7 +2486,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         return;
       }
 
-      if (!mounted) return;
+      if (!mounted) return await discardPicks(attachments);
       // The picker converted as it picked.
       await _acceptPicked(attachments, convertImages: false, owner: owner);
     } catch (e) {
@@ -3360,6 +3374,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _scheduleScrollToBottomVisibilitySync();
   }
 
+  /// A page opened in an answer grows downwards from where it is. Following the
+  /// chat's end would take its top out of view at once.
+  void _stayWherePageOpened() {
+    _cancelPinnedTurnAutomaticFollow();
+    _bottomAnchorController.detachByUser();
+    _scheduleScrollToBottomVisibilitySync();
+  }
+
   void _releasePinForUserDrag() {
     _cancelExplicitLatestNavigation();
     final shouldReleasePin =
@@ -3829,7 +3851,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       extentMemory.record(extentKeyFor(message), extent);
     }
 
-    return ChatTimelineViewport(
+    final viewport = ChatTimelineViewport(
       controller: _timelineViewportController,
       ownerGeneration: _conversationOwnerGeneration,
       messageIds: messageIds,
@@ -3925,6 +3947,22 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       onTrailingRefresh: _refreshActiveConversation,
       onNativeScrollToTop: _handleNativeScrollToTop,
       rowBuilder: rowBuilder,
+    );
+    return NotificationListener<PageOpenedNotification>(
+      onNotification: (_) {
+        _stayWherePageOpened();
+        return true;
+      },
+      child: NotificationListener<PagePartNotification>(
+        onNotification: (part) {
+          _stayWherePageOpened();
+          unawaited(
+            _timelineViewportController.animateToTop(part.globalTop),
+          );
+          return true;
+        },
+        child: viewport,
+      ),
     );
   }
 
@@ -4299,7 +4337,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         }
         final currentMessage = rowRef.read(chatMessageByIdProvider(messageId));
         if (currentMessage != null) {
-          _copyMessage(currentMessage.content);
+          _copyMessage(_shown(currentMessage).content);
         }
       },
       // The whole turn: from this row itself, its earlier ones would be left
@@ -4363,8 +4401,12 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   String _joinGroupedResponseText(WidgetRef rowRef, List<String> groupIds) =>
       joinGroupedResponseText([
         for (final id in groupIds)
-          rowRef.read(chatMessageByIdProvider(id))?.content,
+          if (rowRef.read(chatMessageByIdProvider(id)) case final message?)
+            _shown(message).content,
       ]);
+
+  ChatMessage _shown(ChatMessage message) =>
+      withShownText(message, ref.read(activeConversationProvider)?.id);
 
   void _scheduleMarkdownPrewarm(
     List<ChatMessage> messages, {
@@ -4382,7 +4424,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
     for (final index in candidateIndices) {
       final message = messages[index];
-      final content = message.content.trim();
+      final content = _shown(message).content.trim();
       rawContents.add(content);
       signatureParts.add(
         '$index:${message.id}:${_cheapMarkdownPrewarmContentSignature(content)}',
@@ -4810,8 +4852,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               OpenWebUiTaskList(
                 keyboardVisible: MediaQuery.viewInsetsOf(context).bottom > 0,
               ),
-              const FileAttachmentWidget(),
-              const ContextAttachmentWidget(),
+              const ComposerAttachments(),
               if (hasAttachments) const SizedBox(height: Spacing.sm),
               Consumer(
                 builder: (context, composerRef, _) {
@@ -5310,7 +5351,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       );
     }
 
-    return page;
+    return ChatReadingDirection(child: page);
   }
 
   /// What the native chat page shows, as this page's top bar works it out.
@@ -5465,8 +5506,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           if (!mounted) return false;
           // What the answer's own footer reads, from the app's transcript,
           // by the id it reads by: its response's last row.
+          final messages = ref.read(chatMessagesProvider);
           final text = readAloudTextOfMessages(
-            ref.read(chatMessagesProvider),
+            [for (final message in messages) _shown(message)],
             messageIds,
             version: version,
           );
@@ -5474,7 +5516,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           unawaited(
             ref
                 .read(textToSpeechControllerProvider.notifier)
-                .toggleForMessage(messageId: messageIds.last, text: text),
+                .readShown(
+                  messageId: messageIds.last,
+                  owner: AnswerOwner.open(
+                    ref.read,
+                    model: shownAnswerModel(messages, messageIds.last, version),
+                  ),
+                  text: text,
+                ),
           );
           return true;
         },

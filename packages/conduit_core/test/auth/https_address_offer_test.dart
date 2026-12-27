@@ -12,6 +12,8 @@ import 'package:conduit_core/features/tailscale/models/tailscale_models.dart';
 import 'package:conduit_core/features/tailscale/services/tailscale_router.dart';
 import 'package:conduit_core/models/openwebui_registry.dart';
 import 'package:conduit_core/models/server_config.dart';
+import 'package:conduit_core/network/same_origin_redirect_interceptor.dart'
+    show HttpsOnlyOrigins;
 import 'package:conduit_core/persistence/hive_boxes.dart';
 import 'package:conduit_core/persistence/persistence_keys.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
@@ -21,6 +23,7 @@ import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/openwebui_route_resolver.dart';
 import 'package:conduit_core/services/optimized_storage_service.dart';
 import 'package:conduit_core/services/worker_manager.dart';
+import 'package:dio/dio.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
@@ -152,8 +155,7 @@ void main() {
         check(saved).equals(example['offer'] as String?);
         final Uri(:host, :port, :scheme) = Uri.parse(address);
         if (scheme != 'http' ||
-            port != 80 ||
-            savedToo != null && saved == null) {
+            port == 80 && savedToo != null && saved == null) {
           check(network.asked).isEmpty();
         }
 
@@ -243,6 +245,170 @@ void main() {
     });
   }
 
+  test('http kept for an address that leads to https on another port is no '
+      'address of Open WebUI, and nothing of it goes there', () async {
+    final (container, server) = await signedIn(
+      const ServerConfig(
+        id: 'a',
+        name: 'Chat',
+        url: 'http://chat.example',
+        customHeaders: {'X-Gate': 'synthetic'},
+      ),
+    );
+    final network = await _Network.start({
+      'location': 'https://chat.example:8443/health',
+      'secure': 'openWebUi',
+    });
+    final found = await HttpOverrides.runWithHttpOverrides(
+      () => checkServerAddressDraft(
+        container,
+        serverId: server.id,
+        endpointId: server.endpoints.single.id,
+        draft: ServerAddressDraft.of(server.endpoints.single),
+      ),
+      network,
+    );
+    check(found)
+        .isA<ServerAddressUnusable>()
+        .has((it) => it.failure, 'failure')
+        .equals(
+          const ServerAddressProblemFailure(ServerAddressProblem.notOpenWebUi),
+        );
+    check(network.asked.map((request) => request.url.port)).deepEquals([80]);
+  });
+
+  test('typed without a scheme, an address goes on by itself only to the '
+      'default port, and any other is offered', () async {
+    for (final (typed, location, resolved, offered) in [
+      (
+        'chat.example',
+        'https://chat.example/health',
+        'https://chat.example',
+        null,
+      ),
+      (
+        'chat.example',
+        'https://chat.example:8443/health',
+        'http://chat.example',
+        'https://chat.example:8443',
+      ),
+      (
+        'chat.example:8080',
+        'https://chat.example/health',
+        'http://chat.example:8080',
+        'https://chat.example',
+      ),
+    ]) {
+      final (container, server) = await signedIn(
+        const ServerConfig(id: 'a', name: 'Chat', url: 'http://home.example'),
+      );
+      final network = await _Network.start({
+        'location': location,
+        'secure': 'openWebUi',
+      });
+      await HttpOverrides.runWithHttpOverrides(() async {
+        check(
+          because: '$typed $location',
+          await resolveServerAddressInput(
+            typed,
+            routeAt: (_) =>
+                (routing: ServerTailscaleRouting.auto, routerFor: null),
+          ),
+        ).equals(resolved);
+        check(
+          because: '$typed $location',
+          await httpsAddressToOffer(
+            container,
+            ServerConfig(
+              id: 'a',
+              name: 'Chat',
+              url: formatServerAddressInput(typed),
+            ),
+            serverId: server.id,
+            typedScheme: false,
+          ),
+        ).equals(offered);
+      }, network);
+    }
+  });
+
+  test('the address a message was sent on to is found, though the server is '
+      'not asked there', () async {
+    HttpsOnlyOrigins.debugReset();
+    addTearDown(HttpsOnlyOrigins.debugReset);
+    const saved = ServerConfig(
+      id: 'a',
+      name: 'Chat',
+      url: 'http://chat.example:8080/owui',
+    );
+    final (container, _) = await signedIn(saved);
+    Future<String?> found() async => HttpOverrides.runWithHttpOverrides(
+      () async => httpsAddressInItsPlace(
+        container,
+        await beginHttpsMove(container, server: saved, joining: false),
+      ),
+      await _Network.start({'secure': 'openWebUi'}),
+    );
+    check(await found()).isNull();
+
+    final message = RequestOptions(
+      method: 'POST',
+      path: 'http://chat.example:8080/owui/api/chat/completions',
+    );
+    HttpsOnlyOrigins.note(
+      Response<void>(
+        requestOptions: message,
+        statusCode: HttpStatus.permanentRedirect,
+        headers: Headers.fromMap({
+          'location': [
+            'https://chat.example:8443/owui/api/chat/completions',
+          ],
+        }),
+      ),
+    );
+    check(await found()).equals('https://chat.example:8443/owui');
+    // Another server at the origin has a path, and perhaps a port, of its own.
+    check(
+      HttpsOnlyOrigins.httpsOf('http://chat.example:8080/other'),
+    ).isNull();
+  });
+
+  test('the address only a sign-in is sent on to is found, with nothing seen in '
+      'this run', () async {
+    HttpsOnlyOrigins.debugReset();
+    addTearDown(HttpsOnlyOrigins.debugReset);
+    const saved = ServerConfig(
+      id: 'a',
+      name: 'Chat',
+      url: 'http://chat.example:8080/owui',
+      customHeaders: {'X-Gate': 'synthetic'},
+    );
+    final (container, _) = await signedIn(saved);
+    for (final path in ['/auths/signin', '/auths/ldap']) {
+      final network = await _Network.start({
+        'location': 'https://chat.example:8443/owui/api/v1$path',
+        'sendsOn': path,
+        'secure': 'openWebUi',
+      });
+      check(
+        because: path,
+        await HttpOverrides.runWithHttpOverrides(
+          () async => httpsAddressInItsPlace(
+            container,
+            await beginHttpsMove(container, server: saved, joining: false),
+          ),
+          network,
+        ),
+      ).equals('https://chat.example:8443/owui');
+      check(network.asked).every(
+        (it) => it
+          ..has((asked) => asked.gate, 'gate').isFalse()
+          ..has((asked) => asked.session, 'session').isFalse(),
+      );
+      HttpsOnlyOrigins.debugReset();
+    }
+  });
+
   /// Moves http://chat.example to https, which says that the kept session is
   /// [user]'s, or refuses it.
   Future<(ServerAddressFailure?, List<String>, int)> moved(
@@ -258,8 +424,19 @@ void main() {
     bool Function()? replyArrives,
     bool Function()? stillWanted,
     Future<void> Function()? whileChecked,
+    String to = 'https://chat.example',
+    void Function(_Network network, Uri address)? whenAsked,
   }) async {
     var asked = 0;
+    final network =
+        await _Network.start({
+            'location': '$to/health',
+            'secure': secure,
+            'needsCookie': needsCookie,
+            'user': user,
+            'identity': identity,
+          })
+          ..whileChecked = whileChecked;
     final failure = await HttpOverrides.runWithHttpOverrides(
       () async => moveSavedAddressToHttps(
         container,
@@ -274,22 +451,17 @@ void main() {
               ),
           joining: joining,
         ),
-        to: 'https://chat.example',
+        to: to,
         confirmSendingSession: (address) async {
           asked++;
+          whenAsked?.call(network, address);
           return agrees;
         },
         confirmChangingInUse: stopReply ?? () async => true,
         replyArrives: replyArrives ?? () => false,
         stillWanted: stillWanted ?? () => true,
       ),
-      await _Network.start({
-        'location': 'https://chat.example/health',
-        'secure': secure,
-        'needsCookie': needsCookie,
-        'user': user,
-        'identity': identity,
-      })..whileChecked = whileChecked,
+      network,
     );
     final registry = await storage.getOpenWebUiRegistryStrict();
     return (
@@ -321,6 +493,103 @@ void main() {
     final (failure, urls, _) = await moved(container);
     check(failure).isNull();
     check(urls).deepEquals([https]);
+  });
+
+  for (final from in ['http://chat.example', 'http://chat.example:8080']) {
+    const other = 'https://chat.example:8443';
+    test('nothing of the address goes from $from to another port before a '
+        'yes', () async {
+      final plain = ServerConfig(id: 'a', name: 'Chat', url: from);
+      for (final (what, saved, sends) in [
+        (
+          'headers',
+          plain.copyWith(
+            customHeaders: const {'X-Gate': 'synthetic', 'Cookie': 'proxy=1'},
+          ),
+          (gates: true, certificates: false),
+        ),
+        (
+          'a certificate',
+          plain.copyWith(
+            mtlsCertificateChainPem: certificate,
+            mtlsPrivateKeyPem: privateKey,
+          ),
+          (gates: false, certificates: true),
+        ),
+      ]) {
+        final (container, _) = await signedIn(saved);
+        late _Network network;
+        void askedFirst(_Network at, Uri address) {
+          network = at;
+          check(because: what, '$address').equals(other);
+          check(because: what, at.asked).isEmpty();
+          check(because: what, at.certificates).equals(0);
+        }
+
+        await check(
+          moved(
+            container,
+            to: other,
+            chosen: saved,
+            user: 'user-a',
+            agrees: false,
+            whenAsked: askedFirst,
+          ),
+        ).throws<HttpsMoveDeclined>();
+        check(because: what, network.asked).isEmpty();
+        check(because: what, network.certificates).equals(0);
+
+        // A yes to what is no Open WebUI is told as that.
+        final (refused, kept, _) = await moved(
+          container,
+          to: other,
+          chosen: saved,
+          secure: 'anotherApp',
+          whenAsked: askedFirst,
+        );
+        check(because: what, refused).equals(
+          const ServerAddressProblemFailure(ServerAddressProblem.notOpenWebUi),
+        );
+        check(because: what, kept).deepEquals([from]);
+
+        final (failure, urls, asked) = await moved(
+          container,
+          to: other,
+          chosen: saved,
+          user: 'user-a',
+          whenAsked: askedFirst,
+        );
+        check(because: what, failure).isNull();
+        check(because: what, urls).deepEquals([other]);
+        check(because: what, asked).equals(1);
+        check(
+          because: what,
+          network.asked.any((request) => request.gate),
+        ).equals(sends.gates);
+        check(
+          because: what,
+          network.asked.any((request) => request.cookie),
+        ).isFalse();
+        check(
+          because: what,
+          network.certificates > 0,
+        ).equals(sends.certificates);
+      }
+    });
+  }
+
+  test('an address with nothing to send is looked at before the question '
+      'about its session', () async {
+    final (container, _) = await signedIn(http);
+    final (failure, _, asked) = await moved(
+      container,
+      to: 'https://chat.example:8443',
+      secure: 'anotherApp',
+    );
+    check(failure).equals(
+      const ServerAddressProblemFailure(ServerAddressProblem.notOpenWebUi),
+    );
+    check(asked).equals(0);
   });
 
   test('a server that gave no answer about its account is not taken for one '
@@ -553,7 +822,8 @@ void main() {
         joining
             ? null
             : const ServerAddressProblemFailure(
-                ServerAddressProblem.differentServer,
+                ServerAddressProblem.savedOnAnotherServer,
+                savedAs: 'Other',
               ),
       );
       check(urls).unorderedEquals([http.url, '$https/']);
@@ -1111,7 +1381,8 @@ final class _Network extends HttpOverrides {
     ));
     final response = request.response;
     if (_case['location'] case final String location
-        when origin.isScheme('http')) {
+        when origin.isScheme('http') &&
+            request.uri.path.endsWith(_case['sendsOn'] as String? ?? '')) {
       response
         ..statusCode = HttpStatus.movedPermanently
         ..headers.set(HttpHeaders.locationHeader, location);

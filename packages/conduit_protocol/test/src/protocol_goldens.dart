@@ -680,6 +680,13 @@ const Map<String, String> protocolGoldens = <String, String>{
   "problem": "differentServer"
 }''',
 
+  'serverAddressSavedElsewhere': r'''
+{
+  "outcome": "notSaved",
+  "problem": "savedOnAnotherServer",
+  "savedAs": "Annex"
+}''',
+
   'serverAddressRemoveRequest': r'''
 {
   "serverId": "b5e2c4d6-7f80-4a1b-9c2d-3e4f5a6b7c8d",
@@ -924,7 +931,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "hasToken": false,
   "errorArgs": {},
   "isReviewerMode": false,
-  "canRenewProxy": false
+  "canRenewProxy": false,
+  "proxyAsks": false
 }''',
 
   'authSnapshotSignedOutNotice': r'''
@@ -936,6 +944,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "errorArgs": {},
   "isReviewerMode": false,
   "canRenewProxy": false,
+  "proxyAsks": false,
   "notice": "twoStepCodesNotShown"
 }''',
 
@@ -954,7 +963,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   },
   "errorArgs": {},
   "isReviewerMode": false,
-  "canRenewProxy": false
+  "canRenewProxy": false,
+  "proxyAsks": false
 }''',
 
   'authSnapshotError': r'''
@@ -968,7 +978,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "attempt": "3"
   },
   "isReviewerMode": false,
-  "canRenewProxy": false
+  "canRenewProxy": false,
+  "proxyAsks": false
 }''',
 
   'authSnapshotTwoStep': r'''
@@ -985,7 +996,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "expiresInSeconds": 300,
     "recoveryCodes": []
   },
-  "canRenewProxy": false
+  "canRenewProxy": false,
+  "proxyAsks": false
 }''',
 
   'authSnapshotConnectionIssue': r'''
@@ -997,7 +1009,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "errorCode": "net.connectionFailed",
   "errorArgs": {},
   "isReviewerMode": false,
-  "canRenewProxy": true
+  "canRenewProxy": true,
+  "proxyAsks": false
 }''',
 
   'authUser': r'''
@@ -1105,7 +1118,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "tools",
     "vision"
   ],
-  "fromDevice": false
+  "fromDevice": false,
+  "comparable": false
 }''',
 
   'modelList': r'''
@@ -1116,7 +1130,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "name": "GPT-4o",
       "pinned": false,
       "capabilities": [],
-      "fromDevice": false
+      "fromDevice": false,
+      "comparable": false
     },
     {
       "id": "direct:home:bGxhbWEz",
@@ -1129,7 +1144,8 @@ const Map<String, String> protocolGoldens = <String, String>{
         "profileId": "home",
         "remoteModelId": "llama3"
       },
-      "logo": "meta"
+      "logo": "meta",
+      "comparable": false
     },
     {
       "id": "qwen3:8b",
@@ -1137,7 +1153,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "pinned": false,
       "capabilities": [],
       "fromDevice": false,
-      "device": "Studio Mac · Garage lab"
+      "device": "Studio Mac · Garage lab",
+      "comparable": false
     }
   ],
   "showImageGenerationModel": false,
@@ -1345,7 +1362,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "messageId": "msg-assistant-1",
   "model": "gpt-4o",
   "companionIds": [],
-  "over": []
+  "over": [],
+  "displayNames": {}
 }''',
 
   'turnDelta': r'''
@@ -1584,6 +1602,22 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "serverId": "box",
   "path": "/home/demo/tides.html"
+}''',
+
+  'fileLinkRef': r'''
+{
+  "url": "/api/v1/files/file-2/content",
+  "accountId": "garden"
+}''',
+
+  'fileLinkTarget': r'''
+{
+  "file": {
+    "id": "file-2",
+    "name": "Tide table.pdf",
+    "image": false,
+    "contentType": "application/pdf"
+  }
 }''',
 
   'chatUsage': r'''
@@ -3979,6 +4013,13 @@ const Map<String, String> protocolGoldens = <String, String>{
     {
       "id": "s-1",
       "shown": false
+    },
+    {
+      "id": "s-2",
+      "shown": false,
+      "chatId": "chat-1",
+      "chatTitle": "Tide tables",
+      "chatKind": "saved"
     }
   ]
 }''',
@@ -5994,7 +6035,13 @@ const Map<String, String> protocolGoldens = <String, String>{
   'dictationTarget': r'''
 {
   "modelId": "fake-model",
-  "chatId": "chat-1"
+  "chatId": "chat-1",
+  "note": false
+}''',
+
+  'dictationTargetNote': r'''
+{
+  "note": true
 }''',
 
   'dictationStatus': r'''
@@ -7318,6 +7365,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "timestampMs": 1758412800000,
   "model": "llama3.2:1b",
   "modelName": "Llama 3.2 1B",
+  "displayName": "Llama 3.2 1B",
   "sources": [],
   "blocks": [
     {
@@ -8166,6 +8214,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "mergeableIds": [],
   "siblingIds": [],
   "held": false,
+  "questionRanOut": false,
   "serverRows": [],
   "hidden": false,
   "answerParts": [
@@ -8195,6 +8244,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "mergeableIds": [],
   "siblingIds": [],
   "held": false,
+  "questionRanOut": false,
   "serverRows": [
     {
       "kind": "subagent",
@@ -8300,6 +8350,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "parentGone": false
   },
   "held": false,
+  "questionRanOut": false,
   "contextSummary": "The crew agreed on the north berth.",
   "serverRows": [],
   "hidden": true,
@@ -8365,8 +8416,10 @@ const Map<String, String> protocolGoldens = <String, String>{
       "mergeableIds": [],
       "siblingIds": [],
       "held": false,
+      "questionRanOut": false,
       "serverRows": [],
-      "hidden": false
+      "hidden": false,
+      "timeLineMs": 1700000000000
     }
   ],
   "readOnly": true,
@@ -8867,6 +8920,32 @@ const Map<String, String> protocolGoldens = <String, String>{
   "chat": null
 }''',
 
+  'answerNamesQuery': r'''
+{
+  "chatId": "chat-1",
+  "answers": [
+    {
+      "model": "juniper-7b",
+      "modelName": "Older Name"
+    }
+  ]
+}''',
+
+  'answerToName': r'''
+{
+  "model": "juniper-7b"
+}''',
+
+  'answerNames': r'''
+{
+  "names": [
+    "Juniper"
+  ],
+  "written": {
+    "a2": "Cedar"
+  }
+}''',
+
   'chatOlderResult': r'''
 {
   "messages": [
@@ -8887,6 +8966,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "mergeableIds": [],
       "siblingIds": [],
       "held": false,
+      "questionRanOut": false,
       "serverRows": [],
       "hidden": false
     }
@@ -9769,6 +9849,15 @@ const Map<String, String> protocolGoldens = <String, String>{
   "title": "Gift card"
 }''',
 
+  'madeItem': r'''
+{
+  "kind": "canvas",
+  "id": "canvas-1",
+  "title": "Harbour plan",
+  "opens": true,
+  "webAddress": "https://chat.example.com/canvases/canvas-1"
+}''',
+
   'artifactDocumentQuery': r'''
 {
   "artifact": {
@@ -10644,6 +10733,9 @@ const Map<String, String> protocolGoldens = <String, String>{
       "id": "group-1",
       "name": "Gardeners"
     }
+  ],
+  "notReached": [
+    "user"
   ]
 }''',
 
@@ -10655,7 +10747,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "name": "Kestrel 8B",
       "pinned": true,
       "capabilities": [],
-      "fromDevice": false
+      "fromDevice": false,
+      "comparable": false
     }
   ],
   "showImageGenerationModel": false,
@@ -11037,6 +11130,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "msg-b1"
   ],
   "held": false,
+  "questionRanOut": false,
   "serverRows": [],
   "hidden": false
 }''',
@@ -11717,7 +11811,11 @@ const Map<String, String> protocolGoldens = <String, String>{
   "companionIds": [
     "msg-b1"
   ],
-  "over": []
+  "over": [],
+  "displayNames": {
+    "msg-a1": "Fake",
+    "msg-b1": "Fake B"
+  }
 }''',
 
   'handoffRequest': r'''
@@ -12555,6 +12653,19 @@ const Map<String, String> protocolGoldens = <String, String>{
     {
       "id": "artifact-1",
       "title": "Gift card"
+    }
+  ]
+}''',
+
+  'messageBlockMadeItems': r'''
+{
+  "kind": "madeItems",
+  "madeItems": [
+    {
+      "kind": "note",
+      "id": "note-1",
+      "title": "Tide times",
+      "opens": true
     }
   ]
 }''',
@@ -14165,7 +14276,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "name": "Kestrel 8B",
       "pinned": false,
       "capabilities": [],
-      "fromDevice": false
+      "fromDevice": false,
+      "comparable": false
     }
   ],
   "showImageGenerationModel": false,
@@ -14186,7 +14298,8 @@ const Map<String, String> protocolGoldens = <String, String>{
         "agent": "codex",
         "agentName": "Codex",
         "model": "gpt-5.1"
-      }
+      },
+      "comparable": false
     }
   ],
   "agentNames": {

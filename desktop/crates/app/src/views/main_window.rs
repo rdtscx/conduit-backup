@@ -61,6 +61,7 @@ use crate::views::chat_pane::ChatPane;
 use crate::views::hermes_sessions::{self, HermesCommand, HermesMenu};
 use crate::views::palette::PaletteView;
 use crate::views::panes::AreaPane;
+use crate::views::proxy_sign_in_again::{self, ProxySignInAgain};
 use crate::views::sidebar::{
     ActOnSelected, ChatCommand, ChatMenu, FolderMenu, MoveSelected, SidebarView,
 };
@@ -166,6 +167,7 @@ pub struct MainWindow {
     pub sidebar: Entity<SidebarView>,
     pub palette: Entity<PaletteView>,
     pub approvals: Entity<ApprovalsView>,
+    pub proxy: Entity<ProxySignInAgain>,
     /// Right of the chat: the open chat's artifacts.
     #[cfg(target_os = "macos")]
     pub side_pane: Entity<crate::views::side_pane::SidePane>,
@@ -218,6 +220,7 @@ impl MainWindow {
             cx.new(|cx| AreaPane::new(stores, layout, window, cx))
         };
         let palette = cx.new(|cx| PaletteView::new(stores.clone(), window, cx));
+        let proxy = cx.new(|cx| ProxySignInAgain::new(stores.clone(), cx));
         // The Chat menu greys its commands for one chat while chats are
         // chosen: it follows the choosing, not every redraw of the list.
         let mut choosing = false;
@@ -234,6 +237,7 @@ impl MainWindow {
             cx.observe(&stores.accounts, |_, _, cx| cx.notify()),
             cx.observe(&stores.toasts, |_, _, cx| cx.notify()),
             cx.observe(&approvals, |_, _, cx| cx.notify()),
+            cx.observe(&proxy, |_, _, cx| cx.notify()),
             cx.observe(&stores.palette, |_, _, cx| cx.notify()),
             cx.observe(&stores.navigation, |_, _, cx| cx.notify()),
             cx.observe(&settings, |_, _, cx| cx.notify()),
@@ -257,6 +261,11 @@ impl MainWindow {
                     crate::sync_keyboard_access(cx);
                     this.shows_hermes = false;
                     this.follow_hermes(cx);
+                    // The daemon pulls when it is asked for the list, and at
+                    // no other time.
+                    if this.stores.session.read(cx).route(cx) == Route::Main {
+                        this.stores.chat_list.update(cx, |c, cx| c.refresh(cx));
+                    }
                 }
             }),
             cx.observe_window_appearance(window, {
@@ -343,6 +352,7 @@ impl MainWindow {
             sidebar,
             palette,
             approvals,
+            proxy,
             #[cfg(target_os = "macos")]
             side_pane,
             focus,
@@ -967,7 +977,8 @@ impl Render for MainWindow {
             }
             // A server newer than this app knows; after an update, What's
             // New. Each until it is put away.
-            _ if shows_main => server_version_banner(&self.stores.session, cx)
+            _ if shows_main => proxy_sign_in_again::banner(&self.proxy, cx)
+                .or_else(|| server_version_banner(&self.stores.session, cx))
                 .or_else(|| crate::views::release_notes::banner(window, cx)),
             _ => None,
         };
@@ -2504,6 +2515,22 @@ pub(crate) mod chat_menu_tests {
             let input = m.chat_pane.read(cx).composer.read(cx).input.clone();
             gpui_kit::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
         })
+    }
+
+    #[gpui_kit::test]
+    fn the_chats_are_listed_again_as_the_window_comes_back(cx: &mut TestAppContext) {
+        use conduit_protocol::methods::ChatsList;
+        let daemon = chats();
+        let (_, _, vcx) = bench(&daemon, cx);
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        let before = daemon.calls::<ChatsList>().len();
+        vcx.deactivate_window();
+        vcx.run_until_parked();
+        assert_eq!(daemon.calls::<ChatsList>().len(), before);
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        assert_eq!(daemon.calls::<ChatsList>().len(), before + 1);
     }
 
     pub(crate) fn bench<'a>(

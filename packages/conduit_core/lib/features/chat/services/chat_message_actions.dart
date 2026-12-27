@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 
+import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/database/chat_database_repository.dart'
     show ChatStorageKind;
 import 'package:conduit_core/features/chat/attachments/other_model_files.dart';
@@ -188,7 +189,8 @@ Future<ChatMessageDeleteOutcome> _deleteChatMessageGroup(
   if (!mayBeStored && (api == null || isTemporary)) {
     return ChatMessageDeleteOutcome.deleted;
   }
-  final deletedOnServer = <String>[];
+  final goneOnServer = <String>{};
+  final movedOnServer = <String, String?>{};
   var chatId = updatedConversation.id;
   try {
     final here = mayBeStored
@@ -207,9 +209,10 @@ Future<ChatMessageDeleteOutcome> _deleteChatMessageGroup(
         server,
         chatId,
         orderedIds,
-        delete: (id) async {
-          await server.deleteConversationMessage(chatId, id);
-          deletedOnServer.add(id);
+        delete: (id) => server.deleteConversationMessage(chatId, id),
+        onChanged: (gone, moved) {
+          goneOnServer.addAll(gone);
+          movedOnServer.addAll(moved);
         },
       );
     }
@@ -223,15 +226,14 @@ Future<ChatMessageDeleteOutcome> _deleteChatMessageGroup(
     if (isStillCurrent != null && !isStillCurrent()) {
       return ChatMessageDeleteOutcome.persistFailed;
     }
-    // Put back only what the server still has: replay the confirmed deletes
-    // onto the transcript captured before this call.
-    var restoredMessages = latestMessages;
-    for (final id in deletedOnServer) {
-      restoredMessages = message_tree.deleteOpenWebUiMessageFromChatMessages(
-        restoredMessages,
-        id,
-      );
-    }
+    // Put back only what the server still has, where it has it now: a message's
+    // delete there can leave tool rows that the plan here takes along, and what
+    // is to stay was moved first.
+    var restoredMessages = message_tree.chatMessagesWithout(
+      latestMessages,
+      goneOnServer,
+      parents: movedOnServer,
+    );
     // The answers this delete stopped come back stopped: nothing streams them.
     final stoppedIds = {for (final message in removedStreaming) message.id};
     if (stoppedIds.isNotEmpty) {
@@ -249,7 +251,7 @@ Future<ChatMessageDeleteOutcome> _deleteChatMessageGroup(
         isActiveConversationInPlaceRemap(ref, activeConversation.id, open?.id);
     final before = moved ? open! : activeConversation;
     final restoredConversation =
-        deletedOnServer.isEmpty && stoppedIds.isEmpty && !moved
+        identical(restoredMessages, latestMessages) && !moved
         ? before
         : inheritNativeHermesConversationProvenance(
             before,
@@ -354,7 +356,11 @@ Future<bool> resendEditedUserMessage(
 
   /// The person's yes to what this takes to the account's server.
   EarlierMessagesYes? agreed,
-}) async {
+
+  /// The model it was asked of; the chat's now without one.
+  TurnModel? model,
+  // Its backend is waited for before the send counts the message itself.
+}) => onItsWay(ref, () async {
   var told = false;
   void taken() {
     if (told) return;
@@ -381,12 +387,13 @@ Future<bool> resendEditedUserMessage(
     if (isCancelled?.call() ?? false) throw const ChatEditCancelledException();
   }
 
-  var asked = captureChatSendOwner(ref);
+  var asked = captureChatSendOwner(ref, model: model);
   Future<void>? prepare() {
     final prepared = prepareChatTurnBackend(
       ref,
       agreed: agreed,
       question: asked.question,
+      model: asked.model,
     );
     return prepared == null
         ? readyToTakeEarlierMessages(ref, agreed)
@@ -446,7 +453,7 @@ Future<bool> resendEditedUserMessage(
       return true;
     }
     // Nothing could send it: refused before the transcript is cut.
-    final selected = turnModelNow(ref, agreed);
+    final selected = turnModelNow(ref, agreed, asked.model);
     if (selected == null) {
       throw StateError('No model is selected to send the edit with.');
     }
@@ -478,7 +485,7 @@ Future<bool> resendEditedUserMessage(
     if (takesContext) {
       refuseOtherModelFiles(
         messageFileIds(original),
-        taken: (id) => !staysOnDevice(id, states),
+        taken: (id) => !isDeviceDocumentId(id),
         states: states,
         files: original.files ?? const [],
         reason: FileRefusalReason.notSentWithEdit,
@@ -489,8 +496,12 @@ Future<bool> resendEditedUserMessage(
       messageId,
       includeTarget: false,
     );
-    if (takeAgreedEarlierMessages(ref, agreed)) {
-      asked = captureChatSendOwner(ref, question: asked.question);
+    if (takeAgreedEarlierMessages(ref, agreed, asked.model)) {
+      asked = captureChatSendOwner(
+        ref,
+        question: asked.question,
+        model: asked.model,
+      );
     }
     (ref.read(chatMessagesProvider.notifier) as ChatMessagesNotifier)
         .setMessages(keep);
@@ -570,7 +581,7 @@ Future<bool> resendEditedUserMessage(
     }
     rethrow;
   }
-}
+});
 
 /// [message] with the links it had [before] a send linked it to its question.
 ChatMessage _linkedAs(ChatMessage before, ChatMessage message) {

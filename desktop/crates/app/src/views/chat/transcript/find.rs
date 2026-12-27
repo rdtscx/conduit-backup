@@ -492,10 +492,12 @@ mod tests {
             },
             queued: None,
             held: false,
+            question_ran_out: false,
             server_rows: vec![],
             server_written: None,
             answer_parts: None,
             regenerate_from: None,
+            time_line_ms: None,
             hidden: false,
         }
     }

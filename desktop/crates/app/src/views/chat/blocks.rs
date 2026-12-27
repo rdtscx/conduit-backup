@@ -39,20 +39,18 @@ use gpui_kit::{
     SharedString, Stateful, Transformation, Window, div, img, percentage, px, relative,
 };
 
+use super::activity_line::{activity_line, line_mark, line_title, wrapping, wrapping_line};
 use super::code_runs::run_part;
 use super::lazy_chunk::LazyChunk;
-use super::left_out::says_left_out;
-use super::made_artifact_chip::made_artifact_chips;
 use super::markdown::{
     chat_answer_text, chat_text_of, decode_data_image, stable_chunks, streaming_cut,
 };
 use super::pace::Pace;
 use super::rows::AssistantRow;
 use super::terminal_file_chip::terminal_file_chips;
+use super::{made_artifact_chip::made_artifact_chips, made_item_chip::made_item_chips};
 use crate::l10n::{ActiveL10n as _, L10n};
-use crate::stores::files::{
-    FileRef, OpenWith, file_image_state, open_attachment, retry_file_image,
-};
+use crate::stores::files::{FileRef, file_image_state, open_or_say, retry_file_image};
 use crate::views::chat_pane::send_refusal::file_refusal_reason_text;
 use crate::views::words::{apple_error_text, refused_block};
 
@@ -307,6 +305,7 @@ pub fn block_header(block: &MessageBlockDto, l10n: &L10n, t: &ConduitTheme) -> O
         | MessageBlockKind::Sources
         | MessageBlockKind::FollowUps
         | MessageBlockKind::MadeArtifacts
+        | MessageBlockKind::MadeItems
         | MessageBlockKind::Unknown => return None,
     };
     let words = words.trim().to_string();
@@ -362,20 +361,6 @@ pub fn tool_argument(arguments: &str) -> String {
             })
         })
         .unwrap_or_default()
-}
-
-/// One activity line's row: [`ACTIVITY_ROW`] high, its parts centred. A
-/// focusable line wraps it: the keyboard outline grows outward from the
-/// wrapper (its margin cancels its border and padding), so the row's own
-/// height must be on this child, or the line would take 8 pt less than it
-/// draws whenever Full Keyboard Access is on (r2's uneven 30/26/22 pitch).
-fn activity_line() -> Div {
-    div()
-        .h(px(ACTIVITY_ROW))
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(px(6.))
 }
 
 /// SPEC's Disclosure Row (reasoning, a tool call, a status line): its
@@ -956,6 +941,7 @@ impl AssistantRow {
                             .id(ElementId::Name(
                                 format!("reasoning-toggle-{key}-{i}").into(),
                             ))
+                            .debug_selector(|| "reasoning-line".into())
                             .role(Role::Button)
                             .aria_label(SharedString::from(title.clone()))
                             .aria_expanded(self.is_open(&x))
@@ -963,32 +949,24 @@ impl AssistantRow {
                             .cursor_pointer()
                             // The phone's quiet line: "Thought for 2 seconds ›".
                             .child(
-                                activity_line()
-                                    .when(pending, |d| {
-                                        d.child(spinner(
+                                wrapping_line()
+                                    .text_color(r.text_subtle)
+                                    // "Thinking" and "Thought for…" lead with
+                                    // sparkles, as the phone's do.
+                                    .child(line_mark(if pending {
+                                        spinner(
                                             ElementId::Name(
                                                 format!("reasoning-spin-{key}-{i}").into(),
                                             ),
                                             DISCLOSURE_TEXT,
                                             r.text_subtle,
-                                        ))
-                                    })
-                                    // "Thinking" and "Thought for…" lead with
-                                    // sparkles, as the phone's do.
-                                    .when(!pending, |d| {
-                                        d.child(icon(
-                                            IconName::Sparkles,
-                                            DISCLOSURE_TEXT,
-                                            r.text_subtle,
-                                        ))
-                                    })
-                                    .child(
-                                        div()
-                                            .text_size(px(DISCLOSURE_TEXT))
-                                            .text_color(r.text_subtle)
-                                            .child(SharedString::from(title)),
-                                    )
-                                    .child(self.chevron_for(&x, &t, cx)),
+                                        )
+                                    } else {
+                                        icon(IconName::Sparkles, DISCLOSURE_TEXT, r.text_subtle)
+                                            .into_any_element()
+                                    }))
+                                    .child(line_title(title))
+                                    .child(line_mark(self.chevron_for(&x, &t, cx))),
                             )
                             .on_click(cx.listener({
                                 let x = x.clone();
@@ -1450,7 +1428,6 @@ impl AssistantRow {
             }
             MessageBlockKind::Status => {
                 let line = status_line(block, &l10n)?;
-                let whole = says_left_out(block);
                 let pending = block.pending == Some(true);
                 let x = format!("x{i}");
                 let expanded = self.shows(&x, cx);
@@ -1546,23 +1523,23 @@ impl AssistantRow {
                             .role(if can_open { Role::Button } else { Role::Status })
                             .aria_label(SharedString::from(line.clone()))
                             .when(can_open, |d| d.aria_expanded(self.is_open(&x)))
+                            .debug_selector(|| "status-line".into())
                             .flex()
-                            .items_center()
+                            .items_start()
                             .gap(px(6.))
-                            .min_h(px(ACTIVITY_ROW))
-                            .when(!whole, |d| d.h(px(ACTIVITY_ROW)))
-                            .text_size(px(DISCLOSURE_TEXT))
                             .text_color(r.text_subtle)
                             .when(can_open, |d| d.cursor_pointer())
                             .when(pending, |d| {
-                                d.child(spinner(
+                                d.child(line_mark(spinner(
                                     ElementId::Name(format!("status-spin-{key}-{i}").into()),
                                     DISCLOSURE_TEXT,
                                     r.text_subtle,
-                                ))
+                                )))
                             })
-                            .child(div().min_w_0().child(SharedString::from(line)))
-                            .when(can_open, |d| d.child(self.chevron_for(&x, &t, cx)))
+                            .child(line_title(line))
+                            .when(can_open, |d| {
+                                d.child(line_mark(self.chevron_for(&x, &t, cx)))
+                            })
                             .on_click(cx.listener({
                                 let x = x.clone();
                                 move |this, _, _, cx| {
@@ -1584,6 +1561,7 @@ impl AssistantRow {
                 let made = block.made_artifacts.as_deref()?;
                 made_artifact_chips(&format!("{key}-{i}"), made, &self.host, &l10n, &t)
             }
+            MessageBlockKind::MadeItems => made_item_chips(&key, i, block, &l10n, &t)?,
             // Drawn by the row itself.
             MessageBlockKind::Sources | MessageBlockKind::FollowUps | MessageBlockKind::Unknown => {
                 return None;
@@ -1623,7 +1601,6 @@ impl AssistantRow {
         // A title alone wraps where it is too long for the column, as a group's
         // can be; the marks beside it stay on its first line.
         let wraps = detail.is_none();
-        let mark = || div().flex_none().h(px(ACTIVITY_ROW)).flex().items_center();
         // No gap: the space above the body opens with it (reveal).
         div()
             .id(ElementId::Name(id.clone().into()))
@@ -1642,16 +1619,12 @@ impl AssistantRow {
                     .cursor_pointer()
                     .child(
                         activity_line()
-                            .when(wraps, |d| d.h_auto().min_h(px(ACTIVITY_ROW)).items_start())
+                            .when(wraps, wrapping)
                             .when(run == Run::Running, |d| {
-                                d.child(mark().child(spinner(
-                                    spin_id,
-                                    DISCLOSURE_TEXT,
-                                    r.text_subtle,
-                                )))
+                                d.child(line_mark(spinner(spin_id, DISCLOSURE_TEXT, r.text_subtle)))
                             })
                             .when(run == Run::Failed, |d| {
-                                d.child(mark().child(icon(
+                                d.child(line_mark(icon(
                                     IconName::CircleAlert,
                                     DISCLOSURE_TEXT,
                                     r.danger,
@@ -1660,7 +1633,7 @@ impl AssistantRow {
                             // Done: the call's own glyph (a wrench, a globe
                             // for a search), as the sheet's finished row.
                             .when(run == Run::Done, |d| {
-                                d.child(mark().child(icon(leading, DISCLOSURE_TEXT, r.text_subtle)))
+                                d.child(line_mark(icon(leading, DISCLOSURE_TEXT, r.text_subtle)))
                             })
                             .child(
                                 div()
@@ -1700,7 +1673,7 @@ impl AssistantRow {
                                         .child(SharedString::from(detail.text)),
                                 )
                             })
-                            .child(mark().child(self.chevron_for(&toggle_key, t, cx))),
+                            .child(line_mark(self.chevron_for(&toggle_key, t, cx))),
                     )
                     .on_click(cx.listener({
                         let key = toggle_key.clone();
@@ -1985,7 +1958,7 @@ pub fn file_list(
             ));
             continue;
         }
-        if is_video(f)
+        if super::video::is_video(f)
             && let Some(file) = file_ref.clone()
         {
             children.push(super::video::video_tile(
@@ -2029,13 +2002,18 @@ pub fn file_list(
                 )
                 .on_click(move |_, _, cx| {
                     if let Some(f) = &open {
-                        open_attachment(f.clone(), &open_name, OpenWith::DefaultApp, cx).detach();
+                        open_or_say(f.clone(), &open_name, cx);
                     }
                 })
                 .into_any_element(),
         );
     }
-    div().flex().flex_wrap().gap(px(6.)).children(children)
+    div()
+        .max_w_full()
+        .flex()
+        .flex_wrap()
+        .gap(px(6.))
+        .children(children)
 }
 
 /// What an inline image can show.
@@ -2083,18 +2061,6 @@ type OpenImage = std::rc::Rc<dyn Fn(&mut App)>;
 
 /// A picture's context menu.
 type ImageMenu = Rc<dyn Fn(&gpui_kit::MouseDownEvent, &mut Window, &mut App)>;
-
-/// Whether `file` is a video (by its type, else its name), which plays
-/// inline.
-pub fn is_video(file: &ChatFileDto) -> bool {
-    if let Some(t) = &file.content_type {
-        return t.to_ascii_lowercase().starts_with("video/");
-    }
-    let name = file.name.to_ascii_lowercase();
-    [".mp4", ".mov", ".m4v", ".webm"]
-        .iter()
-        .any(|ext| name.ends_with(ext))
-}
 
 /// One inline image in its state. `open` shows it in the viewer.
 #[allow(clippy::too_many_arguments)]

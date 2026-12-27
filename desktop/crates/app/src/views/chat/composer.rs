@@ -246,6 +246,7 @@ pub enum PickerAction {
 }
 
 mod comparison;
+mod empty_menu;
 mod given;
 mod outside;
 mod picker;
@@ -474,10 +475,21 @@ impl ChatComposer {
                     ComposerEvent::DraftLoaded { key, text }
                         if store.read(cx).draft_key() == Some(key) =>
                     {
-                        if this.text(cx).is_empty() {
+                        let typed = this.text(cx);
+                        if typed.is_empty() {
                             this.set_text(text, window, cx);
-                        } else {
+                        } else if typed.trim().is_empty() {
                             this.restore_with(text, &[], window, cx);
+                            this.text_changed(cx);
+                        } else {
+                            // Someone may be typing: the caret stays with it.
+                            let state = this.input.read(cx);
+                            let after = state.value().len() - state.cursor();
+                            this.restore_with(text, &[], window, cx);
+                            this.input.update(cx, |s, cx| {
+                                let caret = s.value().len() - after;
+                                s.set_selected_range(caret..caret, cx);
+                            });
                             this.text_changed(cx);
                         }
                     }
@@ -693,20 +705,17 @@ impl ChatComposer {
         self.sync_placeholder(window, cx);
     }
 
-    /// What the empty field says: with Settings › Chats › Show Model Name
-    /// in Message Box on, "Ask" and the selected model's name (mobile's
-    /// `chatComposerPlaceholder`); else the app's own words.
+    /// What the empty field says: "Ask" and the model's name
+    /// ([`ComposerStore::placeholder_name`]); else the app's own words.
     fn placeholder_now(&self, cx: &App) -> String {
         if let Some(chosen) = &self.placeholder {
             return chosen.clone();
         }
-        let store = self.composer.read(cx);
-        let named = store.prefs.show_model_name && !self.channel_mode;
-        store
-            .selected_model()
-            .filter(|_| named)
-            .and_then(|m| crate::stores::composer::placeholder_model_name(&m.name))
-            .map(|name| cx.l10n().message_hint_text_for_model(&name))
+        self.composer
+            .read(cx)
+            .placeholder_name()
+            .filter(|_| !self.channel_mode)
+            .map(|name| cx.l10n().message_hint_text_for_model(name))
             .unwrap_or_else(|| cx.l10n().message_hint_text())
     }
 
@@ -767,6 +776,7 @@ impl ChatComposer {
             folder_id: key.as_ref().and_then(|k| k.folder_id.clone()),
             model_id: composer.selected_model().map(|m| m.id.clone()),
             keeps_recordings: key.is_some() && !composer.is_temporary(),
+            note: None,
         };
         let scope = composer.scope();
         store.update(cx, |s, cx| s.set_target_in(scope, target, cx));
@@ -1205,7 +1215,9 @@ impl ChatComposer {
         if !self.can_send(cx) {
             // No list for the chat (it failed, or a new daemon session has
             // not answered): Send asks for it again.
-            self.composer.update(cx, |c, cx| c.ask_list_again(cx));
+            let had_message = self.has_message(cx);
+            self.composer
+                .update(cx, |c, cx| c.ask_list_again(had_message, cx));
             if self.streaming && self.has_message(cx) {
                 let waits = self.waits;
                 self.composer
@@ -2695,7 +2707,7 @@ impl ChatComposer {
             item(
                 &mut rows,
                 ellipsis(l10n.chat_compare_models_action()),
-                !has_text,
+                !has_text || self.composer.read(cx).comparable_models().is_empty(),
                 None,
                 ComposerMenu::CompareModels,
             );
@@ -3050,18 +3062,7 @@ impl ChatComposer {
     /// are chosen), and choosing a checked one unchecks it.
     fn choose_compare_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.composer.read(cx);
-        let first = store.next_model().map(|m| m.id.clone());
-        let others: Vec<ModelSummary> = store
-            .models
-            .as_ref()
-            .map(|l| {
-                l.models
-                    .iter()
-                    .filter(|m| Some(&m.id) != first.as_ref())
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
+        let others = store.comparable_models();
         if others.is_empty() {
             return;
         }
@@ -3694,19 +3695,13 @@ impl ChatComposer {
             TriggerKind::Knowledge => l10n.desktop_knowledge_menu(),
             TriggerKind::Skill => l10n.workspace_skills(),
         };
-        let empty = match menu.trigger.kind {
-            TriggerKind::Prompt | TriggerKind::HermesArgs if hermes => {
-                l10n.desktop_no_commands_match()
-            }
-            TriggerKind::Prompt | TriggerKind::HermesArgs => l10n.desktop_no_prompts_match(),
-            TriggerKind::Model if paths => l10n.desktop_no_files_match(),
-            TriggerKind::Model => l10n.desktop_no_models_available(),
-            TriggerKind::Knowledge => l10n.desktop_no_knowledge_match(),
-            TriggerKind::Skill => l10n.desktop_no_skills_match(),
-        };
+        let (state, empty) =
+            empty_menu::text(menu.trigger.kind, paths, self.composer.read(cx), &l10n);
         let entries = self.entries(cx);
-        // A command's free words with nothing to complete are just words.
-        if menu.trigger.kind == TriggerKind::HermesArgs && entries.is_empty() {
+        if entries.is_empty()
+            && menu.trigger.kind == TriggerKind::HermesArgs
+            && !empty_menu::says_of_args(state, &menu.trigger.query, self.composer.read(cx))
+        {
             return None;
         }
         let total = entries.len();
@@ -3805,16 +3800,7 @@ impl ChatComposer {
                         .child(SharedString::from(label)),
                 )
             })
-            .when(total == 0, |d| {
-                d.child(
-                    div()
-                        .px(px(8.))
-                        .py(px(6.))
-                        .text_size(px(m.control))
-                        .text_color(r.text_subtle)
-                        .child(SharedString::from(empty)),
-                )
-            })
+            .when(total == 0, |d| d.child(empty_menu::line(state, empty, t)))
             .children(rows);
         let at = gpui_kit::point(px(left), px(bottom));
         Some(Self::hung_menu(at, menu, t, cx))
@@ -4524,7 +4510,9 @@ impl Render for ChatComposer {
                     gpui_kit::MouseButton::Left,
                     cx.listener(|c, _, _, cx| {
                         if !c.send_offered(cx) {
-                            c.composer.update(cx, |s, cx| s.ask_list_again(cx));
+                            let had_message = c.has_message(cx);
+                            c.composer
+                                .update(cx, |s, cx| s.ask_list_again(had_message, cx));
                         }
                     }),
                 )
@@ -4757,11 +4745,13 @@ impl Render for ChatComposer {
                     why.is_none(),
                     &t,
                 )
+                // Still chosen, as in the + menu and on the phones, however
+                // it is drawn.
+                .aria_toggled(gpui_kit::Toggled::True)
                 .when_some(why, |d, why| {
-                    d.tooltip(conduit_components::views::focus::tooltip_builder(
-                        why.into(),
-                        None,
-                    ))
+                    d.aria_description(SharedString::from(why.clone())).tooltip(
+                        conduit_components::views::focus::tooltip_builder(why.into(), None),
+                    )
                 })
                 .on_click(move |_, _, cx| {
                     composer.update(cx, |c, cx| c.toggle_code_interpreter(cx))
@@ -5249,6 +5239,7 @@ mod tests {
     mod code_interpreter;
     mod comparison;
     mod menu_keys;
+    mod placeholder;
     mod waiting_answer;
 
     use std::cell::RefCell;

@@ -7,11 +7,16 @@ import 'dart:typed_data';
 import 'package:conduit_core/features/chat/read_aloud/text_to_speech_controller.dart';
 import 'package:conduit_core/features/chat/read_aloud/text_to_speech_service.dart';
 import 'package:conduit_core/features/chat/read_aloud/tts_manager.dart';
+import 'package:conduit_core/features/chat/server_speech/own_speech.dart'
+    show AnswerOwner;
+import 'package:conduit_core/features/chat/server_speech/server_speech_providers.dart'
+    show ServerSpeechRead;
 import 'package:conduit_core/features/chat/server_speech/server_speech.dart';
 import 'package:conduit_core/services/settings_service.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
 import 'package:riverpod/riverpod.dart';
+import 'package:test/fake.dart';
 import 'package:test/test.dart';
 
 /// Read aloud runs in the daemon; a window speaks and plays it. Here a fake
@@ -33,7 +38,7 @@ void main() {
 
   void start({
     required TtsEngine engine,
-    Future<({String content, String? model})> Function(String, String)?
+    Future<ReadAloudAnswer> Function(String, String)?
     answerFor,
   }) {
     bus = EventBus();
@@ -53,8 +58,7 @@ void main() {
       voice: voice,
       answerFor:
           answerFor ??
-          (chatId, messageId) async => (content: answer, model: 'fake-model'),
-      speechFor: (modelId) async => _Server(),
+          (chatId, messageId) async => (content: answer, owner: _Owner()),
     );
     window = _Window(bus, speech);
   }
@@ -114,7 +118,7 @@ void main() {
   test(
     'a reading stopped while its answer is looked up never starts',
     () async {
-      final found = Completer<({String content, String? model})>();
+      final found = Completer<ReadAloudAnswer>();
       start(
         engine: TtsEngine.device,
         answerFor: (chatId, messageId) => found.future,
@@ -123,7 +127,7 @@ void main() {
         const SpeechToggle(chatId: 'chat-harbour', messageId: 'answer-1'),
       );
       await speech.stop();
-      found.complete((content: answer, model: 'fake-model'));
+      found.complete((content: answer, owner: _Owner()));
       final state = await toggled;
       expect(state.progress.messageId, isNull, reason: 'it started after Stop');
       expect(speech.get().progress.status, SpeechStatus.idle);
@@ -132,7 +136,7 @@ void main() {
 
   test('a reading still looking up its answer when the service is disposed '
       'never starts', () async {
-    final found = Completer<({String content, String? model})>();
+    final found = Completer<ReadAloudAnswer>();
     start(
       engine: TtsEngine.device,
       answerFor: (chatId, messageId) => found.future,
@@ -141,7 +145,7 @@ void main() {
       const SpeechToggle(chatId: 'chat-harbour', messageId: 'answer-1'),
     );
     final disposed = speech.dispose();
-    found.complete((content: answer, model: 'fake-model'));
+    found.complete((content: answer, owner: _Owner()));
     await toggled;
     await disposed;
     await pumpEventQueue();
@@ -204,6 +208,14 @@ void main() {
 }
 
 /// Every sentence lasts a second.
+final class _Owner extends Fake implements AnswerOwner {
+  @override
+  bool isCurrent(ServerSpeechRead read) => true;
+  @override
+  Future<ServerSpeechProvider?> speech(ProviderContainer container) async =>
+      _Server();
+}
+
 final class _Server implements ServerSpeechProvider {
   @override
   ServerSpeechSource get source => ServerSpeechSource.openWebUi;

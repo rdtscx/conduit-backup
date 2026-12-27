@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:conduit_core/auth/proxy_sign_in_needed.dart'
+    show proxySignInShownInPlaceProvider;
 import 'package:conduit_core/features/chat/providers/openwebui_waiting_forms.dart'
-    show openWebUiLeftQuestionsProvider;
+    show openWebUiLeftQuestionsProvider, openWebUiTextQuestionLimitProvider;
 import 'package:conduit_core/features/notes/services/note_audio_upload_service.dart';
 import 'package:conduit_core/features/push/providers/push_providers.dart'
     show hermesSessionWatchWithoutPush;
@@ -113,6 +115,11 @@ Future<CoreHostBindings> openDesktopCoreHost({
       // the devices subscribed on their profile, and a voice call's unwatched.
       ...hermesSessionWatchWithoutPush(),
       openWebUiLeftQuestionsProvider.overrideWithValue(false),
+      openWebUiTextQuestionLimitProvider.overrideWithValue(
+        UiRequestsService.promptLimit,
+      ),
+      // The window says it over the chats (`AuthSnapshot.proxyAsks`).
+      proxySignInShownInPlaceProvider.overrideWithValue(true),
       // The folder the notes service records into.
       noteAudioUploadStoreProvider.overrideWithValue(
         NoteAudioUploadStore.withPaths(directories),

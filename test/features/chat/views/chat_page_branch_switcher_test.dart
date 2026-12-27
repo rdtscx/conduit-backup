@@ -9,14 +9,17 @@ import 'package:conduit/l10n/app_localizations_en.dart';
 import 'package:conduit/l10n/conduit_localizations.dart';
 import 'package:conduit/shared/theme/app_theme.dart';
 import 'package:conduit/shared/theme/tweakcn_themes.dart';
+import 'package:conduit/shared/widgets/page_touches.dart';
 import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
+import 'package:conduit_core/features/chat/providers/chat_reading_direction.dart';
 import 'package:conduit_core/features/chat/services/chat_branch_service.dart';
 import 'package:conduit_core/features/tools/providers/tools_providers.dart';
 import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/models/conversation.dart';
+import 'package:conduit_core/models/interface_settings.dart';
 import 'package:conduit_core/models/folder.dart';
 import 'package:conduit_core/models/model.dart';
 import 'package:conduit_core/models/server_config.dart';
@@ -138,6 +141,7 @@ void main() {
     Map<String, List<String>> siblings = const {},
     bool signedIn = false,
     List<List<String>>? kept,
+    ChatTextDirection direction = ChatTextDirection.auto,
   }) async {
     final originalErrorWidgetBuilder = ErrorWidget.builder;
     final originalFlutterErrorOnError = FlutterError.onError;
@@ -158,6 +162,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
+          chatReadingDirectionProvider.overrideWithValue(direction),
         appSettingsProvider.overrideWith(_Settings.new),
         apiServiceProvider.overrideWithValue(_api()),
         appDatabaseProvider.overrideWith((ref) => null),
@@ -293,6 +298,27 @@ void main() {
     expect(find.text('2/2'), findsOneWidget);
   });
 
+  testWidgets('messages and the message box read as the account\'s setting '
+      'says', (tester) async {
+    await mountPage(
+      tester,
+      messages: transcript,
+      direction: ChatTextDirection.rightToLeft,
+    );
+    expect(
+      tester.widget<Text>(find.text('question u1')).textDirection,
+      TextDirection.rtl,
+    );
+    expect(
+      Directionality.of(tester.element(find.byType(EditableText).last)),
+      TextDirection.rtl,
+    );
+    // The page itself stays as it is.
+    expect(
+      Directionality.of(tester.element(find.byType(ChatTimelineViewport))),
+      TextDirection.ltr,
+    );
+  });
   testWidgets('a message with nothing to choose between offers nothing', (
     tester,
   ) async {
@@ -383,4 +409,106 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
   });
   }
+
+  for (final opened in [true, false]) {
+    testWidgets('the last answer ${opened ? 'keeps its top as a page opened in '
+              'it grows, until the button to the newest message' : 'is '
+              'followed to its end as it grows'}', (tester) async {
+      final messages = [
+        for (var turn = 0; turn < 8; turn++) ...[
+          _user('u$turn', parent: turn == 0 ? null : 'a${turn - 1}'),
+          _assistant('a$turn', parent: 'u$turn'),
+        ],
+      ];
+      await mountPage(tester, messages: messages);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatPage)),
+      );
+      final last = find.byWidgetPredicate(
+        (widget) => widget is AssistantMessageWidget && widget.message.id == 'a7',
+      );
+      final timeline = tester
+          .widget<ChatTimelineViewport>(find.byType(ChatTimelineViewport))
+          .controller;
+      Future<void> settle() async {
+        for (var frame = 0; frame < 10; frame++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      timeline.jumpToLatest();
+      await settle();
+      final top = tester.getTopLeft(last).dy;
+
+      if (opened) {
+        const PageOpenedNotification().dispatch(tester.element(last));
+        await settle();
+        expect(tester.getTopLeft(last).dy, top);
+      }
+      container.read(chatMessagesProvider.notifier).setMessages([
+        ...messages.take(messages.length - 1),
+        messages.last.copyWith(content: 'A line of the page.\n\n' * 60),
+      ]);
+      await settle();
+      if (!opened) {
+        expect(timeline.liveDistanceFromLatest, lessThan(1));
+        return;
+      }
+      expect(tester.getTopLeft(last).dy, moreOrLessEquals(top, epsilon: 1));
+      expect(timeline.liveDistanceFromLatest, greaterThan(100));
+
+      await tester.tap(find.byKey(const ValueKey('scroll_to_bottom')));
+      await settle();
+      expect(timeline.liveDistanceFromLatest, lessThan(1));
+    });
+  }
+
+  testWidgets('a part of a page that a tapped link leads to comes under the top '
+      'bar, and the chat stays there as the answer grows', (tester) async {
+    final messages = [
+      _user('u0'),
+      _assistant('a0', parent: 'u0')
+          .copyWith(content: 'A line of the page.\n\n' * 80),
+    ];
+    await mountPage(tester, messages: messages);
+    final last = find.byWidgetPredicate(
+      (widget) => widget is AssistantMessageWidget && widget.message.id == 'a0',
+    );
+    final viewport = find.byType(ChatTimelineViewport);
+    final timeline = tester.widget<ChatTimelineViewport>(viewport);
+    final bar = tester.getTopLeft(viewport).dy + timeline.topContentInset;
+    double top() => tester.getTopLeft(last).dy;
+    Future<void> settle() async {
+      for (var frame = 0; frame < 10; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    /// Asks for what stands [down] in the answer.
+    Future<void> show(double down) async {
+      PagePartNotification(top() + down).dispatch(tester.element(last));
+      await settle();
+    }
+
+    timeline.controller.jumpToLatest();
+    await settle();
+    // Upwards, and downwards again.
+    for (final down in [300.0, 900.0]) {
+      await show(down);
+      expect(top() + down, moreOrLessEquals(bar, epsilon: 1));
+    }
+    final before = top();
+    ProviderScope.containerOf(tester.element(find.byType(ChatPage)))
+        .read(chatMessagesProvider.notifier)
+        .setMessages([
+          messages.first,
+          messages.last.copyWith(content: 'A line of the page.\n\n' * 100),
+        ]);
+    await settle();
+    expect(top(), moreOrLessEquals(before, epsilon: 1));
+
+    // The end of the page can't come up to the bar: as far as the chat goes.
+    await show(tester.getSize(last).height);
+    expect(timeline.controller.liveDistanceFromLatest, lessThan(1));
+  });
 }

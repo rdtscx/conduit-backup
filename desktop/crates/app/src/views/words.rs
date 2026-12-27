@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use conduit_daemon::RpcError;
 use conduit_protocol::{
-    ErrorCode, NoticeLevel, ServerAddressCheckResult, ServerAddressProblemCode, ServerReachability,
-    ServerStatus,
+    AccessPrincipals, ErrorCode, NoticeLevel, ServerAddressCheckResult, ServerAddressProblemCode,
+    ServerAddressSaveResult, ServerReachability, ServerStatus,
 };
 
 use crate::l10n::L10n;
@@ -41,6 +41,20 @@ pub fn apple_error_text(kind: &str, l10n: &L10n) -> Option<String> {
         "appleFailure.failed" => l10n.desktop_apple_error_failed(),
         _ => return None,
     })
+}
+
+/// What a search for people and groups says where it didn't reach the server:
+/// for one of the kinds (`user`, `group`) this window `offers`, or at all.
+pub fn search_not_reached(
+    found: &Result<AccessPrincipals, RpcError>,
+    offers: impl Fn(&str) -> bool,
+    l10n: &L10n,
+) -> Option<String> {
+    let away = match found {
+        Ok(found) => found.not_reached.iter().any(|kind| offers(kind)),
+        Err(e) => e.code == ErrorCode::ConnectionFailed,
+    };
+    away.then(|| l10n.desktop_couldnt_reach_server())
 }
 
 /// A reply refused because its server is set to Always and Tailscale
@@ -130,6 +144,20 @@ impl AlwaysReason {
     }
 }
 
+/// Why Always, just picked for a server, was not saved. The setting shows the
+/// saved one again by then, so [`tailscale_always_refusal`]'s "this server is
+/// set to" would contradict it.
+pub fn tailscale_always_not_saved(error: &RpcError, l10n: &L10n) -> Option<String> {
+    let words = tailscale_always_refusal(error, l10n)?;
+    let reason = AlwaysReason::of(error.args.get("reason").map(String::as_str));
+    Some(match reason {
+        AlwaysReason::NotConnected => l10n.tailscale_always_not_saved_not_connected(),
+        AlwaysReason::NotInBuild => l10n.tailscale_always_not_saved_not_in_build(),
+        AlwaysReason::NoRoute => l10n.tailscale_always_not_saved_no_route(),
+        AlwaysReason::ListUnread => words,
+    })
+}
+
 /// What an answer waiting for its server, set to Always, says: the waiting
 /// title (`offline` or not), and why ([`tailscale_always_said`]).
 pub fn queued_always(offline: bool, reason: AlwaysReason, l10n: &L10n) -> (String, String) {
@@ -200,6 +228,15 @@ pub fn connect_error(error: &RpcError, l10n: &L10n) -> String {
         ErrorCode::Timeout => l10n.connection_timed_out(),
         ErrorCode::TlsUntrusted => l10n.desktop_certificate_untrusted(),
         _ => l10n.could_not_connect_generic(),
+    }
+}
+
+/// A change to a chat or a folder that failed: that the server was not reached
+/// when `error` is that, else `failed`, as the phones say it.
+pub fn failed_or_not_reached(error: &RpcError, failed: String, l10n: &L10n) -> String {
+    match error.code {
+        ErrorCode::ConnectionFailed => l10n.desktop_couldnt_reach_server(),
+        _ => failed,
     }
 }
 
@@ -372,12 +409,25 @@ pub fn server_address_problem(
         P::ServerUnavailable => l10n.server_error_unavailable(),
         P::ServerError => l10n.server_error_generic(),
         P::CertificateRejected => l10n.security_certificate_error(),
-        P::DifferentServer => l10n.accounts_address_different_server(),
+        P::DifferentServer | P::SavedOnAnotherServer => l10n.accounts_address_different_server(),
         P::NeedsSignIn => l10n.accounts_address_needs_sign_in(),
         P::ProxySessionRevoked => l10n.proxy_auth_failed(),
         P::ProxyVerificationFailed => l10n.proxy_server_verification_failed(),
         P::ServerMissing => l10n.personal_connections_not_found(),
         P::Unknown => l10n.error_message(),
+    }
+}
+
+/// What the window says where an address was not saved: its problem's words, a
+/// server it is saved on named as in Accounts, else the error's own. None when
+/// the user chose not to go on.
+pub fn server_address_not_saved(result: &ServerAddressSaveResult, l10n: &L10n) -> Option<String> {
+    match (result.problem, &result.saved_as) {
+        (Some(ServerAddressProblemCode::SavedOnAnotherServer), Some(server)) => {
+            Some(l10n.accounts_address_saved_as(server))
+        }
+        (Some(problem), _) => Some(server_address_problem(problem, None, l10n)),
+        (None, _) => result.error_text.clone(),
     }
 }
 
@@ -607,6 +657,7 @@ mod tests {
             P::CertificateRejected,
             P::ServerMissing,
             P::DifferentServer,
+            P::SavedOnAnotherServer,
             P::NeedsSignIn,
             P::ProxySessionRevoked,
             P::ProxyVerificationFailed,
@@ -622,6 +673,14 @@ mod tests {
         assert_eq!(
             server_address_problem(P::DifferentServer, None, &l10n),
             "This address reaches a different server, or a different account on it."
+        );
+        let not_saved: ServerAddressSaveResult = serde_json::from_value(serde_json::json!({
+            "outcome": "notSaved", "problem": "savedOnAnotherServer", "savedAs": "Reef"
+        }))
+        .unwrap();
+        assert_eq!(
+            server_address_not_saved(&not_saved, &l10n),
+            Some(l10n.accounts_address_saved_as("Reef"))
         );
         // An error the server put in words keeps them.
         let found = ServerAddressCheckResult {

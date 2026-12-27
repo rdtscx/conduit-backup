@@ -55,6 +55,7 @@ use gpui_kit::{
 
 use super::CitationTarget;
 use super::rows::{RowFlags, RowHost, RowView};
+use super::time_line::{TimeLines, under_its_time};
 use crate::l10n::ActiveL10n as _;
 use crate::stores::chat::{ChatStore, ChatStoreEvent, Role as ChatRole, Row};
 
@@ -156,6 +157,7 @@ pub struct Transcript {
     /// Rows drawn since the cache was last pruned.
     drawn: HashSet<String>,
     seen: (u64, u64),
+    time_lines: TimeLines,
     citation: Option<Citation>,
     /// The popover just closed, drawn while it fades out.
     leaving_citation: Option<Citation>,
@@ -427,6 +429,9 @@ impl Transcript {
                 if matches!(event, ChatStoreEvent::EmbedOpened) && this.follows_end() {
                     this.stop_following();
                 }
+                if let ChatStoreEvent::PagePart { y } = event {
+                    this.bring_up(*y, cx);
+                }
             }),
         ];
         // A chat a coding agent answers offers no Regenerate or Edit: the
@@ -453,6 +458,7 @@ impl Transcript {
             rows: HashMap::new(),
             drawn: HashSet::new(),
             seen: (u64::MAX, u64::MAX),
+            time_lines: TimeLines::new(cx),
             citation: None,
             leaving_citation: None,
             citation_hover: None,
@@ -641,6 +647,19 @@ impl Transcript {
         cx.notify();
     }
 
+    /// Brings what is at `y` in the window under the header, or as near as the
+    /// chat's ends allow, and stays there.
+    fn bring_up(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let Some(end) = self.reachable_end() else {
+            return;
+        };
+        let at = self.scroll_offset();
+        let up = f32::from(y - self.list.viewport_bounds().top()) - self.top_inset;
+        self.stop_following();
+        self.list.scroll_by(px((at + up).clamp(0., end) - at));
+        cx.notify();
+    }
+
     /// Applies the store's change to the list.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
@@ -657,6 +676,7 @@ impl Transcript {
         let answer_moved =
             live_ix.is_some() && !sent && (keys != self.keys || revisions.0 != self.seen.0);
         let newest = newest_answer(store);
+        let top = self.time_lines.top(&self.list, &self.keys);
         if (keys != self.keys || store.is_streaming())
             && let Some(pin) = self.answer_pin.take()
         {
@@ -707,6 +727,8 @@ impl Transcript {
             grows = true;
             written = true;
         }
+        self.time_lines
+            .settle(top, &self.list, self.store.read(cx), cx);
         self.seen = revisions;
         let was = std::mem::replace(&mut self.newest, newest);
         match (&was, &self.newest) {
@@ -1415,7 +1437,7 @@ impl Transcript {
         // Each kind keeps its own room (rows::rhythm): a question close over
         // its answer, a constant gap between turns.
         let (top, bottom) = view.padding();
-        div()
+        let element = div()
             .w_full()
             .flex()
             .justify_center()
@@ -1428,7 +1450,8 @@ impl Transcript {
                     .max_w(px(super::column_width(cx)))
                     .child(view.element()),
             )
-            .into_any_element()
+            .into_any_element();
+        under_its_time(self.store.read(cx), row, element, cx)
     }
 
     /// Drops cached rows that have not been drawn lately.
@@ -2105,6 +2128,8 @@ impl Render for Transcript {
 mod tests {
     mod auto_scroll;
     mod follow;
+    mod ran_out;
+    mod time_lines;
     use std::rc::Rc;
 
     use conduit_components::theme::{ConduitTheme, DesignPrefs, install};
@@ -2130,6 +2155,18 @@ mod tests {
             tasks: None,
             open_web_ui_links: None,
             change: None,
+        })
+    }
+
+    /// Answer `id` of chat `c1` begins.
+    fn started(id: &str) -> Event {
+        Event::TurnStarted(conduit_protocol::TurnStarted {
+            display_names: Default::default(),
+            over: vec![],
+            companion_ids: vec![],
+            chat_id: "c1".into(),
+            message_id: id.into(),
+            model: "m".into(),
         })
     }
 
@@ -2264,44 +2301,6 @@ mod tests {
     fn height(list: &ListState, ix: usize) -> f32 {
         let (top, bottom) = painted(list, ix).expect("the row is on screen");
         bottom - top
-    }
-
-    /// Load Older Messages, pinned to the transcript's top, sits below a
-    /// header floating over the list (and the Find bar under it): 8 below
-    /// the inset they take, not 8 from the list's top edge under them.
-    #[gpui_kit::test]
-    fn load_older_sits_below_the_floating_header(cx: &mut TestAppContext) {
-        let mut messages = vec![];
-        for i in 0..225 {
-            messages.push(message(&format!("u{i}"), "user", "Which glaze?"));
-            messages.push(answer(&format!("a{i}"), 1, &[]));
-        }
-        let (store, transcript, cx, _daemon) = open_with(messages, cx);
-        assert!(store.read_with(cx, |s, _| s.has_older()), "no older page");
-        for inset in [48., 88.] {
-            transcript.update(cx, |t, cx| t.set_top_inset(inset, cx));
-            let list = transcript.read_with(cx, |t, _| t.list_state().clone());
-            list.scroll_to(ListOffset {
-                item_ix: 0,
-                offset_in_item: px(0.),
-            });
-            // At the top, as a scroll there would mark it (the button shows
-            // only then).
-            transcript.update(cx, |t, cx| {
-                t.at_top = true;
-                cx.notify();
-            });
-            draw(&transcript, cx);
-            draw(&transcript, cx);
-            let button = cx
-                .debug_bounds("load-older")
-                .expect("Load Older Messages is shown at the top");
-            assert!(
-                f32::from(button.top()) >= inset + 8. - 0.5,
-                "under a {inset} pt inset, Load Older Messages at {:?}",
-                button.top()
-            );
-        }
     }
 
     /// An answer open for editing keeps its row (and the draft in it) when
@@ -2961,16 +2960,7 @@ mod tests {
         };
         store.update(cx, |s, cx| {
             s.regenerate("a1", None, cx);
-            s.on_event(
-                &Event::TurnStarted(conduit_protocol::TurnStarted {
-                    over: vec![],
-                    companion_ids: vec![],
-                    chat_id: "c1".into(),
-                    message_id: "a2".into(),
-                    model: "m".into(),
-                }),
-                cx,
-            );
+            s.on_event(&started("a2"), cx);
         });
         check(cx);
         for n in 1..=3 {
@@ -2989,6 +2979,7 @@ mod tests {
             ..message("a2", "assistant", "New line 1.")
         };
         new.versions = vec![conduit_protocol::ChatMessageVersionDto {
+            display_name: None,
             open_web_ui_links: false,
             artifacts: vec![],
             slot: None,
@@ -3737,16 +3728,7 @@ mod tests {
         });
         store.update(cx, |s, cx| {
             s.regenerate("a1", None, cx);
-            s.on_event(
-                &Event::TurnStarted(conduit_protocol::TurnStarted {
-                    over: vec![],
-                    companion_ids: vec![],
-                    chat_id: "c1".into(),
-                    message_id: "a2".into(),
-                    model: "m".into(),
-                }),
-                cx,
-            );
+            s.on_event(&started("a2"), cx);
         });
         cx.run_until_parked();
         for n in 1..=16 {
@@ -3973,16 +3955,7 @@ mod tests {
         });
         store.update(cx, |s, cx| {
             s.regenerate("a1", None, cx);
-            s.on_event(
-                &Event::TurnStarted(conduit_protocol::TurnStarted {
-                    over: vec![],
-                    companion_ids: vec![],
-                    chat_id: "c1".into(),
-                    message_id: "a2".into(),
-                    model: "m".into(),
-                }),
-                cx,
-            );
+            s.on_event(&started("a2"), cx);
         });
         cx.run_until_parked();
         for n in 1..=12 {
@@ -4209,18 +4182,7 @@ mod tests {
         let list = transcript.read_with(cx, |t, _| t.list_state().clone());
         quick_ask_frames(&transcript, cx);
         let top = f32::from(list.viewport_bounds().top());
-        store.update(cx, |s, cx| {
-            s.on_event(
-                &Event::TurnStarted(conduit_protocol::TurnStarted {
-                    over: vec![],
-                    companion_ids: vec![],
-                    chat_id: "c1".into(),
-                    message_id: "a1".into(),
-                    model: "m".into(),
-                }),
-                cx,
-            )
-        });
+        store.update(cx, |s, cx| s.on_event(&started("a1"), cx));
         stream(&store, 1, cx);
         complete_turn(&store, &daemon, &question, 1, cx);
         cx.executor()
@@ -4395,18 +4357,7 @@ mod tests {
         // A turn that starts and ends before its row is drawn: one long
         // paragraph (parsed off the main thread), and suggestions, which a
         // row first drawn done shows at once.
-        store.update(cx, |s, cx| {
-            s.on_event(
-                &Event::TurnStarted(conduit_protocol::TurnStarted {
-                    over: vec![],
-                    companion_ids: vec![],
-                    chat_id: "c1".into(),
-                    message_id: "a1".into(),
-                    model: "m".into(),
-                }),
-                cx,
-            )
-        });
+        store.update(cx, |s, cx| s.on_event(&started("a1"), cx));
         let long = "A long paragraph about the tides and the moon. ".repeat(100);
         let done = ChatMessageDto {
             blocks: vec![
@@ -4603,6 +4554,7 @@ mod tests {
         store.update(cx, |s, cx| {
             s.on_event(
                 &Event::TurnStarted(conduit_protocol::TurnStarted {
+                    display_names: Default::default(),
                     over: vec![],
                     companion_ids: vec!["a1".into(), "b1".into()],
                     chat_id: "c1".into(),
@@ -4641,6 +4593,7 @@ mod tests {
             },
         ];
         done.versions = vec![conduit_protocol::ChatMessageVersionDto {
+            display_name: None,
             open_web_ui_links: false,
             artifacts: vec![],
             slot: Some(1),

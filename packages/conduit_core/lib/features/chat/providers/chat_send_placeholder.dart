@@ -195,8 +195,20 @@ ChatSendRouteFacts chatSendRouteFactsFor(
   required Conversation? chat,
   Model? model,
   bool? temporary,
+}) => _routeFactsOf(
+  ref,
+  chat: chat,
+  model: model ?? ref.read(selectedModelProvider) as Model?,
+  temporary: temporary,
+);
+
+/// [chatSendRouteFactsFor] for a turn on [model], or on none.
+ChatSendRouteFacts _routeFactsOf(
+  dynamic ref, {
+  required Conversation? chat,
+  required Model? model,
+  required bool? temporary,
 }) {
-  model ??= ref.read(selectedModelProvider) as Model?;
   return (
     temporaryChat: isUnstoredChat(chat),
     temporaryChatEnabled:
@@ -358,7 +370,7 @@ Future<void> durableSend(
 
   /// The person's yes to what this message takes to the account's server.
   EarlierMessagesYes? agreed,
-}) => _whileNewChatSettingsTaken(ref, () async {
+}) => _whileNewChatSettingsTaken(ref, () => onItsWay(ref, () async {
   final asked = askedBy ?? captureChatSendOwner(ref);
   if (readyToTakeEarlierMessages(ref, agreed, toolIds: toolIds ?? const [])
       case final ready?) {
@@ -377,7 +389,7 @@ Future<void> durableSend(
         throw ChatSendNotSent('Not sent: what it takes along changed.');
       };
   // Before anything below is read, for a caller that has not asked itself.
-  if (turnModelNow(ref, agreed) case final Model model) {
+  if (turnModelNow(ref, agreed, asked.model) case final Model model) {
     final store = accountStoreForTurn(
       ref,
       model,
@@ -432,7 +444,7 @@ Future<void> durableSend(
     chat: activeAtSendStart as Conversation?,
     attachments: attachments,
     states: sentStates,
-    agreed: agreed,
+    model: turnModelNow(ref, agreed, asked.model),
   );
   final sendMutationOwner = captureChatMutationOwner(ref, activeAtSendStart);
   // Named with the owner, before the first await: the account whose defaults
@@ -467,6 +479,7 @@ Future<void> durableSend(
       temporary: asked.temporary,
       agreed: agreed,
       question: asked.question,
+      model: asked.model,
     );
     if (prepared != null) {
       await prepared;
@@ -488,7 +501,10 @@ Future<void> durableSend(
     await stoppedEnds;
     _requireChatStillOpen(ref, sendMutationOwner);
   }
-  _refuseFilesHeldForAnotherModel(ref, filesModelId, agreed);
+  _refuseFilesHeldForAnotherModel(
+    filesModelId,
+    turnModelNow(ref, agreed, asked.model),
+  );
 
   // The first rule of [chatSendRoute], taken before anything below is read.
   final temporaryChat = isUnstoredChat(activeAtSendStart);
@@ -498,12 +514,14 @@ Future<void> durableSend(
   }
 
   final db = _readAppDatabaseOrNull(ref);
-  final turnModel = chatTurnModel(ref, activeAtSendStart);
-  if (turnModel is Future) {
-    await turnModel;
+  final turnModel = asked.model.find(ref, askedAs: sendMutationOwner);
+  final Model? selectedModel;
+  if (turnModel is Future<Model?>) {
+    selectedModel = await turnModel;
     _requireChatStillOpen(ref, sendMutationOwner);
+  } else {
+    selectedModel = turnModel;
   }
-  final selectedModel = ref.read(selectedModelProvider);
   final trustedDirectBinding = selectedModel == null
       ? null
       : ref.read(directModelRegistryProvider).resolve(selectedModel);
@@ -524,7 +542,7 @@ Future<void> durableSend(
   if (activeAtSendStart == null &&
       asked.temporary &&
       selectedModel != null &&
-      !mayStartTemporaryChat(ref.read, selectedModel as Model)) {
+      !mayStartTemporaryChat(ref.read, selectedModel)) {
     throw const TemporaryChatNotAllowedException();
   }
 
@@ -535,9 +553,10 @@ Future<void> durableSend(
       _chatsAreKeptTemporary(ref, session: asked.authSessionEpoch);
   enforcedLate = becomesTemporary();
   final route = chatSendRoute(
-    chatSendRouteFactsFor(
+    _routeFactsOf(
       ref,
       chat: activeAtSendStart,
+      model: selectedModel,
       temporary: asked.temporary || enforcedLate,
     ),
   );
@@ -570,6 +589,7 @@ Future<void> durableSend(
     return;
   }
 
+  final modelId = selectedModel.id;
   final filterIds = selectedFilterIdsForModel(ref, selectedModel);
   final now = ref.read(syncClockProvider).nowEpochSeconds();
   final selectedTerminalId = ref.read(selectedTerminalIdProvider);
@@ -579,11 +599,11 @@ Future<void> durableSend(
   );
   final webSearchEnabled =
       ref.read(webSearchEnabledProvider) &&
-      ref.read(webSearchAvailableProvider);
+      webSearchAvailableFor(ref.read, selectedModel);
   final imageGenerationEnabled =
       ref.read(imageGenerationEnabledProvider) &&
-      ref.read(imageGenerationAvailableProvider);
-  final codeInterpreterEnabled = _admitCodeInterpreter(ref);
+      imageGenerationAvailableFor(ref.read, selectedModel);
+  final codeInterpreterEnabled = _admitCodeInterpreter(ref, selectedModel);
 
   final existingMessages = ref.read(chatMessagesProvider);
   final parentId = _resolveOpenWebUiParentIdForNewUserMessage(existingMessages);
@@ -718,7 +738,7 @@ Future<void> durableSend(
       bool queue = false,
     }) => RequestCompletionPayload(
       assistantMessageId: assistantMessageId,
-      model: selectedModel.id,
+      model: modelId,
       toolIds: toolIdList,
       filterIds: filterIds,
       terminalId: terminalIdForCompletion,
@@ -925,16 +945,16 @@ Future<void> durableSend(
     // folded into the persisted user message + durable rows, so clear them —
     // otherwise they stay attached and are silently re-sent on the next message
     // (mirrors `_sendMessageInternal`). Ones the caller supplied never lived in
-    // the composer, and a draft that moved on keeps its own. Only the ones
-    // this message took: any attached since stay for the next.
-    if (contextAttachments == null &&
-        (activeAtSendStart != null || presentingDraft) &&
-        // By the id the chat has now, where the server made it meanwhile.
-        (sendHandle._owns(ref, activeConversation) ||
-            sendHandle.ownsActiveChat(ref))) {
-      ref
-          .read(contextAttachmentsProvider.notifier)
-          .removeTaken(sentContextAttachments);
+    // the composer. Only the ones this message took, whichever chat is open by
+    // now: any attached since stay for the next.
+    if (contextAttachments == null) {
+      try {
+        ref
+            .read(contextAttachmentsProvider.notifier)
+            .removeTaken(sentContextAttachments);
+      } on StateError {
+        // Its scope closed as the turn was stored, and the box with it.
+      }
     }
 
     // Begun before the drain, for which it waits: the call's scope may close
@@ -973,7 +993,7 @@ Future<void> durableSend(
   } finally {
     await databaseLease?.release();
   }
-});
+}));
 
 Map<String, dynamic> _buildDurableNewChatBlob({
   required String userMsgId,
@@ -1379,15 +1399,10 @@ void refuseContextNotTaken(
   }
 }
 
-/// Refuses a send whose files were held for [filesModelId] while another
-/// model is selected, before anything of them is read, stored or sent.
-void _refuseFilesHeldForAnotherModel(
-  dynamic ref,
-  String? filesModelId, [
-  EarlierMessagesYes? agreed,
-]) {
+/// Refuses a send whose files were held for [filesModelId] when it goes to
+/// another [model], before anything of them is read, stored or sent.
+void _refuseFilesHeldForAnotherModel(String? filesModelId, Model? model) {
   if (filesModelId == null) return;
-  final model = turnModelNow(ref, agreed);
   if (model?.id == filesModelId) return;
   throw ChatSendNotSent('These files were attached for another model.');
 }
@@ -1402,9 +1417,8 @@ void _refuseHermesFilesOutsideHermesChats(
   required List<String>? attachments,
   required List<FileUploadState> states,
   bool comparison = false,
-  EarlierMessagesYes? agreed,
+  Model? model,
 }) {
-  final model = turnModelNow(ref, agreed);
   ensureHermesFilesStayInHermesChats(
     toHermes: !comparison && model != null && isHermesModel(model),
     chatId: chat?.id,
@@ -1415,13 +1429,13 @@ void _refuseHermesFilesOutsideHermesChats(
   if (comparison) _refuseDeviceDocuments(attachments, states);
 }
 
-/// Refuses a message to an Open WebUI server that names a file that stays on
-/// this device ([staysOnDevice]), before anything of it is stored or sent.
+/// Refuses a message to an Open WebUI server that names a document only
+/// this device has, before anything of it is stored or sent.
 void _refuseDeviceDocuments(
   List<String>? attachments,
   List<FileUploadState> states,
 ) => refuseOtherModelFiles(
   attachments,
-  taken: (id) => !staysOnDevice(id, states),
+  taken: (id) => !isDeviceDocumentId(id),
   states: states,
 );

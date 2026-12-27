@@ -4,6 +4,8 @@
 //! puts them together.
 
 pub mod actions;
+mod activity_line;
+mod answer_lines;
 pub mod blocks;
 pub mod branches;
 pub mod call;
@@ -24,11 +26,11 @@ pub mod hermes_blocks;
 pub mod hermes_work;
 pub mod inline_web;
 pub mod lazy_chunk;
-mod left_out;
 mod library_chip;
 pub mod link_question;
 pub mod live_connection;
 pub mod made_artifact_chip;
+mod made_item_chip;
 pub mod markdown;
 pub mod pace;
 pub mod page_holes;
@@ -50,6 +52,7 @@ pub mod speech_bar;
 pub mod tags_sheet;
 pub mod tasks;
 mod terminal_file_chip;
+mod time_line;
 pub mod transcript;
 pub mod video;
 pub mod web_guard;

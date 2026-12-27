@@ -13,6 +13,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'html_tags.dart' show leadingDoctype;
 import 'page_scripts.dart';
@@ -27,10 +28,25 @@ const double kWebEmbedDefaultHeight = 360.0;
 /// The loading and fallback card's height.
 const double kWebEmbedFallbackHeight = 160.0;
 
-/// Reported heights are clamped into [kWebEmbedMinHeight],
-/// [kWebEmbedMaxHeight].
+/// The least height of an embed.
 const double kWebEmbedMinHeight = 48.0;
+
+/// The height a page is cut to that is higher than [kWebEmbedWholeHeight].
 const double kWebEmbedMaxHeight = 900.0;
+
+/// Up to this a page is shown whole: what a cut hides, which only scrolling
+/// inside the page brings up, is worth it then.
+const double kWebEmbedWholeHeight = kWebEmbedMaxHeight * _wholeUpTo;
+
+const double _wholeUpTo = 1.25;
+
+/// How high a page is shown that says it is [height] high. A page of another
+/// kind has its own [min] and [max], and the same rule.
+double webEmbedShownHeight(
+  double height, {
+  double min = kWebEmbedMinHeight,
+  double max = kWebEmbedMaxHeight,
+}) => height > max * _wholeUpTo ? max : math.max(height, min);
 
 // ---------------------------------------------------------------------------
 // Sources.
@@ -261,13 +277,61 @@ final String webEmbedBlockedLinksScript = _blockedLinksScript('url');
 /// hears of a mail address: it goes inside one of a page
 /// ([webEmbedWindowLink]).
 final String webEmbedBlockedLinksScriptForAndroid = _blockedLinksScript(
-  "/^mailto:/i.test(url) ? '$_mailWindow' + encodeURIComponent(url) : url",
+  _androidWindow,
 );
+
+/// For every frame of a [WebEmbedNetwork.allowed] page on Android: a tapped link
+/// that leads out of the page asks for a window ([pageLinksFunction]).
+///
+/// Its web view asks the host about the page around the frame alone. A link in
+/// the frame would load there, whatever `web_embed_policy.dart` says of it.
+///
+/// Only while the browser itself counts a tap or a key, which no script can
+/// make up. Without one the web view would refuse the window, and what a script
+/// does to go on by itself loads in the frame, as elsewhere.
+final String webEmbedLinksScriptForAndroid =
+    '''
+(() => {
+  const open = window.open.bind(window);
+  // Only a site has addresses beside its own. The app's page has none.
+  const site = /^https?:\$/.test(location.protocol);
+  const start = document.baseURI;
+  const base = () => site || document.baseURI !== start
+    ? document.baseURI : undefined;
+  const page = (address) => String(address).split('#')[0];
+  const leavesPage = (address) => {
+    try {
+      return page(new URL(address, base())) !== page(location.href);
+    } catch (_) {
+      return true;
+    }
+  };
+  const takes = (event, address) =>
+    (navigator.userActivation?.isActive ?? event.isTrusted) &&
+    leavesPage(address);
+  ($pageLinksFunction)((url) => open($_androidWindow, '_blank'), base, takes,
+    $webEmbedTellPartScript);
+})();
+''';
+
+/// The script for every frame of a page that says what a tapped link does, or
+/// null where the web view asks the host. [held], for a page whose links it
+/// never gets to ask about ([WebEmbedNetwork.blocked]).
+String? webEmbedLinksScript({required bool held, required bool android}) =>
+    switch ((held, android)) {
+      (true, true) => webEmbedBlockedLinksScriptForAndroid,
+      (true, false) => webEmbedBlockedLinksScript,
+      (false, true) => webEmbedLinksScriptForAndroid,
+      (false, false) => null,
+    };
 
 const String _mailWindow = '${kWebEmbedBaseUrl}mail#';
 
-/// Where a window at [address] leads: the mail address that
-/// [webEmbedBlockedLinksScriptForAndroid] put inside, or [address] itself.
+const String _androidWindow =
+    "/^mailto:/i.test(url) ? '$_mailWindow' + encodeURIComponent(url) : url";
+
+/// Where a window at [address] leads: the mail address that a page's script on
+/// Android put inside, or [address] itself.
 String webEmbedWindowLink(String address) {
   if (!address.startsWith(_mailWindow)) return address;
   try {
@@ -361,25 +425,37 @@ const String webEmbedTextScript = '''
   };
   // Just before the next paint, once for all that came since the last one: no
   // sooner, as a page is not painted while a style sheet of its head is out.
-  let seenUpTo = 0, asked = false;
+  let asked = false;
   const lookSoon = () => {
     if (asked) return;
     asked = true;
-    requestAnimationFrame(() => {
-      asked = false;
-      const size = document.getElementsByTagName('*').length;
-      if (size <= seenUpTo) return;
-      seenUpTo = size;
-      look();
-    });
+    requestAnimationFrame(() => { asked = false; look(); });
   };
-  const lookAgain = () => { seenUpTo = 0; lookSoon(); };
-  const arriving = new MutationObserver(lookSoon);
-  arriving.observe(document, {childList: true, subtree: true});
-  addEventListener('DOMContentLoaded', lookAgain);
+  // An element that was not here before, or text where there was none: not one
+  // that moves, unless it was given more meanwhile, nor a clock that writes
+  // another time.
+  const known = new WeakMap();
+  const isText = (node) => node.nodeType === 3 && node.data.trim();
+  const arriving = new MutationObserver((records) => {
+    for (const {type, target, oldValue, addedNodes, removedNodes} of records) {
+      if (type === 'characterData' && !oldValue.trim() && isText(target)) {
+        lookSoon();
+      }
+      for (const node of addedNodes) {
+        const size = node.getElementsByTagName?.('*').length ?? 0;
+        if (known.get(node) >= size) continue;
+        known.set(node, size);
+        if (node.nodeType === 1 ||
+          isText(node) && ![...removedNodes].some(isText)) lookSoon();
+      }
+    }
+  });
+  arriving.observe(document, {childList: true, subtree: true,
+    characterData: true, characterDataOldValue: true});
+  addEventListener('DOMContentLoaded', lookSoon);
   // Of what the page loads, too: with a style sheet come other colours.
   addEventListener('load', ({target}) => {
-    if (target.localName === 'link') lookAgain();
+    if (target.localName === 'link') lookSoon();
     if (target !== document) return;
     arriving.disconnect();
     look();
@@ -397,6 +473,28 @@ const String webEmbedTextScript = '''
 /// The handler an embed's page calls when its height has changed. Any frame can
 /// call it: it says nothing, and the app measures.
 const String kWebEmbedHeightHandler = 'conduitEmbedHeight';
+
+/// The handler an embed's page calls with how far down in it the part stands
+/// that a link of its own led to, for the host to bring into view. Any frame can
+/// call it with any number: the host asks for a tap that it saw itself.
+const String kWebEmbedPartHandler = 'conduitEmbedPart';
+
+/// Tells the page around the frame where a part of it stands, once the frame has
+/// done its own scrolling, which may take a while.
+const String webEmbedTellPartScript = '''
+(part) => {
+      let last, looks = 0;
+      const look = () => {
+        const {top} = part.getBoundingClientRect();
+        if (top === last || looks++ > 20) {
+          parent.postMessage({type: 'conduit-embed-part', top}, '*');
+          return;
+        }
+        last = top;
+        setTimeout(look, 50);
+      };
+      look();
+    }''';
 
 /// The global function of an inline page's host that takes whether the app is
 /// dark, when that changes.
@@ -445,10 +543,11 @@ String _withFirstScript(String source, String script) {
 
 /// The page [source] of a [WebEmbedNetwork.allowed] embed, whose links to a
 /// part of it scroll there ([pageLinksFunction]). Others reach the host's
-/// navigation rules by themselves.
+/// navigation rules by themselves, or by [webEmbedLinksScriptForAndroid].
 String _withPartLinks(String source) {
   final start = leadingDoctype.firstMatch(source)?.end ?? 0;
-  final script = '($pageLinksFunction)(null);'.replaceAll('</', r'<\/');
+  final script = '($pageLinksFunction)(null, undefined, undefined, $webEmbedTellPartScript);'
+      .replaceAll('</', r'<\/');
   return source.replaceRange(start, start, '<script>$script</script>');
 }
 
@@ -546,12 +645,17 @@ $policyMeta    <style>
       (() => {
         const minHeight = $kWebEmbedMinHeight;
         const maxHeight = $kWebEmbedMaxHeight;
+        const wholeHeight = $kWebEmbedWholeHeight;
         const fillAvailableHeight = $fillAvailableHeight;
         window.addEventListener('message', (event) => {
           const data = event.data || {};
           const frame = document.getElementById('embed-frame');
           if (!frame || event.source !== frame.contentWindow) return;
 
+          if (data.type === 'conduit-embed-part' && !fillAvailableHeight) {
+            window.flutter_inappwebview?.callHandler?.('$kWebEmbedPartHandler',
+              Number(data.top));
+          }
           if (data.type !== 'conduit-embed-height') return;
 
           const height = Number(data.height);
@@ -559,8 +663,9 @@ $policyMeta    <style>
 
           if (fillAvailableHeight) return;
 
-          const clamped = Math.min(Math.max(height, minHeight), maxHeight);
-          frame.style.height = `\${clamped}px`;
+          const shown = height > wholeHeight
+            ? maxHeight : Math.max(height, minHeight);
+          frame.style.height = `\${shown}px`;
           window.flutter_inappwebview?.callHandler?.('$kWebEmbedHeightHandler');
         });
       })();

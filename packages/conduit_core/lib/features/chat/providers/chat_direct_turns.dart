@@ -19,6 +19,7 @@ Future<_DirectConversationOwner?> _persistDirectTurnStart(
   required SyncEngine? openWebUiSyncEngine,
   String? pendingFolderId,
   required bool startsTemporary,
+  required _ToldMark told,
   List<String> attachmentNames = const [],
 }) async {
   final active = expectedConversation;
@@ -49,8 +50,9 @@ Future<_DirectConversationOwner?> _persistDirectTurnStart(
 
   // Over the open chat as it is by then: its settings or its name may have
   // changed since the send read [active].
-  Conversation withTurn(Conversation open) =>
-      _askedLast(open, route.binding).copyWith(
+  Conversation withTurn(Conversation open) => told
+      .on(open)
+      .copyWith(
         model: route.model.id,
         messages: allMessages,
         updatedAt: DateTime.now(),
@@ -644,6 +646,7 @@ Future<void> _dispatchDirectRunFromChat(
   required String? imageGenerationModel,
   required String? reasoningEffort,
   required List<String> localMcpToolIds,
+  required _ToldMark told,
   Map<String, DirectFilePart> ephemeralFilePartsByAttachmentId = const {},
   ChatSendPlaceholderHandle? sendHandle,
   void Function()? onRunStarting,
@@ -727,6 +730,7 @@ Future<void> _dispatchDirectRunFromChat(
         imageGenerationModel: imageGenerationModel,
         reasoningEffort: reasoningEffort,
         localMcpToolIds: toolSelection.localMcpToolIds,
+        told: told,
         ephemeralFilePartsByAttachmentId: ephemeralFilePartsByAttachmentId,
         onRunStarting: onRunStarting,
       );
@@ -772,6 +776,7 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
   required String? imageGenerationModel,
   required String? reasoningEffort,
   required List<String> localMcpToolIds,
+  required _ToldMark told,
   Map<String, DirectFilePart> ephemeralFilePartsByAttachmentId = const {},
   void Function()? onRunStarting,
 }) async {
@@ -859,12 +864,10 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
     model: route.model,
     messages: directMessages,
   );
-  if (registry.isCancelled(reservation)) {
-    throw const _DirectRunStoppedDuringPreflight();
+  if (registry.isCancelled(reservation) || _directChatIsGone(ref, owner)) {
+    throw _preflightEnd(registry, reservation);
   }
-  if (!_directRouteIsStillSelected(ref, route)) {
-    throw const _DirectRunStoppedDuringPreflight();
-  }
+  if (!_directRouteIsCurrent(ref, route)) throw _directRouteChanged;
   final estimatedContextTokens = estimateDirectContextTokens(directMessages);
   if (verificationKey == null &&
       !hasContextSummary &&
@@ -936,6 +939,7 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
           previousSummary: contextHistory.previousSummary,
           contextLength: compactionContextLength,
           preflightCancelToken: preflightCancelToken,
+          onLeaving: told.left,
         ),
       );
     } on _DirectRunStoppedDuringPreflight {
@@ -952,10 +956,10 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
 
     if (summary != null) {
       _requireDirectOwnerAuthSession(ref, owner);
-      if (registry.isCancelled(reservation) ||
-          !_directRouteIsStillSelected(ref, route)) {
-        throw const _DirectRunStoppedDuringPreflight();
+      if (registry.isCancelled(reservation) || _directChatIsGone(ref, owner)) {
+        throw _preflightEnd(registry, reservation);
       }
+      if (!_directRouteIsCurrent(ref, route)) throw _directRouteChanged;
       ChatMessage attachSummary(ChatMessage current) => current.copyWith(
         metadata: <String, dynamic>{
           ...?current.metadata,
@@ -1087,11 +1091,10 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
     );
     try {
       _requireDirectOwnerAuthSession(ref, owner);
-      if (!_directRouteIsStillSelected(ref, route)) {
-        throw const DirectChatInputException(
-          'The selected Direct connection changed before sending.',
-        );
+      if (_directChatIsGone(ref, owner)) {
+        throw _preflightEnd(registry, reservation);
       }
+      if (!_directRouteIsCurrent(ref, route)) throw _directRouteChanged;
     } catch (_) {
       await closeMcpSessionBestEffort();
       rethrow;
@@ -1170,6 +1173,12 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
     maxEvents: streamLimits.maxEvents,
     maxWorkUnits: streamLimits.maxWorkUnits,
   );
+  // Asked last, whatever a step before this one made of being called off: a
+  // summary that failed lets the turn go on without it.
+  if (registry.isCancelled(reservation)) {
+    await closeMcpSessionBestEffort();
+    throw _preflightEnd(registry, reservation);
+  }
   late final DirectCompletionRun run;
   final consumesImageGenerationAction =
       route.profile.isOpenRouter &&
@@ -1200,6 +1209,7 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
         enableImageGeneration: enableImageGeneration,
         imageGenerationModel: imageGenerationModel,
         tools: toolRuntime,
+        onLeaving: told.left,
         parameters:
             route.profile.adapterKey == kOllamaAdapterKey ||
                 reasoningEffort == null
@@ -1238,11 +1248,12 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
     // register() already revokes and observes cleanup. Transport cleanup is not
     // part of the caller contract: a hostile run.done must not hold preflight.
     await closeMcpSessionBestEffort();
-    throw const _DirectRunStoppedDuringPreflight();
+    throw _preflightEnd(registry, reservation);
   }
   onRunStarting?.call();
   final accumulator = DirectStreamingAccumulator();
   var generatedImageBytes = 0;
+  var sawTerminalEvent = false;
   Object? terminalFailure;
   StackTrace? terminalFailureStack;
   var uiProjectionIsCurrent = false;
@@ -1259,7 +1270,6 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
     );
     var cancellationWasSignalled = false;
     var ownerAuthWasRevoked = false;
-    var sawTerminalEvent = false;
     var leftOutShown = false;
     Completer<_DirectStreamMove>? pendingMove;
     ProviderSubscription<Object>? ownerAuthEpochSubscription;
@@ -1386,6 +1396,8 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
         // emit buffered events before its stream closes; those events belong
         // neither to a stopped snapshot nor to a same-id replacement.
         if (!registry.owns(reservation, run)) continue;
+        // An answer proves it, whatever the adapter told.
+        if (event is! DirectStreamError) told.left();
         if (event is DirectToolCallCompleted) {
           // The next tool round is another request to the provider.
           pace.nextRequest();
@@ -1731,6 +1743,10 @@ Future<void> _dispatchDirectRunFromChatWithTrackedOwner(
       } catch (_) {}
     }
     if (!registry.isLatest(reservation)) return;
+    if (!sawTerminalEvent && registry.connectionChanged(reservation)) {
+      terminalFailure = _directRouteChangedWhileAnswering;
+      terminalFailureStack = StackTrace.current;
+    }
     ChatMessage partialAnswer() => assistantSeed.copyWith(
       content: accumulator.render(done: true),
       isStreaming: false,

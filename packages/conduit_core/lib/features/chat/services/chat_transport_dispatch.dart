@@ -122,7 +122,9 @@ Future<void> bindTaskSocketIfNeeded({
 }) async {
   bool ownsConversation() => ownsActiveConversation?.call() ?? true;
   if (session.transport != ChatCompletionTransport.taskSocket) return;
-  if (socketService == null) return;
+  // Nothing waits for the socket: the reply is read without one, and moves to
+  // it should it connect.
+  if (socketService == null || session.unconnected) return;
   if (!ownsConversation()) return;
 
   // Resume reuses the live socket subscription; there is no "awaiting binding"
@@ -555,7 +557,7 @@ Future<bool> dispatchChatTransport({
           .read(terminalDisplayFileProvider.notifier)
           .handleEvent(type, data, modelId: modelId);
     },
-    onInteractivePrompt: (type, data, acknowledge) => ref
+    onInteractivePrompt: (type, data, acknowledge, {messageId}) => ref
         .read(openWebUiLivePromptProvider.notifier)
         .takeFromStream(
           // The socket is one account's on one server.
@@ -565,6 +567,9 @@ Future<bool> dispatchChatTransport({
               ? OpenWebUiStreamChat.left
               : OpenWebUiStreamChat.gone,
           conversationId: activeConversationId,
+          answerId: messageId == null || messageId.isEmpty
+              ? assistantMessageId
+              : messageId,
           type: type,
           data: data,
           acknowledge: acknowledge,
