@@ -29,6 +29,8 @@ void main() {
           .equals(en.speechRecognitionPermissionDenied);
       check(text(ChatVoiceModeError.inputUnavailable, 'raw'))
           .equals(en.voiceInputUnavailable);
+      check(text(ChatVoiceModeError.voiceProviderNotSetUp, 'raw'))
+          .equals(en.voiceProviderNotSetUp);
       check(text(ChatVoiceModeError.timeout, 'raw'))
           .equals(en.voiceCallStartTimeout);
       check(text(ChatVoiceModeError.noSpeech, 'raw'))
@@ -37,6 +39,9 @@ void main() {
           .equals(en.voiceCallPowerSaveBlockedNoServer);
       check(text(ChatVoiceModeError.onDeviceSttPowerSaveUseServer, 'raw'))
           .equals(en.voiceCallPowerSaveBlocked);
+
+      check(text(ChatVoiceModeError.onDeviceSttLanguageMissing, 'raw'))
+          .equals(en.onDeviceSpeechLanguageMissing);
 
       check(text(ChatVoiceModeError.microphoneDenied, 'raw', german: true))
           .equals(de.microphonePermissionDenied);
@@ -71,5 +76,25 @@ void main() {
     test('is null when there is no error', () {
       check(text(null, null)).isNull();
     });
+  });
+
+  test('only words that are not the app\'s are foreign in a call that did not '
+      'start', () {
+    VoiceCallStartException start(ChatVoiceModeError kind, String message) =>
+        VoiceCallStartException(kind: kind, message: message);
+    for (final (error, foreign) in <(Object, bool)>[
+      (start(ChatVoiceModeError.message, 'raw'), true),
+      (start(ChatVoiceModeError.message, ''), false),
+      (start(ChatVoiceModeError.timeout, 'raw'), false),
+      (
+        VoiceCallStartException.refused(VoiceCallRefusal.signInRequired),
+        false,
+      ),
+      (StateError('raw'), true),
+      (Exception('raw'), false),
+    ]) {
+      check(because: '$error', voiceCallFailure(en, error).foreign)
+          .equals(foreign);
+    }
   });
 }

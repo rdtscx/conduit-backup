@@ -12,6 +12,7 @@ import 'package:conduit_core/models/openwebui_chat_prompt.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/connectivity_service.dart'
     show isOnlineProvider;
+import 'package:conduit_core/sync/clock.dart' show syncClockProvider;
 import 'package:conduit_core/sync/sync_engine.dart' show syncEngineProvider;
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
@@ -43,11 +44,16 @@ void main() {
   late TurnsService turns;
   late QueuedCompletionsService queued;
   late StepClock clock;
+  late OutboxClock outbox;
 
   setUp(() async {
     final temporary = Directory.systemTemp.createTempSync('turns-queue');
     addTearDown(() => temporary.deleteSync(recursive: true));
-    runtime = await startTestCore(temporary);
+    outbox = OutboxClock(runs: true);
+    runtime = await startTestCore(
+      temporary,
+      overrides: [syncClockProvider.overrideWithValue(outbox)],
+    );
     addTearDown(runtime.dispose);
     owui =
         await FakeOwuiAuthServer.start(
@@ -634,13 +640,12 @@ void main() {
     final said = await answeredChat(chatId);
     final chats = owui.chats;
     final elsewhere = chats.runElsewhere(chatId);
-    // A drain already running (another chat's send, its save held here)
-    // takes the request once it is free: the send returns first, and its
-    // turn starts before the server holds it.
+    // While a drain runs (another chat's send, its save held here), the send
+    // returns first, and its turn starts before the server holds it: its own
+    // save is held too.
     const otherId = 'chat-larder';
     chats
       ..seed(otherId, userId: 'user-ada')
-      ..holdChatSavesOf = otherId
       ..chatSaveAsked = Completer<void>();
     final saves = chats.holdChatSaves = Completer<void>();
     final other = clock.during(
@@ -762,14 +767,12 @@ void main() {
     await until(() => completed.isNotEmpty);
 
     final elsewhere = chats.runElsewhere(chatId);
-    // A drain already running (another chat's send, its save held here)
-    // takes the comparison's request once it is free: the comparison's send
-    // returns first, and its turn starts with its columns before the server
-    // holds it.
+    // While a drain runs (another chat's send, its save held here), the
+    // comparison's send returns first, and its turn starts with its columns
+    // before the server holds it: its own save is held too.
     const otherId = 'chat-larder';
     chats
       ..seed(otherId, userId: 'user-ada')
-      ..holdChatSavesOf = otherId
       ..chatSaveAsked = Completer<void>();
     final saves = chats.holdChatSaves = Completer<void>();
     final other = clock.during(
@@ -864,7 +867,6 @@ void main() {
     const otherId = 'chat-larder';
     chats
       ..seed(otherId, userId: 'user-ada')
-      ..holdChatSavesOf = otherId
       ..chatSaveAsked = Completer<void>();
     final saves = chats.holdChatSaves = Completer<void>();
     final other = clock.during(
@@ -1141,6 +1143,8 @@ void main() {
     subscribeWindow(events, turns, 'probe', <String>[chatId]);
     await until(() => completed.isNotEmpty);
 
+    // What fails waits: it isn't tried again under the looks at it.
+    outbox.runs = false;
     chats.stopServer();
     final sent = await clock.during(
       turns.send(

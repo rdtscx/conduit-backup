@@ -126,11 +126,12 @@ ChatSendPlaceholderHandle chatSendPlaceholderHandleForTest({
   required String assistantMessageId,
   String? userMessageId,
   required Conversation? owner,
+  bool storing = false,
 }) => ChatSendPlaceholderHandle._(
   userMessageId: userMessageId,
   assistantMessageId: assistantMessageId,
   mutationOwner: captureChatMutationOwner(ref, owner),
-);
+).._storing = storing;
 
 /// Proof that one durable send is committed: its user and assistant rows and
 /// its requestCompletion outbox operation were written in one transaction.
@@ -321,9 +322,9 @@ AttachmentRoute attachmentRouteForChat(
 /// then leaves nothing in the chat; a failure after it is the answer's.
 ///
 /// [onTurnStarted] runs once a Hermes or Direct turn is in the chat and
-/// handed to its run. The send itself returns only when that run ends,
-/// which an approval or a question can hold open for as long as the user
-/// takes.
+/// handed to its run, or a Direct one failed or was stopped with its message
+/// stored. The send itself returns only when that run ends, which an approval
+/// or a question can hold open for as long as the user takes.
 ///
 /// [contextAttachments] replaces the composer's context attachments for this
 /// send and leaves the composer's own untouched.
@@ -385,6 +386,12 @@ Future<void> durableSend(
   EarlierMessagesYes? agreed,
 }) => _whileNewChatSettingsTaken(ref, () => onItsWay(ref, () async {
   final asked = askedBy ?? captureChatSendOwner(ref);
+  void committed() {
+    onCommitted?.call();
+    // A call covers the page, and goes on.
+    if (voice == null && !isVoiceMode) noteMessageSent(ref);
+  }
+
   if (readyToTakeEarlierMessages(ref, agreed, toolIds: toolIds ?? const [])
       case final ready?) {
     await ready;
@@ -431,7 +438,7 @@ Future<void> durableSend(
       pendingFolderIdOverride,
       (handle) {
         if (shown == null) onAssistantPlaceholderCreated?.call(handle);
-        onCommitted?.call();
+        committed();
       },
       voice,
       onTurnStarted,
@@ -479,7 +486,7 @@ Future<void> durableSend(
   // explicit override can differ from it: it decides only whether the draft
   // still on screen is this one.
   final draftFolderId = activeAtSendStart == null
-      ? ref.read(pendingFolderIdProvider) as String?
+      ? ref.read(newChatDraftFolderProvider) as String?
       : null;
   final storageFolderId = pendingFolderIdOverride ?? asked.folderId;
 
@@ -700,6 +707,7 @@ Future<void> durableSend(
   final toolIdList = toolIds ?? const <String>[];
   final databaseLease = ref.read(databaseManagerProvider).tryAcquireLease(db);
   final capturedSyncEngine = ref.read(syncEngineProvider.notifier);
+  final noteAnswerer = answererToNote(ref, [selectedModel]);
   final durableContextOwner = captureOpenWebUiCompletionOwner(
     ref,
     chatId: activeAtSendStart?.id ?? '',
@@ -949,6 +957,7 @@ Future<void> durableSend(
     // The rows and the outbox operation are committed: the send is admitted,
     // whatever the drain below does. The placeholder above is only optimistic.
     sendHandle.accepted = true;
+    noteAnswerer(activeConversation.copyWith(id: storedChatId), db);
     if (onAdmissionCommitted != null) {
       onAdmissionCommitted(
         ChatSendAdmissionReceipt._(
@@ -959,7 +968,7 @@ Future<void> durableSend(
         ),
       );
     }
-    onCommitted?.call();
+    committed();
 
     // Context attachments (web page / YouTube transcript / KB doc) have now been
     // folded into the persisted user message + durable rows, so clear them —

@@ -6,7 +6,17 @@ import 'package:riverpod/riverpod.dart';
 
 import 'composer_draft_context.dart';
 import 'composer_draft_store.dart'
-    show ComposerDraftStore, CoveredDraft, coverDraft, joinDrafts, uncoverDraft;
+    show
+        ComposerDraftStore,
+        CoveredDraft,
+        coverDraft,
+        draftHolds,
+        draftSays,
+        draftWithMessages,
+        draftWithWords,
+        joinDrafts,
+        takeDraftOut,
+        uncoverDraft;
 
 /// An editor owns the rendering and serialization of mentions. The binding
 /// compares its opaque snapshots and decides which changes may be applied.
@@ -64,6 +74,15 @@ class _Draft {
   /// Whether its last write failed: the row does not hold [content].
   bool unsaved = false;
 
+  /// What the row held when this draft last read or wrote it; null while that is
+  /// not known. Another box can have written it since.
+  String? row;
+
+  /// Its [text] was taken out of the row.
+  void rowCleared(String text) {
+    if (row case final held?) row = takeDraftOut(held, text) ?? held;
+  }
+
   /// The draft that the [text] shown here moved to, and the last write before
   /// that. It stays here too until a later write has stored it there, or until
   /// it was sent or removed there.
@@ -103,6 +122,27 @@ class _Draft {
     if (sent || shown.isEmpty) uncover();
   }
 
+  /// Puts [texts] behind the words here, with what the [row] holds if that was
+  /// not read yet, or stored by another box since this could not be.
+  void append(String row, List<String> texts) {
+    final known = unsaved ? this.row : null;
+    known == null || row == known ? take(row) : join(row);
+    settle();
+    shown = draftWithMessages(shown, texts);
+    edits += 1;
+    this.known = true;
+    putIn = false;
+  }
+
+  _Draft copy() => _Draft(context)
+    ..shown = shown
+    ..under = under
+    ..read = read
+    ..putIn = putIn
+    ..unsaved = unsaved
+    ..row = row
+    ..sent = sent;
+
   /// What the row held, under whatever came before it was read.
   void take(String row) {
     if (read) return;
@@ -118,6 +158,23 @@ class _Draft {
         under = (draft: draft, since: under?.since ?? clock.now());
       }
     }
+  }
+
+  /// What another box stored in the [row] since this could not be written goes
+  /// under it, but for words that are in both.
+  void join(String row) {
+    final (shown: top, :covered) = uncoverDraft(row);
+    bool there(String words) =>
+        draftHolds(top, words) || draftHolds(covered?.draft, words);
+    if (under case (:final draft?, :final since) when there(draft)) {
+      under = (draft: null, since: since);
+    }
+    if (!sent && under?.draft == null && there(shown)) {
+      shown = '';
+      under = null;
+    }
+    read = false;
+    take(row);
   }
 }
 
@@ -137,6 +194,14 @@ class MessageBoxes {
     (binding) => binding._beginsNewChat && binding._prefill == null,
   );
 
+  /// Whether a new chat still holds a text put in from outside, edited or not.
+  bool get holdGiven => _bindings.any(
+    (binding) =>
+        binding._beginsNewChat &&
+        binding._draft?.under != null &&
+        !binding._draft!.sent,
+  );
+
   /// Whether one hears words now.
   bool get listen =>
       _bindings.any((binding) => binding.listening?.call() ?? false);
@@ -154,6 +219,29 @@ class MessageBoxes {
       Future.wait([
         for (final binding in _bindings) ?binding._savedAside(chatId, saved),
       ]);
+
+  /// The draft of chat [chatId] in [store], whose row is [row], with [texts]
+  /// behind it. A box that has that draft shows them once `stored` is called,
+  /// which is for when they are.
+  ({String row, void Function() stored}) withMessages(
+    ComposerDraftStore store,
+    String chatId,
+    String row,
+    List<String> texts,
+  ) {
+    final boxes = [
+      for (final binding in _bindings)
+        ?binding._withMessages(store, chatId, row, texts),
+    ];
+    return (
+      row: boxes.firstOrNull?.row ?? draftWithMessages(row, texts),
+      stored: () {
+        for (final box in boxes) {
+          box.stored(boxes.first.row);
+        }
+      },
+    );
+  }
 
   /// A box holds nothing any more, or listens no more.
   void ended() {
@@ -440,10 +528,13 @@ class ComposerDraftBinding {
       _loading = true;
       _edited = false;
       final revision = _revision;
+      var unread = next.store != null;
       try {
         await next.store?.remap(next.scope, previous.chatId, next.chatId);
         final saved = await next.store?.read(next.scope, next.chatId);
+        unread = false;
         if (!_current(next, version)) return;
+        if (next.store != null) draft.row = saved ?? '';
         if (next.store != null && revision == _revision && !edited) {
           draft
             ..shown = ''
@@ -457,6 +548,8 @@ class ComposerDraftBinding {
         }
       } catch (error) {
         _logFailure('draft-move-failed', error);
+        // The row there may be another box's, newer than the one moved.
+        if (unread) draft.unsaved = true;
         if (_current(next, version)) {
           _loadFailed = true;
           _report(next, loading: true);
@@ -548,7 +641,9 @@ class ComposerDraftBinding {
         if (!_current(next, version)) return;
         if (next.store != null) {
           final untouched = !brought && revision == _revision;
-          draft.take(saved ?? '');
+          draft
+            ..row = saved ?? ''
+            ..take(saved ?? '');
           if (!_show(draft)) {
             draft
               ..under = null
@@ -591,7 +686,16 @@ class ComposerDraftBinding {
     await _write(draft);
   }
 
-  Future<void> _write(_Draft draft) async {
+  /// The writes on their way, which can still fail.
+  final _writing = <Future<void>>{};
+
+  Future<void> _write(_Draft draft) {
+    final write = _writeNow(draft);
+    _writing.add(write);
+    return write.whenComplete(() => _writing.remove(write));
+  }
+
+  Future<void> _writeNow(_Draft draft) async {
     if (draft.context case final left when left.store == null) {
       final store = left.temporary || _disposed ? null : storeOf?.call(left);
       if (store == null) return;
@@ -606,13 +710,18 @@ class ComposerDraftBinding {
     final context = draft.context;
     final write = ++_writes;
     draft.queued = draft.content;
+    String? written;
     try {
       await context.store?.saveOver(context.scope, context.chatId, (row) {
-        draft.take(row);
+        // As of now: a write before this one can have failed, or stored it.
+        final known = draft.unsaved ? draft.row : null;
+        known == null || row == known ? draft.take(row) : draft.join(row);
+        draft.row = row;
         if (draft == _draft && !_disposed && !draft.sent) _show(draft);
-        return draft.queued = draft.content;
+        return written = draft.queued = draft.content;
       });
       draft.unsaved = false;
+      draft.row = written ?? draft.row;
       if (draft == _draft) _failureOver();
       if (context.store != null) _clearMoved(draft, write);
     } catch (error) {
@@ -624,6 +733,50 @@ class ComposerDraftBinding {
         _report(_context!, loading: false);
       }
     }
+  }
+
+  ({String row, void Function(String now) stored})? _withMessages(
+    ComposerDraftStore store,
+    String chatId,
+    String row,
+    List<String> texts,
+  ) {
+    if (_disposed) return null;
+    _observe();
+    final draft = _drafts
+        .where(
+          (draft) =>
+              identical(draft.context.store, store) &&
+              draft.context.scope == 'chat' &&
+              draft.context.chatId == chatId,
+        )
+        .firstOrNull;
+    if (draft == null) return null;
+    final read = draft.read;
+    final words = (draft.copy()..append(row, texts)).content;
+    return (
+      row: words,
+      stored: (now) {
+        // Read since, the row had them already.
+        if (!read && draft.read) return;
+        if (!_disposed) _observe();
+        draft
+          ..append(row, texts)
+          ..queued = words
+          ..row = words;
+        if (!_disposed && draft == _draft && _requested == _context) {
+          _prefill = null;
+          _show(draft);
+        }
+        if (draft.content != words) {
+          // Typed or sent meanwhile.
+          unawaited(_write(draft));
+        } else if (now == words) {
+          draft.unsaved = false;
+          if (draft == _draft) _failureOver();
+        }
+      },
+    );
   }
 
   Future<void>? _savedAside(String chatId, ComposerDraftContext saved) {
@@ -638,7 +791,10 @@ class ComposerDraftBinding {
         )
         .lastOrNull;
     if (draft == null) return null;
-    draft.context = saved;
+    draft
+      ..context = saved
+      // The saved chat is new.
+      ..row = '';
     return draft.content.isEmpty ? null : _write(draft);
   }
 
@@ -694,7 +850,7 @@ class ComposerDraftBinding {
       (requested.store == null || identical(requested.store, context.store));
 
   /// Takes [shown] out of its row, if that still shows it.
-  static Future<void> _clearRow(
+  Future<void> _clearRow(
     ComposerDraftContext context,
     String shown,
   ) async {
@@ -704,6 +860,12 @@ class ComposerDraftBinding {
         context.chatId,
         shown,
       );
+      for (final draft in _drafts) {
+        if (composerDraftKey(draft.context) == composerDraftKey(context) &&
+            identical(draft.context.store, context.store)) {
+          draft.rowCleared(shown);
+        }
+      }
     } catch (error) {
       // The text is sent or kept elsewhere, whatever becomes of this copy.
       _logFailure('draft-clear-failed', error);
@@ -763,9 +925,12 @@ class ComposerDraftBinding {
   /// covered, and is back once the text is sent or emptied. Drops the prefill
   /// if the composer has moved on to another chat. Until it is edited, the text
   /// moves with the input from one new chat to another that [follows] accepts.
+  /// With [below], it goes below what the input holds of a text put in before,
+  /// edited or not.
   Future<bool> applyPrefill(
     ComposerDraftContext target,
     String text, {
+    bool below = false,
     bool Function(ComposerDraftContext current)? matchesTarget,
     bool Function(ComposerDraftContext next)? follows,
   }) async {
@@ -788,15 +953,33 @@ class ComposerDraftBinding {
     if (!matches || asked < _prefillShown) return false;
     _prefillShown = asked;
     _observe();
+    final draft = _draft!;
+    var joined = below && draft.under != null && !draft.sent
+        ? draftWithWords(draft.shown, text)
+        : null;
+    // The same words once, while nobody changed them.
+    if (joined != null && draft.putIn && draftSays(draft.shown, text)) {
+      joined = null;
+    }
     _restoring = true;
     try {
-      _controller.replacePlainText(text);
+      joined == null
+          ? _controller.replacePlainText(text)
+          : _controller.restoreDraft(joined);
       _observed = _controller.snapshotDraft();
     } finally {
       _restoring = false;
     }
-    _draft!.cover(_observed, putIn: true);
-    _prefill = follows == null ? null : (snapshot: _observed, follows: follows);
+    if (joined == null) {
+      draft.cover(_observed, putIn: true);
+    } else {
+      draft
+        ..shown = _observed
+        ..edits += 1;
+    }
+    _prefill = follows == null || !draft.putIn
+        ? null
+        : (snapshot: _observed, follows: follows);
     _revision++;
     _edited = true;
     _loadFailed = false;
@@ -972,9 +1155,12 @@ class ComposerDraftBinding {
   Future<void> flush() async {
     if (_disposed) return;
     final context = _context;
-    final left = _writeAll((draft) => draft.unsaved);
     await _save();
-    await left;
+    await Future.wait([..._writing]);
+    await Future.wait([
+      for (final draft in _drafts)
+        if (draft.unsaved) _write(draft),
+    ]);
     await context?.store?.flush();
   }
 

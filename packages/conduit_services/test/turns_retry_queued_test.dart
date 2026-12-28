@@ -26,6 +26,7 @@ import 'package:conduit_core/models/openwebui_chat_settings.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/connectivity_service.dart'
     show isOnlineProvider;
+import 'package:conduit_core/sync/clock.dart' show syncClockProvider;
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
 import 'package:conduit_services/src/queued_completions_service.dart';
@@ -75,6 +76,7 @@ void main() {
     runtime = await startTestCore(
       temporary,
       overrides: [
+        syncClockProvider.overrideWithValue(OutboxClock()),
         openWebUiChatSettingsAccessProvider.overrideWith(
           (ref) async => ref.watch(_access),
         ),
@@ -431,8 +433,10 @@ void main() {
     expect(columns, hasLength(2));
     // As it began to wait, each column ended queued, or a window that was
     // told of it would show it streaming. Told after it counts as queued.
-    await until(() => waiting.length >= columns.length);
-    expect(waiting, unorderedEquals(columns));
+    // Its request can wait before the turn starts: no window is told then.
+    final told = started.any((s) => s.messageId == main);
+    if (told) await until(() => waiting.length >= columns.length);
+    expect(waiting, told ? unorderedEquals(columns) : isEmpty);
     started.clear();
     ended.clear();
 

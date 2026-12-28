@@ -32,6 +32,7 @@ import 'package:conduit_core/models/server_memory.dart';
 
 import '../network/image_header_utils.dart';
 
+import 'package:conduit_core/providers/kept_only_here.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
     show libreChatRegistryProvider, libreChatSessionProvider;
@@ -44,6 +45,7 @@ import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart
     show currentUserProvider2;
 import 'package:conduit_core/features/calendar/providers/calendar_providers.dart'
     show calendarAvailableProvider;
+import 'package:conduit_core/features/notifications/providers/notification_permission.dart';
 import 'package:conduit_core/features/notifications/providers/notification_target_providers.dart'
     show notificationTargetsAvailableProvider;
 
@@ -181,6 +183,11 @@ class NativeSheetHydrationService {
       if (!_appearanceDetailPresented && _profileRoot == null) return;
       unawaited(_rehydrateAfterLocaleChange());
     });
+    // It can have changed in the system's settings while its page was open.
+    _ref.listen(notificationPermissionProvider, (_, _) {
+      if (_openPage != NativeSheetRoutes.notificationSettings) return;
+      unawaited(hydrateDetail(NativeSheetRoutes.notificationSettings));
+    });
   }
 
   final Ref _ref;
@@ -229,14 +236,19 @@ class NativeSheetHydrationService {
   void rememberProfileRoot(
     NativeProfileRootAccount? account, {
     NativeProfileSheetPages? pages,
+    Future<void> Function()? retryProfile,
   }) {
     _profileRoot = NativeProfileRoot(
       account: account,
       pages: pages,
+      retryProfile: retryProfile,
       api: _ref.read(apiServiceProvider),
       userId: _ref.read(currentUserProvider2)?.id,
     );
   }
+
+  /// The root last remembered was not shown.
+  void forgetProfileRoot() => _profileRoot = null;
 
   /// Rebuilds the rows of the open native Settings root, for when something
   /// it shows (Advanced, the language) changed while it was up. Nothing is
@@ -290,6 +302,8 @@ class NativeSheetHydrationService {
         },
         appLanguageTag: readNativeAppLanguageTag(_ref.read),
         otherAccountCount: readNativeOtherAccountCount(_ref.read),
+        onlyHere: _ref.read(keptOnlyHereProvider),
+        messagesWait: readNativeMessagesWait(_ref.read),
       ),
       detailSheets: pages?.details ?? const [],
     );
@@ -756,6 +770,11 @@ class NativeSheetHydrationService {
     } else {
       stopFollowing(nativeAccountsDetailId);
     }
+    if (detailId == NativeSheetRoutes.notificationSettings) {
+      unawaited(
+        _ref.read(notificationPermissionProvider.notifier).pageOpened(),
+      );
+    }
     return _newLanguagePages.containsKey(detailId)
         ? _showInNewLanguage(detailId)
         : hydrateDetail(detailId);
@@ -816,6 +835,21 @@ class NativeSheetHydrationService {
           readNativeAccountSignOutDetail(_ref.read, l10n),
         );
         return;
+      case nativeAccountsAddItemId:
+        // Accounts hands it over filled in, but it can be open when every
+        // page is forgotten, or be opened before Accounts is read again.
+        final known = _ref.read(settingsPagesProvider);
+        await _applyNativeDetail(
+          readNativeAddAccountDetail(_ref.read, l10n),
+          detailSheets: [
+            for (final page in [
+              ...buildHermesAccountsDetails(l10n),
+              ..._directAccountsPages(l10n),
+            ])
+              if (!known.contains(page.id)) page,
+          ],
+        );
+        return;
       case nativeAccountsDetailId:
         // As they are now: the Direct providers may have been read since the
         // sheet opened, and a pushed page comes back to this one.
@@ -825,7 +859,6 @@ class NativeSheetHydrationService {
         // to loading.
         if (!identical(shown, _accountsShown)) return;
         final accounts = readNativeAccountsDetail(_ref.read, l10n);
-        final apple = _ref.read(applePccPlatformSupportedProvider);
         await _surface.applyDetailPatch(
           detailId: nativeAccountsDetailId,
           title: accounts.title,
@@ -855,14 +888,7 @@ class NativeSheetHydrationService {
               ),
             ...readLibreChatServerLoadingPages(_ref.read, l10n),
             // Direct's pages and its accounts', and the editor adding one.
-            ...directAccountsChildPages(
-              l10n,
-              profiles:
-                  _ref.read(directConnectionProfilesProvider).value ??
-                  const [],
-              appleOnDevice: apple && _ref.read(appleOnDeviceEnabledProvider),
-              applePcc: apple && _ref.read(applePccEnabledProvider),
-            ),
+            ..._directAccountsPages(l10n),
           ],
         );
         return;
@@ -909,6 +935,17 @@ class NativeSheetHydrationService {
         await _hydrateNativeMemoryDetail(ctx, l10n);
         return;
     }
+  }
+
+  /// Direct's pages that Accounts and Add Account open.
+  List<NativeSheetDetailConfig> _directAccountsPages(AppLocalizations l10n) {
+    final apple = _ref.read(applePccPlatformSupportedProvider);
+    return directAccountsChildPages(
+      l10n,
+      profiles: _ref.read(directConnectionProfilesProvider).value ?? const [],
+      appleOnDevice: apple && _ref.read(appleOnDeviceEnabledProvider),
+      applePcc: apple && _ref.read(applePccEnabledProvider),
+    );
   }
 
   /// The server's name and version, or null when they can't be read: About
@@ -1051,8 +1088,11 @@ class NativeSheetHydrationService {
   /// Fills in the Profile page the Flutter Settings pages draw. Its editors
   /// save every field, so the page waits on its loading row until the
   /// profile has been read from the server again; when that fails, the copy
-  /// the app holds is shown, and with none the page says so. (The native
-  /// sheet fills its own Profile page as it opens.)
+  /// the app holds is shown, and with none the page says so.
+  ///
+  /// Never the native sheet's: its editors hold a profile of their own, which
+  /// this doesn't hand over, and would save theirs over the server's. The sheet
+  /// fills in its page itself ([rememberProfileRoot]).
   Future<void> hydrateFlutterProfileDetail(AppLocalizations l10n) async {
     const pageId = NativeSheetRoutes.profile;
     final user = _ref.read(currentUserProvider2);
@@ -1107,21 +1147,23 @@ class NativeSheetHydrationService {
       );
       return;
     }
-    await _applyNativeDetail(
-      NativeSheetDetailConfig(
-        id: pageId,
-        title: nativeProfileTitle(l10n),
-        sections: buildNativeProfileDetailSections(
-          l10n,
-          // The name the profile was just read with, which the Name editor
-          // starts from too.
-          displayName: profile.name.trim().isNotEmpty
-              ? profile.name.trim()
-              : deriveUserDisplayName(user, fallback: l10n.userFallbackName),
-          accountProfile: profile,
-        ),
-      ),
-    );
+    _ref
+        .read(settingsPagesProvider.notifier)
+        .patch(
+          detailId: pageId,
+          title: nativeProfileTitle(l10n),
+          items: const [],
+          clearSubtitle: true,
+          sections: buildNativeProfileDetailSections(
+            l10n,
+            // The name the profile was just read with, which the Name editor
+            // starts from too.
+            displayName: profile.name.trim().isNotEmpty
+                ? profile.name.trim()
+                : deriveUserDisplayName(user, fallback: l10n.userFallbackName),
+            accountProfile: profile,
+          ),
+        );
   }
 
   Future<void> _hydrateNativePersonalizationDetail(
@@ -2077,22 +2119,7 @@ class NativeSheetHydrationService {
     return _surface.applyDetailPatch(
       detailId: detailId,
       clearSubtitle: true,
-      items: [
-        NativeSheetItemConfig(
-          id: '$detailId-error',
-          title: title,
-          sfSymbol: 'exclamationmark.triangle',
-          kind: NativeSheetItemKind.info,
-        ),
-        if (retry != null)
-          NativeSheetItemConfig(
-            id: '$nativeDetailRetryPrefix$detailId',
-            title: retry,
-            sfSymbol: 'arrow.clockwise',
-            accent: true,
-            showsDisclosure: false,
-          ),
-      ],
+      items: buildNativeDetailErrorItems(detailId, title, retry: retry),
     );
   }
 
@@ -2100,7 +2127,8 @@ class NativeSheetHydrationService {
   /// couldn't be loaded.
   Future<void> retryDetail(String detailId, AppLocalizations l10n) =>
       detailId == NativeSheetRoutes.profile
-      ? hydrateFlutterProfileDetail(l10n)
+      // The sheet's own way, which hands it the profile first.
+      ? _profileRoot?.retryProfile?.call() ?? hydrateFlutterProfileDetail(l10n)
       : hydrateDetail(detailId);
 
   /// [provider]'s value, read again when the last read failed. Held while it

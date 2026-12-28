@@ -6,6 +6,7 @@ import '../services/voice_input_service.dart';
 String? voiceInputFailureText(AppLocalizations l10n, Object error) =>
     switch (error) {
       VoiceInputUnavailableException() => l10n.voiceInputUnavailable,
+      VoiceProviderNotSetUpException() => l10n.voiceProviderNotSetUp,
       VoiceInputPowerSaveException(:final serverTakesSpeech) =>
         serverTakesSpeech
             ? l10n.voiceCallPowerSaveBlocked
@@ -14,6 +15,8 @@ String? voiceInputFailureText(AppLocalizations l10n, Object error) =>
         serverTakesSpeech
             ? l10n.onDeviceSpeechNotWorkingUseServer
             : l10n.onDeviceSpeechNotWorking,
+      VoiceInputLanguageMissingException() =>
+        l10n.onDeviceSpeechLanguageMissing,
       _ => null,
     };
 

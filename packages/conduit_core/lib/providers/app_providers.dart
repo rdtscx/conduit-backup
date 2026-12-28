@@ -91,12 +91,14 @@ import 'package:conduit_core/services/conversation_parsing.dart';
 
 import 'package:conduit_core/persistence/account_scoped_preferences.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
+import 'package:conduit_core/persistence/unfinished_sign_outs.dart';
 import 'package:conduit_core/persistence/persistence_keys.dart';
 
 import 'package:conduit_core/utils/after_refresh.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit_core/utils/list_loads.dart';
 
+import 'package:conduit_core/utils/read_settled.dart' show readFirstAnswer;
 import 'package:conduit_core/utils/server_version_compat.dart';
 
 import 'package:conduit_core/services/worker_manager.dart';
@@ -113,6 +115,9 @@ import 'package:conduit_core/features/navigation/providers/drawer_section_notifi
     show expandedFoldersProvider;
 import 'package:conduit_core/features/chat/voice_mode/voice_call_account.dart'
     show endVoiceCallsProvider;
+import 'package:conduit_core/providers/openwebui_accounts_controller.dart'
+    show forgetWaitingMessages, fullSignOutOver;
+import 'package:conduit_core/providers/full_sign_outs.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     show
         ChatMutationOwnerToken,
@@ -125,11 +130,14 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
         showChatModel,
         temporaryChatSessionOf;
 import 'package:conduit_core/database/account_storage_isolation.dart'
-    show conversationUsesOpenWebUiStorage;
+    show
+        conversationUsesOpenWebUiStorage,
+        openWebUiAccountStorageIsolationProvider;
 import 'package:conduit_core/features/chat/composer/composer_draft_binding.dart'
     show messageBoxesProvider;
 import 'package:conduit_core/features/chat/composer/draft_boxes.dart'
     show draftBoxesProvider;
+import 'package:conduit_core/features/chat/composer/stored_composer_item.dart';
 import 'package:conduit_core/features/chat/providers/attached_files_provider.dart'
     show FileUploadState, queuedDraftAttachmentsProvider;
 import 'package:conduit_core/features/hermes/models/hermes_model.dart';
@@ -168,6 +176,7 @@ import 'package:conduit_core/database/local_conversation_loader.dart';
 import 'package:conduit_core/database/mappers/conversation_assembler.dart';
 
 import 'package:conduit_core/sync/chat_locks.dart';
+import 'package:conduit_core/sync/id_remapper.dart' show RemapEvent;
 import 'package:conduit_core/sync/pull_sync.dart';
 import 'package:conduit_core/sync/primary_sync.dart';
 import 'package:conduit_core/sync/primary_sync_provider.dart';
@@ -189,6 +198,7 @@ part 'app_providers_feature_availability.dart';
 part 'app_providers_mark_read.dart';
 part 'app_providers_model_selection.dart';
 part 'app_providers_models.dart';
+part 'app_providers_new_chat_folder.dart';
 part 'app_providers_openwebui_ownership.dart';
 part 'app_providers_search.dart';
 part 'app_providers_server_config.dart';

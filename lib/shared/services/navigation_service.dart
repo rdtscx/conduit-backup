@@ -1,13 +1,17 @@
 import 'package:conduit/l10n/app_localizations.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:go_router/go_router.dart';
 
+import '../widgets/closes_for_chat.dart';
 import '../widgets/themed_dialogs.dart';
 import '../widgets/themed_sheets.dart';
 
 import 'package:conduit_core/navigation/routes.dart';
 
 export 'package:conduit_core/navigation/routes.dart' show RouteNames, Routes;
+
+export '../widgets/closes_for_chat.dart';
 
 /// Marks routes opened from a native sheet as it slides away, so Flutter does
 /// not layer a second platform transition over the outgoing sheet.
@@ -23,6 +27,18 @@ final class NativeSheetNavigationOrigin {
 class NavigationService {
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>(debugLabel: 'rootNavigator');
+
+  /// The navigator of the shell's branch the chat is in.
+  static final GlobalKey<NavigatorState> chatNavigatorKey =
+      GlobalKey<NavigatorState>(debugLabel: 'chatNavigator');
+
+  /// Asked whether they hold something of the user's that going to the chat
+  /// would drop: forms with unsaved changes, which are the router's pages.
+  static final Set<bool Function()> unsavedHolders = {};
+
+  /// Navigators inside a page, such as Settings' second column: a sheet can
+  /// lie over the pages there too.
+  static final Set<GlobalKey<NavigatorState>> innerNavigators = {};
 
   static GoRouter? _router;
   static int _routeRevision = 0;
@@ -46,6 +62,7 @@ class NavigationService {
     _router = router;
     _lastRoute = router.routeInformationProvider.value.uri.toString();
     _routeRevision += 1;
+    _renamed.clear();
     _history
       ..clear()
       ..add(_pageOf(_lastRoute!));
@@ -74,14 +91,47 @@ class NavigationService {
 
   /// Whether a sheet of the app's lies over the page, whichever navigator it
   /// opened on, or a dialog or a menu on the root navigator.
-  static bool get isUnderPopup {
-    if (ThemedSheets.hasActiveSheet) return true;
+  static bool get isUnderPopup =>
+      ThemedSheets.hasActiveSheet || _topOf(navigator) is PopupRoute;
+
+  static Route<dynamic>? _topOf(NavigatorState? navigator) {
     Route<dynamic>? top;
     navigator?.popUntil((route) {
       top = route;
       return true;
     });
-    return top is PopupRoute;
+    return top;
+  }
+
+  /// Closes what lies over the chat without the router, from the top, as far
+  /// as it [ClosesForChat]: going to the chat leaves it there. Returns whether
+  /// nothing is in the way any more.
+  static bool closeOverChat() {
+    if (unsavedHolders.any((holds) => holds())) return false;
+    for (final navigator in [
+      navigator,
+      chatNavigatorKey.currentState,
+      for (final inner in innerNavigators) inner.currentState,
+    ]) {
+      while (true) {
+        final top = _topOf(navigator);
+        if (top == null || top.isFirst || top.settings is Page) break;
+        if (top.settings is! ClosesForChat) return false;
+        navigator!.pop();
+      }
+    }
+    return true;
+  }
+
+  /// Where to say something over whatever is open: a sheet on a navigator
+  /// inside the root one is not seen from [context].
+  static BuildContext? get contextOnTop {
+    for (final inner in [...innerNavigators, chatNavigatorKey]) {
+      if (_topOf(inner.currentState) is PopupRoute) {
+        return inner.currentState!.overlay?.context;
+      }
+    }
+    return context;
   }
 
   static void _handleRouteChanged() {
@@ -182,10 +232,15 @@ class NavigationService {
     // The top-most route, which a push through the router replaces.
     return router.state.matchedLocation ==
             router.namedLocation(name, pathParameters: pathParameters) &&
-        // A page covering this one, or a branch not shown, mutes its tickers.
-        TickerMode.valuesOf(context).enabled &&
-        (ModalRoute.isCurrentOf(context) ?? true);
+        isShowing(context);
   }
+
+  /// Whether what [context] belongs to is on screen, as far as the pages and
+  /// tabs around it say. A page covering it, or a branch or sidebar tab not
+  /// shown, mutes its tickers.
+  static bool isShowing(BuildContext context) =>
+      TickerMode.valuesOf(context).enabled &&
+      (ModalRoute.isCurrentOf(context) ?? true);
 
   /// Drops the route named [name] with [pathParameters] from the pages back
   /// returns to, as once the page it shows is gone. Nothing navigates: a page
@@ -202,9 +257,40 @@ class NavigationService {
   /// Drops the pages at [path] from the pages back returns to, as
   /// [forgetNamed] does.
   static void forgetPath(String path) {
-    _history.removeWhere(
-      (location) => (Uri.tryParse(location)?.path ?? location) == path,
-    );
+    _history.removeWhere((location) => isAt(location, path));
+  }
+
+  /// Whether [location] is a page at [path]. A location that was made from a
+  /// route's name has its ids encoded.
+  static bool isAt(String? location, String path) {
+    if (location == null) return false;
+    final uri = Uri.tryParse(location);
+    return uri == null
+        ? location == path
+        : listEquals(uri.pathSegments, Uri.parse(path).pathSegments);
+  }
+
+  /// Where the pages are that got another path, by the one they had.
+  static final _renamed = <String, String>{};
+
+  /// The path the page at [path] has now.
+  static String presentPath(String path) => _renamed[path] ?? path;
+
+  /// What was at [from] is at [to] from now on, wherever it is written down.
+  static void renamedPath(String from, String to) {
+    _renamed
+      ..updateAll((_, now) => now == from ? to : now)
+      ..[from] = to;
+    movedPath(from, to);
+  }
+
+  /// The page at [from] is at [to] from now on: back returns to it there.
+  static void movedPath(String from, String to) {
+    for (final (index, location) in _history.indexed) {
+      if (isAt(location, from)) {
+        _history[index] = to;
+      }
+    }
   }
 
   /// The current location reported by GoRouter.
@@ -223,6 +309,11 @@ class NavigationService {
     }
     return router.state.matchedLocation;
   }
+
+  /// Whether the chat is the page on top. [currentRoute] cannot tell: it still
+  /// names the chat while Settings, pushed over it, covers it.
+  static bool get isChatOnTop =>
+      (topMatchedLocation ?? currentRoute) == Routes.chat;
 
   /// Calls [onLeft] once another page than the one on screen, or the chat's,
   /// is on top, until the function returned is called.

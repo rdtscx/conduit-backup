@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
+import 'package:drift/drift.dart' show TableUpdateQuery;
 
 import '../../../database/app_database.dart';
 import 'composer_recording_store.dart';
@@ -52,23 +53,24 @@ String coverDraft(String shown, CoveredDraft? covered) {
   );
 }
 
-/// One draft of both, [below] on a new line under [above]; one that can't be
-/// read is left out.
-String? joinDrafts(String? above, String? below) {
-  Map<String, dynamic>? read(String? stored) =>
-      switch (_draftMap(stored ?? '')) {
-        {'v': 1, 'text': final String text} && final draft
-            when text.isNotEmpty =>
-          draft,
-        _ => null,
-      };
-  final (first, second) = (read(above), read(below));
+/// [stored] once [draft] is out of it: what that covered, or what covers it.
+/// Null when it is neither shown nor covered there.
+String? takeDraftOut(String stored, String draft) {
+  final (:shown, :covered) = uncoverDraft(stored);
+  if (shown == draft) return covered?.draft ?? '';
+  return covered?.draft == draft ? shown : null;
+}
+
+/// One draft of both, [below] on a new line under [above], or behind [between];
+/// one that can't be read is left out.
+String? joinDrafts(String? above, String? below, {String between = '\n'}) {
+  final (first, second) = (_written(above), _written(below));
   if (first == null) return second == null ? null : below;
   if (second == null) return above;
-  final shift = '${first['text']}'.length + 1;
+  final shift = '${first['text']}'.length + between.length;
   return jsonEncode({
     ...first,
-    'text': '${first['text']}\n${second['text']}',
+    'text': '${first['text']}$between${second['text']}',
     'mentions': [
       ...?first['mentions'] as List?,
       for (final mention in second['mentions'] as List? ?? const [])
@@ -76,6 +78,87 @@ String? joinDrafts(String? above, String? below) {
           {...mention, 'start': start + shift, 'end': end + shift},
     ],
   });
+}
+
+/// Whether [draft] is the plain [words] alone.
+bool draftSays(String draft, String words) => switch (_written(draft)) {
+  {'text': final text, 'mentions': final List mentions} =>
+    text == words && mentions.isEmpty,
+  {'text': final text} => text == words,
+  _ => false,
+};
+
+/// [draft] with the plain [words] a blank line below its own, or null when it
+/// has none.
+String? draftWithWords(String draft, String words) => _written(draft) == null
+    ? null
+    : joinDrafts(
+        draft,
+        jsonEncode({'v': 1, 'text': words}),
+        between: '\n\n',
+      );
+
+/// Whether [draft] says what [words] does, or ends with it as [joinDrafts]
+/// joins them. A mention's text does not tell whom it names.
+bool draftHolds(String? draft, String words) {
+  if (draft == words) return true;
+  final (all, end) = (_written(draft), _written(words));
+  return all != null &&
+      end != null &&
+      (end['mentions'] as List? ?? const []).isEmpty &&
+      '\n${all['text']}'.endsWith('\n${end['text']}');
+}
+
+Map<String, dynamic>? _written(String? stored) =>
+    switch (_draftMap(stored ?? '')) {
+      {'v': 1, 'text': final String text} && final draft when text.isNotEmpty =>
+        draft,
+      _ => null,
+    };
+
+/// The draft stored as [row] with messages behind it that were written, but not
+/// sent: [texts], as they would go out, a blank line between them. [plain] where
+/// the host's drafts are plain texts. Of a text that covers a draft, they are
+/// behind the text, which is what the box shows.
+String draftWithMessages(
+  String row,
+  Iterable<String> texts, {
+  bool plain = false,
+}) {
+  final written = texts.where((text) => text.trim().isNotEmpty);
+  if (written.isEmpty) return row;
+  if (plain) return [if (row.trim().isNotEmpty) row, ...written].join('\n\n');
+  final (:shown, :covered) = uncoverDraft(row);
+  final below = written
+      .map(_draftOfMessage)
+      .reduce((above, below) => joinDrafts(above, below, between: '\n\n')!);
+  return coverDraft(joinDrafts(shown, below, between: '\n\n')!, covered);
+}
+
+/// What was picked in the box as the message has it (`ComposerMention.wireToken`).
+final _picked = RegExp(r'<(?:@([MUC]):|\$)([^|>]+)\|([^>]+)>');
+
+String _draftOfMessage(String message) {
+  final text = StringBuffer();
+  final mentions = <Map<String, Object?>>[];
+  var from = 0;
+  for (final match in _picked.allMatches(message)) {
+    text.write(message.substring(from, match.start));
+    from = match.end;
+    final (idType, id, label) = (match[1], match[2]!, match[3]!);
+    final start = text.length;
+    text.write('${idType == null ? r'$' : '@'}$label');
+    mentions.add({
+      'start': start,
+      'end': text.length,
+      'idType': idType ?? 'M',
+      'id': id,
+      'label': label,
+      'kind': idType == null ? 'skill' : 'entity',
+    });
+  }
+  text.write(message.substring(from));
+  return jsonEncode({'v': 1, 'text': '$text', 'mentions': mentions});
 }
 
 Map<String, dynamic>? _draftMap(String stored) {
@@ -134,6 +217,70 @@ class ComposerDraftStore {
     );
   }
 
+  /// What the draft holds beside its words, each as `StoredComposerItem.encode`
+  /// gave it.
+  Future<List<String>> readItems(String scope, String chatId) async {
+    await _pending;
+    return _database.composerItemsDao.read(scope, chatId);
+  }
+
+  /// False for a deleted chat, whose draft holds nothing.
+  Future<bool> saveItems(String scope, String chatId, List<String> items) =>
+      _queue(() => _database.composerItemsDao.replace(scope, chatId, items));
+
+  /// Runs [work], which ends before the account's storage is closed: what is
+  /// made ready to be stored counts, too.
+  Future<void> whileOpen(Future<void> Function() work) =>
+      _database.trackComposerDraftWrite(work);
+
+  /// [saveItems] within [whileOpen], also when the storage waits to be closed.
+  Future<void> putItems(String scope, String chatId, List<String> items) =>
+      _inTurn(() => _database.composerItemsDao.replace(scope, chatId, items));
+
+  /// [putItems], and makes [words] of the draft's row: all of it, or nothing.
+  /// [stored] is called once it is, before any later write.
+  Future<void> putWithWords(
+    String scope,
+    String chatId,
+    List<String> items,
+    String Function(String row) words, {
+    void Function()? stored,
+  }) {
+    final updatedAt = _stamp();
+    return _inTurn(() async {
+      await _database.transaction(() async {
+        await _database.composerItemsDao.replace(scope, chatId, items);
+        final drafts = _database.composerDraftsDao;
+        final row = await drafts.readDraft(scope, chatId);
+        await drafts.saveDraft(
+          scope: scope,
+          chatId: chatId,
+          content: words(row?.content ?? ''),
+          updatedAt: updatedAt,
+        );
+      });
+      stored?.call();
+    });
+  }
+
+  /// Done once a chat of this account is stored, changed or deleted.
+  Future<void> get chatsChanged => _database
+      .tableUpdates(TableUpdateQuery.onTable(_database.chats))
+      .first;
+
+  /// Whether the chat [chatId] is stored, under this id or its later one.
+  Future<bool> holdsChat(String chatId) async =>
+      await chatDeleted(chatId) != null;
+
+  /// Whether the chat [chatId] was deleted here; null where it is not stored.
+  Future<bool?> chatDeleted(String chatId) async => (await _database.chatsDao
+          .getChat(await resolveChatId('chat', chatId)))
+      ?.deleted;
+
+  /// The stored uploads of this account.
+  Future<List<AttachmentQueueData>> uploads() =>
+      _database.attachmentQueueDao.getAll();
+
   Future<void> save(String scope, String chatId, String content) {
     final updatedAt = _stamp();
     return _queue(
@@ -188,18 +335,25 @@ class ComposerDraftStore {
     }),
   );
 
-  Future<void> _queue(Future<void> Function() operation) {
-    return _database.trackComposerDraftWrite(() {
-      final write = _pending.then((_) => operation());
-      // Later edits still run if an earlier disk write failed.
-      _pending = write.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-      return write;
-    });
+  Future<T> _queue<T>(Future<T> Function() operation) async {
+    late final T result;
+    await _database.trackComposerDraftWrite(
+      () => _inTurn(() async => result = await operation()),
+    );
+    return result;
+  }
+
+  Future<T> _inTurn<T>(Future<T> Function() operation) {
+    final write = _pending.then((_) => operation());
+    // Later edits still run if an earlier disk write failed.
+    _pending = write.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return write;
   }
 
   /// A send may finish after its editor is unmounted or a new editor opens.
   /// Only retire the exact snapshot that the committed turn admitted; the
-  /// draft it covered is the draft again, unless its chat was deleted.
+  /// draft it covered is the draft again, unless its chat was deleted. Another
+  /// box may have put words over it since: those stay.
   Future<void> clearIfUnchanged(String scope, String chatId, String content) =>
       _queue(
         () => _database.transaction(() async {
@@ -208,8 +362,8 @@ class ComposerDraftStore {
             chatId,
           );
           if (row == null) return;
-          final (:shown, :covered) = uncoverDraft(row.content);
-          if (shown != content) return;
+          final rest = takeDraftOut(row.content, content);
+          if (rest == null) return;
           Future<void> leave(String left) =>
               _database.composerDraftsDao.saveDraft(
                 scope: scope,
@@ -218,7 +372,7 @@ class ComposerDraftStore {
                 updatedAt: row.updatedAt,
               );
           try {
-            await leave(covered?.draft ?? '');
+            await leave(rest);
           } on StateError {
             await leave('');
           }

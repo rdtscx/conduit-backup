@@ -55,15 +55,17 @@ class PushBridge(private val activity: MainActivity) : PushHostApi {
 
     /** A notification tap while the app runs. */
     fun handleNewIntent(intent: Intent) {
-        val tap = PushTaps.read(context, intent) ?: return
+        val tap = PushTaps.take(context, intent, activity.waiting::drop) ?: return
         val api = flutterApi
         if (api == null) {
             PushTaps.stash(tap)
             return
         }
+        val drops = PushTaps.drops
         api.onTap(tap) { result ->
-            // Dart may not listen yet (still starting); keep it for takeLaunchTap.
-            if (result.isFailure) PushTaps.stash(tap)
+            // Dart may not listen yet (still starting); keep it for
+            // takeLaunchTap, unless something was asked for since.
+            if (result.isFailure && PushTaps.drops == drops) PushTaps.stash(tap)
         }
     }
 
@@ -197,8 +199,9 @@ class PushBridge(private val activity: MainActivity) : PushHostApi {
     /**
      * Dart claims before it posts and again, with the same id, right after,
      * so iOS can remove a copy a push overtook. Here the second claim only
-     * answers false: the receiver shares this in-process ledger and takes
-     * over only a reminder still pending, which it takes back itself.
+     * answers false, but for a reminder, which it says the system has. The
+     * receiver shares this in-process ledger, and takes over only a reminder
+     * that is planned or has not alerted yet, which it takes back itself.
      */
     override fun claimNotification(dedupKey: String, localNotificationId: String?, alertsAtMillis: Long?): Boolean {
         val ledger = PushRuntime.ledger(context)
@@ -293,7 +296,8 @@ class PushBridge(private val activity: MainActivity) : PushHostApi {
          */
         fun captureLaunchIntent(activity: MainActivity, intent: Intent?, isRecreated: Boolean) {
             if (isRecreated) return
-            PushTaps.read(activity.applicationContext, intent)?.let(PushTaps::stash)
+            PushTaps.take(activity.applicationContext, intent, activity.waiting::drop)
+                ?.let(PushTaps::stash)
         }
     }
 }

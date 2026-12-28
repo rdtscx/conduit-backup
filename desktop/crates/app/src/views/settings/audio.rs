@@ -1,4 +1,4 @@
-//! Settings › Audio, the phone's Audio page and its Voice Provider page:
+//! Settings › Voice, the phone's Voice page and its Voice Provider page:
 //! how calls talk (Realtime or Standard), speech to text (on this Mac, the
 //! server, or Whisper on this Mac; the transcription language and the
 //! pause that ends dictation), barge-in, text to speech (on this Mac or the
@@ -24,8 +24,8 @@ use conduit_components::ActiveConduitTheme as _;
 use conduit_components::views::kit::{Button, Segment, Segmented, Switch};
 use conduit_components::views::settings::{settings_section, stepper_with};
 use conduit_protocol::{
-    AppSettingsDto, AppSettingsPatch, DirectVoiceProviderDto, Event, NoParams, VoiceModel,
-    VoiceModelRef, VoiceModels, VoiceProviderOptions, VoiceSettings, VoiceSettingsEdit,
+    AppSettingsDto, AppSettingsPatch, DirectVoiceProviderDto, Event, NoParams, NoticeLevel,
+    VoiceModel, VoiceModelRef, VoiceModels, VoiceProviderOptions, VoiceSettings, VoiceSettingsEdit,
     VoiceVoices, events, methods,
 };
 use gpui_kit::component::input::{InputState, Textarea, TextareaState};
@@ -39,8 +39,13 @@ use crate::shell::speech::{self, DeviceVoice};
 use crate::stores::Stores;
 use crate::stores::app_settings::AppSettingsStore;
 use crate::views::forms;
+use crate::views::not_loaded;
 
 use super::controls::{self, Choice, popup};
+
+mod voices;
+
+pub use voices::VoiceList;
 
 /// Settings' preview, as the daemon names it (the phone's id).
 const PREVIEW_ID: &str = "tts_preview";
@@ -65,7 +70,10 @@ pub struct AudioPane {
     stores: Stores,
     pub voice: Option<VoiceSettings>,
     pub server_voices: Option<VoiceVoices>,
+    voices_failed: bool,
+    models_failed: bool,
     pub device_voices: Vec<DeviceVoice>,
+    pub voice_list: VoiceList,
     pub providers: Option<VoiceProviderOptions>,
     /// Whisper's models, and how far a download has got.
     pub models: Option<VoiceModels>,
@@ -128,7 +136,13 @@ impl AudioPane {
             },
         )
         .detach();
-        cx.observe(&stores.speech, |_, _, cx| cx.notify()).detach();
+        cx.observe(&stores.speech, |this: &mut Self, _, cx| {
+            this.say_sample_failed(cx);
+            cx.notify()
+        })
+        .detach();
+        // A call dims the voices' play buttons.
+        cx.observe(&stores.call, |_, _, cx| cx.notify()).detach();
         cx.observe(&stores.interface, |_, _, cx| cx.notify())
             .detach();
         // A Whisper download's progress, and the model it leaves ready.
@@ -156,7 +170,10 @@ impl AudioPane {
             stores,
             voice: None,
             server_voices: None,
+            voices_failed: false,
+            models_failed: false,
             device_voices: speech::voices(),
+            voice_list: VoiceList::default(),
             providers: None,
             models: None,
             transcription_model,
@@ -202,16 +219,44 @@ impl AudioPane {
                         Ok(_) => {}
                         Err(e) => log::warn!("voice.settings: {e}"),
                     }
-                    match models {
-                        Ok(m) => s.models = Some(m),
-                        Err(e) => log::warn!("voice.models: {e}"),
-                    }
-                    // No server, or one with no voices: only the default.
-                    s.server_voices = voices.ok();
+                    s.take_models(models);
+                    s.take_voices(voices);
                     match providers {
                         Ok(p) => s.providers = Some(p),
                         Err(e) => log::warn!("settings.voiceProviders: {e}"),
                     }
+                    cx.notify();
+                });
+            },
+        )
+        .detach();
+    }
+
+    fn take_models(&mut self, models: Result<VoiceModels, conduit_daemon::RpcError>) {
+        self.models_failed = models.is_err();
+        match models {
+            Ok(m) => self.models = Some(m),
+            Err(e) => log::warn!("voice.models: {e}"),
+        }
+    }
+
+    fn take_voices(&mut self, voices: Result<VoiceVoices, conduit_daemon::RpcError>) {
+        self.voices_failed = voices.is_err();
+        // No server, or one with no voices: only the default.
+        self.server_voices = voices.map_err(|e| log::warn!("voice.voices: {e}")).ok();
+    }
+
+    /// Takes `call`'s answer with `apply` once it lands.
+    fn read_again<T: 'static>(
+        call: impl std::future::Future<Output = T> + 'static,
+        apply: impl FnOnce(&mut Self, T) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut gpui_kit::AsyncApp| {
+                let answer = call.await;
+                let _ = this.update(cx, |s, cx| {
+                    apply(s, answer);
                     cx.notify();
                 });
             },
@@ -269,7 +314,13 @@ impl AudioPane {
                 let _ = this.update(cx, |s, cx| {
                     match result {
                         Ok(m) => s.models = Some(m),
-                        Err(e) => log::warn!("voice models: {e}"),
+                        Err(e) => {
+                            log::warn!("voice models: {e}");
+                            let text = cx.l10n().desktop_action_failed();
+                            s.stores
+                                .toasts
+                                .update(cx, |t, cx| t.show(NoticeLevel::Error, text, cx));
+                        }
                     }
                     s.refresh_voice(cx);
                 });
@@ -377,7 +428,6 @@ impl AudioPane {
                 };
                 self.set(patch, cx);
             }
-            "audio-tts-voice" => self.choose_voice(value, cx),
             "audio-voice-provider" => {
                 // A choice made (None too): the saved one never replaces it.
                 self.provider_filled = true;
@@ -480,11 +530,13 @@ impl AudioPane {
         self.stores.speech.read(cx).is_reading(PREVIEW_ID)
     }
 
-    /// Stops Preview Voice (the pane was left, or Settings closed).
+    /// Stops Preview Voice and a voice's sample (the pane was left, or
+    /// Settings closed).
     pub fn stop_preview(&mut self, cx: &mut Context<Self>) {
         if self.previewing(cx) {
             self.stores.speech.update(cx, |s, cx| s.stop(cx));
         }
+        self.stop_sample(cx);
     }
 
     pub fn save_provider(&mut self, cx: &mut Context<Self>) {
@@ -709,13 +761,46 @@ impl AudioPane {
             )
             .into_any_element(),
         );
+        let auto_send = s.voice_auto_send_final;
+        rows.push(
+            settings_row(
+                Some(IconName::Mic),
+                l10n.voice_auto_send(),
+                Some(l10n.desktop_auto_send_elsewhere_description().into()),
+                Switch::new("voice-auto-send", l10n.voice_auto_send(), auto_send).on_click(
+                    Rc::new(cx.listener(move |pane, _, _, cx| {
+                        let patch = AppSettingsPatch {
+                            voice_auto_send_final: Some(!auto_send),
+                            ..Default::default()
+                        };
+                        pane.set(patch, cx);
+                    })),
+                ),
+                cx,
+            )
+            .into_any_element(),
+        );
         settings_section(l10n.stt_settings(), None, rows, cx).into_any_element()
     }
 
     /// Whisper on This Mac's models: each one's size and state, with
     /// Download (and its progress), Use and Delete.
     fn models_group(&self, l10n: &L10n, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let models = self.models.clone()?;
+        let Some(models) = self.models.clone() else {
+            let retry = Rc::new(cx.listener(|s, _, _, cx| {
+                let models = s.rpc(cx).call::<methods::VoiceModels>(&NoParams);
+                Self::read_again(models, Self::take_models, cx);
+            }));
+            return self.models_failed.then(|| {
+                not_loaded::section(
+                    "voice-models-retry",
+                    l10n.desktop_stt_models_title(),
+                    l10n.unable_to_load_models(),
+                    retry,
+                    cx,
+                )
+            });
+        };
         let chosen = self.voice.as_ref().and_then(|v| v.local_model.clone());
         let ready = self.voice.as_ref().is_some_and(|v| v.local_ready);
         let rows: Vec<AnyElement> = models
@@ -862,6 +947,7 @@ impl AudioPane {
         let device = s.tts_engine != "server";
         let store = self.store();
         let engines = ["device", "server"];
+        let view = cx.entity().downgrade();
         let engine = Segmented::new(
             "tts-engine",
             l10n.tts_settings(),
@@ -869,6 +955,8 @@ impl AudioPane {
             usize::from(!device),
         )
         .on_select(Rc::new(move |i, _, cx| {
+            // The list shows the other engine's voices from now on.
+            let _ = view.update(cx, |v, cx| v.stop_sample(cx));
             store.update(cx, |st, cx| {
                 st.set(
                     AppSettingsPatch {
@@ -879,32 +967,6 @@ impl AudioPane {
                 )
             });
         }));
-        let mut voices = vec![Choice::new("", l10n.tts_system_default())];
-        let selected = if device {
-            let language = cx.l10n().locale().to_string();
-            for (i, v) in speech::voices_for(&self.device_voices, &language)
-                .iter()
-                .enumerate()
-            {
-                let label = format!("{} ({})", v.name, v.language);
-                let choice = Choice::new(v.id.clone(), label);
-                voices.push(if i == 0 { choice.separated() } else { choice });
-            }
-            s.tts_voice.clone().unwrap_or_default()
-        } else {
-            if let Some(list) = &self.server_voices {
-                for (i, v) in list.voices.iter().enumerate() {
-                    let label = if v.name.is_empty() {
-                        v.id.clone()
-                    } else {
-                        v.name.clone()
-                    };
-                    let choice = Choice::new(v.id.clone(), label);
-                    voices.push(if i == 0 { choice.separated() } else { choice });
-                }
-            }
-            s.tts_server_voice_id.clone().unwrap_or_default()
-        };
         let speed = s.tts_speed;
         let store = self.store();
         let speeds = Segmented::new(
@@ -950,50 +1012,48 @@ impl AudioPane {
         .on_click(Rc::new(move |_, window, cx| {
             let _ = view.update(cx, |v, cx| v.preview(window, cx));
         }));
-        let voice_control = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(popup(
-                "audio-tts-voice",
-                &l10n.tts_voice(),
-                voices,
-                &selected,
-                false,
-                window,
+        // Not only when the server is known to speak: out of reach, it could not
+        // say that either.
+        let voices_unread = (self.voices_failed && !device).then(|| {
+            let retry = Rc::new(cx.listener(|s, _, _, cx| {
+                let voices = s.rpc(cx).call::<methods::VoiceVoices>(&NoParams);
+                Self::read_again(voices, Self::take_voices, cx);
+                s.refresh_voice(cx);
+            }));
+            not_loaded::row(
+                "voice-voices-retry",
+                l10n.desktop_voices_not_loaded(),
+                retry,
                 cx,
-            ))
-            .child(preview);
+            )
+        });
+        let mut rows = vec![
+            settings_row(
+                Some(IconName::Cpu),
+                l10n.desktop_speech_engine(),
+                None,
+                engine,
+                cx,
+            )
+            .into_any_element(),
+        ];
+        rows.extend(self.voice_rows(s, preview.into_any_element(), l10n, window, cx));
+        rows.extend(voices_unread);
+        rows.push(
+            settings_row(
+                Some(IconName::SkipForward),
+                l10n.tts_playback_speed(),
+                None,
+                speeds,
+                cx,
+            )
+            .into_any_element(),
+        );
         settings_section(
             l10n.tts_settings(),
             // The server's engine is chosen and the server can't speak.
             (!server_ok && !device).then(|| l10n.desktop_server_speech_unavailable().into()),
-            vec![
-                settings_row(
-                    Some(IconName::Cpu),
-                    l10n.desktop_speech_engine(),
-                    None,
-                    engine,
-                    cx,
-                )
-                .into_any_element(),
-                settings_row(
-                    Some(IconName::AudioLines),
-                    l10n.tts_voice(),
-                    None,
-                    voice_control,
-                    cx,
-                )
-                .into_any_element(),
-                settings_row(
-                    Some(IconName::SkipForward),
-                    l10n.tts_playback_speed(),
-                    None,
-                    speeds,
-                    cx,
-                )
-                .into_any_element(),
-            ],
+            rows,
             cx,
         )
         .into_any_element()

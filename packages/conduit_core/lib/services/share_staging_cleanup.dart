@@ -17,9 +17,9 @@ const _pickedFilesDirectoryName = 'conduit-picked-files';
 
 /// Where files lie that a draft may name, in the app's own storage
 /// ([ShareStagingPort.keptRoot]).
-const _keptFilesDirectoryName = 'conduit-unsent-files';
+const keptFilesDirectoryName = 'conduit-unsent-files';
 const _ownedTemporaryStagingDirectories = {
-  _keptFilesDirectoryName,
+  keptFilesDirectoryName,
   shareStagingDirectoryName,
   _pickedFilesDirectoryName,
   'conduit-native-paste',
@@ -235,10 +235,16 @@ Future<Directory?> _keptFilesDirectory() async {
     return root == null
         ? null
         : await _ensureOwnedTemporaryStagingDirectory(
-            _keptFilesDirectoryName,
+            keptFilesDirectoryName,
             under: root,
           );
-  } on FileSystemException {
+  } on Exception catch (error) {
+    // The platform may fail to say where that is, too: it is as without one.
+    DebugLogger.warning(
+      'kept-files-unavailable',
+      scope: 'attachments/cleanup',
+      data: {'errorType': error.runtimeType.toString()},
+    );
     return null;
   }
 }
@@ -270,6 +276,28 @@ Future<String?> keepCopyOf(String filePath) async {
   } on FileSystemException {
     return null;
   }
+}
+
+/// Writes [bytes], a file called [name], into the app's own storage, and gives
+/// the name of that copy, told before the first byte with [begins]. Null where
+/// none is kept. What fails leaves nothing.
+Future<String?> keepBytes(
+  String name,
+  Stream<List<int>> bytes, {
+  void Function(String kept)? begins,
+}) async {
+  final kept = await _keptFilesDirectory();
+  if (kept == null) return null;
+  final target = File(_ownPathIn(kept, name));
+  begins?.call(path.basename(target.path));
+  try {
+    // A request's bytes are a Stream<Uint8List>, which a file's sink refuses.
+    await bytes.cast<List<int>>().pipe(target.openWrite());
+  } on Object {
+    if (await target.exists()) await target.delete();
+    rethrow;
+  }
+  return path.basename(target.path);
 }
 
 String _ownPathIn(Directory directory, String filePath) => path.join(
@@ -323,13 +351,16 @@ Future<void> _deletePickersFolder(String picked, String cache) async {
 /// run left behind, or an earlier version of the app, which deleted none that
 /// Android had shared and left the pickers' own copies.
 ///
-/// In the app's own storage every file from before [runBegan] goes, elsewhere
-/// one after a week. Those that a stored upload or draft still names stay,
+/// In the app's own storage every file from before [runBegan] goes, and one of
+/// this run that a draft has [named]; elsewhere one after a week. One [inUse]
+/// stays. Those that a stored upload or draft still names stay,
 /// however old: [storedNames] gives their names, asked only when there is
 /// something to delete, and where it fails nothing goes.
 Future<void> sweepStagedFiles({
   required Future<Set<String>> Function() storedNames,
   required DateTime runBegan,
+  Set<String> named = const {},
+  bool Function(String filePath)? inUse,
   DateTime? now,
 }) async {
   final before = (now ?? DateTime.now()).subtract(_stagedFileAge);
@@ -352,9 +383,11 @@ Future<void> sweepStagedFiles({
           await for (final entry in Directory(folder)
               .list(recursive: true, followLinks: false))
             if (entry is File &&
-                (await entry.stat()).changed.isBefore(
-                  folder == kept ? runBegan : before,
-                ))
+                (folder == kept && named.contains(path.basename(entry.path)) ||
+                    (await entry.stat()).changed.isBefore(
+                      folder == kept ? runBegan : before,
+                    )) &&
+                !(inUse?.call(entry.path) ?? false))
               entry,
     ];
     if (old.isEmpty) return;

@@ -74,10 +74,32 @@ final class VoiceInputDeviceFailedException implements Exception {
   String toString() => message;
 }
 
+/// Thrown when this device's recognizer knows the language but does not have
+/// it: it was not downloaded.
+final class VoiceInputLanguageMissingException implements Exception {
+  const VoiceInputLanguageMissingException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Thrown when the system refused this device's recognizer speech
 /// recognition.
 final class VoiceInputSpeechRefusedException implements Exception {
   const VoiceInputSpeechRefusedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Thrown when a Direct or Apple chat should be heard by a server, but no Voice
+/// Provider is set up to transcribe, and this device could not listen instead.
+final class VoiceProviderNotSetUpException implements Exception {
+  const VoiceProviderNotSetUpException(this.message);
 
   final String message;
 

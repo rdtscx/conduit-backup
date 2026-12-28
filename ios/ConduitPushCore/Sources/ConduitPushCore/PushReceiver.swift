@@ -50,8 +50,9 @@ public struct PushDelivery: Equatable {
   public let presentation: PushPresentation
   /// The app's own notification for the same item, to remove first.
   public let replacesLocalNotificationId: String?
-  /// It alerts in place of the app's reminder, still pending, that it takes
-  /// back: shown as the reminder would be, never left to the app to decide.
+  /// It alerts in place of the app's reminder, only planned or not alerted
+  /// yet, that it takes back: shown as the reminder would be, never left to
+  /// the app to decide.
   public var takesOverReminder: Bool = false
   /// When this push claimed its dedup key afresh, so a push not shown gives
   /// that claim back ([PushReceiver.publication]).
@@ -80,7 +81,9 @@ public enum PushReceiveOutcome: Equatable {
   case duplicate(PushDelivery)
   /// Not shown with content. `scope` is the subscription's, when the sid is
   /// known, so even the generic notification can be cleared with its account.
-  case reject(PushRejection, scope: String?)
+  /// `ending` is a genuine push the user switched off that still ends its
+  /// chat's wait (`PushPayload.endsWaiting`).
+  case reject(PushRejection, scope: String?, ending: PushPayload? = nil)
 }
 
 /// Decides what a push shows, from the stores alone: no network, only the
@@ -140,7 +143,8 @@ public final class PushReceiver {
 
     let config = configStore.load()
     guard config.allows(payload.kind, scope: record.scope) else {
-      return .reject(.switchedOff, scope: record.scope)
+      return .reject(
+        .switchedOff, scope: record.scope, ending: payload.endsWaiting ? payload : nil)
     }
 
     var presentation = PushPresentation.make(
@@ -229,12 +233,11 @@ public final class PushReceiver {
         }
         guard let handOver = take() else { return .alreadyHandedOver }
         if let localId = delivery.replacesLocalNotificationId {
-          if delivery.takesOverReminder {
-            // Unrecorded, a repeat of the push could alert again: no reason
-            // not to show this one.
-            try? ledger.takeOverLocked(key, localNotificationId: localId)
-          }
+          // Unrecorded, a repeat of the push could alert again: no reason
+          // not to show this one.
+          let held = delivery.takesOverReminder ? try? ledger.takeOverLocked(key) : nil
           removeLocal(localId)
+          if let held, held != localId { removeLocal(held) }
         }
         handOver()
         return .handedOver

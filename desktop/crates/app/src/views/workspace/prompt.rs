@@ -36,6 +36,7 @@ use crate::stores::Stores;
 use crate::stores::navigation::WorkspaceSection;
 use crate::stores::rpc::Rpc;
 use crate::views::forms;
+use crate::views::not_loaded;
 
 /// A prompt command's legal characters: letters, digits, `-` and `_`.
 pub fn command_is_valid(command: &str) -> bool {
@@ -250,6 +251,7 @@ impl PromptEditor {
         let Some(id) = self.id.clone() else {
             return;
         };
+        self.history_failed = false;
         let call = self
             .rpc
             .call::<methods::WorkspacePromptHistory>(&WorkspaceRef {
@@ -398,7 +400,11 @@ impl PromptEditor {
                         }
                         Err(e) => {
                             log::warn!("workspace.save prompt: {e}");
-                            s.failure = Some(editor::failure_text(&e, &l));
+                            s.failure = Some(editor::refused_text(
+                                &e,
+                                l.workspace_prompt_save_failed(),
+                                &l,
+                            ));
                         }
                     }
                     cx.notify();
@@ -721,16 +727,25 @@ impl PromptEditor {
         let t = cx.conduit().clone();
         let mut rows: Vec<AnyElement> = vec![];
         match &self.history {
+            None if self.history_failed => {
+                let retry = Rc::new(cx.listener(|s, _, _, cx| {
+                    s.load_history(cx);
+                    cx.notify();
+                }));
+                let text = l.desktop_workspace_prompt_history_load_failed();
+                rows.push(
+                    not_loaded::line("prompt-history-retry", text, retry, cx)
+                        .px(px(12.))
+                        .py(px(10.))
+                        .into_any_element(),
+                )
+            }
             None => rows.push(
                 div()
                     .px(px(12.))
                     .py(px(10.))
                     .text_color(t.roles.text_subtle)
-                    .child(if self.history_failed {
-                        l.desktop_workspace_prompt_history_load_failed()
-                    } else {
-                        l.desktop_loading()
-                    })
+                    .child(l.desktop_loading())
                     .into_any_element(),
             ),
             Some(history) if history.versions.is_empty() => rows.push(

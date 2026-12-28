@@ -13,6 +13,9 @@ loadingShort
 unableToLoadOpenWebuiSettings
 defaultModel
 autoSelect
+newChatFolder
+newChatFolderDescription
+noFolder
 defaultImageGenerationModel
 openRouterDefaultImageGenerationModel
 quickActionsDescription
@@ -113,6 +116,7 @@ tailscaleSettingsSaved
 tailscaleSignInButton
 tailscaleSignOutButton
 tailscaleSignOutConfirmMessage
+tailscaleSignOutUnfinished
 tailscaleStatusConnected
 tailscaleStatusConnecting
 tailscaleStatusDisabled
@@ -268,13 +272,29 @@ answerErrorHermesUnsure
 answerErrorHermesTooOld
 answerErrorHermesSavedMessage
 answerErrorUnknown
+directToolLoopNoAnswer
+heldReplyStillRunning
+channelSendError
+settingsUnread
+tetherRelayInterrupted
+tetherRelayUnavailable
+tetherRelayBusy
+tailscaleAlwaysNotConnected
+tailscaleAlwaysNotInBuild
+tailscaleAlwaysNoRoute
+savedServersUnread
 answerErrorServerSays
+answerErrorProvider
 directModelToolsUnsupported
 directModelTooManyImages
 
 # A call the server has switched off, for the Mac's window
 # (packages/conduit_services, calls_service.dart).
 voiceCallNotAllowed
+
+# A realtime call an Open WebUI server did not take, over the server's words
+# (features/chat/realtime_call/realtime_bridge_transport.dart).
+voiceCallFailed
 
 # The line of an answer whose request left out an earlier attachment
 # (features/direct_connections/services/direct_left_out_attachments.dart).
@@ -306,3 +326,5 @@ continueAction
 hermesSwitchConnectionConfirm
 hermesKeepCurrentConnection
 signInHttpsNeeded
+voiceCallNoticeTranscriptNotSaved
+voiceCallNoticeWordsWait

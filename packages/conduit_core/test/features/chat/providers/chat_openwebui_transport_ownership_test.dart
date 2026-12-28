@@ -78,6 +78,7 @@ import '../../../services/fake_engine_io_server.dart';
 import '../../../support/seed_turns.dart';
 import '../../../support/answers_read_hook.dart';
 import '../../../support/on_fake_time.dart';
+import '../../../support/connection_note.dart';
 import '../../../support/read_tap.dart';
 import '../../../support/reads_no_chat.dart';
 
@@ -2880,9 +2881,7 @@ void main() {
             (ref) async => <DirectConnectionProfile>[profile],
           ),
           directProviderAdapterRegistryProvider.overrideWithValue(
-            DirectProviderAdapterRegistry(<DirectProviderAdapter>[
-              nativeAdapter,
-            ]),
+            DirectProviderAdapterRegistry([nativeAdapter]),
           ),
         ],
       );
@@ -2904,6 +2903,7 @@ void main() {
       check((api.submittedUserMessage!['models'] as List).cast<String>())
           .contains('server-prefix.provider/model');
       check(nativeAdapter.completionCalls).equals(0);
+      await checkConnectionNote(db, chatId, 'server-prefix.provider/model', profile);
     },
   );
 
@@ -13700,7 +13700,7 @@ void main() {
       check(cut.metadata?[kMessageUnfinishedAnswersMetadataKey]).isNull();
     });
 
-    test('the composer offers no Stop when the newest running reply is '
+    test('the composer offers Stop though the newest running reply is '
         'another person\'s', () async {
       final (:api, :socket, :client, :container) = await openDraft(
         account: const User(
@@ -13730,7 +13730,7 @@ void main() {
           );
 
       check(container.read(isChatStreamingProvider)).isTrue();
-      check(container.read(isOwnChatStreamingProvider)).isFalse();
+      check(container.read(isOwnChatStreamingProvider)).isTrue();
     });
 
     test('the composer offers Stop when this account\'s answer runs among '

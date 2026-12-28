@@ -27,7 +27,7 @@ import 'package:conduit_core/utils/model_display_name.dart';
 import 'package:conduit_core/features/direct_connections/services/model_logo_catalog.dart'
     show installedModelLogoCatalog;
 import 'package:conduit_core/features/chat/server_speech/own_speech.dart'
-    show AnswerOwner;
+    show AnswerOwner, writerOf, writerOfVersion;
 import 'package:conduit_core/features/chat/utils/message_action_layout.dart';
 import 'package:conduit_core/models/chat_comparison.dart';
 import 'package:conduit_core/features/chat/views/assistant_message_blocks.dart'
@@ -119,7 +119,7 @@ import '../providers/assistant_response_builder_provider.dart';
 import 'package:conduit_core/features/chat/views/answer_links.dart';
 import 'package:conduit_core/features/chat/views/chat_turn_render_state.dart';
 import 'package:conduit_core/features/hermes/services/hermes_answer_text.dart'
-    show shownAnswerText;
+    show kHermesThoughtsKey, answerWithThoughts;
 import 'package:conduit_core/features/chat/views/transcript_actions.dart';
 import 'package:conduit_core/features/chat/views/transcript_rows.dart';
 
@@ -154,6 +154,7 @@ import 'usage_stats_modal.dart';
 import 'use_https_button.dart';
 
 part 'assistant_message_attachments.dart';
+part 'assistant_message_footer_action.dart';
 // Handle both URL formats: /api/v1/files/{id} and /api/v1/files/{id}/content
 final _fileIdPattern = RegExp(r'/api/v1/files/([^/]+)(?:/content)?$');
 
@@ -575,10 +576,11 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
         ? (version.content as String?) ?? ''
         : (streamingContent ?? overrideContent ?? widget.message.content ?? '');
 
-    return shownAnswerText(
+    return answerWithThoughts(
       stripAssistantContentPlaceholders(raw0),
       chatId: ref.read(activeConversationProvider)?.id,
       model: version?.model ?? widget.message.model,
+      metadata: version == null ? widget.message.metadata : null,
       streaming: version == null && widget.isStreaming,
     );
   }
@@ -974,9 +976,9 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
     final version = _activeVersionIndex;
     final owner = AnswerOwner.open(
       ref.read,
-      model: version >= 0
-          ? widget.message.versions[version].model
-          : widget.message.model,
+      writer: version >= 0
+          ? writerOfVersion(widget.message.versions[version])
+          : writerOf(widget.message),
     );
     // A grouped response is one answer, so read it whole rather than stopping
     // at this row's share of it.
@@ -1389,7 +1391,11 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
   }
 
   bool _didMessageContentChange(AssistantMessageWidget oldWidget) {
-    if (oldWidget.message.content != widget.message.content) {
+    if (oldWidget.message.content != widget.message.content ||
+        !identical(
+          oldWidget.message.metadata?[kHermesThoughtsKey],
+          widget.message.metadata?[kHermesThoughtsKey],
+        )) {
       return true;
     }
     return oldWidget.isStreaming != widget.isStreaming;
@@ -2884,6 +2890,7 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
         ? CupertinoIcons.stop_fill
         : Icons.stop;
 
+    final textToCopy = _rawResponseTextForShare;
     final states = assistantFooterActions(
       (
         responseCompleted: _responseCompleted,
@@ -2912,7 +2919,8 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
         hermesBranch: hermesHistory.branch,
         hermesUndo: hermesHistory.undo,
         previewingVersion: previewingVersion,
-        hasShareableText: _hasShareableResponseText(),
+        hasShareableText: _toCopy.holdsWords(textToCopy),
+        hasThinking: _responseCompleted && _toCopy.holdsThinking(textToCopy),
       ),
       rejectsReasoningEffort: () => _isReasoningEffortRejection(
         '${activeError ?? ''}\n$_displayedContent',
@@ -2933,6 +2941,20 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
             label: _showCopied ? l10n.copied : l10n.copy,
             onTap: state.enabled ? () => unawaited(_copyResponse()) : null,
             sfSymbol: _showCopied ? 'checkmark' : _copySymbol,
+            playsOwnFeedback: true,
+          ),
+          AssistantFooterAction.copyWithThinking => _AssistantFooterAction(
+            id: AssistantFooterAction.copyWithThinking.id,
+            icon: Platform.isIOS
+                ? CupertinoIcons.doc_on_doc
+                : Icons.copy_all_outlined,
+            label: l10n.copyWithThinking,
+            onTap: () => unawaited(
+              _copyToClipboard(
+                messageCopyTextWithThinking([_rawResponseTextForShare]),
+              ),
+            ),
+            sfSymbol: 'doc.on.doc',
             playsOwnFeedback: true,
           ),
           AssistantFooterAction.tts => _AssistantFooterAction(
@@ -3049,23 +3071,11 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
     return actions;
   }
 
-  // Footer rebuilds reuse eligibility without retaining a cleaned copy of the
-  // answer. Full clipboard text is prepared only when Copy or Share is used.
-  String? _shareTextSource;
-  bool _hasShareText = false;
+  final _toCopy = _TextToCopy();
 
   String get _rawResponseTextForShare => _activeVersionIndex >= 0
       ? _displayedContent
       : widget.resolveGroupedResponseText?.call() ?? _displayedContent;
-
-  bool _hasShareableResponseText() {
-    final rawText = _rawResponseTextForShare;
-    if (rawText != _shareTextSource) {
-      _shareTextSource = rawText;
-      _hasShareText = ConduitMarkdownPreprocessor.hasClipboardText(rawText);
-    }
-    return _hasShareText;
-  }
 
   /// The version on screen, or the whole grouped answer, cleaned like Copy.
   String _shareableResponseText() =>
@@ -3079,8 +3089,12 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
       _confirmCopied();
       return;
     }
+    await _copyToClipboard(_shareableResponseText());
+  }
+
+  Future<void> _copyToClipboard(String text) async {
     try {
-      await Clipboard.setData(ClipboardData(text: _shareableResponseText()));
+      await Clipboard.setData(ClipboardData(text: text));
       _confirmCopied();
     } catch (_) {
       if (!mounted) return;
@@ -3318,27 +3332,6 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
       ),
     );
   }
-}
-
-class _AssistantFooterAction {
-  const _AssistantFooterAction({
-    required this.id,
-    required this.icon,
-    required this.label,
-    required this.sfSymbol,
-    this.onTap,
-    this.playsOwnFeedback = false,
-  });
-
-  final String id;
-  final IconData icon;
-  final String label;
-  final String sfSymbol;
-  final VoidCallback? onTap;
-
-  /// Whether the action confirms itself (Copy's checkmark and tap), so the
-  /// button skips its generic selection haptic.
-  final bool playsOwnFeedback;
 }
 
 String _buildTtsPlainTextWorker(Map<String, dynamic> payload) {

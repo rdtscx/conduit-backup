@@ -248,15 +248,27 @@ the same body to it. The connector instance is the `sid`.
    `waiting` or `cron_failed` push shows a fixed line written on the device
    instead of `b`. A `waiting` push whose `ts` is more than 15 minutes old is
    shown quietly (no sound or banner), because the prompt has most likely
-   expired.
+   expired. A `reply` or `reply_failed` push from Hermes takes away the
+   `waiting` notifications still shown for its session, which has nothing
+   open once its turn ended. It does so also where it is not shown itself (one
+   already shown, or a kind or account the user switched off), and leaves a
+   question whose `ts` is not before its own: it came late, and the next turn
+   asks by now.
    A `calendar` push shows its title and a line the device writes with the
    start time from `ids.start`, as a system notification in the foreground
    too, never left to the app's in-app banner: it may be the start's only
    alert. The device schedules its own reminders too, and claims each one's
-   key in the shared ledger with the time the reminder alerts. A push for
-   that occurrence (step 5) after that time does not alert again, even after
-   the reminder was dismissed: iOS lists it quietly in the reminder's place,
-   and Android drops it. Nor does one within 5 seconds before that time: the
+   key in the shared ledger with the time the reminder alerts: once before it
+   hands the reminder to the system, and again, under the same id, once the
+   system has it. A push that finds only the first claim alerts whatever the
+   time, because the app may have been stopped in between and the reminder
+   may never come; one alert too many is better than none. A reminder that is
+   already due, and so posted at once, is claimed twice before it is posted: a
+   push for it comes at that very moment, and would alert beside it. An app
+   stopped between that claim and the post loses the alert. Otherwise a push
+   for that occurrence (step 5) after that time does not alert again, even
+   after the reminder was dismissed: iOS lists it quietly in the reminder's
+   place, and Android drops it. Nor does one within 5 seconds before that time: the
    reminder stays pending with its claim and alerts, iOS lists the push
    quietly beside it, and Android drops it. One earlier alerts, and the
    device takes the pending reminder back as it shows the push. Only a

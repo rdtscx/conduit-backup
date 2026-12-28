@@ -30,15 +30,6 @@ const _transportFailureReportedKey = 'conduit.transportFailureReported';
 /// Set on a request whose answer can be a redirect Open WebUI sends itself.
 const _redirectIsAnswerKey = 'conduit.redirectIsAnswer';
 
-/// Set on a request that takes its JSON as bytes: a page in its place is no
-/// answer, as it can be for a file's content.
-const _jsonInBytesKey = 'conduit.jsonInBytes';
-
-Options _jsonInBytesOptions() => Options(
-  responseType: ResponseType.bytes,
-  extra: const {_jsonInBytesKey: true},
-);
-
 abstract class _ApiServiceBase {
   // Declared here, implemented by the family mixins applied over this base.
   // A mixin cannot see a sibling mixin's members, and three of these are
@@ -308,6 +299,10 @@ abstract class _ApiServiceBase {
         // `dart.vm.product` is the same signal without it.
         logErrors: !const bool.fromEnvironment('dart.vm.product'),
         throwApiErrors: true, // Transform DioExceptions to include ApiError
+        onRefused: (error) => keepServerSaid(
+          error,
+          (raw) => said(raw, typed: typedSecrets(error.requestOptions)),
+        ),
       ),
     );
   }
@@ -1227,6 +1222,19 @@ abstract class _ApiServiceBase {
   Future<bool?> servesMachines() async {
     await _readServerVersionIfUnknown();
     return _servesMachines;
+  }
+
+  /// [servesMachines], and whether the server lists its own terminals at all.
+  /// Each is null when its version, asked for once, cannot be told.
+  Future<({bool? machines, bool? any})> servesTerminals() async {
+    await _readServerVersionIfUnknown();
+    return (
+      machines: _servesMachines,
+      any: ServerVersionCompat.knownAtLeast(
+        _saidVersion,
+        ServerVersionCompat.terminalsVersion,
+      ),
+    );
   }
 
   /// Whether the server calls a reply still running a run (Open WebUI 0.14.0
@@ -2411,9 +2419,16 @@ abstract class _ApiServiceBase {
 
   /// What requests carry that a refusal must not leave in a saved answer.
   Iterable<String> get sentSecrets => {
-    ?authToken,
-    ...headerSecrets(serverConfig.customHeaders.values),
+    ..._authInterceptor.sentTokens,
+    ...serverSentSecrets(authToken, serverConfig.customHeaders),
   };
+
+  ServerSaid? said(String? raw, {Iterable<String> typed = const []}) =>
+      serverSaidIn(
+        raw,
+        name: serverConfig.name,
+        secrets: {...sentSecrets, ...typed},
+      );
 
   /// Buffers the full stream into a JSON map, permits literal `null`, or throws.
   Future<Map<String, dynamic>?> _requireJsonMapOrNull(
@@ -2629,44 +2644,5 @@ abstract class _ApiServiceBase {
         data: {'endpoint': endpoint, 'remaining': remaining.length},
       );
     }
-  }
-}
-
-/// Shared by the base and by the chat/folder mixins.
-///
-/// Top-level rather than a static on [_ApiServiceBase]: a mixin cannot
-/// reach the base's statics unqualified, but every part of this library
-/// can see a private top-level function.
-List<Map<String, dynamic>> _coerceRawMapList(Object? data) {
-  Object? normalized = data;
-  if (normalized is String && normalized.isNotEmpty) {
-    normalized = jsonDecode(normalized);
-  }
-  if (normalized is! List) {
-    throw FormatException('Expected JSON array response, got $normalized');
-  }
-  final rows = <Map<String, dynamic>>[];
-  for (final item in normalized) {
-    if (item is Map<String, dynamic>) {
-      rows.add(item);
-    } else if (item is Map) {
-      rows.add(Map<String, dynamic>.from(item));
-    } else {
-      throw FormatException('Expected JSON object item, got $item');
-    }
-  }
-  return rows;
-}
-
-/// The JSON in a body taken as bytes ([ResponseType.bytes]), or null when
-/// it is not JSON; anything else is given back as it is. A change's answer
-/// is taken this way: an answer that came is the change's outcome, whatever
-/// its body holds.
-Object? _jsonInBytes(Object? body) {
-  if (body is! List<int>) return body;
-  try {
-    return jsonDecode(utf8.decode(body));
-  } on FormatException {
-    return null;
   }
 }

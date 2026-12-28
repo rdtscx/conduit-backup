@@ -41,6 +41,7 @@ use crate::stores::Stores;
 use crate::stores::navigation::WorkspaceSection;
 use crate::stores::rpc::Rpc;
 use crate::views::forms;
+use crate::views::not_loaded;
 use crate::views::server_files::{ServerFilesEvent, ServerFilesPicker};
 use crate::views::sheet::{self, SheetBody};
 
@@ -100,6 +101,8 @@ pub struct KnowledgeEditor {
     submitted: bool,
     failure: Option<String>,
     files_failure: Option<String>,
+    /// The folder opened last couldn't be listed.
+    files_unread: bool,
     /// A row whose menu is open.
     context_target: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -162,6 +165,7 @@ impl KnowledgeEditor {
             submitted: false,
             failure: None,
             files_failure: None,
+            files_unread: false,
             context_target: None,
             _subscriptions: subscriptions,
             _load: None,
@@ -237,6 +241,8 @@ impl KnowledgeEditor {
             return;
         };
         self.directory = directory.clone();
+        self.files_failure = None;
+        self.files_unread = false;
         let call = self
             .rpc
             .call::<methods::WorkspaceFiles>(&WorkspaceFilesQuery {
@@ -252,12 +258,10 @@ impl KnowledgeEditor {
                         Ok(files) => {
                             s.directory = files.directory_id.clone();
                             s.files = Some(files);
-                            s.files_failure = None;
                         }
                         Err(e) => {
                             log::warn!("workspace.files: {e}");
-                            s.files_failure =
-                                Some(cx.l10n().desktop_workspace_knowledge_files_load_failed());
+                            s.files_unread = true;
                         }
                     }
                     cx.notify();
@@ -268,10 +272,12 @@ impl KnowledgeEditor {
     }
 
     /// Runs a call that answers with the folder as it is now; `done` is
-    /// what a toast says once it went through.
+    /// what a toast says once it went through, and `failed` what did not work
+    /// otherwise.
     fn files_call(
         &mut self,
         busy: String,
+        failed: String,
         call: impl std::future::Future<Output = Result<WorkspaceFiles, conduit_daemon::RpcError>>
         + 'static,
         done: Option<String>,
@@ -289,6 +295,7 @@ impl KnowledgeEditor {
                     Ok(files) => {
                         s.directory = files.directory_id.clone();
                         s.files = Some(files);
+                        s.files_unread = false;
                         if let Some(done) = done {
                             s.stores
                                 .toasts
@@ -297,7 +304,7 @@ impl KnowledgeEditor {
                     }
                     Err(e) => {
                         log::warn!("knowledge files: {e}");
-                        s.files_failure = Some(editor::failure_text(&e, &l));
+                        s.files_failure = Some(editor::refused_text(&e, failed, &l));
                     }
                 }
                 cx.notify();
@@ -387,6 +394,7 @@ impl KnowledgeEditor {
         });
         self.files_call(
             l.desktop_workspace_knowledge_uploading(&first),
+            l.workspace_knowledge_upload_failed(),
             call,
             None,
             cx,
@@ -428,6 +436,7 @@ impl KnowledgeEditor {
             });
         self.files_call(
             l.desktop_workspace_knowledge_attaching(&file.name),
+            l.workspace_knowledge_attach_failed(),
             call,
             None,
             cx,
@@ -624,6 +633,7 @@ impl KnowledgeEditor {
                 ));
                 self.files_call(
                     l.desktop_loading(),
+                    l.artifact_save_failed(),
                     call,
                     Some(l.desktop_workspace_knowledge_file_reindexed()),
                     cx,
@@ -665,8 +675,9 @@ impl KnowledgeEditor {
                     if ask.await {
                         let _ = this.update(cx, |s, cx| {
                             let call = s.rpc.call::<methods::WorkspaceFileAction>(&request);
-                            let busy = cx.l10n().desktop_loading();
-                            s.files_call(busy, call, None, cx)
+                            let l = cx.l10n().clone();
+                            let failed = l.workspace_knowledge_file_detach_failed();
+                            s.files_call(l.desktop_loading(), failed, call, None, cx)
                         });
                     }
                 })
@@ -679,7 +690,8 @@ impl KnowledgeEditor {
                         None,
                         Some(target.to_string()),
                     ));
-                    self.files_call(l.desktop_loading(), call, None, cx);
+                    let failed = l.workspace_knowledge_file_move_failed();
+                    self.files_call(l.desktop_loading(), failed, call, None, cx);
                 }
             }
         }
@@ -744,8 +756,9 @@ impl KnowledgeEditor {
                     if ask.await {
                         let _ = this.update(cx, |s, cx| {
                             let call = s.rpc.call::<methods::WorkspaceDirectoryAction>(&request);
-                            let busy = cx.l10n().desktop_loading();
-                            s.files_call(busy, call, None, cx)
+                            let l = cx.l10n().clone();
+                            let failed = l.workspace_knowledge_folder_delete_failed();
+                            s.files_call(l.desktop_loading(), failed, call, None, cx)
                         });
                     }
                 })
@@ -818,7 +831,13 @@ impl KnowledgeEditor {
                 kind: WorkspaceKind::Knowledge,
                 id,
             });
-        self.files_call(l.desktop_loading(), call, None, cx);
+        self.files_call(
+            l.desktop_loading(),
+            l.artifact_save_failed(),
+            call,
+            None,
+            cx,
+        );
     }
 
     fn file_menu(
@@ -1038,17 +1057,24 @@ impl KnowledgeEditor {
             );
         }
         let mut index = 0usize;
+        let unread = self.files_unread.then(|| {
+            let retry =
+                Rc::new(cx.listener(|s, _, _, cx| s.open_directory(s.directory.clone(), cx)));
+            let text = l.desktop_workspace_knowledge_files_load_failed();
+            not_loaded::line("knowledge-files-retry", text, retry, cx)
+                .px(px(12.))
+                .py(px(10.))
+                .into_any_element()
+        });
+        rows.extend(unread);
         match &files {
+            None if self.files_unread => {}
             None => rows.push(
                 div()
                     .px(px(12.))
                     .py(px(10.))
                     .text_color(r.text_subtle)
-                    .child(
-                        self.files_failure
-                            .clone()
-                            .unwrap_or_else(|| l.desktop_loading()),
-                    )
+                    .child(l.desktop_loading())
                     .into_any_element(),
             ),
             Some(files) => {
@@ -1162,7 +1188,7 @@ impl KnowledgeEditor {
             }
         }
         let busy = self.busy.clone();
-        let failure = self.files_failure.clone().filter(|_| files.is_some());
+        let failure = self.files_failure.clone();
         let has_failed = files.as_ref().is_some_and(|f| {
             f.pending
                 .iter()
@@ -1436,7 +1462,11 @@ impl ItemEditor for KnowledgeEditor {
                         }
                         Err(e) => {
                             log::warn!("workspace.save knowledge: {e}");
-                            s.failure = Some(editor::failure_text(&e, &l));
+                            s.failure = Some(editor::refused_text(
+                                &e,
+                                l.workspace_knowledge_save_failed(),
+                                &l,
+                            ));
                         }
                     }
                     cx.notify();

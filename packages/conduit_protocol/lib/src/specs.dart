@@ -8,6 +8,7 @@ import 'capabilities.dart';
 import 'chat_prompts.dart';
 import 'channels.dart';
 import 'chat_settings.dart';
+import 'chat_sharing.dart';
 import 'chats.dart';
 import 'composer.dart';
 import 'files.dart';
@@ -2003,6 +2004,11 @@ abstract final class ConduitMethodSpecs {
     params: NoteRef.fromJson,
     result: DeletedResult.fromJson,
   );
+  static const notesDiscardDraft = ConduitMethodSpec<NoteRef, NoteResult>(
+    ConduitMethods.notesDiscardDraft,
+    params: NoteRef.fromJson,
+    result: NoteResult.fromJson,
+  );
   static const notesSetPinned = ConduitMethodSpec<NotePin, NoteSummary>(
     ConduitMethods.notesSetPinned,
     params: NotePin.fromJson,
@@ -3501,6 +3507,7 @@ abstract final class ConduitMethodSpecs {
         notesGet,
         notesSave,
         notesDelete,
+        notesDiscardDraft,
         notesSetPinned,
         notesGenerateTitle,
         notesEnhance,

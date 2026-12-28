@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:dio/dio.dart' show DioException, DioExceptionType;
 
 import 'package:conduit_core/features/hermes/services/hermes_answer_text.dart'
-    show withShownText;
+    show withThoughts, withWordsAlone;
 import 'package:conduit_core/features/artifacts/made_item_opening.dart';
 import 'package:conduit_core/features/chat/server_speech/own_speech.dart'
-    show AnswerOwner, speechAccounts;
+    show AnswerOwner, AnswerWriter, speechAccounts, writerOf, writerOfVersion;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     show
         archiveConversation,
@@ -45,9 +45,12 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
     show libreChatCapabilitiesProvider;
 import 'package:conduit_core/features/librechat/providers/librechat_sync_providers.dart'
-    show libreChatSyncEngineProvider;
+    show
+        LibreChatChatUnavailableException,
+        libreChatPullingProvider,
+        libreChatSyncEngineProvider;
 import 'package:conduit_core/features/librechat/services/librechat_errors.dart'
-    show LibreChatApiException;
+    show LibreChatApiException, LibreChatSessionExpiredException;
 import 'package:conduit_core/features/librechat/services/librechat_sync_engine.dart'
     show LibreChatSyncEngine;
 import 'package:conduit_core/services/shown_answers.dart';
@@ -132,6 +135,8 @@ import 'package:conduit_core/services/settings_service.dart'
     show appSettingsProvider;
 import 'package:conduit_core/sync/chat_locks.dart' show chatLocksProvider;
 import 'package:conduit_core/sync/chat_list_failed.dart';
+import 'package:conduit_core/sync/chat_list_known.dart'
+    show accountChatListReadProvider;
 import 'package:conduit_core/sync/id_remapper.dart';
 import 'package:conduit_core/providers/backend_mode_providers.dart'
     show PrimaryAccountKind, primaryAccountKindProvider;
@@ -367,15 +372,25 @@ final class ChatsService {
   /// `net.connectionFailed`: the window then asks for it again.
   SyncState syncState() => _describe(_container.read(syncEngineProvider));
 
-  SyncState _describe(SyncStatus status) => SyncState(
-    running: status.phase == SyncPhase.running,
-    progress: status.progress,
-    everCompleted: status.lastSuccessUpdatedAtWatermark != null,
-    lastError: _container.read(chatListFailedProvider)
-        ? ConduitErrorCodes.connectionFailed
-        : status.lastError,
-    online: _online,
-  );
+  SyncState _describe(SyncStatus status) {
+    // The engine's own state is Open WebUI's alone.
+    final own =
+        _container.read(primaryAccountKindProvider) !=
+        PrimaryAccountKind.libreChat;
+    return SyncState(
+      running: own
+          ? status.phase == SyncPhase.running
+          : _container.read(libreChatPullingProvider),
+      progress: own ? status.progress : null,
+      everCompleted: _container.read(accountChatListReadProvider),
+      lastError: _container.read(chatListFailedProvider)
+          ? ConduitErrorCodes.connectionFailed
+          : own
+          ? status.lastError
+          : null,
+      online: _online,
+    );
+  }
 
   /// Republishes `sync.status` when the network comes or goes, so
   /// a window can say it is offline rather than letting a send fail.
@@ -448,10 +463,19 @@ final class ChatsService {
       syncEngineProvider,
       (_, next) => changed(next),
     );
-    _container.listen<bool>(
-      chatListFailedProvider,
-      (_, _) => changed(_container.read(syncEngineProvider)),
-    );
+    _container
+      ..listen<bool>(
+        chatListFailedProvider,
+        (_, _) => changed(_container.read(syncEngineProvider)),
+      )
+      ..listen<bool>(
+        accountChatListReadProvider,
+        (_, _) => changed(_container.read(syncEngineProvider)),
+      )
+      ..listen<bool>(
+        libreChatPullingProvider,
+        (_, _) => changed(_container.read(syncEngineProvider)),
+      );
   }
 
   /// Publishes `chats.changed` whenever the list itself changes.
@@ -1016,10 +1040,8 @@ final class ChatsService {
     final appTemporary = turns?.appChatTemporary(id) ?? false;
     Conversation? full = open;
     try {
-      full ??= await readStoredChat(_container, id);
+      full ??= await _read(id);
     } on Object catch (error, stackTrace) {
-      // A transcript that will not load is worth showing the envelope for
-      // rather than pretending the conversation does not exist.
       DebugLogger.error(
         'chat-load-failed',
         scope: 'daemon/chats',
@@ -1027,6 +1049,10 @@ final class ChatsService {
         stackTrace: stackTrace,
         data: <String, Object?>{'id': id},
       );
+      if (!account.isCurrent) return null;
+      if (_notRead(error) case final notRead?) throw notRead;
+      // Any other transcript that will not load is worth showing the envelope
+      // for rather than pretending the conversation does not exist.
     }
     final conversation = full ?? summary;
     if (conversation == null) return null;
@@ -1078,6 +1104,43 @@ final class ChatsService {
       shareId: shareId == null || shareId.isEmpty ? null : shareId,
       tasks: chatTaskDtos(conversation.metadata),
     );
+  }
+
+  /// Chat [id] for a window that opens it: what its server said, or that it
+  /// said nothing, is told at once. Any other failure (a sign-in still
+  /// settling) is tried again.
+  Future<Conversation> _read(String id) async {
+    try {
+      return await readStoredChat(_container, id, once: true);
+    } on Object catch (error) {
+      if (error is DioException ||
+          error is LibreChatApiException ||
+          error is LibreChatChatUnavailableException ||
+          error is LibreChatSessionExpiredException) {
+        rethrow;
+      }
+      return readStoredChat(_container, id);
+    }
+  }
+
+  /// Why a chat whose load failed with [error] could not be read; null where
+  /// its server has no such chat, or that can't be told.
+  static RpcError? _notRead(Object error) {
+    final code = switch (error) {
+      DioException() => switch (mutations.sharedChatRefusal(error)) {
+        mutations.SharedChatRefusal.unavailable => null,
+        mutations.SharedChatRefusal.signedOut =>
+          ConduitErrorCodes.sessionExpired,
+        null => failedOrNotReachedCode(error),
+      },
+      LibreChatSessionExpiredException() => ConduitErrorCodes.sessionExpired,
+      LibreChatApiException(statusCode: 404) => null,
+      LibreChatApiException() => failedOrNotReachedCode(error),
+      _ => null,
+    };
+    return code == null
+        ? null
+        : RpcError(code: code, debugMessage: 'the chat could not be read');
   }
 
   /// What [conversation] offers, as the core decides it for a phone; none
@@ -1341,6 +1404,7 @@ final class ChatsService {
               snippet: found.snippet,
               updatedAtMs: conversation.updatedAt.millisecondsSinceEpoch,
               summary: _summarize(conversation),
+              deletable: chatMenuAbilitiesOf(_container, conversation).delete,
             )
           else
             ChatSearchHit(
@@ -1348,6 +1412,10 @@ final class ChatsService {
               title: found.conversation.title,
               snippet: found.snippet,
               updatedAtMs: found.conversation.updatedAt.millisecondsSinceEpoch,
+              deletable: chatMenuAbilitiesOf(
+                _container,
+                found.conversation,
+              ).delete,
             ),
       ],
     );
@@ -1960,28 +2028,6 @@ final class ChatsService {
         : 'this chat could not be read again: $error',
   );
 
-  /// Hermes chat [chatId]'s messages as [get] shows them: of one a restore or
-  /// undo left stale, only what its gateway answers now.
-  Future<List<core.ChatMessage>> _hermesAnswers(
-    String chatId,
-    String sessionId,
-    HermesService hermes,
-  ) async {
-    final other = await hermes.elsewhere(sessionId);
-    if (turns?.staleHermesRevision(chatId) == null) {
-      return other?.messages ?? await hermes.transcript(sessionId);
-    }
-    if (other != null) throw _staleNotRead(null);
-    try {
-      final read = await hermes.gatewayTranscript(sessionId, reload: true);
-      return read ?? (throw _staleNotRead(null));
-    } on RpcError {
-      rethrow;
-    } on Object catch (error) {
-      throw _staleNotRead(error);
-    }
-  }
-
   /// The text of answer [messageId] in [chatId] (or of the version with
   /// that id), with the model that wrote it: what Read Aloud reads. Read
   /// where `chats.get` reads it: a Hermes session's transcript is Hermes's,
@@ -2005,23 +2051,26 @@ final class ChatsService {
       messages = conversation.messages;
       botTitle = chatHermesBotPresentation(conversation)?.title;
     }
-    AnswerOwner owner(String? model) => AnswerOwner(
+    AnswerOwner owner(AnswerWriter writer) => AnswerOwner(
       chatId: chatId,
       chat: chat,
-      model: model,
+      model: writer.model,
+      transport: writer.transport,
       accounts: accounts,
     );
     // A grouped answer is read whole, from its row's part, as the phone does.
     final parts = _answerPlaces(messages, botTitle: botTitle).parts[messageId];
-    messages = [for (final message in messages) withShownText(message, chatId)];
+    messages = [for (final message in messages) withWordsAlone(message, chatId)];
     for (final message in messages) {
       if (message.id == messageId) {
-        final whole = wholeAnswerText(messages, parts);
-        return (content: whole ?? message.content, owner: owner(message.model));
+        final whole = wholeAnswerText({
+          for (final m in messages) m.id: m,
+        }, parts);
+        return (content: whole ?? message.content, owner: owner(writerOf(message)));
       }
       for (final version in message.versions) {
         if (version.id == messageId) {
-          return (content: version.content, owner: owner(version.model));
+          return (content: version.content, owner: owner(writerOfVersion(version)));
         }
       }
     }
@@ -2196,7 +2245,9 @@ final class ChatsService {
   /// its server is that account's, and kept to show read-only; one of the
   /// account's own is answered with its id, once it is here or was read. A
   /// link to another account's server, or to one no account is on, is
-  /// answered with that, and nothing is fetched.
+  /// answered with that, and nothing is fetched. One the server refuses is
+  /// `resource.notFound`, with `reason: signedOut` where it refused the
+  /// account's session and so says nothing of the chat.
   Future<SharedLinkOpened> openShared(SharedLinkRef request) async {
     final link = mutations.parseChatLink(request.url);
     if (link == null) {
@@ -2234,10 +2285,14 @@ final class ChatsService {
           read = mutations.SharedChatRead.own(chatId);
       }
     } on DioException catch (error) {
-      if (mutations.sharedChatRefusal(error) != null) {
-        throw const RpcError(
+      if (mutations.sharedChatRefusal(error) case final refusal?) {
+        throw RpcError(
           code: ConduitErrorCodes.notFound,
           debugMessage: 'no chat this account may read at that link',
+          args: {
+            if (refusal == mutations.SharedChatRefusal.signedOut)
+              'reason': 'signedOut',
+          },
         );
       }
       final offline =
@@ -3312,7 +3367,7 @@ final class ChatsService {
         messages,
         _container.read(apiServiceProvider),
       ))
-        withShownText(message, chatId),
+        withThoughts(message, chatId),
     ];
     final byId = <String, core.ChatMessage>{
       for (final message in messages) message.id: message,
@@ -3406,6 +3461,10 @@ final class ChatsService {
       botTitle: answers.botTitle,
       within: within,
     );
+    // An answer of a page may begin in another part of the window.
+    final rowById = within == null
+        ? byId
+        : {for (final row in within) row.id: row, ...byId};
     final ranOut = await _container
         .read(openWebUiRanOutQuestionsProvider.notifier)
         .known(chatId);
@@ -3428,6 +3487,7 @@ final class ChatsService {
           written: written,
           ranOut: ranOut,
           answerParts: places.parts[messages[i].id],
+          wholeText: wholeAnswerText(rowById, places.parts[messages[i].id]),
           regenerateFrom: places.from[messages[i].id],
           timeLine: times[messages[i].id],
           carriedHere: carriedByMessage[i],

@@ -59,6 +59,7 @@ import 'package:test/test.dart';
 
 import '../../../support/on_fake_time.dart';
 
+part 'temporary_chat_save_cases.dart';
 part 'temporary_chat_send_support.dart';
 
 void main() {
@@ -734,6 +735,10 @@ void main() {
       container.read(temporaryChatEnabledProvider.notifier).set(temporary);
       check(container.read(comparisonRuntimeAvailableProvider))
           .equals(!temporary && !enforced);
+      // With Advanced off, as here, only the command goes.
+      final (read, off) = (container.read, comparisonCommandAvailableFor);
+      check(comparisonAnswersFor(read, model: _model, chat: null)).equals(!temporary && !enforced);
+      check(off(read, model: _model, chat: null)).isFalse();
     }
   });
 

@@ -20,6 +20,12 @@ interface PushDelivery {
     /** Main thread. Takes back the app's reminder scheduled under [localNotificationId]. */
     fun cancelLocal(localNotificationId: String)
 
+    /**
+     * Main thread. Removes what says that the chat [group] of [scope] waits for the user, but for a question asked
+     * after [replyTime] (Unix seconds).
+     */
+    fun cancelWaiting(scope: String, group: String, replyTime: Long?)
+
     fun testReceived(sid: String, nonce: String)
 
     fun dropped(reason: String)
@@ -38,7 +44,7 @@ interface PushDelivery {
  *    as already claimed. Otherwise, or when Dart does not take it, post. A
  *    quiet one is posted, never handed to Dart, which would alert, and so is
  *    a calendar alert, which may be its start's only one; one in place of
- *    the app's pending reminder then takes the reminder back.
+ *    the app's reminder, planned or pending, then takes the reminder back.
  *
  * Removing an account and changing settings happen on the main thread, so
  * steps 1 and 3 run again there, right before claiming and before posting.
@@ -78,10 +84,15 @@ class PushReceiverCore(
             return delivery.dropped("dedup key does not match its kind")
         }
 
-        if (currentContent(sid, scope, payload) == null) return
+        if (currentContent(sid, scope, payload) == null) {
+            // Not shown, it still says that its turn is over.
+            if (payload.endsWaiting) delivery.runOnMain { endWaiting(sid, scope, payload) }
+            return
+        }
 
         val key = payload.appDedupKey(scope)
         delivery.runOnMain {
+            endWaiting(sid, scope, payload)
             // The account may have gone, or its settings changed, since.
             val content = currentContent(sid, scope, payload) ?: return@runOnMain
             val claim = ledger.claimForPush(key)
@@ -94,8 +105,8 @@ class PushReceiverCore(
                 // be, since Dart may show nothing in the foreground. The
                 // reminder keeps the start until the push is shown.
                 post(key, scope, payload, content) {
-                    ledger.takeOver(key, claim.localNotificationId)
-                    delivery.cancelLocal(claim.localNotificationId)
+                    val held = ledger.takeOver(key)
+                    setOfNotNull(claim.localNotificationId, held).forEach(delivery::cancelLocal)
                 }
                 return@runOnMain
             }
@@ -112,6 +123,12 @@ class PushReceiverCore(
                 post(key, scope, payload, content)
             }
         }
+    }
+
+    /** Main thread. Takes away what [payload] ends, shown itself or not, while its subscription is there. */
+    private fun endWaiting(sid: String, scope: String, payload: PushPayload) {
+        if (!payload.endsWaiting || subscriptions(sid)?.scope != scope) return
+        payload.group?.let { delivery.cancelWaiting(scope, it, payload.replyTime) }
     }
 
     /** Main thread. Gives the claim on [key] back when nothing was posted. */

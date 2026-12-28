@@ -3461,6 +3461,7 @@ fn search_terms(tab: Tab, l: &L10n) -> Vec<String> {
             l.tts_playback_speed(),
             l.voice_provider_title(),
             l.voice_barge_in(),
+            l.voice_auto_send(),
             l.voice_provider_connection(),
             l.desktop_silence_duration(),
             l.desktop_speech_engine(),
@@ -4070,7 +4071,7 @@ mod language_tests {
     }
 
     /// In front, Settings takes View › Zoom In and the rest (Appearance shows
-    /// the text size change) and Chat › Stop Speaking (Audio's preview), each
+    /// the text size change) and Chat › Stop Speaking (Voice's preview), each
     /// only while it would act, as AppKit asks (the app's own handlers too).
     #[gpui_kit::test]
     fn settings_takes_the_zoom_items_and_stop_speaking_only_while_they_act(
@@ -4114,7 +4115,7 @@ mod language_tests {
         );
 
         // A reading started and ended elsewhere (the main window), with
-        // Audio's pane closed: followed at once.
+        // Voice's pane closed: followed at once.
         assert!(
             !appkit_enables(vcx, &StopSpeaking),
             "Stop Speaking is on with nothing read"
