@@ -163,7 +163,7 @@ class NativeSheetBridge implements NativeSheetFlutterApi {
   Future<void> Function(String value)? _reasoningEffortChangedHandler;
   Future<void> Function(String key, String value)? _modelControlChangedHandler;
   Object? _reasoningEffortUpdateOwner;
-  Future<void> _reasoningEffortUpdateQueue = Future<void>.value();
+  Future<void>? _reasoningEffortUpdateQueue;
   NativeSheetThemeConfig? _lastTheme;
 
   @visibleForTesting
@@ -457,6 +457,9 @@ class NativeSheetBridge implements NativeSheetFlutterApi {
         );
       }
     } finally {
+      if (identical(_reasoningEffortUpdateQueue, updateComplete.future)) {
+        _reasoningEffortUpdateQueue = null;
+      }
       updateComplete.complete();
     }
   }
@@ -694,12 +697,20 @@ class NativeSheetBridge implements NativeSheetFlutterApi {
   /// so its header and profile editors start from what the server holds now
   /// instead of the copy the sheet opened with. Returns false when no
   /// Settings sheet is open to take it.
-  Future<bool> updateProfile(NativeProfileSheetUser profile) async {
+  Future<bool> updateProfile(NativeProfileSheetUser profile) =>
+      _updateProfile(profile.toMap());
+
+  /// Hands the open Settings sheet the words of its profile editors in the
+  /// language chosen now.
+  Future<bool> updateProfileEditors(NativeEditProfileSheetConfig editors) =>
+      _updateProfile({'editProfileSheet': editors.toMap()});
+
+  Future<bool> _updateProfile(Map<String, Object?> payload) async {
     if (!_isIOS) return false;
     try {
       return await _profileChannel.invokeMethod<bool>(
             'updateProfile',
-            profile.toMap(),
+            payload,
           ) ??
           false;
     } catch (error, stackTrace) {
@@ -1628,6 +1639,9 @@ enum NativeSheetKeyboard {
 
   /// Digits with a sign and a decimal point.
   decimal,
+
+  /// One emoji: iOS opens its emoji keyboard, and the field takes nothing else.
+  emoji,
 }
 
 /// Which of the account's passwords a secure row holds: the one in use, or

@@ -1620,6 +1620,24 @@ const Map<String, String> protocolGoldens = <String, String>{
   }
 }''',
 
+  'htmlFileQuery': r'''
+{
+  "name": "tides.html",
+  "contentType": "text/html",
+  "text": "<h1>High water</h1>",
+  "withPage": false
+}''',
+
+  'htmlFileDocument': r'''
+{
+  "html": "<!DOCTYPE html><h1>High water</h1>",
+  "baseUrl": "https://embed.conduit.local/",
+  "frameScripts": "start();",
+  "contentRules": "[]",
+  "tooLong": false,
+  "missesParts": true
+}''',
+
   'chatUsage': r'''
 {
   "generationPerSecond": 42.5,
@@ -8367,6 +8385,15 @@ const Map<String, String> protocolGoldens = <String, String>{
   "type": "failure.serverProblem",
   "errorName": "Home Ollama",
   "serverWords": "The model is still loading."
+}''',
+
+  'messageBlockFileRefused': r'''
+{
+  "kind": "error",
+  "error": "tides.pdf is larger than 8 MB. Attach a smaller file.",
+  "type": "fileTooLarge",
+  "errorName": "tides.pdf",
+  "errorLimit": 8
 }''',
 
   'chatDetail': r'''

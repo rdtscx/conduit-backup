@@ -594,6 +594,14 @@
   "@voiceAutoSend": {
     "description": "Toggle label for automatically sending the final transcript."
   },
+  "readFinishedAnswers": "Automaticky prehrať odpoveď",
+  "@readFinishedAnswers": {
+    "description": "Voice setting: a switch that has each answer read aloud once it is finished."
+  },
+  "readFinishedAnswersDescription": "Každú odpoveď po dokončení prečíta nahlas.",
+  "@readFinishedAnswersDescription": {
+    "description": "Under the readFinishedAnswers switch: what it does."
+  },
   "voiceTranscript": "Prepis",
   "@voiceTranscript": {
     "description": "Label above the transcribed voice input text."
@@ -2178,6 +2186,7 @@
     "description": "Error message when a note cannot be found."
   },
   "noteNotOnDevice": "Táto poznámka v tomto zariadení ešte nie je. Otvorte ju po pripojení.",
+  "noteRecovered": "Táto poznámka bola odstránená v inom zariadení. Vaše zmeny sa zachovali ako nová poznámka.",
   "madeItemCanvas": "Plátno",
   "untitled": "Bez názvu",
   "@untitled": {
@@ -3986,6 +3995,9 @@
   "@icon": {
     "description": "Label for selecting an icon."
   },
+  "folderIconOther": "Iné emoji",
+  "folderIconOtherHint": "Napíšte alebo vložte jedno emoji",
+  "folderIconOtherDescription": "Použije sa namiesto ikony vyššie.",
   "folderIconDescription": "Vyberte ikonu priečinka.",
   "@folderIconDescription": {
     "description": "Subtitle for the folder icon picker."
@@ -4385,7 +4397,7 @@
   "settingsCategoryAi": "AI",
   "settingsCategoryServer": "Server",
   "settingsCategorySupport": "Podpora",
-  "settingsDataAndConnection": "Dáta a pripojenie",
+  "settingsDataAndConnection": "Pripojenie",
   "slidingSidebar": "Zlúčiť karty bočného panela",
   "slidingSidebarDescription": "Zobrazuje Poznámky, Terminál a Kanály nad vašimi chatmi namiesto kariet a na telefóne necháva časť chatu viditeľnú.",
   "settingsPrivacy": "Súkromie",
@@ -6144,6 +6156,7 @@
   "resourceSharingMissing": "Táto položka už neexistuje.",
   "resourceSharingLoadFailed": "Nepodarilo sa načítať, kto má prístup.",
   "resourceSharingSaveFailed": "Prístup sa nepodarilo uložiť. Skúste to znova.",
+  "resourceSharingNotConfirmed": "Server zmenu nepotvrdil, takže nie je známe, či sa uložila. Skôr než to skúsite znova, skontrolujte, kto má prístup.",
   "resourceAudiencePrivateHint": "Otvoriť ju môžu len ľudia a skupiny uvedené nižšie.",
   "resourceAudienceOpenHint": "Zobraziť ju môže ktokoľvek s odkazom.",
   "channelMembersSearchHint": "Hľadať členov",
@@ -6927,12 +6940,6 @@
   "authFieldRequired": "Povinné",
   "formFieldRequired": "Toto pole je povinné",
   "@formFieldRequired": {"description": "Under an empty field when signing in or adding a server: it must be filled in."},
-  "usernameTooShort": "Používateľské meno musí mať aspoň 3 znaky",
-  "@usernameTooShort": {"description": "Under the email or username field when signing in: the username has fewer than 3 characters."},
-  "usernameTooLong": "Používateľské meno môže mať najviac 20 znakov",
-  "@usernameTooLong": {"description": "Under the email or username field when signing in: the username has more than 20 characters."},
-  "usernameInvalidCharacters": "Používateľské meno môže obsahovať iba písmená, číslice a podčiarkovníky",
-  "@usernameInvalidCharacters": {"description": "Under the email or username field when signing in: the username has a character it can't have."},
   "authFieldOptional": "Voliteľné",
   "authEmailPlaceholder": "name@example.com",
   "authTokenFieldLabel": "Token",
@@ -6992,6 +6999,7 @@
   "temporaryChatNotAllowed": "Váš server vypol dočasné chaty pre váš účet. Na odoslanie vypnite dočasný chat.",
   "temporaryChatCannotGoOn": "Váš server vypol dočasné chaty pre váš účet. Ak chcete odoslať s týmto modelom, chat uložte, alebo vyberte model, ktorý nie je z tohto servera.",
   "temporaryChatFileNotUploaded": "Váš server vypol dočasné chaty pre váš účet, preto sa tento súbor nenahral. S vypnutým dočasným chatom ho odstráňte a pridajte znova.",
+  "hermesTemporaryChatOff": "Hermes ukladá každý chat. Na odoslanie vypnite dočasný chat.",
   "libreChatTemporaryChatOff": "LibreChat ukladá každý chat. Na odoslanie vypnite dočasný chat.",
   "libreChatTitle": "LibreChat",
   "libreChatBetaLabel": "Beta",
@@ -7492,6 +7500,7 @@
   "iosProfileNoEmail": "Žiadny e-mail",
   "iosOk": "OK",
   "iosProfileSave": "Uložiť profil",
+  "iosSearch": "Hľadať",
   "iosSelect": "Vybrať",
   "iosSelectDateTitle": "Vybrať dátum",
   "iosStatusSearches": "Vyhľadávania",
@@ -8203,6 +8212,9 @@
   "earlierMessagesMessage": "{model} beží na serveri {server}. Aby sa dalo pokračovať tu, odošle sa tam všetko, čo v tomto chate doteraz odznelo.",
   "earlierMessagesStaysTemporary": "Chat zostane dočasný.",
   "earlierMessagesDocuments": "Text vašich dokumentov zostane v tomto zariadení.",
+  "earlierMessagesDocumentsSent": "Odošle sa aj text vašich dokumentov.",
+  "hermesKeepsTitle": "Odoslať do {server}?",
+  "hermesKeepsMessage": "Hermes si otázku aj odpoveď ponechá vo vlastnej relácii, kým ju tam niekto nevymaže.",
   "terminalFileTooLongToCopy": "Tento súbor je na skopírovanie príliš dlhý. Namiesto toho ho stiahnite.",
   "fileMayHaveArrived": "Nahrávanie sa prerušilo. Súbor už možno je na serveri.",
   "mermaidPreviewTitle": "Ukážka Mermaid",
@@ -8235,5 +8247,7 @@
   "appleIntelligenceUnsupported": "Toto zariadenie nepodporuje Apple Intelligence.",
   "appleIntelligenceOff": "Ak chcete používať Apple On-Device, zapnite Apple Intelligence.",
   "appleOnDeviceNotReady": "Model Apple v zariadení sa ešte sťahuje alebo ešte nie je pripravený.",
-  "serverTakesFilesHttpsOnly": "Tento server prijíma súbory len na svojej adrese https. Zmeňte jeho adresu v Nastavenia › Účty › Adresy."
+  "serverTakesFilesHttpsOnly": "Tento server prijíma súbory len na svojej adrese https. Zmeňte jeho adresu v Nastavenia › Účty › Adresy.",
+  "shortcutFocusMessageBox": "Prejsť do poľa správy",
+  "shortcutDictate": "Spustiť alebo zastaviť diktovanie"
 }

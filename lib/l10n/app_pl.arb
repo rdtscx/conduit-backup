@@ -75,9 +75,9 @@
   "@settingsCategorySupport": {
     "description": "Settings category for project support and app information."
   },
-  "settingsDataAndConnection": "Dane i połączenie",
+  "settingsDataAndConnection": "Połączenie",
   "@settingsDataAndConnection": {
-    "description": "Settings destination for transport, connectivity, and related server data options."
+    "description": "Settings page about the connection to the server: how live updates arrive, and whether they do. Nothing about data."
   },
   "slidingSidebar": "Połącz karty panelu bocznego",
   "slidingSidebarDescription": "Pokazuje Notatki, Terminal i Kanały nad listą czatów zamiast jako karty, a na telefonie zostawia część czatu na widoku.",
@@ -825,6 +825,14 @@
   "voiceAutoSend": "Wyślij automatycznie",
   "@voiceAutoSend": {
     "description": "Toggle label for automatically sending the final transcript."
+  },
+  "readFinishedAnswers": "Automatycznie odtwarzaj odpowiedź",
+  "@readFinishedAnswers": {
+    "description": "Voice setting: a switch that has each answer read aloud once it is finished."
+  },
+  "readFinishedAnswersDescription": "Czyta na głos każdą odpowiedź po jej zakończeniu.",
+  "@readFinishedAnswersDescription": {
+    "description": "Under the readFinishedAnswers switch: what it does."
   },
   "voiceTranscript": "Transkrypcja",
   "@voiceTranscript": {
@@ -2476,6 +2484,10 @@
   "noteNotOnDevice": "Tej notatki nie ma jeszcze na tym urządzeniu. Połącz się, aby ją otworzyć.",
   "@noteNotOnDevice": {
     "description": "Shown in place of a note that is not stored on the device, while the device is offline or its server can't be reached. Connect means to the network or the server."
+  },
+  "noteRecovered": "Ta notatka została usunięta na innym urządzeniu. Twoje zmiany zachowano jako nową notatkę.",
+  "@noteRecovered": {
+    "description": "Said in a note that is open: it was deleted elsewhere while it had changes made here, which were kept as a new note."
   },
   "madeItemCanvas": "Tablica",
   "@madeItemCanvas": {
@@ -4469,6 +4481,9 @@
   "@icon": {
     "description": "Label for selecting an icon."
   },
+  "folderIconOther": "Inne emoji",
+  "folderIconOtherHint": "Wpisz lub wklej jedno emoji",
+  "folderIconOtherDescription": "Używane zamiast ikony powyżej.",
   "folderIconDescription": "Wybierz ikonę folderu.",
   "@folderIconDescription": {
     "description": "Subtitle for the folder icon picker."
@@ -7823,6 +7838,7 @@
   "resourceSharingMissing": "Ten element już nie istnieje.",
   "resourceSharingLoadFailed": "Nie udało się wczytać listy osób z dostępem.",
   "resourceSharingSaveFailed": "Nie udało się zapisać dostępu. Spróbuj ponownie.",
+  "resourceSharingNotConfirmed": "Serwer nie potwierdził zmiany, więc nie wiadomo, czy została zapisana. Zanim spróbujesz ponownie, sprawdź, kto ma dostęp.",
   "resourceAudiencePrivateHint": "Otworzyć mogą to tylko osoby i grupy wymienione poniżej.",
   "resourceAudienceOpenHint": "Każdy, kto ma link, może to wyświetlić.",
   "channelMembersSearchHint": "Szukaj członków",
@@ -9062,12 +9078,6 @@
   "authFieldRequired": "Wymagane",
   "formFieldRequired": "To pole jest wymagane",
   "@formFieldRequired": {"description": "Under an empty field when signing in or adding a server: it must be filled in."},
-  "usernameTooShort": "Nazwa użytkownika musi mieć co najmniej 3 znaki",
-  "@usernameTooShort": {"description": "Under the email or username field when signing in: the username has fewer than 3 characters."},
-  "usernameTooLong": "Nazwa użytkownika może mieć co najwyżej 20 znaków",
-  "@usernameTooLong": {"description": "Under the email or username field when signing in: the username has more than 20 characters."},
-  "usernameInvalidCharacters": "Nazwa użytkownika może zawierać tylko litery, cyfry i podkreślenia",
-  "@usernameInvalidCharacters": {"description": "Under the email or username field when signing in: the username has a character it can't have."},
   "authFieldOptional": "Opcjonalne",
   "authEmailPlaceholder": "name@example.com",
   "authTokenFieldLabel": "Token",
@@ -9141,6 +9151,7 @@
   "temporaryChatNotAllowed": "Twój serwer wyłączył czaty tymczasowe dla Twojego konta. Wyłącz czat tymczasowy, aby wysłać.",
   "temporaryChatCannotGoOn": "Twój serwer wyłączył czaty tymczasowe dla Twojego konta. Zapisz czat, aby wysłać z tym modelem, albo wybierz model, który nie pochodzi z tego serwera.",
   "temporaryChatFileNotUploaded": "Twój serwer wyłączył czaty tymczasowe dla Twojego konta, więc ten plik nie został przesłany. Przy wyłączonym czacie tymczasowym usuń go i dodaj ponownie.",
+  "hermesTemporaryChatOff": "Hermes zapisuje każdy czat. Wyłącz czat tymczasowy, aby wysłać.",
   "libreChatTemporaryChatOff": "LibreChat zapisuje każdy czat. Wyłącz czat tymczasowy, aby wysłać.",
   "libreChatTitle": "LibreChat",
   "libreChatBetaLabel": "Beta",
@@ -10225,6 +10236,7 @@
   "iosProfileNoEmail": "Brak e-maila",
   "iosOk": "OK",
   "iosProfileSave": "Zapisz profil",
+  "iosSearch": "Szukaj",
   "iosSelect": "Wybierz",
   "iosSelectDateTitle": "Wybierz datę",
   "iosStatusSearches": "Wyszukiwania",
@@ -11316,6 +11328,17 @@
   },
   "earlierMessagesStaysTemporary": "Czat pozostaje tymczasowy.",
   "earlierMessagesDocuments": "Tekst Twoich dokumentów pozostaje na tym urządzeniu.",
+  "earlierMessagesDocumentsSent": "Tekst Twoich dokumentów również zostanie wysłany.",
+  "hermesKeepsTitle": "Wysłać do {server}?",
+  "@hermesKeepsTitle": {
+    "description": "Title of the question before the first message of a temporary chat goes to Hermes Desktop, which is sent that message alone. hermesKeepsMessage is under it. The buttons say Send and Cancel.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "hermesKeepsMessage": "Hermes przechowuje pytanie i odpowiedź we własnej sesji, dopóki ktoś jej tam nie usunie.",
   "terminalFileTooLongToCopy": "Ten plik jest za długi, aby go skopiować. Zamiast tego go pobierz.",
   "@terminalFileTooLongToCopy": {
     "description": "Under a long text file from a terminal, after its Copy button, when the phone's clipboard refused the whole file as too long. A Download button is below."
@@ -11399,5 +11422,7 @@
   "serverTakesFilesHttpsOnly": "Ten serwer przyjmuje pliki tylko pod swoim adresem https. Zmień jego adres w Ustawienia › Konta › Adresy.",
   "@serverTakesFilesHttpsOnly": {
     "description": "Why a file was not sent: the Open WebUI server is saved with an http address and takes files only at its https one. In the message box, a channel, a note, Knowledge, a terminal or for a dictated recording. Name the pages as they are called in Settings."
-  }
+  },
+  "shortcutFocusMessageBox": "Przejdź do pola wiadomości",
+  "shortcutDictate": "Rozpocznij lub zatrzymaj dyktowanie"
 }

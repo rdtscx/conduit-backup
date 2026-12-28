@@ -300,6 +300,7 @@ pub fn empty_block(kind: MessageBlockKind) -> MessageBlockDto {
         is_error: None,
         r#type: None,
         error_name: None,
+        error_limit: None,
         server_words: None,
         statuses: None,
         files: None,
@@ -3794,17 +3795,6 @@ impl ChatStore {
     /// The answer edited in place now, by its row's key.
     pub fn editing_answer(&self) -> Option<&str> {
         self.editing_answer.as_deref()
-    }
-
-    /// Answer `target`'s words as stored (`messages.answerText`), for Save
-    /// as Note; none where the daemon keeps no such copy, or its words are
-    /// split around tool calls.
-    pub fn stored_answer_text(&self, target: &str, cx: &mut Context<Self>) -> Task<Option<String>> {
-        let call = self.rpc.call::<methods::MessagesAnswerText>(&AnswerRef {
-            chat_id: self.chat_id.clone(),
-            message_id: target.to_string(),
-        });
-        cx.background_spawn(async move { call.await.ok().and_then(|r| r.text) })
     }
 
     /// Edit on the answer in row `key`, showing version `target`: its words
@@ -8638,11 +8628,13 @@ mod tests {
             *told.borrow(),
             [
                 QueuedState::Failed {
-                    settings_unread: false
+                    settings_unread: false,
+                    not_allowed: false,
                 },
                 QueuedState::Pending,
                 QueuedState::Failed {
-                    settings_unread: false
+                    settings_unread: false,
+                    not_allowed: false,
                 }
             ]
         );
@@ -8705,11 +8697,13 @@ mod tests {
             *told.borrow(),
             [
                 QueuedState::Failed {
-                    settings_unread: false
+                    settings_unread: false,
+                    not_allowed: false,
                 },
                 QueuedState::Pending,
                 QueuedState::Failed {
-                    settings_unread: false
+                    settings_unread: false,
+                    not_allowed: false,
                 }
             ],
             "the old failure said again during the retry, or the next one silent"
@@ -8735,7 +8729,8 @@ mod tests {
         assert_eq!(
             *told.borrow(),
             [QueuedState::Failed {
-                settings_unread: false
+                settings_unread: false,
+                not_allowed: false,
             }],
             "the old copy's failure said again before the retry's read"
         );
@@ -8745,10 +8740,12 @@ mod tests {
             *told.borrow(),
             [
                 QueuedState::Failed {
-                    settings_unread: false
+                    settings_unread: false,
+                    not_allowed: false,
                 },
                 QueuedState::Failed {
-                    settings_unread: false
+                    settings_unread: false,
+                    not_allowed: false,
                 }
             ],
             "the retry's failure went unheard"

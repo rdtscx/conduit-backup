@@ -13,12 +13,12 @@ import '../../../shared/widgets/themed_dialogs.dart';
 import 'chat_backend_not_ready_notice.dart';
 import 'temporary_chat_refused_notice.dart';
 
-/// Runs [turn] and, where it would take what a Direct or Apple model was told in
-/// a temporary chat to the account's server ([EarlierMessagesNotSent]), asks
-/// first: after a yes [turn] runs again with it, and takes the chat along as its
-/// own last step. Returns whether it ran; after a no it did not, and nothing
-/// changed. An account that may not have the chat is not asked about, but told
-/// so ([TemporaryChatCannotGoOnException]), and it did not run either. What else
+/// Runs [turn] and, where it would take what was said in a temporary chat to a
+/// server that has not had it ([EarlierMessagesNotSent]), asks first: after a
+/// yes [turn] runs again with it, and takes the chat along as its own last
+/// step. Returns whether it ran; after a no it did not, and nothing changed. An
+/// account that may not have the chat is not asked about, but told so
+/// ([TemporaryChatCannotGoOnException]), and it did not run either. What else
 /// refuses it is thrown as it is.
 ///
 /// Where [context]'s own notices would be hidden, [tell] says them, and answers
@@ -63,7 +63,9 @@ Future<EarlierMessagesYes?> _yesTo(
   final l10n = AppLocalizations.of(context)!;
   if (!await ThemedDialogs.confirm(
     context,
-    title: l10n.earlierMessagesTitle(_serverOf(earlier)),
+    title: earlier.goAlong
+        ? l10n.earlierMessagesTitle(_serverOf(earlier))
+        : l10n.hermesKeepsTitle(_serverOf(earlier)),
     message: earlierMessagesQuestion(
       l10n,
       earlier,
@@ -111,9 +113,12 @@ String _serverOf(EarlierMessages earlier) => switch (earlier.serverHost) {
   null => earlier.server,
 };
 
-/// Which model the turn is on, and that the chat's messages go to its server.
+/// Which model the turn is on, and that the chat's messages go to its server;
+/// where none do, what Hermes keeps.
 String earlierMessagesGoTo(AppLocalizations l10n, EarlierMessages earlier) =>
-    l10n.earlierMessagesMessage(earlier.model, _serverOf(earlier));
+    earlier.goAlong
+    ? l10n.earlierMessagesMessage(earlier.model, _serverOf(earlier))
+    : l10n.hermesKeepsMessage;
 
 /// What the question says under its title. [staysTemporary]: said unless the
 /// account's chats all are.
@@ -123,6 +128,8 @@ String earlierMessagesQuestion(
   required bool staysTemporary,
 }) => [
   earlierMessagesGoTo(l10n, earlier),
-  if (staysTemporary) l10n.earlierMessagesStaysTemporary,
+  if (staysTemporary && earlier.goAlong) l10n.earlierMessagesStaysTemporary,
   if (earlier.hasDocuments) l10n.earlierMessagesDocuments,
+  if (earlier.sendsDocuments) l10n.earlierMessagesDocumentsSent,
+  if (earlier.hermesKeeps && earlier.goAlong) l10n.hermesKeepsMessage,
 ].join(' ');

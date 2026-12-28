@@ -530,10 +530,23 @@ void main() {
   testWidgets('removing the address in use while a reply is written asks '
       'first', (tester) async {
     var stops = 0;
-    final rig = await pump(
+    int? savedAsItWasTold;
+    late final _Rig rig;
+    rig = await pump(
       tester,
       replyInProgress: true,
-      onStopReplies: () => stops++,
+      onStopReplies: () {
+        stops++;
+        // Its server answers after a while.
+        rig.container
+            .read(replyStopsProvider)
+            .add(
+              Future<void>.delayed(
+                const Duration(seconds: 1),
+                () => savedAsItWasTold = saved.length,
+              ),
+            );
+      },
     );
 
     await remove(rig, 'public');
@@ -547,6 +560,8 @@ void main() {
       ['lan'],
     ]);
     expect(stops, 1);
+    // The stop goes through the address, which stays until it was told.
+    expect(savedAsItWasTold, 0);
   });
 
   testWidgets('removing another address while a reply is written does not '
@@ -1103,6 +1118,21 @@ void main() {
         _l10n.headerNameReserved('Authorization'),
       );
       expect(rig.closed, isEmpty);
+      // Drawn again, as in another language, it keeps both; left, neither.
+      final name = row('header-name', 'lan');
+      await rig.open(header);
+      expect(
+        rig.rows(header).first.title,
+        _l10n.headerNameReserved('Authorization'),
+      );
+      expect(
+        rig.rows(header).singleWhere((r) => r.id == name).value,
+        'Authorization',
+      );
+      rig.module.pageLeft(header);
+      await rig.open(header);
+      expect(rig.rows(header).first.id, name);
+      expect(rig.rows(header).first.value, isEmpty);
 
       await rig.change(row('header-name', 'lan'), 'X-Team');
       await rig.change(row('header-value', 'lan'), 'blue');

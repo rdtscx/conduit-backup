@@ -68,6 +68,7 @@ import 'package:conduit_core/features/hermes/models/hermes_files_rule.dart'
     show HermesFilesRefusedException, hermesFilesAllowedInChat;
 import 'package:conduit_core/features/hermes/models/hermes_model.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_sessions_on_screen.dart';
 import 'package:conduit_core/features/hermes/services/hermes_backend_service.dart'
     show HermesSteerUncertain;
 import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart'
@@ -109,6 +110,8 @@ import 'package:conduit_core/providers/answering_chats.dart'
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/backend_mode_providers.dart'
     show PrimaryAccountKind;
+import 'package:conduit_core/providers/openwebui_accounts_controller.dart'
+    show leaveWaitingMessages, replyStopLimitProvider, replyStopsProvider;
 import 'package:conduit_core/providers/primary_account_providers.dart'
     show PrimaryAccountRef, primaryAccountProvider;
 import 'package:conduit_core/services/api_service.dart';
@@ -251,6 +254,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
        _blockParser = blockParser ?? BlockParserWorker(),
        _ownsBlockParser = blockParser == null,
        _scopeOverrides = scopeOverrides {
+    hermes?.sessionAskedIn = _hermesSessionAskedIn;
     // A chat keeps its scope while it has answers waiting to go out, so one
     // that goes out streams there; once none wait it may go.
     queued?.onChanged = (chatId) {
@@ -607,7 +611,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
   Future<void> _stopRunning({
     bool Function(_Turn turn)? where,
     bool Function(_ChatSession session)? inChat,
+    bool atOnce = false,
   }) async {
+    final stops = <Future<void>>[];
     // Never the app's open chat's: the app asks about its own answers.
     final running = [
       for (final session in _sessions)
@@ -625,8 +631,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
           turn.finished) {
         continue;
       }
-      await _stopTurn(session, turn);
+      final stop = _stopTurn(session, turn);
+      atOnce ? stops.add(stop) : await stop;
     }
+    await Future.wait(stops);
   }
 
   /// Whether [chatId] is answering, or about to.
@@ -3704,10 +3712,25 @@ final class TurnsService implements ChatTurns, AddressReplies {
   );
 
   /// Stops the answers [answersAnAccountChangeEnds] counts, each as Stop
-  /// does, its words so far kept.
-  Future<void> stopAnswersAnAccountChangeEnds() => _stopRunning(
-    inChat: (session) => _endedBy(AccountChange.chatsAccount, session),
-  );
+  /// does, its words so far kept. Not longer than [replyStopLimitProvider], which
+  /// a server that does not answer is given for all of them.
+  Future<void> stopAnswersAnAccountChangeEnds() {
+    for (final session in _sessions) {
+      if (!session.root &&
+          !session.scope.isDisposed &&
+          _endedBy(AccountChange.chatsAccount, session)) {
+        leaveWaitingMessages(session.scope.container);
+      }
+    }
+    final stops = _container.read(replyStopsProvider)
+      ..add(
+        _stopRunning(
+          inChat: (session) => _endedBy(AccountChange.chatsAccount, session),
+          atOnce: true,
+        ),
+      );
+    return stops.answered();
+  }
 
   Future<void> dispose() async {
     if (_disposed) return;
@@ -4889,6 +4912,8 @@ final class TurnsService implements ChatTurns, AddressReplies {
     final failed = ended.failed != null;
     if (hermesSessionOf(turn.chatId) case final sessionId?) {
       _hermes?.setRunning(sessionId, false);
+    } else if (_hermesSessionAskedIn(turn.chatId) != null) {
+      _hermes?.announceSessions();
     }
     // Unscoped: every window hears it, whichever chat it shows.
     _remember(turn.messageId);
@@ -6143,9 +6168,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
     if (!session.scope.isDisposed) _project(session);
     if (!turn.finished) {
       final answer = await _settledAnswer(session, turn);
-      if (answer != null && !answer.isStreaming) {
-        turn.text = _wordsOf(answer, turn.chatId);
-      }
+      turn.text = answer != null && !answer.isStreaming
+          ? _wordsOf(answer, turn.chatId)
+          : _lastWords(turn);
       _endExpired(session, turn);
     }
     _close(session, afterRead: true);
@@ -6928,6 +6953,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
         code: ConduitErrorCodes.unsupported,
         args: <String, String>{'reason': 'libreChatTemporaryChat'},
         debugMessage: 'LibreChat keeps every chat; temporary chat is on',
+      );
+    }
+    if (error is HermesTemporaryChatException) {
+      return const RpcError(
+        code: ConduitErrorCodes.unsupported,
+        args: <String, String>{'reason': 'hermesTemporaryChat'},
+        debugMessage: 'Hermes keeps every chat; temporary chat is on',
       );
     }
     if (error is TemporaryChatCannotGoOnException) return _cannotGoOn;

@@ -80,7 +80,7 @@
   },
   "settingsDataAndConnection": "Connection",
   "@settingsDataAndConnection": {
-    "description": "Settings destination for transport, connectivity, and related server data options."
+    "description": "Settings page about the connection to the server: how live updates arrive, and whether they do. Nothing about data."
   },
   "slidingSidebar": "Combine Sidebar Tabs",
   "@slidingSidebar": {
@@ -885,6 +885,14 @@
   "voiceAutoSend": "Auto-Send",
   "@voiceAutoSend": {
     "description": "Toggle label for automatically sending the final transcript."
+  },
+  "readFinishedAnswers": "Auto-Playback Response",
+  "@readFinishedAnswers": {
+    "description": "Voice setting: a switch that has each answer read aloud once it is finished."
+  },
+  "readFinishedAnswersDescription": "Read each answer aloud when it's finished.",
+  "@readFinishedAnswersDescription": {
+    "description": "Under the readFinishedAnswers switch: what it does."
   },
   "voiceTranscript": "Transcript",
   "@voiceTranscript": {
@@ -2707,6 +2715,10 @@
   "noteNotOnDevice": "This note isn't on this device yet. Connect to open it.",
   "@noteNotOnDevice": {
     "description": "Shown in place of a note that is not stored on the device, while the device is offline or its server can't be reached. Connect means to the network or the server."
+  },
+  "noteRecovered": "This note was deleted on another device. Your changes were kept as a new note.",
+  "@noteRecovered": {
+    "description": "Said in a note that is open: it was deleted elsewhere while it had changes made here, which were kept as a new note."
   },
   "madeItemCanvas": "Canvas",
   "@madeItemCanvas": {
@@ -4911,6 +4923,18 @@
   "@icon": {
     "description": "Label for selecting an icon."
   },
+  "folderIconOther": "Other Emoji",
+  "@folderIconOther": {
+    "description": "Label of the field for a folder icon that is none of the listed ones: any one emoji."
+  },
+  "folderIconOtherHint": "Type or paste one emoji",
+  "@folderIconOtherHint": {
+    "description": "Hint in the folder icon field that takes one emoji."
+  },
+  "folderIconOtherDescription": "Used instead of the icon above.",
+  "@folderIconOtherDescription": {
+    "description": "Explains the Other Emoji field under the folder icon list on the iPhone: a typed emoji goes before the icon picked in the list."
+  },
   "folderIconDescription": "Choose the folder icon.",
   "@folderIconDescription": {
     "description": "Subtitle for the folder icon picker."
@@ -5428,7 +5452,7 @@
   },
   "assistantSummarizePage": "Summarize page",
   "@assistantSummarizePage": {
-    "description": "Button on the Android assistant panel, shown over another app: sends the text on the screen to a new chat to summarize."
+    "description": "Button on the Android assistant panel, shown over another app: sends the text on the screen to the open chat, or to a new one when none is open, to summarize."
   },
   "assistantScreenNotSent": "Your screen wasn't sent. Open the chat you want and ask again.",
   "@assistantScreenNotSent": {
@@ -8574,6 +8598,8 @@
   "@resourceSharingLoadFailed": {"description": "Message in the access sheet when loading the current access failed."},
   "resourceSharingSaveFailed": "Couldn't save access. Try again.",
   "@resourceSharingSaveFailed": {"description": "Message in the access sheet when saving failed for a reason other than a refusal."},
+  "resourceSharingNotConfirmed": "The server didn't confirm the change, so it isn't known whether it was saved. Check who has access before you try again.",
+  "@resourceSharingNotConfirmed": {"description": "The sheet that shares a chat, a folder, a note or a workspace item with people and groups, after a save whose answer never came, or whose result could not be read. The sheet then shows who has access now, or offers to read it again."},
   "resourceAudiencePrivateHint": "Only the people and groups below can open it.",
   "@resourceAudiencePrivateHint": {"description": "Explanation shown under the audience control while the audience is Private."},
   "resourceAudienceOpenHint": "Anyone with the link can view it.",
@@ -10838,18 +10864,6 @@
   "@formFieldRequired": {
     "description": "Under an empty field when signing in or adding a server: it must be filled in."
   },
-  "usernameTooShort": "Username must be at least 3 characters",
-  "@usernameTooShort": {
-    "description": "Under the email or username field when signing in: the username has fewer than 3 characters."
-  },
-  "usernameTooLong": "Username must be at most 20 characters",
-  "@usernameTooLong": {
-    "description": "Under the email or username field when signing in: the username has more than 20 characters."
-  },
-  "usernameInvalidCharacters": "Username can only contain letters, numbers, and underscores",
-  "@usernameInvalidCharacters": {
-    "description": "Under the email or username field when signing in: the username has a character it can't have."
-  },
   "authFieldOptional": "Optional",
   "@authFieldOptional": {
     "description": "Placeholder inside an optional text field whose leading label names it, as iOS account forms write it."
@@ -11011,6 +11025,10 @@
   "temporaryChatFileNotUploaded": "Your server has turned off temporary chats for your account, so this file wasn't uploaded. With Temporary Chat off, remove it and add it again.",
   "@temporaryChatFileNotUploaded": {
     "description": "On a file in the message box that was not uploaded, as its message is a new temporary chat the account may not have. Stays on the file after Temporary Chat is turned off, so it must be true then too; the file has no Retry."
+  },
+  "hermesTemporaryChatOff": "Hermes saves every chat. Turn off Temporary Chat to send.",
+  "@hermesTemporaryChatOff": {
+    "description": "Said when a new chat with a Hermes model is sent while the Temporary Chat switch is on: Hermes keeps every chat as a session. Temporary Chat is the switch's name."
   },
   "libreChatTemporaryChatOff": "LibreChat saves every chat. Turn off Temporary Chat to send.",
   "@libreChatTemporaryChatOff": {
@@ -12720,6 +12738,10 @@
   "iosProfileSave": "Save profile",
   "@iosProfileSave": {
     "description": "iPhone: the button that saves the native profile sheet."
+  },
+  "iosSearch": "Search",
+  "@iosSearch": {
+    "description": "Placeholder of the search field over a long list on the iPhone, such as the languages or the voices."
   },
   "iosSelect": "Select",
   "@iosSelect": {
@@ -14820,7 +14842,7 @@
   },
   "earlierMessagesTitle": "Send earlier messages to {server}?",
   "@earlierMessagesTitle": {
-    "description": "Title of the question before a message, a regenerated answer or a voice call takes everything said in a temporary chat to the account's server for the first time. A Direct connection or an Apple model answered until then. The buttons say Send and Cancel.",
+    "description": "Title of the question before a message, a regenerated answer or a voice call takes everything said in a temporary chat to a server that has not had it: the account's, or a Direct connection's. The buttons say Send and Cancel.",
     "placeholders": {
       "server": {
         "type": "String"
@@ -14829,7 +14851,7 @@
   },
   "earlierMessagesMessage": "{model} runs on {server}. To go on here, everything said so far in this chat is sent there.",
   "@earlierMessagesMessage": {
-    "description": "Under earlierMessagesTitle. The model just asked runs on the account's server, which needs the whole chat to answer. The server's name can have its host in brackets after it.",
+    "description": "Under earlierMessagesTitle. The model just asked runs on that server, which needs the whole chat to answer. The server's name can have its host in brackets after it.",
     "placeholders": {
       "model": {
         "type": "String"
@@ -14845,7 +14867,24 @@
   },
   "earlierMessagesDocuments": "The text of your documents stays on this device.",
   "@earlierMessagesDocuments": {
-    "description": "The last sentence of the question, where the chat has documents: only their names go to the server, not what this device read from them."
+    "description": "The last sentence of the question, where the chat has documents and goes to the account's server: only their names go to the server, not what this device read from them."
+  },
+  "earlierMessagesDocumentsSent": "The text of your documents is sent too.",
+  "@earlierMessagesDocumentsSent": {
+    "description": "The last sentence of the question in place of earlierMessagesDocuments, where the messages go to a Direct connection: what this device read from the chat's documents goes there with them."
+  },
+  "hermesKeepsTitle": "Send to {server}?",
+  "@hermesKeepsTitle": {
+    "description": "Title of the question before the first message of a temporary chat goes to Hermes Desktop, which is sent that message alone. hermesKeepsMessage is under it. The buttons say Send and Cancel.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "hermesKeepsMessage": "Hermes keeps the question and the answer in a session of its own until somebody deletes it there.",
+  "@hermesKeepsMessage": {
+    "description": "What becomes of a question in a temporary chat that Hermes answers. Alone under hermesKeepsTitle, or the last sentence after earlierMessagesMessage. A session is Hermes's word for a chat."
   },
   "terminalFileTooLongToCopy": "This file is too long to copy. Download it instead.",
   "@terminalFileTooLongToCopy": {
@@ -15011,5 +15050,13 @@
   "serverTakesFilesHttpsOnly": "This server only takes files at its https address. Change its address in Settings › Accounts › Addresses.",
   "@serverTakesFilesHttpsOnly": {
     "description": "Why a file was not sent: the Open WebUI server is saved with an http address and takes files only at its https one. In the message box, a channel, a note, Knowledge, a terminal or for a dictated recording. Name the pages as they are called in Settings."
+  },
+  "shortcutFocusMessageBox": "Go to Message Field",
+  "@shortcutFocusMessageBox": {
+    "description": "A keyboard shortcut's name in the system's list of shortcuts: puts the cursor in the message box."
+  },
+  "shortcutDictate": "Start or Stop Dictation",
+  "@shortcutDictate": {
+    "description": "A keyboard shortcut's name in the system's list of shortcuts: starts dictation, or stops it."
   }
 }

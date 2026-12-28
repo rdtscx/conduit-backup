@@ -778,6 +778,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
           ref.mounted ? ref.read(currentUserProvider2)?.id : null,
       notePagesServer: () => ref.read(notePagesServerProvider),
       serverAnswers: ref._serverAnswers,
+      onGone: () => letGoneNotesGo().ignore(),
       onDeleteRefused: (title) {
         if (!ref.mounted) return;
         requestPull(reason: 'note-delete-refused').ignore();
@@ -811,12 +812,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
               ref.mounted && identical(ref.read(appDatabaseProvider), db)
               ? ref.read(openWebUiAuthSessionEpochProvider)
               : null,
-          tell: (refusal, title) {
-            // An open folder's page reads no change of the database.
-            final chats = conversationsProvider.notifier;
-            ref.read(chats).refreshFolderConversations();
-            ref.read(hostChatChangeRefusedProvider)(refusal, title);
-          },
+          tell: (refusal, title) => _tellRefused(ref, refusal, title),
         ),
       ),
       NoteAdapter(pull: notePull, push: notePush),
@@ -1050,6 +1046,10 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     }
   }
 
+  /// The notes the server no longer has leave this device, asked for now that
+  /// one was found gone.
+  Future<void> letGoneNotesGo() => _whileOpen(() => _letGoneNotesGo(ref));
+
   /// Manual pull-to-refresh deletion reconcile (bypasses the 24h throttle) for
   /// both chats and notes. Safe to call ad hoc; no-op until db/client are ready.
   @override
@@ -1089,7 +1089,7 @@ class SyncEngine extends _$SyncEngine implements PrimarySync {
     }
     _readMissingChats(ref);
     try {
-      await _buildNoteReconcile(ref)?.run(ReconcileReason.manualRefresh);
+      await _reconcileNotes(ref, ReconcileReason.manualRefresh);
     } catch (error, stackTrace) {
       DebugLogger.error(
         'note-reconcile-manual-failed',

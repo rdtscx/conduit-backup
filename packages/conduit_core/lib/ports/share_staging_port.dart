@@ -20,10 +20,14 @@ abstract interface class ShareStagingPort {
   /// for a platform that never had one.
   Future<Directory?> nativeStagingRoot();
 
-  /// The app's cache directory, where the system's pickers put their copies,
-  /// or null when that is `Directory.systemTemp`. On Android it is not: that is
-  /// `code_cache`.
+  /// The app's cache directory, where the system's pickers put their copies and
+  /// the Android side what is shared with the app, or null when that is
+  /// `Directory.systemTemp`. On Android it is not: that is `code_cache`.
   Future<Directory?> cacheRoot();
+
+  /// The app's own storage, which the system doesn't empty: the files of
+  /// messages not sent yet lie there. Null where the host keeps none.
+  Future<Directory?> keptRoot();
 
   /// The host's implementation, installed once at startup.
   static ShareStagingPort hostDefault = const NoNativeShareStaging();
@@ -38,4 +42,7 @@ class NoNativeShareStaging implements ShareStagingPort {
 
   @override
   Future<Directory?> cacheRoot() async => null;
+
+  @override
+  Future<Directory?> keptRoot() async => null;
 }

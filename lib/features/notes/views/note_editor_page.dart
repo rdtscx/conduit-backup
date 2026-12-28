@@ -48,7 +48,9 @@ import 'package:conduit_core/features/notes/utils/note_page_data.dart';
 import 'package:conduit_core/features/sharing/providers/principal_lookup.dart';
 import 'package:conduit_core/features/workspace/models/workspace_common.dart'
     show WorkspacePrincipalType;
+import 'package:conduit_core/features/notes/utils/note_kept_text.dart';
 import 'package:conduit_core/features/notes/utils/note_persistence.dart';
+import 'package:conduit_core/services/worker_manager.dart';
 
 import '../utils/note_context_actions.dart';
 import '../utils/note_file_link_insertion.dart';
@@ -152,9 +154,19 @@ FleatherThemeData buildNoteEditorFleatherTheme(BuildContext context) {
       style: base,
       spacing: const VerticalSpacing(top: 0, bottom: 6),
     ),
+    // Fleather builds this one on the style around the page, where Flutter's
+    // own for text without a style applies.
     heading1: themedBlock(
       fallback.heading1,
-      style: heading(blockStyle(fallback.heading1.style)),
+      style: heading(
+        blockStyle(
+          TextStyle(
+            fontSize: fallback.heading1.style.fontSize,
+            height: fallback.heading1.style.height,
+            fontWeight: fallback.heading1.style.fontWeight,
+          ),
+        ),
+      ),
     ),
     heading2: themedBlock(
       fallback.heading2,
@@ -248,7 +260,9 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
   final FocusNode _contentFocusNode = FocusNode(debugLabel: 'note_content');
   final ScrollController _scrollController = ScrollController();
 
-  final _persistence = NoteEditorPersistence();
+  late final _persistence = NoteEditorPersistence(
+    worker: () => ref.read(workerManagerProvider),
+  );
   bool _isLoading = true;
   bool get _isSaving => _persistence.isSaving || _removingFile;
   bool _isGeneratingTitle = false;
@@ -281,6 +295,9 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
 
   /// The note isn't on the device, and its server was not reached for it.
   bool _loadNotReached = false;
+
+  /// Its server answered, but not with the note, nor that it is gone.
+  bool _loadFailed = false;
 
   /// The owner of a note shared read-only with this account, looked up by id
   /// when the note itself does not name them. [_ownerLookupFor] is the owner
@@ -405,6 +422,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
       attachments: _attachments,
       currentNote: () => _note,
       readDraft: _draftSnapshot,
+      kept: _persistence.kept,
       untitledTitle: () => AppLocalizations.of(context)!.untitled,
       isOpen: () => mounted,
       hasUnsavedChanges: () => _persistence.dirty,
@@ -430,6 +448,15 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
             });
           },
       onFailure: () => _showError(AppLocalizations.of(context)!.errorMessage),
+      onLeft: _showCopyLeft,
+      onGone: () => AdaptiveSnackBar.show(
+        context,
+        message: AppLocalizations.of(context)!.noteRecovered,
+        type: AdaptiveSnackBarType.info,
+      ),
+      textUnsaved: () => _contentMarkdown != _persistence.savedMarkdown,
+      onNothingLeft: () =>
+          setState(() => _persistence.settle(_titleController.text)),
     )..start();
     _loadNote();
     _titleController.addListener(_onContentChanged);
@@ -602,6 +629,37 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
         );
       });
     }
+  }
+
+  /// Goes on in [copy], what is left of the note shown, deleted elsewhere. A
+  /// copy of other pages says something else: false with unsaved text then,
+  /// which has no place in it.
+  bool _showCopyLeft(Note copy) {
+    final stored = _pageMarkdown(copy);
+    final same = sameNoteText(stored, _persistence.savedMarkdown);
+    final unsaved = _persistence.dirty;
+    if (!same && unsaved) return false;
+    setState(() {
+      if (_titleController.text == _note?.title) {
+        _titleController.text = copy.title;
+      }
+      _note = copy;
+      _pageId = kNoteMainPageId;
+      _linkBase = stored;
+      if (!same) {
+        _dropDictation();
+        _installContentDocument(noteDocumentFromMarkdown(stored));
+        _updateWordCount();
+      }
+      _persistence.recovered(
+        same ? _persistence.savedMarkdown : _contentMarkdown,
+        title: copy.title,
+        stored: stored,
+        edited: unsaved,
+      );
+      if (!unsaved) _persistence.cancel();
+    });
+    return true;
   }
 
   /// Puts a card for each file the stored [note] gained on the page shown
@@ -785,6 +843,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
     setState(() {
       _isLoading = true;
       _loadNotReached = false;
+      _loadFailed = false;
     });
 
     try {
@@ -806,11 +865,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
           return;
         }
         if (note == null) {
-          setState(() {
-            _isLoading = false;
-            _loadNotReached = !ref.read(isOnlineProvider);
-          });
-          return;
+          return _showNoNote(reached: ref.read(isOnlineProvider));
         }
         setState(() {
           _note = note;
@@ -841,19 +896,30 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
           });
           return;
         }
-        if (noteServerNotReached(e)) {
-          setState(() {
-            _isLoading = false;
-            _loadNotReached = true;
-          });
-          return;
-        }
-        setState(() => _isLoading = false);
-        // The page itself says that the note is gone.
-        if (e is DioException && e.response?.statusCode == 404) return;
-        _showError(AppLocalizations.of(context)!.errorMessage);
+        if (noteServerNotReached(e)) return _showNoNote(reached: false);
+        final gone =
+            e is DioException && e.response?.statusCode == 404 ||
+            await noteDeletedHere(ref.read(appDatabaseProvider), widget.noteId);
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _loadFailed = !gone;
+        });
       }
     }
+  }
+
+  /// There is no note to show. With its server not [reached] it may be there
+  /// all the same, unless it was deleted here.
+  Future<void> _showNoNote({required bool reached}) async {
+    final gone =
+        reached ||
+        await noteDeletedHere(ref.read(appDatabaseProvider), widget.noteId);
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      _loadNotReached = !gone;
+    });
   }
 
   Future<Note?> _readNoteById(String noteId) {
@@ -1017,6 +1083,9 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
       });
       if (result == NoteSaveResult.sessionChanged) {
         _showError(AppLocalizations.of(context)!.noteSessionChangedNotice);
+      }
+      if (result == NoteSaveResult.failed) {
+        await _recovery.followGone(_recoverySession);
       }
     } catch (error, stackTrace) {
       _logFailure('note-save-failed', error, stackTrace);
@@ -2580,6 +2649,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
     String currentId() => _note?.id ?? widget.noteId;
     var id = currentId();
     var resolvedId = id;
+    final written = _contentMarkdown != _persistence.savedMarkdown;
     try {
       final refreshed = await _persistence.refresh(
         hadDraft:
@@ -2600,7 +2670,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
         },
         recover: () {
           setState(() {});
-          return _recovery.recover(_recoverySession);
+          return _recovery.followGone(_recoverySession, written: written);
         },
         publish: (stored) {
           ref.invalidate(noteByIdProvider(id));
@@ -3145,6 +3215,8 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage> {
         ? l10n.noteSessionChangedNotice
         : _loadNotReached
         ? l10n.noteNotOnDevice
+        : _loadFailed
+        ? l10n.errorMessage
         : l10n.noteNotFound;
     return Center(
       child: Padding(

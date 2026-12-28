@@ -90,6 +90,8 @@ import 'package:conduit_core/database/database_manager.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/services/openwebui_answer_error.dart';
 import 'package:conduit_core/services/shown_answers.dart';
+import 'package:conduit_core/features/chat/read_aloud/finished_answer_reading.dart'
+    show finishedAnswerReadersProvider;
 import 'package:conduit_core/features/chat/services/openwebui_session_request.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_answering_providers.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_model_providers.dart'
@@ -133,12 +135,17 @@ import 'package:conduit_core/providers/account_change_chats.dart'
     show
         ChatOwner,
         asAskedNext,
+        asHermesAskedNext,
         asItsOwners,
         asTheAccounts,
         asToldBefore,
         asToldTo,
+        asToldToHermes,
+        chatOwnerOf,
         connectionTold,
+        hermesTold,
         isAskedNext,
+        keptByHermes,
         toldConnectionOf;
 import 'package:conduit_core/providers/answering_chats.dart';
 import 'package:conduit_core/providers/app_providers.dart';

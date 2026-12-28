@@ -881,6 +881,9 @@ abstract final class ConduitMethods {
   /// An embed's page. `rpc.invalidParams` for an MCP App, or for no page.
   static const String embedsDocument = 'embeds.document';
 
+  /// A file's text as a page: HTML a model wrote, say.
+  static const String embedsHtmlFile = 'embeds.htmlFile';
+
   static const String embedsArtifact = 'embeds.artifact';
   static const String embedsArtifactMessage = 'embeds.artifactMessage';
 
@@ -2103,7 +2106,7 @@ abstract final class ConduitMethods {
 
   /// Every namespace the protocol reserves. A method outside these prefixes
   /// is a typo, and the daemon's fallback handler says so.
-  static const Set<String> reservedPrefixes = reservedMethodPrefixes;
+  static const Set<String> reservedPrefixes = ReservedMethodPrefixes.all;
 
   /// Whether [method] sits in a namespace this protocol version defines.
   static bool isReserved(String method) =>
