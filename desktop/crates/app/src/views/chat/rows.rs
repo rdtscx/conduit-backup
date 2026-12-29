@@ -48,10 +48,12 @@ use super::pace::Pace;
 use crate::copy_turn::CopyTurn;
 use crate::l10n::ActiveL10n as _;
 use crate::stores::chat::{
-    AnswerGroup, ChatAction, ChatStore, Role as MessageRole, RowItem, shows, words_of,
+    AnswerGroup, ChatAction, ChatStore, CompareColumn, Role as MessageRole, RowItem, shows,
+    words_of,
 };
 use crate::stores::composer::ComposerStore;
 use crate::views::chat_pane::ChatPane;
+use crate::views::proxy_sign_in_again::Way;
 use crate::views::quick_ask::QuickAskView;
 use queued::{QueuedAction, queued_actions, queued_said};
 pub use queued::{queued_announcement, queued_words};
@@ -107,6 +109,26 @@ impl RowSink {
         }
     }
 
+    /// The window's stores.
+    pub fn stores(&self, cx: &App) -> Option<crate::stores::Stores> {
+        match self {
+            Self::Pane(p) => Some(p.upgrade()?.read(cx).stores().clone()),
+            Self::QuickAsk(q) => Some(q.upgrade()?.read(cx).stores().clone()),
+            Self::None => None,
+        }
+    }
+
+    /// Whether `store`'s chat is the one open there.
+    pub fn has_open(&self, store: &WeakEntity<ChatStore>, cx: &App) -> bool {
+        match self {
+            Self::Pane(p) => p.upgrade().is_some_and(|p| p.read(cx).has_open(store, cx)),
+            Self::QuickAsk(q) => q.upgrade().is_some_and(|q| {
+                (q.read(cx).chat.as_ref()).is_some_and(|chat| chat.store.downgrade() == *store)
+            }),
+            Self::None => false,
+        }
+    }
+
     /// Sends `text`, a follow-up question, alone: what the composer holds stays
     /// for the person's own next message.
     pub fn send(&self, text: String, window: &mut Window, cx: &mut App) {
@@ -119,6 +141,23 @@ impl RowSink {
             }
             Self::None => {}
         }
+    }
+
+    /// [`Self::send`], or nothing at all where it can't go out now. What it gives
+    /// says whether the chat took it.
+    pub fn send_alone(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui_kit::Task<bool>> {
+        match self {
+            Self::Pane(p) => p.update(cx, |p, cx| p.send_alone(text, window, cx)),
+            Self::QuickAsk(q) => q.update(cx, |q, cx| q.send_alone(text, window, cx)),
+            Self::None => return None,
+        }
+        .ok()
+        .flatten()
     }
 }
 
@@ -185,8 +224,10 @@ impl RowHost {
 /// Per-row flags from the chat.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowFlags {
-    /// Edit, regenerate and rate apply (a stored chat, nothing streaming).
+    /// Edit and rate apply (a stored chat, nothing streaming).
     pub can_branch: bool,
+    /// Regenerate applies (a temporary chat too, nothing streaming).
+    pub can_run_again: bool,
     /// Follow-ups are offered (never in a read-only chat).
     pub can_follow_up: bool,
     /// What the chat offers (fork, delete, merge, branch, ...).
@@ -201,6 +242,8 @@ pub struct RowFlags {
     /// A Hermes session's chat: its answers are not rated, nor run again
     /// with another model (the agent is the model).
     pub hermes: bool,
+    /// A card can sign in to the Hermes in use; else it opens its settings.
+    pub hermes_sign_in: bool,
     /// A coding agent answers the chat (`ComposerOptions.agentChat`): Open
     /// WebUI takes only a new message at its end, so no answer is run
     /// again (Regenerate, Retry) and no message is edited.
@@ -715,7 +758,7 @@ pub fn drawn_texts(item: &RowItem) -> Vec<(String, String)> {
     };
     let mut out = vec![];
     if item.role == crate::stores::chat::Role::User {
-        out.push((format!("user-{}", item.key), shown_mentions(&item.text)));
+        out.push((format!("user-{}", item.key), item.shown().to_string()));
         return out;
     }
     fields(&item.blocks, &item.key, &mut out);
@@ -728,38 +771,12 @@ pub fn drawn_texts(item: &RowItem) -> Vec<(String, String)> {
     out
 }
 
-pub fn shown_mentions(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        let token = tail.find('>').and_then(|end| {
-            let inner = &tail[1..end];
-            let (head, label) = inner.split_once('|')?;
-            let sigil = if let Some(id) = head.strip_prefix('$') {
-                (!id.is_empty()).then_some('$')
-            } else {
-                let kind = head.strip_prefix('@')?;
-                let (t, id) = kind.split_once(':')?;
-                (t.len() == 1 && t.chars().all(|c| c.is_ascii_uppercase()) && !id.is_empty())
-                    .then_some('@')
-            }?;
-            (!label.is_empty() && !label.contains('<')).then(|| (format!("{sigil}{label}"), end))
-        });
-        match token {
-            Some((shown, end)) => {
-                out.push_str(&shown);
-                rest = &tail[end + 1..];
-            }
-            None => {
-                out.push('<');
-                rest = &tail[1..];
-            }
-        }
+impl RowItem {
+    /// A question's text as it is drawn: the names of the models and skills
+    /// picked in it, as the core gives them. Edit takes [`Self::text`].
+    pub fn shown(&self) -> &str {
+        self.shown_text.as_deref().unwrap_or(&self.text)
     }
-    out.push_str(rest);
-    out
 }
 
 // ── Answers ────────────────────────────────────────────────────────────────
@@ -818,6 +835,8 @@ pub struct AssistantRow {
     /// goes on from: the row's own actions (which act on that answer) wait
     /// for its tab.
     tab_off_current: bool,
+    /// The charts and diagrams it draws.
+    pub(super) drawings: super::visualization::row::Drawings,
     /// Rich content in the answer, by its place (kept across frames, so
     /// an opened page stays open).
     embeds: HashMap<String, Entity<super::embed::EmbedView>>,
@@ -850,6 +869,38 @@ struct ColumnOf {
     version: (usize, usize),
     /// One of the row's answers is still being written: its own actions wait.
     row_writes: bool,
+}
+
+/// The row `col` of the comparison `item` is drawn as, and its flags, in a row
+/// drawn with `flags`.
+fn column_row(
+    item: &RowItem,
+    col: &CompareColumn,
+    flags: &RowFlags,
+) -> (RowItem, RowFlags, ColumnOf) {
+    let row = RowItem {
+        key: col.answer_id.clone(),
+        role: MessageRole::Assistant,
+        text: col.text.clone(),
+        blocks: col.blocks.clone(),
+        open_web_ui_links: col.open_web_ui_links,
+        model: col.model.clone(),
+        model_name: col.model_name.clone(),
+        streaming: col.streaming,
+        stored: item.stored,
+        runs_again: col.runs_again(item),
+        ..Default::default()
+    };
+    let mut flags = flags.clone();
+    flags.can_follow_up = false;
+    let of = ColumnOf {
+        current: col.current,
+        message: item.key.clone(),
+        versions: col.versions.clone(),
+        version: col.version,
+        row_writes: item.streaming,
+    };
+    (row, flags, of)
 }
 
 /// The least width a Compare Models column is drawn at side by side; with
@@ -907,6 +958,7 @@ impl AssistantRow {
             compare_shown: None,
             tab_off_current: false,
             embeds: HashMap::new(),
+            drawings: Default::default(),
             places: HashMap::new(),
             revealing_until: None,
             selection_now: None,
@@ -1104,6 +1156,7 @@ impl AssistantRow {
         // its own until it has faded.
         let keep = super::blocks::embed_ids(&self.item.blocks);
         self.embeds.retain(|id, _| keep.contains(id));
+        self.drawings.keep(&self.item, self.leaving.is_some());
         cx.notify();
     }
 
@@ -1499,28 +1552,7 @@ impl AssistantRow {
         let r = cx.conduit().roles;
         let mut next = vec![];
         for col in &item.columns {
-            let col_item = RowItem {
-                key: col.answer_id.clone(),
-                role: MessageRole::Assistant,
-                text: col.text.clone(),
-                blocks: col.blocks.clone(),
-                open_web_ui_links: col.open_web_ui_links,
-                model: col.model.clone(),
-                model_name: col.model_name.clone(),
-                streaming: col.streaming,
-                stored: item.stored,
-                runs_again: col.runs_again(item),
-                ..Default::default()
-            };
-            let mut flags = self.flags.clone();
-            flags.can_follow_up = false;
-            let of = ColumnOf {
-                current: col.current,
-                message: item.key.clone(),
-                versions: col.versions.clone(),
-                version: col.version,
-                row_writes: item.streaming,
-            };
+            let (col_item, flags, of) = column_row(item, col, &self.flags);
             let view = match self.compare.iter().find(|(id, _)| *id == col.answer_id) {
                 Some((_, view)) => {
                     view.update(cx, |row, cx| {
@@ -1979,7 +2011,8 @@ impl AssistantRow {
                 Some(group) => Some(self.section_group(group, &run, window, cx)),
                 None => self.render_block(i, n, block, window, cx),
             };
-            parts.extend(el.map(|el| (is_activity(block.kind), el)));
+            let activity = is_activity(block.kind) && !super::visualization::row::drawn_in(block);
+            parts.extend(el.map(|el| (activity, el)));
         }
         let mut body: Vec<AnyElement> = group_activity(parts);
         // A comparison's columns are built once the row's own actions are,
@@ -2433,7 +2466,8 @@ impl AssistantRow {
         let r = t.roles;
         let m = t.metrics;
         let state = crate::stores::chat::QueuedState::of(queued);
-        let (title, message) = queued_words(state, &l10n);
+        let way = Way::now(cx);
+        let (title, message) = queued_words(state, &l10n, way);
         let glyph = match state {
             crate::stores::chat::QueuedState::Failed { .. }
             | crate::stores::chat::QueuedState::ParentGone => IconName::CircleAlert,
@@ -2463,7 +2497,7 @@ impl AssistantRow {
             }
             b.into_any_element()
         };
-        let buttons: Vec<AnyElement> = queued_actions(state, queued.reasoning_effort_rejected)
+        let buttons: Vec<AnyElement> = queued_actions(state, queued.reasoning_effort_rejected, way)
             .into_iter()
             .map(|action| match action {
                 QueuedAction::Retry => button(
@@ -2474,9 +2508,15 @@ impl AssistantRow {
                 ),
                 QueuedAction::SignInToProxy => button(
                     "proxy",
-                    l10n.proxy_auth_sign_in_again(),
+                    way.button(&l10n),
                     None,
                     QueuedAction::SignInToProxy,
+                ),
+                QueuedAction::ServerSettings => button(
+                    "server-settings",
+                    way.button(&l10n),
+                    None,
+                    QueuedAction::ServerSettings,
                 ),
                 QueuedAction::RetryWithout => button(
                     "retry-without",
@@ -2943,7 +2983,7 @@ impl UserRow {
         if !self.item.server_rows.is_empty() {
             return String::new();
         }
-        shown_mentions(&self.item.text)
+        self.item.shown().to_string()
     }
 
     /// Find in Chat's matches in the text (byte ranges), painted behind it.
@@ -3136,19 +3176,21 @@ impl Render for UserRow {
                 .track_focus(&row_focus);
         }
         let interface = self.flags.interface.clone();
-        let you = your_name(&interface, &l10n, cx);
+        let author = item.author.clone();
+        let you = author.unwrap_or_else(|| your_name(&interface, &l10n, cx));
         let rtl = reads_right_to_left(interface.chat_direction, &item.text);
         let bubbles = interface.chat_bubble;
         let held = item.held.then(|| l10n.desktop_held_message_waiting());
         let label = match &held {
-            Some(waiting) => format!("{you}: {}. {waiting}", shown_mentions(&item.text)),
-            None => format!("{you}: {}", shown_mentions(&item.text)),
+            Some(waiting) => format!("{you}: {}. {waiting}", item.shown()),
+            None => format!("{you}: {}", item.shown()),
         };
         let files = (!item.files.is_empty()).then(|| {
+            let chat = self.host.chat_id(cx);
             file_list(
                 &format!("user-{key}"),
                 &item.files,
-                self.host.server_id.as_deref(),
+                self.host.files_of(&chat),
                 &l10n,
                 &t,
                 window,
@@ -3251,7 +3293,7 @@ impl Render for UserRow {
         self.actions_focus = Some(actions_focus.clone());
         let visible = self.hovered || actions_focus.contains_focused(window, cx);
         let pane = self.host.pane.clone();
-        let copy_value = shown_mentions(&item.text);
+        let copy_value = item.shown().to_string();
         let this = cx.entity().downgrade();
         // Copy and Edit show beside the bubble, at its leading edge, on
         // hover (and while Tab has one): they take no height, so a question
@@ -3337,14 +3379,14 @@ impl Render for UserRow {
             .version
             .filter(|_| item.stored)
             .map(|(shown, total)| version_pager(&key, shown, total, &self.host, &item, &t, &l10n));
-        let shown = shown_mentions(&item.text);
+        let shown = item.shown().to_string();
         // Markdown (Render Markdown in Your Messages) except while Find
         // paints its matches on the text as drawn.
         let text: Option<AnyElement> = (!item.text.is_empty()).then(|| {
             if interface.render_markdown_in_user_messages && self.find.is_empty() {
                 let state = self.markdown_state(&shown, cx);
-                super::markdown::chat_text(&state, SharedString::from(format!("user-{key}")))
-                    .into_any_element()
+                let key = SharedString::from(format!("user-{key}"));
+                super::markdown::chat_question_text(&state, key, bubbles).into_any_element()
             } else {
                 gpui_kit::StyledText::new(SharedString::from(shown.clone()))
                     .with_highlights(self.find.iter().map(|(range, fill)| {
@@ -3404,9 +3446,17 @@ impl Render for UserRow {
                 cx,
             )
         });
+        let name = div()
+            .id(ElementId::Name(format!("question-author-{key}").into()))
+            .text_size(px(m.small))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(r.text_subtle)
+            .child(SharedString::from(you.clone()));
         let article = article.children(summary).children(files);
         let article = if bubbles {
-            article.child(
+            // Only somebody else's needs a name there.
+            let name = item.author.is_some().then(|| name.px(px(BUBBLE_PADDING_X)));
+            article.children(name).child(
                 div()
                     .w_full()
                     .flex()
@@ -3431,14 +3481,7 @@ impl Render for UserRow {
                         .when(rtl, |d| d.flex_row_reverse())
                         .items_center()
                         .gap(px(6.))
-                        .child(
-                            div()
-                                .id(ElementId::Name(format!("question-author-{key}").into()))
-                                .text_size(px(m.small))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(r.text_subtle)
-                                .child(SharedString::from(you.clone())),
-                        )
+                        .child(name)
                         .child(actions),
                 )
                 .children(body)
@@ -3675,47 +3718,6 @@ mod activity_tests {
         assert!(!regenerate_with_offered(&models(&[]), None));
     }
 
-    /// A request refused because the message it follows is gone offers only
-    /// Remove, and says nothing of a Retry; any other failure keeps Retry.
-    #[test]
-    fn a_request_whose_parent_is_gone_offers_only_remove() {
-        use crate::stores::chat::QueuedState as Q;
-        let l10n = crate::l10n::L10n::new("en");
-        let gone = conduit_protocol::QueuedCompletionDto {
-            failed: true,
-            parent_gone: true,
-            ..Default::default()
-        };
-        assert_eq!(Q::of(&gone), Q::ParentGone);
-        assert_eq!(
-            queued_actions(Q::ParentGone, true),
-            vec![QueuedAction::Remove]
-        );
-        let (title, message) = queued_words(Q::ParentGone, &l10n);
-        assert_eq!(title, l10n.chat_queued_failed_title());
-        assert!(message.is_empty());
-        assert_eq!(
-            queued_announcement(Q::ParentGone, &l10n).0,
-            format!("{title}.")
-        );
-        assert_eq!(
-            queued_actions(Q::ProxySignIn, false),
-            vec![QueuedAction::SignInToProxy, QueuedAction::Remove]
-        );
-        let failed = Q::Failed {
-            settings_unread: false,
-            not_allowed: false,
-        };
-        assert_eq!(
-            queued_actions(failed, true),
-            vec![
-                QueuedAction::Retry,
-                QueuedAction::RetryWithout,
-                QueuedAction::Remove
-            ]
-        );
-    }
-
     /// While the arrows' version is on its way to being the one the chat
     /// goes on from, the More menu's rating items name that version, the
     /// answer on screen.
@@ -3804,14 +3806,13 @@ mod activity_tests {
             ..empty_block(MessageBlockKind::Text)
         };
         let flags = RowFlags {
-            can_branch: true,
             can_follow_up: true,
             abilities: conduit_protocol::ChatAbilities {
                 branch: true,
                 ..Default::default()
             },
             notes: true,
-            ..Default::default()
+            ..RowFlags::own_chat()
         };
         let plain = answer(vec![text("Fire it at cone 6.")], "Fire it at cone 6.");
         let offered = AnswerActions::of(&plain, &flags, true, &l10n).available;
@@ -3868,13 +3869,12 @@ mod activity_tests {
             ..empty_block(MessageBlockKind::Text)
         };
         let flags = RowFlags {
-            can_branch: true,
             abilities: conduit_protocol::ChatAbilities {
                 branch: true,
                 continue_response: true,
                 ..Default::default()
             },
-            ..Default::default()
+            ..RowFlags::own_chat()
         };
         let offers = |item: &RowItem, flags: &RowFlags| {
             AnswerActions::of(item, flags, true, &l10n)
@@ -3998,14 +3998,13 @@ mod activity_tests {
         }
         // The same columns in the account's own chat do offer them.
         let mine = RowFlags {
-            can_branch: true,
             abilities: conduit_protocol::ChatAbilities {
                 branch: true,
                 rate: true,
                 stop_answer: true,
                 ..Default::default()
             },
-            ..Default::default()
+            ..RowFlags::own_chat()
         };
         let other = ColumnOf {
             current: false,
@@ -4031,6 +4030,7 @@ mod activity_tests {
     fn find_reads_a_question_as_its_bubble_shows_it() {
         let mut item = answer(vec![], "Ask <@U:u-1|Riley> about bread");
         item.role = MessageRole::User;
+        item.shown_text = Some("Ask @Riley about bread".into());
         let host = RowHost {
             store: WeakEntity::new_invalid(),
             pane: RowSink::None,
@@ -4048,13 +4048,12 @@ mod activity_tests {
         use MessageAction as A;
         let l10n = crate::l10n::L10n::new("en");
         let flags = RowFlags {
-            can_branch: true,
             can_follow_up: true,
             abilities: conduit_protocol::ChatAbilities {
                 rate: true,
                 ..Default::default()
             },
-            ..Default::default()
+            ..RowFlags::own_chat()
         };
         let error = conduit_protocol::MessageBlockDto {
             error: Some("The tide service did not answer in time.".into()),
@@ -4151,7 +4150,6 @@ mod activity_tests {
         item.columns = vec![Default::default(), Default::default()];
         item.mergeable = vec!["a".into(), "b".into()];
         let flags = RowFlags {
-            can_branch: true,
             can_follow_up: true,
             abilities: conduit_protocol::ChatAbilities {
                 fork: true,
@@ -4159,7 +4157,7 @@ mod activity_tests {
                 delete_messages: true,
                 ..Default::default()
             },
-            ..Default::default()
+            ..RowFlags::own_chat()
         };
         let all = vec![
             A::Copy,
@@ -4235,7 +4233,7 @@ pub mod rhythm {
     pub const AFTER_LIST: f32 = TURN_GAP - QUESTION_TOP - 6.;
 }
 
-mod again;
+pub mod again;
 mod hover;
 pub mod queued;
 mod row_view;

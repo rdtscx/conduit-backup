@@ -16,11 +16,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::stores::media::Tile;
 use conduit_daemon::http::HttpClient;
 use conduit_daemon::runtime;
 use conduit_protocol::NoticeLevel;
 use gpui_kit::{
-    App, Asset, Global, Image, ImageCacheError, ImageFormat, RenderImage, Task, Window,
+    App, AppContext as _, Asset, Global, Image, ImageCacheError, ImageFormat, RenderImage, Task,
+    Window,
 };
 
 /// What file loads need: set by the connection store.
@@ -34,12 +36,31 @@ pub struct FileAccess {
 
 impl Global for FileAccess {}
 
-/// A file on the active account's server.
+/// A file on the active account's server, or a picture that a chat holds itself
+/// ([`FileRef::in_chat`]).
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct FileRef {
     /// The active account's id (its `ServerSummary.id`).
     pub server_id: String,
     pub file_id: String,
+}
+
+/// Begins the `server_id` of a chat's own picture: no account's id does.
+const IN_CHAT: &str = "chat:";
+
+impl FileRef {
+    /// Chat `chat`'s own picture `name` (`ChatFileDto::in_chat`).
+    pub fn in_chat(chat: &str, name: &str) -> Self {
+        Self {
+            server_id: format!("{IN_CHAT}{chat}"),
+            file_id: name.to_string(),
+        }
+    }
+
+    /// The chat that holds it, when it is one's own picture.
+    pub fn chat(&self) -> Option<&str> {
+        self.server_id.strip_prefix(IN_CHAT)
+    }
 }
 
 /// A channel message's file as a message's files list draws it: a file the
@@ -51,6 +72,7 @@ pub fn channel_file(f: &conduit_protocol::ChannelFileDto) -> conduit_protocol::C
         image: f.image,
         content_type: f.content_type.clone(),
         data_url: None,
+        in_chat: None,
         library_kind: None,
         terminal: None,
     }
@@ -99,12 +121,29 @@ fn sniff(b: &[u8]) -> Option<ImageFormat> {
 }
 
 /// Fetches `file` on the daemon's tokio runtime; any executor can await it.
-async fn fetch(http: HttpClient, file: FileRef) -> Result<(Vec<u8>, String), String> {
+/// A picture that only this window has is taken as this is called, not once it is
+/// awaited: its message may let go of it by then.
+fn fetch(
+    http: HttpClient,
+    file: FileRef,
+) -> impl std::future::Future<Output = Result<(Vec<u8>, String), String>> + Send + 'static {
+    let held = super::held_pictures::read(&file);
+    async move {
+        match held {
+            Some(bytes) => Ok((bytes.to_vec(), String::new())),
+            None => download(http, file).await,
+        }
+    }
+}
+
+async fn download(http: HttpClient, file: FileRef) -> Result<(Vec<u8>, String), String> {
     let (tx, rx) = futures::channel::oneshot::channel();
     runtime::shared().spawn(async move {
-        let result = http
-            .file(&file.server_id, &file.file_id)
-            .await
+        let read = match file.chat() {
+            Some(chat) => http.chat_picture(chat, &file.file_id).await,
+            None => http.file(&file.server_id, &file.file_id).await,
+        };
+        let result = read
             .map(|f| (f.bytes.to_vec(), f.content_type))
             .map_err(|e| e.to_string());
         let _ = tx.send(result);
@@ -119,36 +158,58 @@ pub enum DaemonFileImage {}
 impl Asset for DaemonFileImage {
     /// The daemon's port (a new daemon refetches) and the file.
     type Source = (u16, FileRef);
-    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+    type Output = Result<Tile, ImageCacheError>;
 
     fn load(
         (_, file): Self::Source,
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
-        let http = cx.try_global::<FileAccess>().and_then(|a| a.http.clone());
-        let renderer = cx.svg_renderer();
-        async move {
-            let id = file.file_id.clone();
-            let fetched = async {
-                let http = http.ok_or_else(|| "the daemon is not running".to_string())?;
-                let (bytes, content_type) = fetch(http, file).await?;
-                let format = image_format(&content_type, &bytes)
-                    .ok_or_else(|| format!("not an image ({content_type})"))?;
-                Ok::<_, String>(Image::from_bytes(format, bytes))
-            }
-            .await;
-            // The decoder's own error is kept (an SVG from outside the app
-            // is told apart by it: the tile offers Open in Browser).
-            let result = match fetched {
-                Ok(image) => crate::stores::media::decode_picture(&image, renderer),
-                Err(m) => Err(anyhow::anyhow!(m)),
-            };
-            if let Err(e) = &result {
-                log::warn!("image {id}: {e}");
-            }
-            result.map_err(|e| ImageCacheError::Other(Arc::new(e)))
-        }
+        let tile = read_picture(file, crate::stores::media::decode_tile, cx);
+        async move { tile.await.map_err(|e| ImageCacheError::Other(Arc::new(e))) }
     }
+}
+
+/// `file` fetched and decoded by `decode`, off the main thread.
+fn read_picture<T: Send + 'static>(
+    file: FileRef,
+    decode: fn(&Image, gpui_kit::SvgRenderer) -> anyhow::Result<T>,
+    cx: &App,
+) -> impl std::future::Future<Output = anyhow::Result<T>> + Send + 'static {
+    let http = cx.try_global::<FileAccess>().and_then(|a| a.http.clone());
+    let renderer = cx.svg_renderer();
+    let id = match file.chat() {
+        Some(_) => "in a chat".to_string(),
+        None => file.file_id.clone(),
+    };
+    let read = http.map(|http| fetch(http, file));
+    async move {
+        let fetched = async {
+            let read = read.ok_or_else(|| "the daemon is not running".to_string())?;
+            let (bytes, content_type) = read.await?;
+            let format = image_format(&content_type, &bytes)
+                .ok_or_else(|| format!("not an image ({content_type})"))?;
+            Ok::<_, String>(Image::from_bytes(format, bytes))
+        }
+        .await;
+        // The decoder's own error is kept (an SVG from outside the app
+        // is told apart by it: the tile offers Open in Browser).
+        let result = match fetched {
+            Ok(image) => decode(&image, renderer),
+            Err(m) => Err(anyhow::anyhow!(m)),
+        };
+        if let Err(e) = &result {
+            log::warn!("image {id}: {e}");
+        }
+        result
+    }
+}
+
+/// The whole of `file`'s picture, for a view that lets go of it itself;
+/// `None` while the daemon is down.
+pub fn whole_picture(file: FileRef, cx: &App) -> Option<Task<anyhow::Result<Arc<RenderImage>>>> {
+    cx.try_global::<FileAccess>().and_then(|a| a.port)?;
+    let picture = read_picture(file, crate::stores::media::decode_picture, cx);
+    Some(cx.background_spawn(picture))
 }
 
 /// A model's profile image on the active account's server.
@@ -190,7 +251,8 @@ impl Asset for DaemonModelImage {
                     .unwrap_or_else(|_| Err("the download was dropped".into()))?;
                 let format = image_format(&content_type, &bytes)
                     .ok_or_else(|| format!("not an image ({content_type})"))?;
-                crate::stores::media::decode_picture(&Image::from_bytes(format, bytes), renderer)
+                crate::stores::media::decode_tile(&Image::from_bytes(format, bytes), renderer)
+                    .map(|tile| tile.render)
                     .map_err(|e| e.to_string())
             }
             .await;
@@ -223,13 +285,13 @@ pub fn forget_model_image(model: &ModelImageRef, cx: &mut App) {
 }
 
 /// Where `file`'s image is: `None` while it loads (or the daemon is down),
-/// then the decoded image or why it failed. Asking starts the load, and the
+/// then the picture as a chat draws it or why it failed. Asking starts the load, and the
 /// calling view is drawn again when it ends.
 pub fn file_image_state(
     file: &FileRef,
     window: &mut Window,
     cx: &mut App,
-) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+) -> Option<Result<Tile, ImageCacheError>> {
     let port = cx.try_global::<FileAccess>().and_then(|a| a.port)?;
     window.use_asset::<DaemonFileImage>(&(port, file.clone()), cx)
 }
@@ -302,8 +364,9 @@ pub fn read_file(file: FileRef, cx: &App) -> Task<Result<Vec<u8>, String>> {
     let Some(http) = http else {
         return Task::ready(Err("the daemon is not running".into()));
     };
+    let read = fetch(http, file);
     cx.background_executor()
-        .spawn(async move { fetch(http, file).await.map(|(bytes, _)| bytes) })
+        .spawn(async move { read.await.map(|(bytes, _)| bytes) })
 }
 
 /// Downloads `file` into the staging directory (the image viewer's Share
@@ -315,11 +378,12 @@ pub fn stage_file(file: FileRef, name: &str, cx: &mut App) -> Task<Result<PathBu
         return Task::ready(Err("the daemon is not running".into()));
     };
     let path = staged_path(&staging, &file, name);
+    let read = fetch(http, file);
     cx.spawn(async move |cx| {
         if path.is_file() {
             return Ok(path);
         }
-        let (bytes, _) = fetch(http, file).await?;
+        let (bytes, _) = read.await?;
         let target = path.clone();
         cx.background_executor()
             .spawn(async move { write_staged(&target, &bytes) })
@@ -484,8 +548,9 @@ pub fn open_attachment(
         return Task::ready(Err("the daemon is not running".into()));
     };
     let path = staged_path(&staging, &file, name);
+    let read = fetch(http, file);
     cx.spawn(async move |cx| {
-        let (bytes, _) = fetch(http, file).await?;
+        let (bytes, _) = read.await?;
         let target = path.clone();
         cx.background_executor()
             .spawn(async move { write_staged(&target, &bytes) })

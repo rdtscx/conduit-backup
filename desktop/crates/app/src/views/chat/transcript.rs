@@ -58,6 +58,8 @@ use super::rows::{RowFlags, RowHost, RowView};
 use super::time_line::{TimeLines, under_its_time};
 use crate::l10n::ActiveL10n as _;
 use crate::stores::chat::{ChatStore, ChatStoreEvent, Role as ChatRole, Row};
+use crate::stores::hermes_admin::HermesAdminStore;
+use crate::views::hermes_sign_in;
 
 struct Citation {
     key: String,
@@ -149,7 +151,7 @@ struct AnswerPin {
 }
 
 pub struct Transcript {
-    store: Entity<ChatStore>,
+    pub(super) store: Entity<ChatStore>,
     host: RowHost,
     list: ListState,
     keys: Vec<String>,
@@ -211,6 +213,8 @@ pub struct Transcript {
     /// Settings › Chat › Message Actions: the actions shown under each
     /// answer, in order, or `None` for Automatic.
     action_prefs: Option<Vec<String>>,
+    /// As [`RowFlags::hermes_sign_in`].
+    hermes_sign_in: bool,
     /// The answer being read aloud (its shown version's id).
     reading: Option<String>,
     /// Its sentence and word, marked in place.
@@ -222,6 +226,8 @@ pub struct Transcript {
     citation_hover: Option<gpui_kit::Task<()>>,
     /// The pointer is over the preview.
     citation_preview_hovered: bool,
+    /// The chat is being read, and whether that takes long enough to say so.
+    opening: Option<Opening>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -276,6 +282,15 @@ const COMPOSER_FADE: f32 = 36.;
 /// long a preview opened that way stays once the pointer has left.
 const CITATION_HOVER_MS: u64 = 450;
 const CITATION_LEAVE_MS: u64 = 250;
+
+/// Most chats are there at once: the loading mark waits this long, so as not
+/// to flash.
+const OPENING_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+
+enum Opening {
+    Waiting { _timer: gpui_kit::Task<()> },
+    Shown,
+}
 
 /// The citation popover's width, and its tail's height.
 const POPOVER_WIDTH: f32 = 320.;
@@ -463,6 +478,7 @@ impl Transcript {
             leaving_citation: None,
             citation_hover: None,
             citation_preview_hovered: false,
+            opening: None,
             bounds: Default::default(),
             at_top: false,
             away_from_end: false,
@@ -482,6 +498,7 @@ impl Transcript {
             row_popover: None,
             leaving_row_popover: None,
             action_prefs: None,
+            hermes_sign_in: false,
             reading: None,
             reader: None,
             on_branches: None,
@@ -498,6 +515,19 @@ impl Transcript {
             self.reading = reading;
             cx.notify();
         }
+    }
+
+    /// Knows from `admin` whether an answer's card can sign in to the Hermes in
+    /// use from here.
+    pub fn follow_hermes(&mut self, admin: &Entity<HermesAdminStore>, cx: &mut Context<Self>) {
+        self.hermes_sign_in = hermes_sign_in::way(admin.read(cx)).is_some();
+        let follows = cx.observe(admin, |this, admin, cx| {
+            let offered = hermes_sign_in::way(admin.read(cx)).is_some();
+            if std::mem::replace(&mut this.hermes_sign_in, offered) != offered {
+                cx.notify();
+            }
+        });
+        self._subscriptions.push(follows);
     }
 
     pub fn set_action_prefs(&mut self, prefs: Option<Vec<String>>, cx: &mut Context<Self>) {
@@ -517,12 +547,14 @@ impl Transcript {
         let store = self.store.read(cx);
         RowFlags {
             can_branch: store.can_branch(),
+            can_run_again: store.can_run_again(),
             can_follow_up: !store.missing && !store.read_only(),
             abilities: store.abilities(),
             merging: store.merging(),
             actions: self.action_prefs.clone(),
             reading: self.reading.clone(),
             hermes: store.hermes().is_some(),
+            hermes_sign_in: self.hermes_sign_in,
             agent_chat: self.host.agent_chat(cx),
             interface: crate::stores::interface::InterfaceStore::applied(cx),
             notes: self.host.notes(cx),
@@ -660,8 +692,25 @@ impl Transcript {
         cx.notify();
     }
 
+    fn follow_opening(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        if !(store.loading && store.rows().is_empty()) {
+            self.opening = None;
+        } else if self.opening.is_none() {
+            let _timer = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(OPENING_WAIT).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.opening = Some(Opening::Shown);
+                    cx.notify();
+                });
+            });
+            self.opening = Some(Opening::Waiting { _timer });
+        }
+    }
+
     /// Applies the store's change to the list.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.follow_opening(cx);
         let store = self.store.read(cx);
         let keys: Vec<String> = store.rows().iter().map(|r| store.row_key(*r)).collect();
         let revisions = store.revisions();
@@ -1722,23 +1771,15 @@ impl Transcript {
                 )
             }
             RowPopoverKind::Versions => {
-                let shown_id = store.messages().iter().find(|m| m.id == p.key).map(|_| {
-                    item.version
-                        .and_then(|(at, _)| item.siblings.get(at - 1).cloned())
-                        .unwrap_or(p.key.clone())
-                })?;
-                let entries = super::popovers::version_entries(
-                    &item.siblings,
-                    &shown_id,
-                    |id| store.version_text(id),
-                    &l10n,
-                );
+                let texts = store.version_texts(&p.key)?;
+                let shown = item.version.map_or(texts.len(), |(at, _)| at) - 1;
+                let entries = super::popovers::version_entries(&texts, shown, &l10n);
                 let n = entries.len() * 2 + 2;
                 let pick_store = self.store.downgrade();
                 let pick_key = p.key.clone();
                 let close = weak.clone();
-                let on_pick: super::popovers::PickVersion = std::rc::Rc::new(move |id, _, cx| {
-                    let _ = pick_store.update(cx, |s, cx| s.choose_version(&pick_key, &id, cx));
+                let on_pick: super::popovers::PickVersion = std::rc::Rc::new(move |at, _, cx| {
+                    let _ = pick_store.update(cx, |s, cx| s.choose_version_at(&pick_key, at, cx));
                     let _ = close.update(cx, |t, cx| t.close_row_popover(cx));
                 });
                 let branches = self
@@ -1932,6 +1973,24 @@ fn newest_answer(store: &ChatStore) -> NewestAnswer {
     }
 }
 
+/// The chat is being read.
+fn opening_mark(l10n: &crate::l10n::L10n, color: gpui_kit::Hsla) -> impl IntoElement {
+    use gpui_kit::AnimationExt as _;
+    let fade = gpui_kit::Animation::new(std::time::Duration::from_millis(300));
+    div()
+        .id("chat-opening")
+        .debug_selector(|| "chat-opening".into())
+        .role(Role::Status)
+        .aria_label(SharedString::from(l10n.loading_content()))
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(super::blocks::spinner("chat-opening-spinner", 20., color))
+        .with_animation("chat-opening-fade", fade, |d, passed| d.opacity(passed))
+}
+
 impl Render for Transcript {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         cx.set_global(CitationTarget(cx.entity().downgrade()));
@@ -1945,6 +2004,7 @@ impl Render for Transcript {
         let l10n = cx.l10n().clone();
         let r = t.roles;
         let store = self.store.read(cx);
+        let opening = matches!(self.opening, Some(Opening::Shown));
         let has_older = store.has_older();
         let loading_older = store.loading_older();
         let content = r.content;
@@ -2117,6 +2177,7 @@ impl Render for Transcript {
                 .absolute()
                 .size_full(),
             )
+            .children(opening.then(|| opening_mark(&l10n, r.text_subtle)))
             .children(older)
             .children(scroll_button)
             .children(popover)
@@ -2129,6 +2190,8 @@ mod tests {
     mod ask_again;
     mod auto_scroll;
     mod follow;
+    mod opening;
+    mod pictures;
     mod ran_out;
     mod time_lines;
     use std::rc::Rc;
@@ -2251,6 +2314,7 @@ mod tests {
                     answering: false,
                     awaiting_approval: false,
                     read_only: false,
+                    stored_title: None,
                     id: "c1".into(),
                     title: "A chat".into(),
                     updated_at_ms: 1,
@@ -2315,7 +2379,7 @@ mod tests {
         }
         let (store, transcript, cx, _daemon) = open_with(messages, cx);
         store.update(cx, |s, cx| {
-            if let Some(d) = s.detail.as_mut() {
+            if let Some(d) = s.detail.get_mut() {
                 d.abilities.branch = true;
             }
             for _ in 0..4 {
@@ -2989,6 +3053,7 @@ mod tests {
             error_code: None,
             id: "a1".into(),
             content: "old".into(),
+            shown_text: None,
             timestamp_ms: 1,
             model: Some("m".into()),
             model_name: None,
@@ -4603,6 +4668,7 @@ mod tests {
             error_code: None,
             id: "b1".into(),
             content: long.clone(),
+            shown_text: None,
             timestamp_ms: 1,
             model: Some("n".into()),
             model_name: None,

@@ -51,6 +51,7 @@ void _batchEndCases() {
             onCommitted,
             agreed,
             askedBy,
+            kept,
           }) async {
             if (agreed == null) throw ChatSendNotSent('Nobody was asked.');
             sent[text] = agreed;
@@ -119,6 +120,7 @@ void _batchEndCases() {
               onCommitted,
               agreed,
               askedBy,
+              kept,
             }) => durableSend(
               ref,
               text,
@@ -126,6 +128,7 @@ void _batchEndCases() {
               attachmentStates: attachmentStates,
               onAssistantPlaceholderCreated: onAssistantPlaceholderCreated,
               onCommitted: onCommitted,
+              sent: kept,
             ).whenComplete(ended.complete),
           ),
         ],
@@ -140,6 +143,10 @@ void _batchEndCases() {
 
       check(s.container.read(chatDraftQueueProvider)).isEmpty();
       check((await s.sentUserRows()).single.content).equals('first\n\nsecond');
+      // As the next run reads it, which knows of nothing on its way.
+      check(
+        await ComposerDraftStore(s.db).read('chat', _Session.chatId),
+      ).isNull();
       check(await s.completions()).length.equals(1);
       check(s.engine.drains).equals(1);
       // The admitted turn stays on screen; it is not treated as one that was
@@ -171,6 +178,7 @@ void _batchEndCases() {
               onCommitted,
               agreed,
               askedBy,
+              kept,
             }) async {
               if (agreed == null && asks) {
                 throw ChatSendNotSent('Nobody was asked.');
@@ -189,6 +197,15 @@ void _batchEndCases() {
           ).copyWith(metadata: const {'backend': kDirectTransport}),
         );
         final yes = EarlierMessagesYes(earlierMessagesNotSent(s.container)!);
+        // Its names are written for the model agreed to, whichever is picked
+        // by then.
+        const marked = 'Is <@M:tide|Tide> right?';
+        final asked = s.container.read(selectedModelProvider)!;
+        final picks = s.container.read(selectedModelProvider.notifier)
+          ..set(hermesSyntheticModel());
+        check(queuedTextNow(s.container, marked)).equals('Is @Tide right?');
+        check(queuedTextNow(s.container, marked, agreed: yes)).equals(marked);
+        picks.set(asked);
         open.set(chat);
         Future<void> refused() =>
             s.reaches(() => s.active?.admissionFailed ?? false);

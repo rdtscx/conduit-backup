@@ -7,6 +7,7 @@ import 'package:conduit_core/conduit_core.dart';
 import 'package:conduit_core/auth/openwebui_native_session.dart'
     show openWebUiSessionNameFor, openWebUiSessionNameProvider;
 import 'package:conduit_core/features/chat/composer/hermes_words_found.dart';
+import 'package:conduit_core/features/chat/composer/new_chat_model.dart';
 import 'package:conduit_core/features/tailscale/providers/tailscale_overrides_sync.dart';
 import 'package:conduit_core/features/tailscale/providers/tailscale_providers.dart';
 import 'package:conduit_core/features/tailscale/services/ffi_tailscale_runtime.dart';
@@ -21,8 +22,6 @@ import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart'
     show
-        LicenseEntryWithLineBreaks,
-        LicenseRegistry,
         TargetPlatform,
         defaultTargetPlatform,
         kIsWeb,
@@ -30,9 +29,9 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter_driver/driver_extension.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/services/bundled_licenses.dart';
 import 'shared/services/app_package_info.dart';
 
 import 'shared/widgets/error_boundary.dart';
@@ -217,35 +216,6 @@ Future<void> _configureUserAgent() async {
   }
 }
 
-void _registerBundledLicenses() {
-  LicenseRegistry.addLicense(() async* {
-    yield LicenseEntryWithLineBreaks(const [
-      'noVNC',
-      'pako',
-    ], await rootBundle.loadString('assets/computer/novnc-LICENSE.txt'));
-  });
-  // In flutter_tex, and the parts of its font beside it.
-  LicenseRegistry.addLicense(() async* {
-    yield LicenseEntryWithLineBreaks(const [
-      'MathJax',
-    ], await rootBundle.loadString('assets/mathjax_font/LICENSE'));
-  });
-  // The inbuilt Tailscale library's Go modules (native/tailscale/notices.sh).
-  LicenseRegistry.addLicense(() async* {
-    yield LicenseEntryWithLineBreaks(const [
-      'Inbuilt Tailscale (Go modules)',
-    ], await rootBundle.loadString('native/tailscale/THIRD_PARTY_NOTICES.md'));
-  });
-  LicenseRegistry.addLicense(() async* {
-    final notice = await rootBundle.loadString('THIRD_PARTY_NOTICES.md');
-    yield LicenseEntryWithLineBreaks(const [
-      'Open WebUI icon',
-      'ddgs',
-      'models.dev',
-    ], notice);
-  });
-}
-
 /// Whether this device runs realtime voice calls' audio: the native engine
 /// and WebRTC exist on iOS and Android.
 bool get _hasRealtimeAudio =>
@@ -312,7 +282,7 @@ void main() {
       _startupTimeline!.instant('bindings_initialized');
       unawaited(_configureUserAgent());
 
-      _registerBundledLicenses();
+      registerBundledLicenses();
       // Start loading model logos in the background; models load post-auth so
       // this does not need to block first paint.
       unawaited(ModelLogos.load());
@@ -863,6 +833,7 @@ class _ConduitAppState extends ConsumerState<ConduitApp> {
     DebugLogger.auth('init', scope: 'app');
     ref.listenManual(appStartupFlowProvider, (_, _) {});
     ref.listenManual(hermesWordsFoundProvider, (_, _) {});
+    ref.listenManual(newChatModelProvider, (_, _) {});
     ref.read(appStartupFlowProvider.notifier).start();
   }
 

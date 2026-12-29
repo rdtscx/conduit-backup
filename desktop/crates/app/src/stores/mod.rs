@@ -39,6 +39,7 @@ pub mod accounts;
 pub mod app_settings;
 pub mod apple_models;
 pub mod areas;
+pub mod artifacts;
 pub mod calendar;
 pub mod call;
 pub mod channel;
@@ -48,6 +49,7 @@ pub mod composer;
 pub mod connection;
 pub mod dictation;
 pub mod files;
+pub mod held_pictures;
 pub mod hermes_admin;
 pub mod hermes_agent_settings;
 pub mod hermes_default_model;
@@ -57,7 +59,7 @@ pub mod hermes_tasks;
 pub mod hermes_work;
 pub mod interface;
 pub mod layout;
-mod list_retry;
+pub(crate) mod list_retry;
 pub mod location;
 pub mod media;
 pub mod navigation;
@@ -100,6 +102,11 @@ pub fn answered_now() -> u64 {
     LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
+/// Whether a Hermes read failed as the sign-in there has ended.
+pub fn hermes_signed_out(error: &conduit_daemon::RpcError) -> bool {
+    error.args.get("reason").is_some_and(|r| r == "signedOut")
+}
+
 /// The session layer the sidebar and the chat view build on.
 #[derive(Clone)]
 pub struct Stores {
@@ -130,6 +137,7 @@ pub struct Stores {
     pub call: Entity<call::CallStore>,
     pub calendar: Entity<calendar::CalendarStore>,
     pub tasks: Entity<tasks::TasksStore>,
+    pub artifacts: Entity<artifacts::SavedArtifactsStore>,
     /// Hermes's bots and Group Chats, and the room the main window shows.
     pub hermes_rooms: Entity<hermes_rooms::HermesRoomsStore>,
     /// Apple's on-device model: the Swift engine the daemon's chats use.
@@ -203,6 +211,7 @@ impl Stores {
             call: cx.new(|cx| call::CallStore::new(rpc.clone(), connection, cx)),
             calendar: cx.new(|_| calendar::CalendarStore::new(rpc.clone())),
             tasks: cx.new(|_| tasks::TasksStore::new(rpc.clone())),
+            artifacts: cx.new(|_| artifacts::SavedArtifactsStore::new(rpc.clone())),
             hermes_rooms: cx.new(|_| hermes_rooms::HermesRoomsStore::new(rpc.clone())),
             hermes_admin: cx.new(|_| hermes_admin::HermesAdminStore::new(rpc.clone())),
             apple: cx.new(|_| apple_models::AppleModelsStore::for_test(rpc.clone())),
@@ -255,6 +264,7 @@ impl Stores {
         };
         let calendar = cx.new(|_| calendar::CalendarStore::new(rpc.clone()));
         let tasks = cx.new(|_| tasks::TasksStore::new(rpc.clone()));
+        let artifacts = cx.new(|_| artifacts::SavedArtifactsStore::new(rpc.clone()));
         let hermes_rooms = cx.new(|_| hermes_rooms::HermesRoomsStore::new(rpc.clone()));
         let apple = {
             let rpc = rpc.clone();
@@ -282,6 +292,7 @@ impl Stores {
             call,
             calendar,
             tasks,
+            artifacts,
             hermes_rooms,
             apple,
             location,
@@ -299,11 +310,13 @@ impl Stores {
         call::wire(&stores, cx);
         calendar::wire(&stores, cx);
         tasks::wire(&stores, cx);
+        artifacts::wire(&stores, cx);
         hermes_rooms::wire(&stores, cx);
         apple_models::wire(&stores, cx);
         location::wire(&stores, cx);
         tailscale::wire(&stores, cx);
         crate::views::account_menu::wire(&stores, cx);
+        crate::views::hermes_sign_in::wire(&stores, cx);
         {
             // The server answers again after the window opened without it:
             // the session (a token may have lapsed meanwhile) and the chat
@@ -413,7 +426,7 @@ impl Stores {
     pub fn try_area_again(&self, area: Area, hint: AreaHint, cx: &mut App) {
         match (area, hint) {
             // The conversations' message speaks for the bots and rooms.
-            (Area::Hermes, AreaHint::Failed) => self.look_at_hermes(cx),
+            (Area::Hermes, AreaHint::Failed | AreaHint::SignedOut) => self.look_at_hermes(cx),
             (Area::Hermes, AreaHint::BotsFailed | AreaHint::RoomsFailed) => self
                 .hermes_rooms
                 .update(cx, |h, cx| h.read_failed_lists_again(true, cx)),

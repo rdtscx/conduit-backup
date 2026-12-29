@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:conduit_core/features/chat/utils/shown_question_text.dart';
 import 'package:conduit_core/features/chat/attachments/attached_for_now.dart';
 import 'package:conduit_core/features/chat/providers/attached_files_provider.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
@@ -24,7 +25,7 @@ import 'package:conduit_core/features/chat/services/chat_draft_queue.dart';
 import 'package:conduit_core/features/hermes/models/hermes_queued_turn.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_chat_queue_providers.dart';
 import 'package:conduit_core/providers/app_providers.dart'
-    show mayStartTemporaryChat, selectedModelProvider;
+    show activeServerProvider, mayStartTemporaryChat, selectedModelProvider;
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/services/file_refusal.dart';
 import 'package:conduit/core/services/haptic_service.dart';
@@ -32,7 +33,9 @@ import 'package:conduit/core/services/media_upload_controller.dart';
 import 'package:conduit/features/chat/widgets/chat_backend_not_ready_notice.dart'
     show chatBackendNotReadyMessage;
 import 'package:conduit/features/chat/widgets/earlier_messages_question.dart';
+import 'package:conduit/features/chat/widgets/use_https_button.dart';
 import 'package:conduit/l10n/app_localizations.dart';
+import 'package:conduit/shared/services/navigation_service.dart';
 import 'package:conduit/shared/theme/theme_extensions.dart';
 import 'package:conduit/shared/utils/file_refusal_text.dart';
 import 'package:conduit/shared/widgets/conduit_components.dart';
@@ -247,6 +250,7 @@ Widget _queueRow(
 Future<void> showChatDraftQueueSheet(BuildContext context) {
   return ThemedSheets.showCustom<void>(
     context: context,
+    routeSettings: const ClosesForChat(),
     isScrollControlled: true,
     builder: (_) => const ChatDraftQueueSheet(),
   );
@@ -299,8 +303,27 @@ class _ChatDraftQueueSheetState extends ConsumerState<ChatDraftQueueSheet> {
   /// seen.
   ({String words, bool error})? _notice;
 
+  /// Whether a yes met the server's http address: said with the way to https,
+  /// as long as that address is in use.
+  bool _needsHttps = false;
+
+  @override
+  void initState() {
+    super.initState();
+    NavigationService.unsavedHolders.add(_holdsEdit);
+  }
+
+  /// Whether words for a message that is still in the queue are being edited.
+  bool _holdsEdit() => switch (_editingId) {
+    final id? =>
+      _editController.text.trim().isNotEmpty &&
+          ref.read(activeChatDraftQueueProvider)?.draftById(id) != null,
+    null => false,
+  };
+
   @override
   void dispose() {
+    NavigationService.unsavedHolders.remove(_holdsEdit);
     for (final removed in _removed) {
       removed.expiry.cancel();
     }
@@ -319,12 +342,32 @@ class _ChatDraftQueueSheetState extends ConsumerState<ChatDraftQueueSheet> {
 
   bool _say(String words, {bool error = true}) {
     if (!mounted) return false;
-    setState(() => _notice = (words: words, error: error));
+    setState(() {
+      _notice = (words: words, error: error);
+      _needsHttps = false;
+    });
     return true;
   }
 
+  bool _offerHttps() {
+    if (!mounted) return false;
+    setState(() {
+      _notice = null;
+      _needsHttps = true;
+    });
+    return true;
+  }
+
+  void _clearNotice() {
+    if (_notice == null && !_needsHttps) return;
+    setState(() {
+      _notice = null;
+      _needsHttps = false;
+    });
+  }
+
   void _startEdit(QueuedChatDraft draft) {
-    _editController.text = draft.text;
+    _editController.text = shownQuestionText(draft.text);
     setState(() => _editingId = draft.id);
   }
 
@@ -507,21 +550,25 @@ class _ChatDraftQueueSheetState extends ConsumerState<ChatDraftQueueSheet> {
     final l10n = AppLocalizations.of(context)!;
     String? openQueue() => container.read(activeChatDraftQueueProvider)?.id;
     final queueId = openQueue();
-    if (_notice != null) setState(() => _notice = null);
+    _clearNotice();
     EarlierMessagesYes? agreed;
     final question = HermesHistoryQuestion();
     try {
-      final mayGo = await runAskingForEarlierMessages(context, container, (
-        yes,
-      ) async {
-        if (openQueue() != queueId) return;
-        agreed = yes;
-        await prepareChatTurnBackend(
-          container,
-          agreed: yes,
-          question: question,
-        );
-      }, tell: _say);
+      final mayGo = await runAskingForEarlierMessages(
+        context,
+        container,
+        (yes) async {
+          if (openQueue() != queueId) return;
+          agreed = yes;
+          await prepareChatTurnBackend(
+            container,
+            agreed: yes,
+            question: question,
+          );
+        },
+        tell: _say,
+        offerHttps: _offerHttps,
+      );
       if (!mayGo) return;
     } catch (error) {
       if (agreed != null) {
@@ -543,7 +590,7 @@ class _ChatDraftQueueSheetState extends ConsumerState<ChatDraftQueueSheet> {
 
   Future<void> _sendNow(QueuedChatDraft draft) async {
     final l10n = AppLocalizations.of(context)!;
-    if (_notice != null) setState(() => _notice = null);
+    _clearNotice();
     final outcome = await _queue.sendNow(draft.id);
     if (!mounted) return;
     switch (outcome) {
@@ -648,6 +695,22 @@ class _ChatDraftQueueSheetState extends ConsumerState<ChatDraftQueueSheet> {
                 ),
               ),
             ],
+            if (_needsHttps &&
+                httpsCanHelp(
+                  ref.watch(activeServerProvider).asData?.value,
+                )) ...[
+              const SizedBox(height: Spacing.sm),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  l10n.queuedNeedsHttps,
+                  key: const Key('chat-draft-queue-needs-https'),
+                  style: theme.bodySmall?.copyWith(color: theme.error),
+                ),
+              ),
+              const SizedBox(height: Spacing.xs),
+              UseHttpsButton(tell: _say),
+            ],
             if ((queue.admissionFailed || queue.held) && !busy) ...[
               const SizedBox(height: Spacing.sm),
               Text(
@@ -682,7 +745,9 @@ class _ChatDraftQueueSheetState extends ConsumerState<ChatDraftQueueSheet> {
             if (!(queue.admissionFailed || queue.held) || busy) ...[
               const SizedBox(height: Spacing.sm),
               Text(
-                l10n.queuedDraftsSessionNote,
+                ref.watch(queueIsKeptProvider)
+                    ? l10n.queuedDraftsKeptNote
+                    : l10n.queuedDraftsSessionNote,
                 style: theme.bodySmall?.copyWith(color: theme.textSecondary),
               ),
             ],
@@ -727,7 +792,7 @@ class _ChatDraftQueueSheetState extends ConsumerState<ChatDraftQueueSheet> {
             )
           else if (draft.text.isNotEmpty)
             Text(
-              draft.text,
+              shownQuestionText(draft.text),
               style: theme.bodyMedium,
               maxLines: 4,
               overflow: TextOverflow.ellipsis,

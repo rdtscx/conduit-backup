@@ -93,6 +93,7 @@ fn open_chat(folder: Option<&str>) -> MenuState {
                 mark_unread: true,
                 generate_title: true,
                 export: true,
+                export_markdown_only: false,
                 tags: true,
                 delete: true,
             },
@@ -346,6 +347,20 @@ fn go_lists_back_forward_and_the_shown_sections_in_order() {
     );
     assert!(!disabled(go, "Back"));
     assert!(disabled(go, "Forward"));
+    // Every area is listed, also one more than there are keys: a later one after
+    // those that had theirs.
+    let all = build_menus(
+        &l,
+        &MenuState {
+            areas: crate::stores::areas::go_order(Area::ALL.to_vec()),
+            ..MenuState::default()
+        },
+    );
+    let listed = titles(menu(&all, "Go"));
+    let listed = &listed[3..listed.len() - 3];
+    assert_eq!(listed.len(), Area::ALL.len(), "{listed:?}");
+    assert_eq!(listed[3], "Terminal");
+    assert_eq!(listed[8], "Artifacts");
     // Between View and Chat, as Finder's sits after View.
     let names: Vec<String> = menus.iter().map(|m| m.name.to_string()).collect();
     let at = |n: &str| names.iter().position(|m| m == n).unwrap();
@@ -392,8 +407,15 @@ fn view_offers_the_side_pane_only_where_it_is_offered() {
         );
         titles(menu(&menus, "View"))
     };
-    assert_eq!(view(Some(false))[1], "Show Side Pane");
-    assert_eq!(view(Some(true))[1], "Hide Side Pane");
+    use SidePaneToggle as T;
+    for (toggle, title) in [
+        (T::Chats { open: false }, "Show Side Pane"),
+        (T::Chats { open: true }, "Hide Side Pane"),
+        (T::Page, "Hide Side Pane"),
+        (T::Nothing, "Show Side Pane"),
+    ] {
+        assert_eq!(view(Some(toggle))[1], title, "{toggle:?}");
+    }
     assert!(!view(None).iter().any(|t| t.contains("Side Pane")));
 }
 
@@ -778,6 +800,39 @@ fn duplicate_is_offered_only_as_the_core_says() {
     assert!(at("Duplicate Chat") < at("Share Chat…"));
 }
 
+/// A backup is Open WebUI's alone: the other chats' Export Chat has the
+/// transcripts only, another user's chat too, and an Open WebUI chat opened
+/// after them has it again.
+#[test]
+fn export_chat_has_a_backup_only_where_one_can_be_made() {
+    let l = L10n::new("en");
+    let exports = |state: &MenuState| {
+        let menus = build_menus(&l, state);
+        titles(submenu(menu(&menus, "Chat"), &l.chat_export_action()))
+    };
+    let owui = open_chat(None);
+    let mut direct = open_chat(None);
+    if let Some(chat) = direct.chat.as_mut() {
+        chat.offered.export_markdown_only = true;
+    }
+    let shared = |read_only_transcripts| MenuState {
+        read_only_export: true,
+        read_only_transcripts,
+        ..MenuState::default()
+    };
+    let all = ExportKind::ALL.map(|kind| kind.label(&l));
+    for (state, expected) in [
+        (&owui, &all[..]),
+        (&direct, &all[1..]),
+        (&shared(true), &all[1..]),
+        (&shared(false), &all[..]),
+        (&owui, &all[..]),
+    ] {
+        assert_eq!(exports(state), expected);
+    }
+    assert!(owui != direct, "the menus would not be built again");
+}
+
 #[test]
 fn chat_commands_keep_one_order() {
     // The order is total and every command has a place in it.
@@ -792,7 +847,7 @@ fn chat_commands_keep_one_order() {
         ChatCommand::MarkRead,
         ChatCommand::GenerateTitle,
         ChatCommand::Tags,
-        ChatCommand::Export(conduit_protocol::ChatExportFormat::Json),
+        ChatCommand::Export(crate::views::chat::export::ExportKind::Backup),
         ChatCommand::Share,
         ChatCommand::MoveTo("f".into()),
         ChatCommand::RemoveFromFolder,

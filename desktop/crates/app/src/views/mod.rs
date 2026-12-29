@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod add_account;
 pub mod admin;
 pub mod approvals;
+pub mod artifacts;
 #[cfg(test)]
 mod attached_file_tests;
 pub mod calendar;
@@ -21,6 +22,7 @@ pub mod connection_issue;
 mod controls_tests;
 pub mod dates;
 pub mod direct;
+mod esc_key;
 pub mod folder_settings;
 pub mod forms;
 pub mod held_file;
@@ -37,6 +39,7 @@ pub mod hermes_room;
 pub mod hermes_room_sheets;
 pub mod hermes_rooms;
 pub mod hermes_sessions;
+pub mod hermes_sign_in;
 pub mod hermes_work_sheet;
 pub mod https_address;
 pub mod image_viewer;
@@ -98,6 +101,10 @@ pub(crate) fn test_globals(cx: &mut gpui_kit::App) {
     );
     cx.set_global(conduit_components::Strings::default());
     cx.set_global(crate::l10n::L10n::new("en"));
+    // The proxy's window is tested on every system; a test without one says so.
+    cx.set_global(crate::shell::sso::proxy_sign_in::SignInOs(
+        crate::keymap::KeyOs::Mac,
+    ));
 }
 
 /// What a screen reader finds in the window, as roles with their labels: the

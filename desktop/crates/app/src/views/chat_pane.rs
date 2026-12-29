@@ -65,8 +65,10 @@ use crate::views::approvals::ApprovalsView;
 use crate::views::chat::composer::{ChatComposer, ChatComposerEvent, Given, send_blocked_why};
 use crate::views::chat::last_code_block;
 use crate::views::chat::queue::{
-    HermesQueueEditing, QueueEditing, hermes_queue_panel, queue_panel,
+    HermesQueueEditing, QueueEditing, QueueShown, hermes_queue_panel, queue_panel,
 };
+use crate::views::chat::rows::again::failed_words;
+use crate::views::chat::rows::queued::refused_for_https;
 use crate::views::chat::rows::{RowHost, RowSink, whole_markdown, with_copied_words};
 use crate::views::chat::transcript::Transcript;
 use crate::views::main_window::SidebarReveal;
@@ -216,8 +218,9 @@ pub struct ChatPane {
     temporary_by_setting: bool,
     /// The new chat shown, as it was last selected ([`Self::new_chat_selected`]).
     new_chat_shown: Option<(bool, Option<String>)>,
-    /// A call was asked for in it before its folder's model was known.
-    call_waits: bool,
+    /// The new chat a call was asked for in before its folder's model was known
+    /// ([`NewChatPlace::id`]).
+    call_waits: Option<u64>,
     /// [`Self::offers_temporary`], as the menus last heard it.
     temporary_offered: bool,
     /// What the Chat and More menus offer for this chat: Chat Settings
@@ -350,6 +353,18 @@ impl ChatPane {
         self.chat.is_some() && self.chat_on_screen
     }
 
+    /// Whether `store`'s chat is the one open, whatever covers the window.
+    pub fn has_open(&self, store: &gpui_kit::WeakEntity<ChatStore>, cx: &App) -> bool {
+        self.chat.as_ref().is_some_and(|chat| {
+            chat.store.downgrade() == *store
+                && self.stores.navigation.read(cx).selection().chat_id() == self.open_chat_id(cx)
+        })
+    }
+
+    pub fn stores(&self) -> &Stores {
+        &self.stores
+    }
+
     /// Whether its window is on screen: not closed to the menu bar, minimized,
     /// hidden with the app or fully covered.
     pub fn window_on_screen(&self) -> bool {
@@ -473,6 +488,7 @@ impl ChatPane {
                     // The chat shown is the last account's: it is not read,
                     // since the daemon now answers for the new one.
                     this.chat_on_screen = false;
+                    this.call_waits = None;
                     crate::stores::chat::forget_held_edits(cx);
                     this.account = active;
                     let accounts = UploadAccounts::now(accounts.read(cx));
@@ -564,9 +580,14 @@ impl ChatPane {
                             this.composer_store
                                 .update(cx, |c, cx| c.hermes_connection_changed(cx));
                         }
+                        crate::stores::hermes_admin::HermesAdminEvent::SignedIn => {
+                            this.read_failed_chat_again(cx);
+                        }
                     }
                 },
             ),
+            // How the page of a chat that can't be read is signed in to.
+            cx.observe(&stores.hermes_admin, |_, _, cx| cx.notify()),
             cx.subscribe(&stores.router, |this, _, event: &RouterEvent, cx| {
                 let RouterEvent::Remapped { from, to } = event;
                 this.chat_moved(from, to, cx);
@@ -755,7 +776,7 @@ impl ChatPane {
             temporary_hand_chosen: false,
             temporary_by_setting: false,
             new_chat_shown: None,
-            call_waits: false,
+            call_waits: None,
             temporary_offered: true,
             settings_offer: SettingsOffer::default(),
             dictation_offered: true,
@@ -1264,8 +1285,14 @@ impl ChatPane {
         cx.notify();
     }
 
+    /// The window shows this pane, not an area over it.
+    fn on_screen(&self, cx: &App) -> bool {
+        self.stores.navigation.read(cx).selection().is_chat()
+    }
+
     pub fn can_save_temporary(&self, cx: &App) -> bool {
-        !self.only_temporary(cx)
+        self.on_screen(cx)
+            && !self.only_temporary(cx)
             && self.chat.as_ref().is_some_and(|c| {
                 let s = c.store.read(cx);
                 (s.temporary || s.detail.as_ref().is_some_and(|d| d.temporary))
@@ -1415,10 +1442,9 @@ impl ChatPane {
 
     /// The new chat shown is made in the folder the navigation says.
     fn file_new_chat(&mut self, cx: &mut Context<Self>) {
-        let (folder, usually) = self.stores.navigation.read(cx).filing_folder();
-        let folder = folder.map(str::to_string);
+        let place = self.stores.navigation.read(cx).new_chat_place();
         self.composer_store
-            .update(cx, |c, cx| c.file_new_chat_in(folder, usually, cx));
+            .update(cx, |c, cx| c.file_new_chat(place, cx));
     }
 
     /// Follows the navigation store's selection.
@@ -1440,7 +1466,6 @@ impl ChatPane {
 
     fn follow_selection(&mut self, cx: &mut Context<Self>) {
         self.new_chat_shown = self.new_chat_selected(cx);
-        self.call_waits = false;
         let selection = self.stores.navigation.read(cx).selection().clone();
         // A Hermes session's chat opens in this pane as any chat does.
         let selection = match selection.chat_id() {
@@ -1903,6 +1928,7 @@ impl ChatPane {
         let pane = cx.entity().downgrade();
         transcript.update(cx, |t, cx| {
             t.set_action_prefs(prefs, cx);
+            t.follow_hermes(&self.stores.hermes_admin, cx);
             t.set_on_branches(Rc::new(move |window, cx| {
                 let _ = pane.update(cx, |p, cx| {
                     p.show_branches(window, cx);
@@ -1993,6 +2019,16 @@ impl ChatPane {
                         } => {}
                         // The side pane's (the main window binds it).
                         ChatStoreEvent::ArtifactCompleted { .. } => {}
+                        ChatStoreEvent::AsksEarlier { earlier, again } => {
+                            earlier::ask_to_run_again(
+                                earlier::Asker::new(&this.stores, cx),
+                                &store_for_finish,
+                                earlier.clone(),
+                                again.clone(),
+                                this.window,
+                                cx,
+                            )
+                        }
                         ChatStoreEvent::Failed {
                             action,
                             code,
@@ -2022,7 +2058,7 @@ impl ChatPane {
                                 reason.as_deref(),
                                 &l10n,
                             );
-                            this.tell_failure(text, cx);
+                            this.tell_failure(text, refused_for_https(args), cx);
                         }
                         // Gone (deleted elsewhere): the files its message
                         // held go with it, and what was said of them.
@@ -2048,15 +2084,19 @@ impl ChatPane {
                         // Heard as well as drawn: the row's error block is an
                         // alert, which screen readers don't speak by itself.
                         ChatStoreEvent::AnswerFailed { error } => {
+                            let Some(chat) = &this.chat else { return };
                             conduit_components::announce::announce(
-                                crate::views::chat::error_words::error_text(error, &l10n),
+                                failed_words(error, chat.transcript.read(cx), cx),
                                 conduit_components::announce::Priority::High,
                                 cx,
                             );
                         }
                         ChatStoreEvent::Queued { state } => {
-                            let (text, priority) =
-                                crate::views::chat::rows::queued_announcement(*state, &l10n);
+                            let (text, priority) = crate::views::chat::rows::queued_announcement(
+                                *state,
+                                &l10n,
+                                crate::views::proxy_sign_in_again::Way::now(cx),
+                            );
                             conduit_components::announce::announce(text, priority, cx);
                         }
                         ChatStoreEvent::EffortNotCleared => {
@@ -2279,7 +2319,7 @@ impl ChatPane {
             self.keep_words(&text, &mentions, window, cx);
             return;
         }
-        let files = self.composer_store.read(cx).pending_files();
+        let pending = self.composer_store.read(cx).pending_message(text.clone());
         let model = self
             .composer_store
             .read(cx)
@@ -2303,15 +2343,12 @@ impl ChatPane {
             return;
         };
         self.composer.update(cx, |c, _| c.went_out());
-        let pending = PendingMessage {
-            files,
-            ..PendingMessage::new(text.clone())
-        };
         // Whose settings the first message carries (not their values).
         let sent_params = self.composer_store.read(cx).sent_params();
         let compare = options.compare_models.clone();
         if self.chat.is_some() {
-            self.send_here(options, pending, model, Some(used), window, cx);
+            self.send_here(options, pending, model, Some(used), window, cx)
+                .detach();
             return;
         }
         let temporary = self.temporary_for(options.model.as_deref(), cx);
@@ -2441,7 +2478,7 @@ impl ChatPane {
                                 e.args.get("reason").map(String::as_str),
                                 cx.l10n(),
                             );
-                            this.toast(NoticeLevel::Warning, msg, cx);
+                            this.tell_refusal(msg, refused_for_https(&e.args), cx);
                         }
                     }
                 }
@@ -2591,7 +2628,9 @@ impl ChatPane {
                 } else {
                     BusyMode::Next
                 };
-                self.steer_text_as_typed(arg, vec![], mode, window, cx);
+                if !self.kept_with_files(text, &[], window, cx) {
+                    self.steer_text_as_typed(arg, vec![], mode, window, cx);
+                }
             } else {
                 self.send_text_as_typed(arg, vec![], window, cx);
             }
@@ -2725,7 +2764,10 @@ impl ChatPane {
     ) {
         if self.chat.is_none() {
             // Hermes has no turn to hand it to before the chat is made.
-            return self.keep_words(&text, &mentions, window, cx);
+            self.keep_words(&text, &mentions, window, cx);
+            self.composer_store
+                .update(cx, |c, cx| c.say_kept(false, cx));
+            return;
         }
         // A side question or another command the window answers goes as
         // that, not to the turn.
@@ -2735,7 +2777,35 @@ impl ChatPane {
         {
             return;
         }
-        self.steer_text_as_typed(text, mentions, mode, window, cx);
+        if !self.kept_with_files(&text, &mentions, window, cx) {
+            self.steer_text_as_typed(text, mentions, mode, window, cx);
+        }
+    }
+
+    /// A running Hermes turn takes words alone: with a file in the box the
+    /// message stays there whole, and is said to. True when it was kept.
+    fn kept_with_files(
+        &mut self,
+        text: &str,
+        mentions: &[ComposerMentionDto],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.composer_store.read(cx).attachments.is_empty() {
+            return false;
+        }
+        let held = self.composer.update(cx, |c, _| c.take_along());
+        let used = self
+            .composer_store
+            .read(cx)
+            .text_only()
+            .with_mentions(mentions.to_vec())
+            .with_along(held);
+        self.composer
+            .update(cx, |c, cx| c.give_back(text, used, window, cx));
+        self.composer_store
+            .update(cx, |c, cx| c.say_kept(false, cx));
+        true
     }
 
     /// [`Self::steer_text`] with no Hermes command read in `text`.
@@ -2977,8 +3047,11 @@ impl ChatPane {
             if s.shared_link().is_some() {
                 return ComposerPlace::SharedLinkNotice;
             }
-            if s.read_only() {
+            if s.read_only() && !s.takes_replies() {
                 return ComposerPlace::ReadOnlyNotice;
+            }
+            if s.never_there() {
+                return ComposerPlace::Nothing;
             }
         }
         if self.call_here(cx) && !self.stores.call.read(cx).collapsed {
@@ -3000,13 +3073,21 @@ impl ChatPane {
     }
 
     /// The pane shows a composer: a new chat, or a chat that takes
-    /// messages (a temporary or Hermes chat too). Another user's chat, or a
-    /// Hermes session another Hermes app owns, shows a notice instead.
+    /// messages (a temporary or Hermes chat too, and another user's shared with
+    /// replies). Any other chat of another user, or a Hermes session another
+    /// Hermes app owns, shows a notice instead.
     pub fn has_composer(&self, cx: &App) -> bool {
         !self.chat.as_ref().is_some_and(|c| {
             let s = c.store.read(cx);
-            s.read_only() || s.hermes_read_only()
+            s.read_only() && !s.takes_replies() || s.hermes_read_only() || s.never_there()
         })
+    }
+
+    /// A call can be had here: not in another user's chat, as what is said in
+    /// one is stored, and nothing of such a chat is.
+    fn takes_calls(&self, cx: &App) -> bool {
+        let shared = (self.chat.as_ref()).is_some_and(|c| c.store.read(cx).takes_replies());
+        self.has_composer(cx) && !shared
     }
 
     /// Chat › Ask Conduit has a composer to give the selection to, in a
@@ -3058,7 +3139,8 @@ impl ChatPane {
     /// as a message does, and starts if that chat is shown still.
     fn begin_call(&mut self, cx: &mut Context<Self>) {
         let goes_to = self.composer_store.read(cx).call_goes_to();
-        self.call_waits = goes_to.is_none();
+        let new_chat = self.stores.navigation.read(cx).new_chat_place().id;
+        self.call_waits = goes_to.is_none().then_some(new_chat);
         let Some(CallGoesTo { folder_id, model }) = goes_to else {
             return;
         };
@@ -3083,8 +3165,13 @@ impl ChatPane {
 
     /// The call that waited for the folder's model ([`Self::begin_call`]).
     fn begin_waiting_call(&mut self, cx: &mut Context<Self>) {
-        if self.call_waits && self.composer_store.read(cx).call_goes_to().is_some() {
-            self.call_waits = false;
+        let Some(asked_in) = self.call_waits else {
+            return;
+        };
+        if asked_in != self.stores.navigation.read(cx).new_chat_place().id {
+            self.call_waits = None;
+        } else if self.composer_store.read(cx).call_goes_to().is_some() {
+            self.call_waits = None;
             self.call_in_new_chat(cx);
         }
     }
@@ -3109,11 +3196,11 @@ impl ChatPane {
     }
 
     /// A call can start here now, as the composer's call button would
-    /// take it: the pane shows the composer, the core admits a call with the
+    /// take it: the window shows the composer, the core admits a call with the
     /// chosen model, and the window is online.
     pub fn call_startable(&self, cx: &App) -> bool {
         let composer = self.composer.read(cx);
-        self.has_composer(cx) && composer.call_ready && !composer.offline
+        self.on_screen(cx) && self.takes_calls(cx) && composer.call_ready && !composer.offline
     }
 
     /// Chat › Start Voice Call, or End Voice Call while one is on.
@@ -3164,7 +3251,7 @@ impl ChatPane {
     /// model (`ComposerOptions::voice_call`, the phone's rule: a Hermes
     /// chat's call is a Standard one).
     fn sync_call_offer(&mut self, cx: &mut Context<Self>) {
-        let offer = self.has_composer(cx);
+        let offer = self.takes_calls(cx);
         let on = self.stores.call.read(cx).is_active();
         let ready = !on && self.composer_store.read(cx).call_ready();
         self.composer.update(cx, |c, cx| {
@@ -3674,12 +3761,14 @@ impl ChatPane {
     /// for: not a new chat whose first message is on its way (its settings
     /// went with it, and the chat it makes is not open yet).
     pub fn can_open_chat_settings(&self, cx: &App) -> bool {
-        self.more_items(cx).iter().any(|i| {
-            matches!(
-                i,
-                more_items::MoreItem::ChatSettings | more_items::MoreItem::ChatSettingsApplied
-            )
-        }) && !(self.first_send_pending(cx) && self.open_chat_id(cx).is_none())
+        self.on_screen(cx)
+            && self.more_items(cx).iter().any(|i| {
+                matches!(
+                    i,
+                    more_items::MoreItem::ChatSettings | more_items::MoreItem::ChatSettingsApplied
+                )
+            })
+            && !(self.first_send_pending(cx) && self.open_chat_id(cx).is_none())
     }
 
     /// Chat › Chat Settings… (⌘I): the open chat's settings, or the new
@@ -3722,13 +3811,18 @@ impl ChatPane {
         );
     }
 
+    /// Chat › Tool Settings… has something to show for the chat on screen.
+    pub fn can_open_tool_settings(&self, cx: &App) -> bool {
+        self.on_screen(cx) && !self.settings_offer.tool_targets.is_empty()
+    }
+
     /// Chat › Tool Settings…: the user's own settings for the tools,
     /// filters and pipe this chat uses.
     pub fn open_tool_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.settings_offer.tool_targets.clone();
-        if targets.is_empty() {
+        if !self.can_open_tool_settings(cx) {
             return;
         }
+        let targets = self.settings_offer.tool_targets.clone();
         let stores = self.stores.clone();
         crate::views::sheet::open(window, crate::views::valves::WIDTH, cx, move |w, cx| {
             crate::views::valves::ValvesSheet::new(stores, targets, w, cx)
@@ -3754,7 +3848,7 @@ impl ChatPane {
                 Box::new(crate::actions::ChatSettings),
             ));
         }
-        if !self.settings_offer.tool_targets.is_empty() {
+        if self.can_open_tool_settings(cx) {
             items.push((
                 l10n.desktop_tool_settings_menu(),
                 Box::new(crate::actions::ToolSettings),
@@ -3917,39 +4011,43 @@ impl ChatPane {
     /// (the core's rule), listed in the sidebar or not (its shared folder
     /// closed): More and Chat › Export Chat offer it from the detail.
     pub fn read_only_export(&self, cx: &App) -> Option<String> {
+        self.read_only_menu(cx)?;
         let store = self.chat.as_ref()?.store.read(cx);
-        let export = store.detail.as_ref()?.summary.menu.export;
-        (store.read_only() && export).then(|| store.chat_id().to_string())
+        Some(store.chat_id().to_string())
+    }
+
+    /// What that chat's detail offers.
+    pub fn read_only_menu<'a>(
+        &self,
+        cx: &'a App,
+    ) -> Option<&'a conduit_protocol::ChatMenuAbilities> {
+        let store = self.chat.as_ref()?.store.read(cx);
+        let menu = &store.detail.as_ref()?.summary.menu;
+        (store.read_only() && menu.export).then_some(menu)
     }
 
     /// More's Export items for another user's chat that has no sidebar row
     /// to build More's menu from, as that row's menu offers them.
     fn unlisted_export_items(&self, cx: &App) -> Vec<(String, Box<dyn gpui_kit::Action>)> {
-        let Some(chat_id) = self.read_only_export(cx) else {
+        let (Some(chat_id), Some(menu)) = (self.read_only_export(cx), self.read_only_menu(cx))
+        else {
             return vec![];
         };
-        let l = cx.l10n();
         // Aimed at the chat, as the row's menu is: it exports this chat
         // whatever the sidebar is choosing.
-        let item = |label: String, format| -> (String, Box<dyn gpui_kit::Action>) {
-            (
-                format!("{label}…"),
-                Box::new(crate::views::sidebar::ChatMenu {
-                    chat_id: chat_id.clone(),
-                    command: crate::views::sidebar::ChatCommand::Export(format),
-                }),
-            )
-        };
-        vec![
-            item(
-                l.chat_export_json(),
-                conduit_protocol::ChatExportFormat::Json,
-            ),
-            item(
-                l.chat_export_markdown(),
-                conduit_protocol::ChatExportFormat::Markdown,
-            ),
-        ]
+        crate::views::chat::export::ExportKind::ALL
+            .into_iter()
+            .filter(|kind| kind.offered(menu))
+            .map(|kind| -> (String, Box<dyn gpui_kit::Action>) {
+                (
+                    kind.label(cx.l10n()),
+                    Box::new(crate::views::sidebar::ChatMenu {
+                        chat_id: chat_id.clone(),
+                        command: crate::views::sidebar::ChatCommand::Export(kind),
+                    }),
+                )
+            })
+            .collect()
     }
 
     /// The open chat is a Hermes session whose context window can be read.
@@ -4529,7 +4627,7 @@ impl ChatPane {
         let hermes = self.hermes_docked(window, cx);
         let queue = self.shown_store(cx).and_then(|store| {
             let t = cx.conduit().clone();
-            let queue = store.read(cx).queue.clone();
+            let queue = QueueShown::of(store.read(cx));
             let pane = cx.entity().downgrade();
             queue_panel(&queue, self.queue_edit.as_ref(), pane, &t, window, cx)
         });
@@ -4708,6 +4806,8 @@ enum ComposerPlace {
     SharedLinkNotice,
     /// Another user's chat.
     ReadOnlyNotice,
+    /// The chat was gone as it was opened: the page says so.
+    Nothing,
 }
 
 impl Render for ChatPane {
@@ -4731,7 +4831,7 @@ impl Render for ChatPane {
                         .unwrap_or_else(|| l10n.desktop_new_conversation()),
                     s.temporary,
                     s.missing,
-                    s.read_only(),
+                    s.read_only() && !s.takes_replies(),
                     s.hermes().cloned(),
                 )
             }
@@ -5182,8 +5282,8 @@ impl Render for ChatPane {
                         .text_color(r.text_subtle)
                         .child(SharedString::from(l10n.desktop_chat_missing()))
                         .into_any_element()
-                } else if let Some(failed) =
-                    (self.chat.as_ref()).and_then(|chat| not_loaded::page(&chat.store, &t, cx))
+                } else if let Some(failed) = (self.chat.as_ref())
+                    .and_then(|chat| not_loaded::page(&self.stores, &chat.store, &t, cx))
                 {
                     failed
                 } else {
@@ -5227,6 +5327,8 @@ impl Render for ChatPane {
                                     &t,
                                 )
                                 .into_any_element()
+                            } else if place == ComposerPlace::Nothing {
+                                gpui_kit::Empty.into_any_element()
                             } else {
                                 call_strip
                                     .take()
@@ -6050,6 +6152,7 @@ mod tests {
         mod auto_playback;
         mod chat_menu;
         mod draft_read;
+        mod hermes_sign_in;
         mod keyboard;
         mod live_escape;
         mod not_loaded;
@@ -7587,10 +7690,12 @@ mod tests {
         }
 
         mod compare_refusals;
+        mod drawings;
         mod earlier_messages;
         mod files;
         mod first_message;
         mod settings;
+        mod shared_replies;
         mod stop_after_send;
         mod stored_chat_files;
         mod temporary_off;
@@ -8093,50 +8198,55 @@ mod tests {
 
         /// Another user's chat whose sidebar row is not listed (its shared
         /// folder is closed, or it was opened before the list was read)
-        /// still has More, whose own menu offers Export in both formats:
-        /// the chat's detail says it may be exported.
+        /// still has More, whose own menu offers Export in every format
+        /// the chat's detail says it has.
         #[gpui_kit::test]
         fn export_is_offered_without_the_chats_row(cx: &mut TestAppContext) {
+            use crate::views::chat::export::ExportKind;
             use crate::views::sidebar::{ChatCommand, ChatMenu};
-            use conduit_protocol::ChatExportFormat;
             let (daemon, stores, pane, vcx) = bench(cx);
-            let mut chat = chat_a(serde_json::json!([]));
-            if let Some(d) = chat.chat.as_mut() {
-                d.summary.read_only = true;
-                d.summary.menu.export = true;
-            }
-            daemon.returns::<methods::ChatsGet>(chat);
-            stores.navigation.update(vcx, |n, cx| n.open("chat-a", cx));
-            vcx.run_until_parked();
-            let listed = stores
-                .chat_list
-                .read_with(vcx, |l, _| l.find("chat-a").is_some());
-            assert!(!listed, "the chat has a row in this test");
-            assert_eq!(
-                pane.read_with(vcx, |p, cx| p.read_only_export(cx)),
-                Some("chat-a".to_string()),
-                "Export was not offered"
-            );
-            // Each item is aimed at the chat itself.
-            let items: Vec<ChatMenu> = pane.read_with(vcx, |p, cx| {
-                p.unlisted_export_items(cx)
+            for (markdown_only, kinds) in [
+                (false, &ExportKind::ALL[..]),
+                // A LibreChat chat, say: no backup.
+                (true, &ExportKind::ALL[1..]),
+            ] {
+                let mut chat = chat_a(serde_json::json!([]));
+                if let Some(d) = chat.chat.as_mut() {
+                    d.summary.read_only = true;
+                    d.summary.menu.export = true;
+                    d.summary.menu.export_markdown_only = markdown_only;
+                }
+                daemon.returns::<methods::ChatsGet>(chat);
+                stores.navigation.update(vcx, |n, cx| n.open("chat-a", cx));
+                vcx.run_until_parked();
+                let listed = stores
+                    .chat_list
+                    .read_with(vcx, |l, _| l.find("chat-a").is_some());
+                assert!(!listed, "the chat has a row in this test");
+                assert_eq!(
+                    pane.read_with(vcx, |p, cx| p.read_only_export(cx)),
+                    Some("chat-a".to_string()),
+                    "Export was not offered"
+                );
+                // Each item is aimed at the chat itself.
+                let items: Vec<ChatMenu> = pane.read_with(vcx, |p, cx| {
+                    p.unlisted_export_items(cx)
+                        .iter()
+                        .filter_map(|(_, a)| a.as_any().downcast_ref::<ChatMenu>())
+                        .cloned()
+                        .collect()
+                });
+                let expected: Vec<ChatMenu> = kinds
                     .iter()
-                    .filter_map(|(_, a)| a.as_any().downcast_ref::<ChatMenu>())
-                    .cloned()
-                    .collect()
-            });
-            let export = |format| ChatMenu {
-                chat_id: "chat-a".into(),
-                command: ChatCommand::Export(format),
-            };
-            assert_eq!(
-                items,
-                [
-                    export(ChatExportFormat::Json),
-                    export(ChatExportFormat::Markdown)
-                ],
-                "More's own menu has no Export"
-            );
+                    .map(|kind| ChatMenu {
+                        chat_id: "chat-a".into(),
+                        command: ChatCommand::Export(*kind),
+                    })
+                    .collect();
+                assert_eq!(items, expected, "markdown only: {markdown_only}");
+                stores.navigation.update(vcx, |n, cx| n.new_chat(false, cx));
+                vcx.run_until_parked();
+            }
         }
 
         /// Another user's chat has none of the chat's own commands in More

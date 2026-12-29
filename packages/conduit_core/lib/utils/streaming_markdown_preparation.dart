@@ -841,9 +841,14 @@ int _lastSafeRawBoundary(String input) {
   // Streaming completion repairs the block after its last boundary, so a
   // checkpoint must be one of its boundaries too.
   final completionBoundaries = streamingMarkdownBlockBoundaries(input).toSet();
+  if (completionBoundaries.isEmpty) return 0;
   var openTicks = 0;
   var detailsDepth = 0;
   var lastBoundary = 0;
+  // One behind a list item is one only if the text doesn't go on in the item,
+  // which what comes after it couldn't tell alone.
+  int? behindItem;
+  final fences = FenceReader();
   var lineStart = 0;
 
   while (lineStart < input.length) {
@@ -853,6 +858,12 @@ int _lastSafeRawBoundary(String input) {
     final lower = line.toLowerCase();
 
     if (_referenceDefinitionStartPattern.hasMatch(line)) break;
+
+    if (behindItem != null && line.trim().isNotEmpty) {
+      if (fences.containers.place(line).depth == 0) lastBoundary = behindItem;
+      behindItem = null;
+    }
+    fences.add(line);
 
     // Counting the partial `<details\b` (vs the parser's complete-tag
     // count) can only overcount, which keeps content mutable longer —
@@ -884,12 +895,17 @@ int _lastSafeRawBoundary(String input) {
     final endsWithNewline = newline != -1;
     if (endsWithNewline &&
         line.trim().isEmpty &&
+        fences.settled &&
         completionBoundaries.contains(newline + 1)) {
       // No fence is open at a completion boundary and no code span crosses
       // a blank line, so a backtick still counted open here is a stray one.
       openTicks = 0;
       if (detailsDepth == 0 && !lower.contains('<details')) {
-        lastBoundary = newline + 1;
+        if (fences.containers.inContainer) {
+          behindItem = newline + 1;
+        } else {
+          lastBoundary = newline + 1;
+        }
       }
     }
     if (!endsWithNewline) break;

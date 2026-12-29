@@ -13,6 +13,8 @@ import 'package:conduit_core/database/database_provider.dart'
 import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     show chatMessagesProvider, startNewChat;
+import 'package:conduit_core/features/chat/voice_mode/chat_voice_send.dart'
+    show chatVoiceSendProvider;
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/models/model.dart';
 import 'package:conduit_core/providers/app_providers.dart';
@@ -185,6 +187,7 @@ void main() {
         }
       });
       addTearDown(untap);
+      final stored = owui.chats.nextNewChat;
       final sent = await turns.send(
         SendTurn(
           text: 'Herons?',
@@ -195,16 +198,15 @@ void main() {
           folderId: 'folder-kiln',
         ),
       );
-      var chatId = sent.chatId;
       if (temporary) {
         expect(owui.chats.completions.single['folder_id'], 'folder-kiln');
         expect(owui.chats.stored, isEmpty);
         await kept.future;
-        final shown = await chats.get(chatId);
+        final shown = await chats.get(sent.chatId);
         expect(shown?.summary.folderId, 'folder-kiln');
-        chatId = (await turns.saveTemporary(chatId)).chatId;
+        await turns.saveTemporary(sent.chatId);
       }
-      expect(owui.chats.stored[chatId]?['folder_id'], 'folder-kiln');
+      expect((await stored)['folder_id'], 'folder-kiln');
     });
   }
 
@@ -234,17 +236,18 @@ void main() {
       ('folder-glaze', null),
       ('folder-kiln', 'folder-kiln'),
     ]) {
-      final sent = await turns.send(
+      final stored = owui.chats.nextNewChat;
+      await turns.send(
         SendTurn(text: 'Herons?', model: 'gpt-5', folderId: folder),
       );
-      final stored = owui.chats.stored[sent.chatId]!;
-      expect(stored['folder_id'], goesTo, reason: folder);
+      expect((await stored)['folder_id'], goesTo, reason: folder);
 
       // The app's own new chat, whose page can still show that folder.
       for (final named in [folder, null]) {
         app.read(activeConversationProvider.notifier).clear();
         app.read(pendingFolderIdProvider.notifier).set(folder);
-        final shown = await turns.send(
+        final stored = owui.chats.nextNewChat;
+        await turns.send(
           SendTurn(
             text: 'Herons?',
             model: 'gpt-5',
@@ -253,8 +256,11 @@ void main() {
             folderId: named,
           ),
         );
-        final stored = owui.chats.stored[shown.chatId]!;
-        expect(stored['folder_id'], goesTo, reason: '$folder, named: $named');
+        expect(
+          (await stored)['folder_id'],
+          goesTo,
+          reason: '$folder, named: $named',
+        );
       }
 
       final hold = await turns.holdForCall(model: 'gpt-5', folderId: folder);
@@ -263,6 +269,34 @@ void main() {
       expect(scope.read(pendingFolderIdProvider), goesTo, reason: folder);
     }
   });
+
+  // Its chat is made with its first words, which can be long after its start.
+  for (final deleted in [true, false]) {
+    test('a call whose folder ${deleted ? 'is gone' : 'became read-only'} '
+        'before its first words makes its chat in none', () async {
+      const kiln = {'id': 'folder-kiln', 'name': 'Kiln'};
+      owui.folders = const [kiln];
+      final opened = Completer<AppDatabase>();
+      app.listen(appDatabaseProvider, (_, store) {
+        if (store != null && !opened.isCompleted) opened.complete(store);
+      });
+      cleared.complete();
+      final folders = (await opened.future).foldersDao;
+      await folders.watchFolders().firstWhere((all) => all.isNotEmpty);
+      final hold = await turns.holdForCall(
+        model: 'gpt-5',
+        folderId: 'folder-kiln',
+      );
+      addTearDown(hold.release);
+      await folders.replaceServerFolders([
+        if (!deleted) {...kiln, 'shared': true, 'permission': 'read'},
+      ]);
+      await pumpEventQueue();
+      final say = hold.scope.container.read(chatVoiceSendProvider);
+      await say(null, 'Herons?');
+      expect(owui.chats.stored.values.single['folder_id'], isNull);
+    });
+  }
 
   test('one that names no model goes to the one it was sent to, whichever is '
       'picked meanwhile', () async {

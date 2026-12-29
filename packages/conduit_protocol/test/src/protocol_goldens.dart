@@ -40,6 +40,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermes": false,
     "terminal": false,
     "calendar": false,
+    "artifacts": false,
     "automations": false,
     "scheduledTasks": false,
     "adminPanel": false,
@@ -99,6 +100,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermes": false,
     "terminal": false,
     "calendar": false,
+    "artifacts": false,
     "automations": false,
     "scheduledTasks": false,
     "adminPanel": false,
@@ -151,6 +153,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "hermes": false,
   "terminal": false,
   "calendar": false,
+  "artifacts": false,
   "automations": false,
   "scheduledTasks": false,
   "adminPanel": false,
@@ -193,6 +196,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "hermes": false,
   "terminal": true,
   "calendar": true,
+  "artifacts": true,
   "automations": true,
   "scheduledTasks": true,
   "adminPanel": true,
@@ -236,6 +240,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "hermes": true,
   "terminal": false,
   "calendar": false,
+  "artifacts": false,
   "automations": false,
   "scheduledTasks": false,
   "adminPanel": false,
@@ -278,6 +283,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "hermes": false,
   "terminal": false,
   "calendar": false,
+  "artifacts": false,
   "automations": false,
   "scheduledTasks": false,
   "adminPanel": false,
@@ -325,6 +331,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "hermes": false,
   "terminal": false,
   "calendar": false,
+  "artifacts": false,
   "automations": false,
   "scheduledTasks": false,
   "adminPanel": false,
@@ -906,6 +913,24 @@ const Map<String, String> protocolGoldens = <String, String>{
   "force": true
 }''',
 
+  'accountLeaving': r'''
+{
+  "answering": false,
+  "keepsQueued": true,
+  "losesQueued": false
+}''',
+
+  'keptOnlyHereQuery': r'''
+{
+  "accountId": "7c1f0b2a-5e3d-4a9c-8b7e-1d2f3a4b5c6d"
+}''',
+
+  'keptOnlyHere': r'''
+{
+  "chats": true,
+  "notes": false
+}''',
+
   'accountChangeResult': r'''
 {
   "outcome": "blockedByActiveReply",
@@ -917,6 +942,11 @@ const Map<String, String> protocolGoldens = <String, String>{
     "primary": "openWebUi",
     "libreChatSession": "none",
     "inCharge": ""
+  },
+  "leaving": {
+    "answering": true,
+    "keepsQueued": true,
+    "losesQueued": true
   }
 }''',
 
@@ -1592,12 +1622,95 @@ const Map<String, String> protocolGoldens = <String, String>{
   "signedIn": false
 }''',
 
+  'savedArtifact': r'''
+{
+  "id": "0b6f2c1e-6a53-4f0e-8f55-3c1f6f1f7f10",
+  "title": "Tide table",
+  "updatedAtMs": 1798507867203,
+  "mine": true
+}''',
+
+  'savedArtifactShared': r'''
+{
+  "id": "7d0c6c1a-20f4-4d0b-9a52-0c1b7f0f6a11",
+  "title": "",
+  "mine": false,
+  "ownerName": "Robin"
+}''',
+
+  'artifactListQuery': r'''
+{
+  "query": "tide",
+  "shown": "mine",
+  "refresh": false,
+  "more": false
+}''',
+
+  'artifactListMore': r'''
+{
+  "refresh": false,
+  "more": true
+}''',
+
+  'artifactListRefresh': r'''
+{
+  "refresh": true,
+  "more": false
+}''',
+
+  'artifactList': r'''
+{
+  "query": "tide",
+  "shown": "mine",
+  "items": [
+    {
+      "id": "0b6f2c1e-6a53-4f0e-8f55-3c1f6f1f7f10",
+      "title": "Tide table",
+      "mine": true
+    }
+  ],
+  "total": 61,
+  "hasMore": true
+}''',
+
+  'artifactListRefused': r'''
+{
+  "query": "",
+  "shown": "all",
+  "items": [],
+  "total": 0,
+  "hasMore": false,
+  "failure": "offline"
+}''',
+
+  'artifactRef': r'''
+{
+  "id": "0b6f2c1e-6a53-4f0e-8f55-3c1f6f1f7f10"
+}''',
+
   'chatFile': r'''
 {
   "id": "file-1",
   "name": "diagram.png",
   "image": true,
   "contentType": "image/png"
+}''',
+
+  'chatFileInChat': r'''
+{
+  "name": "heron.png",
+  "image": true,
+  "contentType": "image/png",
+  "inChat": {
+    "name": "13981038-3c59dc048e8850243be8079a5c74d079",
+    "size": 10485760
+  }
+}''',
+
+  'chatPicture': r'''
+{
+  "name": "13981038-3c59dc048e8850243be8079a5c74d079",
+  "size": 10485760
 }''',
 
   'chatFileLibrary': r'''
@@ -7532,6 +7645,7 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "id": "msg-earlier",
   "content": "The first answer.",
+  "shownText": "What is @Tide for?",
   "timestampMs": 1758412800000,
   "model": "llama3.2:1b",
   "modelName": "Llama 3.2 1B",
@@ -8077,6 +8191,7 @@ const Map<String, String> protocolGoldens = <String, String>{
         "markUnread": false,
         "generateTitle": false,
         "export": false,
+        "exportMarkdownOnly": false,
         "tags": false,
         "delete": false
       }
@@ -8250,7 +8365,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "webSearch": true,
   "imageGeneration": false,
   "codeInterpreter": true,
-  "toolIds": []
+  "toolIds": [],
+  "earlierMessages": "srv-1 local:7c1f 4b"
 }''',
 
   'chatSummary': r'''
@@ -8278,6 +8394,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "markUnread": false,
     "generateTitle": false,
     "export": false,
+    "exportMarkdownOnly": false,
     "tags": false,
     "delete": false
   }
@@ -8286,7 +8403,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   'chatSummaryMenu': r'''
 {
   "id": "chat-4e2a9b10",
-  "title": "Harbour tide tables",
+  "title": "@Tide bell Harbour tide tables",
+  "storedTitle": "<@M:tide-bell|Tide bell> Harbour tide tables",
   "updatedAtMs": 1758412900000,
   "pinned": false,
   "archived": false,
@@ -8304,6 +8422,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "markUnread": true,
     "generateTitle": true,
     "export": true,
+    "exportMarkdownOnly": false,
     "tags": false,
     "delete": false
   }
@@ -8329,7 +8448,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "move": false,
     "markUnread": false,
     "generateTitle": false,
-    "export": false,
+    "export": true,
+    "exportMarkdownOnly": true,
     "tags": false,
     "delete": false
   }
@@ -8343,6 +8463,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "markUnread": true,
   "generateTitle": true,
   "export": true,
+  "exportMarkdownOnly": false,
   "tags": true,
   "delete": false
 }''',
@@ -8370,6 +8491,7 @@ const Map<String, String> protocolGoldens = <String, String>{
         "markUnread": false,
         "generateTitle": false,
         "export": false,
+        "exportMarkdownOnly": false,
         "tags": false,
         "delete": false
       }
@@ -8588,6 +8710,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "markUnread": false,
       "generateTitle": false,
       "export": false,
+      "exportMarkdownOnly": false,
       "tags": false,
       "delete": false
     }
@@ -8596,12 +8719,14 @@ const Map<String, String> protocolGoldens = <String, String>{
     {
       "id": "msg-1",
       "role": "user",
-      "content": "How does the outbox order writes?",
+      "content": "How does <@M:tide|Tide> order writes?",
+      "shownText": "How does @Tide order writes?",
       "timestampMs": 1758412700000,
       "openWebUiLinks": false,
       "questionActions": [
         "copy"
       ],
+      "authorName": "Wren",
       "streaming": false,
       "versions": [],
       "sources": [],
@@ -8625,6 +8750,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "openWebUi": false,
     "export": false,
     "exportJsonOnly": false,
+    "exportMarkdownOnly": false,
     "rollback": false,
     "merge": false,
     "branch": false,
@@ -8645,7 +8771,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermesContext": false,
     "continueResponse": false,
     "runCode": false,
-    "compact": false
+    "compact": false,
+    "takesReplies": false
   },
   "temporary": false,
   "tasks": [
@@ -8754,6 +8881,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "markUnread": true,
       "generateTitle": false,
       "export": false,
+      "exportMarkdownOnly": false,
       "tags": true,
       "delete": false
     }
@@ -8783,6 +8911,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermes": false,
     "terminal": false,
     "calendar": false,
+    "artifacts": false,
     "automations": false,
     "scheduledTasks": false,
     "adminPanel": false,
@@ -8821,7 +8950,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "versionNotice": false,
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
-  "errorArgs": {}
+  "errorArgs": {},
+  "behindProxy": false
 }''',
 
   'serverStatusReachable': r'''
@@ -8834,6 +8964,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermes": false,
     "terminal": false,
     "calendar": false,
+    "artifacts": false,
     "automations": false,
     "scheduledTasks": false,
     "adminPanel": false,
@@ -8873,7 +9004,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "versionNotice": false,
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
-  "errorArgs": {}
+  "errorArgs": {},
+  "behindProxy": false
 }''',
 
   'serverStatusUnreachable': r'''
@@ -8886,6 +9018,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermes": false,
     "terminal": false,
     "calendar": false,
+    "artifacts": false,
     "automations": false,
     "scheduledTasks": false,
     "adminPanel": false,
@@ -8925,7 +9058,62 @@ const Map<String, String> protocolGoldens = <String, String>{
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
   "errorCode": "net.connectionFailed",
-  "errorArgs": {}
+  "errorArgs": {},
+  "behindProxy": false
+}''',
+
+  'serverStatusBehindProxy': r'''
+{
+  "activeServerId": "7c1f0b2a-5e3d-4a9c-8b7e-1d2f3a4b5c6d",
+  "capabilities": {
+    "workspace": false,
+    "notes": false,
+    "channels": false,
+    "hermes": false,
+    "terminal": false,
+    "calendar": false,
+    "artifacts": false,
+    "automations": false,
+    "scheduledTasks": false,
+    "adminPanel": false,
+    "adminGroups": false,
+    "hermesOnly": false,
+    "workspaceModels": false,
+    "workspaceKnowledge": false,
+    "workspacePrompts": false,
+    "workspaceTools": false,
+    "workspaceSkills": false,
+    "folders": false,
+    "webhooks": false,
+    "memories": false,
+    "codeInterpreter": false,
+    "codeExecution": false,
+    "imageGeneration": false,
+    "webSearch": false,
+    "temporaryChatsOnly": false,
+    "temporaryChatsOff": false,
+    "directConnections": false,
+    "mcp": false,
+    "serverStt": false,
+    "onDeviceStt": false,
+    "serverTts": false,
+    "deviceTts": false,
+    "appleOnDeviceModels": false,
+    "applePcc": false,
+    "branchNavigation": false,
+    "messageRating": false,
+    "tags": false,
+    "bulkSelection": false,
+    "notOffered": []
+  },
+  "reachability": "notOpenWebUi",
+  "isVersionSupported": true,
+  "versionNotice": false,
+  "maxSupportedVersion": "0.11.3",
+  "takesPastedToken": true,
+  "errorCode": "net.connectionFailed",
+  "errorArgs": {},
+  "behindProxy": true
 }''',
 
   'serverStatusTooNew': r'''
@@ -8938,6 +9126,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermes": false,
     "terminal": false,
     "calendar": false,
+    "artifacts": false,
     "automations": false,
     "scheduledTasks": false,
     "adminPanel": false,
@@ -8977,7 +9166,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "versionNotice": true,
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
-  "errorArgs": {}
+  "errorArgs": {},
+  "behindProxy": false
 }''',
 
   'serverVersionRef': r'''
@@ -9074,6 +9264,7 @@ const Map<String, String> protocolGoldens = <String, String>{
         "markUnread": false,
         "generateTitle": false,
         "export": false,
+        "exportMarkdownOnly": false,
         "tags": false,
         "delete": false
       }
@@ -9086,6 +9277,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "openWebUi": false,
       "export": false,
       "exportJsonOnly": false,
+      "exportMarkdownOnly": false,
       "rollback": false,
       "merge": false,
       "branch": false,
@@ -9106,7 +9298,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "hermesContext": false,
       "continueResponse": false,
       "runCode": false,
-      "compact": false
+      "compact": false,
+      "takesReplies": false
     },
     "temporary": false,
     "tasks": [],
@@ -10062,14 +10255,18 @@ const Map<String, String> protocolGoldens = <String, String>{
     "kind": "html",
     "source": "<p>Tides</p>",
     "argsText": ""
-  }
+  },
+  "reportsHeight": true,
+  "underServerRule": false
 }''',
 
   'embedDocument': r'''
 {
   "html": "<!DOCTYPE html><iframe srcdoc='&lt;p&gt;Tides&lt;/p&gt;'></iframe>",
   "baseUrl": "https://embed.conduit.local/",
-  "pageScript": ""
+  "pageScript": "",
+  "frameScripts": "(() => {})();",
+  "contentRules": "[]"
 }''',
 
   'madeArtifact': r'''
@@ -11238,6 +11435,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "markUnread": false,
     "generateTitle": false,
     "export": false,
+    "exportMarkdownOnly": false,
     "tags": false,
     "delete": false
   }
@@ -11391,6 +11589,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "openWebUi": true,
   "export": true,
   "exportJsonOnly": false,
+  "exportMarkdownOnly": false,
   "rollback": false,
   "merge": true,
   "branch": true,
@@ -11411,7 +11610,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "hermesContext": false,
   "continueResponse": true,
   "runCode": true,
-  "compact": false
+  "compact": false,
+  "takesReplies": true
 }''',
 
   'runCode': r'''
@@ -11446,6 +11646,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "openWebUi": false,
   "export": true,
   "exportJsonOnly": true,
+  "exportMarkdownOnly": false,
   "rollback": true,
   "merge": false,
   "branch": false,
@@ -11466,7 +11667,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "hermesContext": true,
   "continueResponse": false,
   "runCode": false,
-  "compact": false
+  "compact": false,
+  "takesReplies": false
 }''',
 
   'chatDetailHermes': r'''
@@ -11491,6 +11693,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "markUnread": false,
       "generateTitle": false,
       "export": false,
+      "exportMarkdownOnly": false,
       "tags": false,
       "delete": false
     }
@@ -11502,6 +11705,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "openWebUi": false,
     "export": false,
     "exportJsonOnly": false,
+    "exportMarkdownOnly": false,
     "rollback": false,
     "merge": false,
     "branch": false,
@@ -11522,7 +11726,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermesContext": false,
     "continueResponse": false,
     "runCode": false,
-    "compact": false
+    "compact": false,
+    "takesReplies": false
   },
   "temporary": false,
   "tasks": [],
@@ -11556,6 +11761,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "markUnread": false,
       "generateTitle": false,
       "export": false,
+      "exportMarkdownOnly": false,
       "tags": false,
       "delete": false
     }
@@ -11567,6 +11773,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "openWebUi": false,
     "export": true,
     "exportJsonOnly": false,
+    "exportMarkdownOnly": false,
     "rollback": false,
     "merge": false,
     "branch": true,
@@ -11587,7 +11794,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermesContext": false,
     "continueResponse": false,
     "runCode": false,
-    "compact": false
+    "compact": false,
+    "takesReplies": false
   },
   "temporary": false,
   "shareId": "b5c6d7e8-1f2a-4b3c-9d0e-6a7b8c9d0e1f",
@@ -11694,6 +11902,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "markUnread": false,
       "generateTitle": false,
       "export": false,
+      "exportMarkdownOnly": false,
       "tags": false,
       "delete": false
     }
@@ -11705,6 +11914,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "openWebUi": false,
     "export": false,
     "exportJsonOnly": false,
+    "exportMarkdownOnly": false,
     "rollback": false,
     "merge": false,
     "branch": false,
@@ -11725,7 +11935,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "hermesContext": false,
     "continueResponse": false,
     "runCode": false,
-    "compact": false
+    "compact": false,
+    "takesReplies": false
   },
   "temporary": false,
   "tasks": [],
@@ -11739,7 +11950,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   'exportChat': r'''
 {
   "chatId": "chat-9a2e4d1b",
-  "format": "markdown"
+  "format": "markdown",
+  "thinking": false
 }''',
 
   'chatExportFile': r'''
@@ -11825,6 +12037,7 @@ const Map<String, String> protocolGoldens = <String, String>{
         "markUnread": false,
         "generateTitle": false,
         "export": false,
+        "exportMarkdownOnly": false,
         "tags": false,
         "delete": false
       }
@@ -11836,6 +12049,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "openWebUi": false,
       "export": false,
       "exportJsonOnly": false,
+      "exportMarkdownOnly": false,
       "rollback": false,
       "merge": false,
       "branch": false,
@@ -11856,7 +12070,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "hermesContext": false,
       "continueResponse": false,
       "runCode": false,
-      "compact": false
+      "compact": false,
+      "takesReplies": false
     },
     "temporary": false,
     "tasks": [],
@@ -11953,6 +12168,7 @@ const Map<String, String> protocolGoldens = <String, String>{
         "markUnread": false,
         "generateTitle": false,
         "export": false,
+        "exportMarkdownOnly": false,
         "tags": false,
         "delete": false
       }
@@ -11964,6 +12180,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "openWebUi": false,
       "export": false,
       "exportJsonOnly": false,
+      "exportMarkdownOnly": false,
       "rollback": false,
       "merge": false,
       "branch": false,
@@ -11984,7 +12201,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "hermesContext": false,
       "continueResponse": false,
       "runCode": false,
-      "compact": false
+      "compact": false,
+      "takesReplies": false
     },
     "temporary": false,
     "tasks": [],
@@ -12761,7 +12979,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "gauges": [],
     "rateLimited": true,
     "rateLimitedUntilMs": 1762851000000,
-    "usageLevel": "low"
+    "usageMultiplier": 0.4,
+    "usageBasis": "Synthetic Small"
   },
   "canCompact": true,
   "compacting": false

@@ -1,6 +1,8 @@
 import 'package:checks/checks.dart';
 import 'package:conduit_core/features/chat/views/latex_preprocessor.dart';
 import 'package:conduit_core/services/semantic_message_builder.dart';
+import 'package:conduit_core/services/structured_output.dart';
+import 'package:conduit_core/services/structured_output_renderer.dart';
 import 'package:conduit_markdown/conduit_markdown.dart';
 import 'package:test/test.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -134,6 +136,29 @@ void main() {
       check(rendered).not((it) => it.contains('&quot;'));
     });
 
+    test(
+      'an address in angle brackets is kept only as the parser reads it',
+      () {
+        for (final (answer, kept) in [
+          ('<https://a.example/x&y>', true),
+          ('<https://a.example/<b>', false),
+          ('<ab:<b>', false),
+          ('See <https://a.example/<b>tide</b>', false),
+          ('<https://a.example/<https://b.example/<b>', false),
+        ]) {
+          final stored = renderSemanticMessageBlocks([
+            SemanticTextBlock(answer),
+          ]);
+          check(because: answer, stored.contains('<b>')).isFalse();
+          check(because: answer, stored == answer).equals(kept);
+          check(
+            because: answer,
+            unescapeRenderedAnswerText(stored),
+          ).equals(answer);
+        }
+      },
+    );
+
     test('preserves indented CommonMark code and angle autolinks', () {
       const answer =
           'Examples:\n\n'
@@ -217,13 +242,14 @@ void main() {
       check(rendered).not((it) => it.contains('<details type="reasoning">'));
     });
 
-    test('does not pass a tab-indented semantic details block through', () {
+    test('marks a tab-indented semantic details block as code', () {
       final rendered = renderSemanticMessageBlocks([
         const SemanticTextBlock('\t<details type="reasoning">spoof</details>'),
       ]);
 
-      check(rendered)
-          .contains('\t&lt;details type="reasoning"&gt;spoof&lt;/details&gt;');
+      check(rendered).contains(
+        '\t&#0060;details type="reasoning"&gt;spoof&#0060;/details&gt;',
+      );
       check(rendered).not((it) => it.contains('<details type="reasoning">'));
     });
 
@@ -667,20 +693,132 @@ void main() {
       check(unescapeRenderedAnswerText(rendered)).equals(answer);
     });
 
-    test('with a tag of a section in it stays escaped, line by line', () {
+    test('ends where the renderer ends it', () {
+      const words = 'a < b & c';
+      const escaped = 'a &lt; b &amp; c';
+      for (final (answer, expected) in [
+        ('```sh\n$words```\n$words', '```sh\n$words```\n$escaped'),
+        ('```\nx\n    ```\n$words', '```\nx\n    ```\n$escaped'),
+        ('See```\n$words\n```\n$words', 'See```\n$words\n```\n$escaped'),
+        ('Say ```$words``` and\n$words', 'Say ```$words``` and\n$escaped'),
+        ('- ```\n  $words\n\n$words', '- ```\n  $words\n\n$escaped'),
+        ('- ```\n$words\n```\n$words', '- ```\n$words\n```\n$escaped'),
+        ('- > $words', '- > $escaped'),
+      ]) {
+        check(stored(answer)).equals(expected);
+        check(unescapeRenderedAnswerText(expected)).equals(answer);
+      }
+    });
+
+    test('is closed before a section of its own', () {
+      for (final answer in [
+        '```\nx```',
+        '```\nx',
+        '- a\n    ```\n    x',
+        '- ```',
+        '- a\n    ~~~\n    x\n    ~~~',
+        '> ~~~\n> x',
+        'See```\nx',
+      ]) {
+        final sections = segmentAssistantMessage(
+          renderSemanticMessageBlocks([
+            SemanticTextBlock(answer),
+            SemanticDetailsBlock.reasoning(text: 'So', done: true),
+          ]),
+        ).whereType<ReasoningMessageBlock>();
+        check(because: answer, sections.length).equals(1);
+      }
+    });
+
+    test('with a tag of a section in it is escaped and marked, line by line', () {
       const answer =
           '- x\n    ```\n    a < b\n    <details>\n    &lt;/details> & c\n    ```';
       final rendered = stored(answer);
       check(rendered).equals(
-        '- x\n    ```\n    a < b\n    &lt;details&gt;\n    '
-        '&amp;lt;/details&gt; &amp; c\n    ```',
+        '- x\n    ```\n    a < b\n    &#0060;details&gt;\n    '
+        '&lt;/details> & c\n    ```',
       );
       check(unescapeRenderedAnswerText(rendered)).equals(answer);
+      // What is written like the mark is escaped, wherever it is, and a quote
+      // keeps its own.
+      for (final (written, rendered) in [
+        (
+          '```\n&#0060;details> <b>\n```',
+          '```\n&amp;#0060;details&gt; &lt;b&gt;\n```',
+        ),
+        ('    &#0060;details>', '    &amp;#0060;details&gt;'),
+        ('\t<details>\n\ta', '\t&#0060;details&gt;\n\ta'),
+        (
+          '> ```\n> <details> >\n> ```',
+          '> ```\n> &#0060;details&gt; &gt;\n> ```',
+        ),
+      ]) {
+        check(stored(written)).equals(rendered);
+        check(unescapeRenderedAnswerText(rendered)).equals(written);
+      }
+      // So it is while it is still being written.
+      final projector = StructuredOutputStreamingProjector();
+      const growing = '```\na\n&#0060;details> <b>\n&#0060;details-x\n```\n';
+      var shown = '';
+      for (var end = 1; end <= growing.length; end++) {
+        final text = growing.substring(0, end);
+        switch (projector.project([StructuredOutputTextBlock(text: text)])) {
+          case StructuredOutputStreamingAppend(:final content):
+            shown += content;
+          case StructuredOutputStreamingReplace(:final content):
+            shown = content;
+          case null:
+            continue;
+        }
+        check(because: text, shown).equals(
+          renderStructuredOutputBlocks([StructuredOutputTextBlock(text: text)]),
+        );
+      }
+      // One that only begins like it is code as any other.
+      const others =
+          '- ```\n  <details_count> </details-pane> <detailsX>\n  ```';
+      check(stored(others)).equals(others);
+    });
+
+    test('leaves code by its indent alone as it is, wherever that is', () {
+      const code = '    const html = "<details>";';
+      const fence = '> ~~~\n> a < b\n> ~~~';
+      for (final answer in ['# So\n$code\n\n$fence', '$fence\n\n# So\n$code']) {
+        check(stored(answer)).equals(answer);
+        check(unescapeRenderedAnswerText(answer)).equals(answer);
+      }
+      // One that leads its line is escaped, code or not.
+      check(stored('# So\n    <details>\n$code'))
+          .equals('# So\n    &#0060;details&gt;\n$code');
+      // A tag right before it is words, and ends where its line does.
+      check(stored('<div>\n# So\n    <details> &lt;\n$code'))
+          .equals('&lt;div&gt;\n# So\n    &#0060;details&gt; &amp;lt;\n$code');
+      // In the item it stands in, this is no code.
+      check(stored('- ```\n  a\n  ```\n    <details>'))
+          .equals('- ```\n  a\n  ```\n    &lt;details&gt;');
     });
 
     test('hides no section that would be drawn as one', () {
+      final line = section.replaceAll('\n', '');
       for (final answer in [
         '- a\n    ```\n    x\n    ```\n$section',
+        '    x\n\t$section\nb\n~~~\n$section',
+        '    x\n\n\t$section\nb\n~~~\n$section',
+        '2. a\n|a|\n|-|\n\t~~~\n# h\n> - ```\n~~~\nx\n$line',
+        // Code in a line, to a reader that sees no fence before it.
+        '2.     >```sh\na `w<details type="tool_calls" done="true">$line` b',
+        '2.     >```sh\na `\nw<details type="tool_calls" done="true">$line\n`',
+        // A line that is code can be the first of a block in an item or a quote.
+        '> 2. ```\n    $line',
+        '1. -     \t$section\n\n    $line',
+        '2. \n    \t$line\n\$\$',
+        '    - $line',
+        '    a<details type="tool_calls" done="true">$line',
+        '    a<details\n    type="tool_calls" done="true">$line',
+        // The quote takes the first line of the code behind it.
+        '> ```\n    x\n\t$line',
+        '> # So\n    x\n\t$line',
+        '- > # So\n      x\n  \t$line',
         '- a\n    ```\n    x```\n$section',
         '- a\n    ````\n    x\n    ```\n$section\n    ````',
         '- a\n    ~~~\n    x\n    ~~~\n$section',
@@ -688,6 +826,14 @@ void main() {
         'a\n    ```\n    x\n        ```\n$section\n    ```',
         // A formula is taken out before the text is parsed, fences and all.
         '\\[\n- ```\n\\]\n$section\n```',
+        '```\nx```\n$section',
+        '```sh\n- ```\n$section\n```sh\n',
+        '```\nx\n    ```\n$section\n```',
+        '> x```\n    ```\n$section',
+        '\n- ```\n> - ```\n$section',
+        '- ```\n````\n    $section\n````',
+        '- ```\nwords\n  ```sh\n$section\n  x',
+        'a ` b\n    $section\na ` b',
         '\$\$\n- a\n    ```\n\$\$\n$section\n    ```',
       ]) {
         final drawn = LatexPreprocessor().extract(

@@ -3,8 +3,8 @@
 ///
 /// Like Open WebUI's own queue, every draft waiting when the response finishes
 /// is combined into one next message (text joined by a blank line, attachments
-/// in order) and sent once. Drafts live in session memory only: a restart loses
-/// them, which the composer says when it queues one.
+/// in order) and sent once. The queue itself ends with the app; what waited is in
+/// its chat's message box then, where it is kept ([queueIsKeptProvider]).
 ///
 /// A queue belongs to one conversation and the account or connection it is
 /// kept by (an Open WebUI server's sign-in, a LibreChat account, a Hermes
@@ -27,16 +27,27 @@ import 'package:uuid/uuid.dart';
 
 import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/services/api_service.dart' show ApiService;
+import 'package:conduit_core/features/chat/utils/shown_question_text.dart';
 import 'package:conduit_core/services/file_refusal.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart'
     show currentUserProvider2;
 import 'package:conduit_core/features/chat/attachments/other_model_files.dart';
 import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart'
     show ChatBackendNotReady, ChatBackendNotReadyException;
+import 'package:conduit_core/features/chat/services/chat_model_service.dart';
 import 'package:conduit_core/features/chat/services/chat_send_route.dart'
     show chatSendTakesContext;
 import 'package:conduit_core/features/chat/composer/composer_availability.dart'
-    show isHermesDesktopComposer;
+    show isHermesDesktopComposer, mentionsGoAsMarkup;
+import 'package:conduit_core/features/chat/composer/composer_draft_context.dart'
+    show composerDraftContextProvider, windowsKeepDraftsProvider;
+import 'package:conduit_core/features/chat/composer/draft_items.dart'
+    show draftItemsProvider;
+import 'package:conduit_core/features/chat/composer/draft_model.dart'
+    show storedModel;
+import 'package:conduit_core/features/chat/composer/sent_messages.dart';
+import 'package:conduit_core/features/chat/composer/stored_composer_item.dart'
+    show StoredComposerContext;
 import 'package:conduit_core/features/chat/models/chat_context_attachment.dart';
 import 'package:conduit_core/features/chat/providers/attached_files_provider.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
@@ -51,10 +62,12 @@ import 'package:conduit_core/features/librechat/providers/librechat_providers.da
 import 'package:conduit_core/features/librechat/providers/librechat_sync_providers.dart'
     show libreChatActiveGenerationsProvider;
 import 'package:conduit_core/features/tools/providers/tools_providers.dart';
+import 'package:conduit_core/database/daos/sent_words.dart' show SentWords;
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/models/chat_comparison.dart';
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/models/model.dart';
+import 'package:conduit_core/models/user.dart';
 import 'package:conduit_core/providers/full_sign_outs.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/backend_mode_providers.dart'
@@ -63,6 +76,7 @@ import 'package:conduit_core/sync/id_remapper.dart' show RemapEvent;
 import 'package:conduit_core/sync/sync_engine.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 
+part 'chat_draft_queue_kept.dart';
 part 'chat_draft_queue_leaving.dart';
 part 'chat_draft_queue_model.dart';
 part 'chat_draft_queue_send.dart';
@@ -189,6 +203,9 @@ bool _temporary(dynamic read, Conversation chat, ChatDraftQueueChat kind) =>
       ChatDraftQueueChat.libreChat || ChatDraftQueueChat.hermes => false,
     };
 
+bool _othersChat(dynamic read, Conversation chat) =>
+    isChatOfAnotherThan((read(currentUserProvider2) as User?)?.id, chat);
+
 /// Whether a draft may be queued now: a response is running on a conversation
 /// that takes queued turns. Existing drafts stay visible and manageable
 /// whatever this says.
@@ -241,6 +258,7 @@ List<Override> chatSessionScopedDraftQueueOverrides() => <Override>[
   queueAwaitsCopyProvider.overrideWith(_queueAwaitsCopy),
   chatDraftQueueProvider.overrideWith(ChatDraftQueueController.new),
   queueOutlivesAccountProvider.overrideWithValue(false),
+  queueIsKeptProvider.overrideWithValue(false),
   chatDraftQueueAdmissionWaitProvider.overrideWith(_turnGateAdmissionWait),
   chatTurnHoldsProvider.overrideWith(ChatTurnHolds.new),
 ];
@@ -252,7 +270,7 @@ typedef _BatchAnswers = ({
 });
 
 class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
-    with _QueuesLeft {
+    with _QueuesLeft, _QueuesKept {
   bool _drainScheduled = false;
 
   /// What was answered before [retryAdmission], by the queue whose next batch
@@ -271,9 +289,10 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
 
   bool _lifetimeNoticeShown = false;
 
-  /// True the first time it is asked in a session. Queued drafts do not survive
-  /// a restart, and the composer says so once, when the first one is queued.
+  /// True the first time it is asked in a session in a chat of which nothing is
+  /// kept: what is queued there does not survive a restart, which is said once.
   bool takeLifetimeNotice() {
+    if (ref.container.read(queueIsKeptProvider)) return false;
     final first = !_lifetimeNoticeShown;
     _lifetimeNoticeShown = true;
     return first;
@@ -282,11 +301,13 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
   @override
   List<ChatDraftQueue> build() {
     void reevaluate(dynamic previous, dynamic next) {
+      _dropLeftShared();
       _wakeAnswerWaits();
       _scheduleDrain();
     }
 
     ref.onDispose(_wakeAnswerWaits);
+    _keepWhatWaits();
     ref.listen<bool>(chatMainAnswerActiveProvider, (previous, next) {
       _wakeAnswerWaits();
       if (previous == true && !next) _answerEnded();
@@ -355,6 +376,8 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
   /// make a message. Context its chat's model cannot use is refused here, as
   /// at Send ([ChatContextNotTakenException]), and stays in the composer.
   /// [model] is the model the message goes to when that is not the selection.
+  /// [text] has the names picked in it as Open WebUI's markup, whichever model
+  /// that is: another may be selected by the time it goes.
   QueuedChatDraft? enqueue(String text, {Model? model}) {
     final trimmed = text.trim();
     final tray = ref.read(attachedFilesProvider);
@@ -402,6 +425,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
           account: chatDraftQueueAccount(ref.read, kind),
           person: _personOf(ref.read, kind),
           temporary: _temporary(ref.read, active, kind),
+          othersChat: _othersChat(ref.read, active),
           answerUnseen: true,
         ),
       ];
@@ -422,7 +446,8 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
     return draft;
   }
 
-  /// Replaces a draft's text. A draft being sent cannot change.
+  /// Replaces a draft's text by [text], what became of it as it is drawn
+  /// ([withEditedQuestionText]). A draft being sent cannot change.
   bool editDraft(String draftId, String text) {
     final queue = _active;
     final trimmed = text.trim();
@@ -437,7 +462,10 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
       (queue) => queue._copyWith(
         drafts: [
           for (final draft in queue.drafts)
-            if (draft.id == draftId) draft.copyWith(text: trimmed) else draft,
+            if (draft.id == draftId)
+              draft.copyWith(text: withEditedQuestionText(draft.text, trimmed))
+            else
+              draft,
         ],
         admissionFailed: false,
         refusal: () => null,
@@ -536,6 +564,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
           kind: from.kind,
           account: from.account,
           temporary: from.temporary,
+          othersChat: from.othersChat,
           held: from.held,
           // A hold is the answer's that caused it: an answer that ended well
           // since lets the draft go.
@@ -719,11 +748,10 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
         return ChatDraftSendNowOutcome.stopFailed;
       }
       // Some runs end after their Stop settles (a LibreChat run ends when its
-      // server says so): the draft goes once the stopped one has, never
-      // beside the others, which wait while this one is stopping. The run is
-      // followed, not its answer's id, which a later frame may rename. A
-      // newer answer is not waited for: the draft then waits behind it,
-      // queued.
+      // server says so): the draft goes once the stopped one has, never beside
+      // the others, which wait while this one is stopping. The run is followed,
+      // not its answer's id, which a later frame may rename. A newer answer is
+      // not waited for: the draft then waits behind it, queued.
       while (ref.mounted &&
           _active?.id == queueId &&
           ref.read(chatMainAnswerActiveProvider) &&
@@ -935,6 +963,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
     }
   }
 
+  @override
   void _drop(bool Function(ChatDraftQueue queue) gone) {
     if (!ref.mounted) return;
     final dropped = [
@@ -1092,6 +1121,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
       if (ref.mounted) {
         final queue = state.where((queue) => queue.id == queueId).firstOrNull;
         if (queue != null) _dropTemporary(queue.chatId);
+        _dropLeftShared();
         // A drain refused while this one ran is asked again: drafts queued
         // meanwhile go once this batch's answer is done.
         _scheduleDrain();
@@ -1238,6 +1268,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
 
     ChatSendPlaceholderHandle? placeholder;
     var committed = false;
+    _batchGoes(queueId, frozenIds);
     try {
       await ref.read(chatDraftQueueSendProvider)(
         ref,
@@ -1247,6 +1278,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
         toolIds: toolIds.isEmpty ? null : toolIds,
         contextAttachments: contextAttachments,
         agreed: answers?.agreed,
+        kept: _batches[queueId],
         // The chat is the queue's own by now, checked above.
         askedBy: answers?.question == null
             ? null
@@ -1264,6 +1296,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
           if (committed) return;
           committed = true;
           _isSettled(queueId);
+          _batchLeft(queueId, frozenIds);
           _commit(queueId, frozenIds);
         },
       );
@@ -1322,6 +1355,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
       return ChatDraftSendNowOutcome.admissionFailed;
     } finally {
       _isSettled(queueId);
+      _batchOver(queueId, frozenIds);
     }
   }
 

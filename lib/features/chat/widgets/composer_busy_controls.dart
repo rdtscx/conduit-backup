@@ -207,7 +207,7 @@ extension _ComposerBusyControls on _ModernChatInputState {
             ref.read(attachedFilesProvider).isEmpty)) {
       return;
     }
-    final wireText = _outgoingText();
+    final wireText = _controller.toWireFormat().trim();
     final queue = ref.read(chatDraftQueueProvider.notifier);
     try {
       if (queue.enqueue(wireText) == null) return;
@@ -219,7 +219,8 @@ extension _ComposerBusyControls on _ModernChatInputState {
     _controller.clearMentions();
     _controller.clear();
     _focusNode.requestFocus();
-    // Drafts do not survive a restart, so say so once per session.
+    // Where nothing is kept they do not survive a restart, which is said once
+    // per session.
     if (queue.takeLifetimeNotice() && mounted) {
       AdaptiveSnackBar.show(
         context,

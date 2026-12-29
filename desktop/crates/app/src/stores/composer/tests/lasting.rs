@@ -12,9 +12,9 @@ type Reply = futures::channel::oneshot::Receiver<Result<UploadedFile, UploadErro
 /// What the daemon has on the disk: the items of each chat's draft (`new` for
 /// New Chat's), and the copies.
 #[derive(Clone, Default)]
-struct Disk {
+pub(super) struct Disk {
     drafts: Arc<Mutex<HashMap<String, serde_json::Value>>>,
-    kept: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    pub(super) kept: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     /// Takes no copy, as a full disk.
     full: Arc<std::sync::atomic::AtomicBool>,
     /// The daemon doesn't answer who asks for a copy.
@@ -27,7 +27,7 @@ fn at(p: &serde_json::Value) -> String {
 }
 
 impl Disk {
-    fn items(&self, chat: &str) -> Vec<DraftItemDto> {
+    pub(super) fn items(&self, chat: &str) -> Vec<DraftItemDto> {
         let drafts = self.drafts.lock().unwrap();
         let items = drafts.get(chat).cloned().unwrap_or_default();
         serde_json::from_value(items).unwrap_or_default()
@@ -42,7 +42,7 @@ impl Disk {
             .collect()
     }
 
-    fn answer_drafts(&self, daemon: &FakeDaemon) {
+    pub(super) fn answer_drafts(&self, daemon: &FakeDaemon) {
         daemon.on::<methods::DraftsGet>({
             let drafts = self.drafts.clone();
             move |p| {
@@ -61,7 +61,7 @@ impl Disk {
         });
     }
 
-    fn copies(&self) -> Copies {
+    pub(super) fn copies(&self) -> Copies {
         let (copies, full, read) = (self.kept.clone(), self.full.clone(), self.kept.clone());
         let silent = self.silent.clone();
         Copies {
@@ -378,8 +378,8 @@ fn a_file_whose_copy_is_gone_says_so(cx: &mut TestAppContext) {
 }
 
 /// A finished file comes back so that its message can be sent, wherever the
-/// model takes its files. LibreChat's server may have deleted it by then: only
-/// Try Again sends it there again, from the copy.
+/// model takes its files. LibreChat's server deletes it within the hour: it is
+/// sent there again, from the copy.
 #[gpui_kit::test]
 fn a_finished_file_can_be_sent_after_a_restart(cx: &mut TestAppContext) {
     const LISTS: &[(&str, &[&str])] = &[
@@ -409,13 +409,7 @@ fn a_finished_file_can_be_sent_after_a_restart(cx: &mut TestAppContext) {
             let sent = asked.lock().unwrap().len();
             match *id {
                 "c-owui" => assert_eq!((state, sent), (Ok("owui-tides.txt".into()), 0)),
-                "c-librechat" => {
-                    assert_eq!((state, sent), (Err(true), 0), "{restart}");
-                    let id = store.read_with(cx, |s, _| s.attachments[0].local_id);
-                    store.update(cx, |s, cx| s.retry_attachment(id, cx));
-                    cx.run_until_parked();
-                }
-                // Held on this computer again.
+                // There again, or held on this computer again.
                 _ => assert!(state.is_ok() && sent == 1, "{id} {restart}: {state:?}"),
             }
             store.update(cx, |s, cx| {
@@ -424,6 +418,161 @@ fn a_finished_file_can_be_sent_after_a_restart(cx: &mut TestAppContext) {
                     assert!(s.take_turn(vec![], cx).is_some(), "{id}");
                 }
             });
+        }
+    }
+}
+
+/// A file for LibreChat goes up again once after a restart, also one that an
+/// earlier version stored as cut short. What the server says of it stays.
+#[gpui_kit::test]
+fn a_librechat_file_goes_up_again_until_a_try_fails(cx: &mut TestAppContext) {
+    let disk = Disk::default();
+    let run = |outcome: Result<UploadedFile, UploadError>, cx: &mut TestAppContext| {
+        let (daemon, store, _) = routed_store(&[("a", &[LIBRECHAT])], true, cx);
+        disk.answer_drafts(&daemon);
+        let asked = disk.uploads.clone();
+        let outcome = Mutex::new(Some(outcome));
+        store.update(cx, |s, cx| {
+            s.upload_with_for_test(Arc::new(move |req: UploadRequest| {
+                asked.lock().unwrap().push(req.name.clone());
+                let outcome = outcome.lock().unwrap().take().expect("asked once");
+                Box::pin(async move { outcome })
+            }));
+            s.keep_items(disk.copies(), cx);
+        });
+        show(&store, chat("a"), cx);
+        (daemon, store, disk.uploads.lock().unwrap().len())
+    };
+    let (_daemon, store, _) = run(uploaded("first"), cx);
+    add(&store, "tides.txt", cx);
+    assert_eq!(
+        files(&store, cx),
+        [("tides.txt".into(), Ok("first".into()))]
+    );
+    let mut earlier = disk.items("a");
+    let file = earlier[0].file.as_mut().unwrap();
+    assert_eq!((file.failed, &file.file_id), (false, &None));
+    (file.failed, file.error) = (true, Some("the app ended while it was sent".into()));
+    let earlier = serde_json::to_value(earlier).unwrap();
+    disk.drafts.lock().unwrap().insert("a".into(), earlier);
+
+    let refused = || Err(UploadError::manual("the server said no"));
+    let (_daemon, store, sent) = run(refused(), cx);
+    assert_eq!(files(&store, cx), [("tides.txt".into(), Err(true))]);
+    assert_eq!(sent, 2, "once by itself");
+    let (_daemon, store, sent) = run(refused(), cx);
+    assert_eq!(files(&store, cx), [("tides.txt".into(), Err(true))]);
+    assert_eq!(sent, 2, "a try that failed waits for Try Again");
+}
+
+/// A restart can bring a chat back on another model than its files are for: they
+/// are left out as that, however often the app starts, and go along again once
+/// such a model is picked. No server gets them.
+#[gpui_kit::test]
+fn a_file_for_a_direct_model_waits_for_one_after_a_restart(cx: &mut TestAppContext) {
+    const HERMES: &str = "hermes:agent:default";
+    const LISTS: &[(&str, &[&str])] = &[("c-owui", &["kestrel", DIRECT, HERMES])];
+    let disk = Disk::default();
+    let run = |cx: &mut TestAppContext| {
+        let (daemon, store, asked) = routed_store(LISTS, true, cx);
+        disk.answer_drafts(&daemon);
+        daemon.on::<methods::ModelsSelect>(|p| {
+            let models = LISTS[0].1.iter().map(|id| json!({"id": id, "name": id}));
+            Ok(json!({"models": models.collect::<Vec<_>>(), "selectedId": p["id"]}))
+        });
+        store.update(cx, |s, cx| s.keep_items(disk.copies(), cx));
+        show(&store, chat("c-owui"), cx);
+        (daemon, store, asked)
+    };
+    let pick = |store: &Entity<ComposerStore>, id: &str, cx: &mut TestAppContext| {
+        store.update(cx, |s, cx| s.select_model(id, cx));
+        cx.run_until_parked();
+    };
+    let on_device = |store: &Entity<ComposerStore>, cx: &mut TestAppContext| {
+        store.read_with(cx, |s, _| s.attachments[0].on_device())
+    };
+    let left_out = |store: &Entity<ComposerStore>, cx: &mut TestAppContext| {
+        store.read_with(cx, |s, _| {
+            let file = &s.attachments[0];
+            file.can_retry() && file.refusal() == Some(Refusal::NotYetForModel)
+        })
+    };
+    let (_daemon, store, _) = run(cx);
+    pick(&store, DIRECT, cx);
+    add(&store, "tides.txt", cx);
+    assert!(on_device(&store, cx));
+
+    let (_daemon, store, _) = run(cx);
+    assert!(left_out(&store, cx), "said to be a failure");
+    let (_daemon, store, asked) = run(cx);
+    assert!(left_out(&store, cx), "a failure at the second start");
+    for _ in 0..2 {
+        pick(&store, DIRECT, cx);
+        assert!(on_device(&store, cx), "not held again");
+        pick(&store, "kestrel", cx);
+        assert!(left_out(&store, cx));
+    }
+    assert_eq!(sent_to(&asked, UploadTo::OpenWebUi), Vec::<String>::new());
+
+    // Tried again for an agent that takes none here: it no longer comes along by
+    // itself, wherever the message goes at the next start.
+    pick(&store, HERMES, cx);
+    let id = store.read_with(cx, |s, _| s.attachments[0].local_id);
+    store.update(cx, |s, cx| s.retry_attachment(id, cx));
+    cx.run_until_parked();
+    let failed = disk.items("c-owui").remove(0).file.unwrap().failed;
+    assert!(failed, "sent by itself at the next start");
+}
+
+/// So it is whoever the chat is back on: a Hermes agent that takes no files
+/// there, LibreChat, or a model the core refuses files for.
+#[gpui_kit::test]
+fn a_file_for_a_direct_model_waits_whoever_the_chat_is_back_on(cx: &mut TestAppContext) {
+    const REFUSING: &str = "no-files";
+    const LISTS: &[(&str, &[&str])] = &[
+        ("c-owui", &["kestrel", DIRECT]),
+        ("c-hermes", &["hermes:agent:default", DIRECT]),
+        ("c-librechat", &[LIBRECHAT, DIRECT]),
+        ("c-refused", &[REFUSING, DIRECT]),
+    ];
+    for (id, models) in LISTS {
+        let disk = Disk::default();
+        let run = |cx: &mut TestAppContext| {
+            let (daemon, store, asked) = routed_store(LISTS, true, cx);
+            disk.answer_drafts(&daemon);
+            let known = verdicts_with(ComposerOptions::default());
+            daemon.on::<methods::ComposerOptions>(move |p| {
+                if p["modelId"] == REFUSING {
+                    return Ok(json!({"attachmentRoute": {"destination": "refused"}}));
+                }
+                known(p)
+            });
+            daemon.on::<methods::ModelsSelect>(move |p| {
+                let models = models.iter().map(|id| json!({"id": id, "name": id}));
+                Ok(json!({"models": models.collect::<Vec<_>>(), "selectedId": p["id"]}))
+            });
+            store.update(cx, |s, cx| s.keep_items(disk.copies(), cx));
+            show(&store, chat(id), cx);
+            (daemon, store, asked)
+        };
+        let direct = |store: &Entity<ComposerStore>, cx: &mut TestAppContext| {
+            store.update(cx, |s, cx| s.select_model(DIRECT, cx));
+            cx.run_until_parked();
+        };
+        let (_daemon, store, _) = run(cx);
+        direct(&store, cx);
+        add(&store, "tides.txt", cx);
+        for start in 1..=2 {
+            let (_daemon, store, asked) = run(cx);
+            store.read_with(cx, |s, _| {
+                let refusal = s.attachments[0].refusal();
+                assert_eq!(refusal, Some(Refusal::NotYetForModel), "{id} {start}");
+            });
+            assert!(!disk.items(id)[0].file.as_ref().unwrap().failed, "{id}");
+            assert_eq!(asked.lock().unwrap().len(), 0, "{id} {start}: sent");
+            direct(&store, cx);
+            let ready = store.read_with(cx, |s, _| s.attachments[0].on_device());
+            assert!(ready, "{id} {start}: not held again");
         }
     }
 }

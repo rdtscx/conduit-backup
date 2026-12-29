@@ -3,6 +3,7 @@
 //! what is refused: every unsent message takes the one way there is
 //! ([`ChatPane::goes_home`]).
 
+use conduit_daemon::RpcError;
 use conduit_protocol::{ChatFileDto, NoticeLevel, methods};
 use gpui_kit::{App, AsyncApp, Context, WeakEntity, Window};
 
@@ -10,6 +11,8 @@ use super::ChatPane;
 use crate::l10n::ActiveL10n as _;
 use crate::stores::chat::TurnOptions;
 use crate::stores::composer::{Along, DraftKey, OneShot};
+use crate::stores::toasts::Retry;
+use crate::views::chat::rows::queued::{https_helps, use_https_address};
 
 /// A message as the composer gave it.
 pub(super) struct NextMessage {
@@ -32,8 +35,9 @@ enum Step {
     ToGo(Box<TurnOptions>),
     /// Its `queue.add` is out.
     Out,
-    /// Goes back with the others of its chat, once those are answered too.
-    Refused,
+    /// Goes back with the others of its chat, once those are answered too: the
+    /// file it was refused for says why then.
+    Refused(Option<RpcError>),
 }
 
 /// A message for `chat_id`'s queue.
@@ -105,14 +109,13 @@ impl ChatPane {
             let rpc = self.stores.connection.read(cx).rpc();
             let call = rpc.call::<methods::QueueAdd>(&add);
             cx.spawn(async move |_, _| {
-                call.await
+                (call.await.map(|_| ()))
                     .inspect_err(|e| log::warn!("queue.add (chat not shown): {e}"))
-                    .is_ok()
             })
         };
         cx.spawn_in(window, async move |this, cx| {
             let queued = queued.await;
-            if !queued {
+            if queued.is_err() {
                 Self::accounts_settled(&this, cx).await;
             }
             let _ = this.update_in(cx, |this, window, cx| {
@@ -122,11 +125,12 @@ impl ChatPane {
         .detach();
     }
 
-    /// Whether the queue took message `number`.
+    /// Whether the queue took message `number`. What it refused is said at once,
+    /// but for a file.
     fn queue_answered(
         &mut self,
         number: u64,
-        queued: bool,
+        queued: Result<(), RpcError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -135,20 +139,28 @@ impl ChatPane {
         };
         let chat_id = self.queueing[at].chat_id.clone();
         let ours = self.queueing[at].account == self.account;
-        if queued || !ours {
-            let message = self.queueing.remove(at);
-            if !queued {
+        match queued {
+            Err(e) if ours => {
+                let of_file = e.args.contains_key("fileId");
+                if !of_file {
+                    self.say_queue_refused(&chat_id, &e, cx);
+                }
+                self.queueing[at].step = Step::Refused(of_file.then_some(e));
+            }
+            Err(_) => {
+                let message = self.queueing.remove(at);
                 return self.not_sent(vec![message.used], cx);
             }
-            self.composer
-                .update(cx, |c, cx| c.message_taken(&message.used, cx));
-            // The queue lives only while Conduit is open: said once.
-            if ours && !std::mem::replace(&mut self.queue_noted, true) {
-                let note = cx.l10n().queued_drafts_session_note();
-                self.toast(NoticeLevel::Info, note, cx);
+            Ok(()) => {
+                let message = self.queueing.remove(at);
+                self.composer
+                    .update(cx, |c, cx| c.message_taken(&message.used, cx));
+                // The queue lives only while Conduit is open: said once.
+                if ours && !std::mem::replace(&mut self.queue_noted, true) {
+                    let note = cx.l10n().queued_drafts_session_note();
+                    self.toast(NoticeLevel::Info, note, cx);
+                }
             }
-        } else {
-            self.queueing[at].step = Step::Refused;
         }
         if ours {
             self.queue_next(&chat_id, window, cx);
@@ -157,20 +169,46 @@ impl ChatPane {
 
     /// Says what failed in the open chat: not what a change of the account ends
     /// with it.
-    pub(super) fn tell_failure(&mut self, text: String, cx: &mut Context<Self>) {
+    pub(super) fn tell_failure(&mut self, text: String, https: bool, cx: &mut Context<Self>) {
         if !self.stores.accounts.read(cx).changing() {
-            return self.toast(NoticeLevel::Warning, text, cx);
+            return self.tell_refusal(text, https, cx);
         }
         let account = self.account.clone();
         cx.spawn(async move |this, cx| {
             Self::accounts_settled(&this, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if this.account == account {
-                    this.toast(NoticeLevel::Warning, text, cx);
+                    this.tell_refusal(text, https, cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Says why something was refused. With Use https where that was for the
+    /// server's `http` address (`https`), as long as it is in use: what was refused
+    /// is sent again by hand. Pressed once another account is, it moves nothing.
+    pub(super) fn tell_refusal(&self, text: String, https: bool, cx: &mut App) {
+        let refused = https_helps(cx).filter(|id| https && self.account.as_ref() == Some(id));
+        if refused.is_none() {
+            return self.toast(NoticeLevel::Warning, text, cx);
+        }
+        // The button is there: nothing sends the person to Settings.
+        let text = cx.l10n().queued_needs_https();
+        let label = cx.l10n().server_https_offer_accept();
+        // Pressed, its window is the active one, and busy until the press is over.
+        let run = Retry::new(move |cx| {
+            let refused = refused.clone();
+            cx.defer(move |cx| {
+                let Some(window) = cx.active_window().filter(|_| https_helps(cx) == refused) else {
+                    return;
+                };
+                let _ = window.update(cx, |_, window, cx| use_https_address(window, cx, |_| {}));
+            })
+        });
+        self.stores.toasts.update(cx, |t, cx| {
+            t.show_with_action(NoticeLevel::Warning, text, label, run, "use-https", cx)
+        });
     }
 
     /// The daemon refuses what the last account sent as it changes the account,
@@ -185,10 +223,28 @@ impl ChatPane {
         }
     }
 
+    fn say_queue_refused(&self, chat_id: &str, e: &RpcError, cx: &mut Context<Self>) {
+        if self.shows(chat_id, cx)
+            && let Some(chat) = &self.chat
+        {
+            chat.store.update(cx, |s, cx| s.queue_refused(e, cx));
+        }
+    }
+
     fn refused_go_back(&mut self, chat_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let refused: Vec<_> = (self.queueing)
+        let mut refused: Vec<_> = (self.queueing)
             .extract_if(.., |m| m.chat_id == chat_id)
             .collect();
+        let mut files = vec![];
+        for message in &mut refused {
+            let Step::Refused(Some(e)) = &message.step else {
+                continue;
+            };
+            match message.used.refused_by_queue(e) {
+                Some(file) => files.push(file),
+                None => self.say_queue_refused(&chat_id, e, cx),
+            }
+        }
         let home = Home {
             temporary: refused.iter().any(|m| m.temporary),
             chat_id: Some(chat_id),
@@ -198,6 +254,9 @@ impl ChatPane {
         if let Some(first) = refused.next() {
             let (text, used) = self.one_unsent(first, refused, cx);
             self.goes_home(home, &text, used, window, cx);
+        }
+        for file in files {
+            (self.composer_store).update(cx, |c, cx| c.file_refused(file, cx));
         }
     }
 

@@ -1,11 +1,14 @@
 part of 'chat_draft_queue.dart';
 
 /// How a queue hands its batch over: the send every ordinary message uses
-/// ([durableSend]), with [ref] the queue's own. [attachmentStates] are the
+/// ([durableSend]), with [ref] the queue's own. [text] has the names picked in
+/// it as markup: [queuedTextNow] is what goes. [attachmentStates] are the
 /// batch's files, held by the queue, whose ids are [fileIds]: the send checks
 /// and takes those, not the composer's. [onCommitted] runs once the send
 /// has committed the batch ([durableSend]'s own): from then on the batch is
-/// the send's, whatever becomes of its answer.
+/// the send's, whatever becomes of its answer. [kept] is the batch as the disk has
+/// it, where it is kept: it goes to [durableSend], or what waited is in the message
+/// box again after the next start.
 typedef ChatDraftQueueSend = Future<void> Function(
   dynamic ref,
   String text,
@@ -18,6 +21,7 @@ typedef ChatDraftQueueSend = Future<void> Function(
   void Function()? onCommitted,
   EarlierMessagesYes? agreed,
   ChatSendOwner? askedBy,
+  SentMessage? kept,
 });
 
 /// The send a queue's batch goes through. [durableSend] everywhere mobile
@@ -46,6 +50,20 @@ final chatDraftQueueAdmissionWaitProvider =
 ChatDraftQueueAdmissionWait _turnGateAdmissionWait(Ref ref) =>
     () => untilChatQuietForTurn(ref);
 
+/// A batch's [text] as the model it goes to reads it, which may be another
+/// than as it was queued ([mentionsGoAsMarkup]): the open chat's, as a turn
+/// asked for now takes it, or the one the person [agreed] to.
+String queuedTextNow(dynamic ref, String text, {EarlierMessagesYes? agreed}) {
+  final chat = ref.read(activeConversationProvider) as Conversation?;
+  final model = turnModelNow(ref, agreed, TurnModel.chosenNow(ref, chat));
+  // Not found yet, as the send goes on to do: the chat's own says whose it is.
+  final saved = chat?.model?.trim() ?? '';
+  final asMarkup = model == null && saved.isNotEmpty
+      ? ModelService.saved(saved, chat).isOpenWebUi
+      : mentionsGoAsMarkup(model ?? ref.read(selectedModelProvider) as Model?);
+  return asMarkup ? text : shownQuestionText(text);
+}
+
 Future<void> _durableQueueSend(
   dynamic ref,
   String text,
@@ -58,9 +76,10 @@ Future<void> _durableQueueSend(
   void Function()? onCommitted,
   EarlierMessagesYes? agreed,
   ChatSendOwner? askedBy,
+  SentMessage? kept,
 }) => durableSend(
   ref,
-  text,
+  queuedTextNow(ref, text, agreed: agreed),
   fileIds,
   attachmentStates: attachmentStates,
   toolIds: toolIds,
@@ -69,4 +88,5 @@ Future<void> _durableQueueSend(
   onCommitted: onCommitted,
   agreed: agreed,
   askedBy: askedBy,
+  sent: kept,
 );

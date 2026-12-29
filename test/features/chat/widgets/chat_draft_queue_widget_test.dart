@@ -8,6 +8,7 @@ import 'package:conduit/features/chat/widgets/mention_text_controller.dart';
 import 'package:conduit/features/chat/widgets/modern_chat_input.dart';
 import 'package:conduit/l10n/app_localizations.dart';
 import 'package:conduit/l10n/conduit_localizations.dart';
+import 'package:conduit/shared/services/navigation_service.dart';
 import 'package:conduit/shared/widgets/conduit_components.dart';
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/chat_database_repository.dart';
@@ -345,6 +346,7 @@ Future<_Rig> _pump(
         ...overrides,
       ],
       child: MaterialApp(
+        navigatorKey: NavigationService.navigatorKey,
         localizationsDelegates: conduitLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
@@ -440,6 +442,39 @@ void main() {
     expect(find.text(queueLabel), findsNothing);
     // Nothing was sent to the server: the response is still running.
     expect(await pumpDatabaseOperation(tester, rig.userTurns), isEmpty);
+  });
+
+  testQueue('the queue sheet closes for a tapped notification, but not while '
+      'a message is edited', (tester) async {
+    final rig = await _pump(tester, advanced: false);
+    await rig.type('next question');
+    await tester.tap(find.text(queueLabel));
+    await tester.pump();
+    await openQueue(tester);
+    await tester.pumpAndSettle();
+    final sheet = find.text(en.queuedDraftsTitle);
+    expect(sheet, findsOneWidget);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is ConduitIconButton && widget.tooltip == en.edit,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final id = rig.drafts.single.id;
+    await tester.enterText(
+      find.byKey(Key('chat-draft-edit-$id')),
+      'another question',
+    );
+    expect(NavigationService.closeOverChat(), isFalse);
+    await tester.pumpAndSettle();
+    expect(find.text('another question'), findsOneWidget);
+
+    await tester.tap(find.byKey(Key('chat-draft-save-$id')));
+    await tester.pumpAndSettle();
+    expect(NavigationService.closeOverChat(), isTrue);
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(rig.drafts.map((draft) => draft.text), ['another question']);
   });
 
   testQueue('another person\'s reply running in a shared chat offers Queue '
@@ -649,11 +684,13 @@ void main() {
     expect(rig.sent, isEmpty);
   });
 
-  for (final (backend, model, queued) in [
-    ('Open WebUI as markup', null, 'Ask <@M:tide|Tide> next'),
-    ('a Direct model as it reads', _directModel(), 'Ask @Tide next'),
+  for (final (backend, model) in [
+    ('Open WebUI', null),
+    ('a Direct model', _directModel()),
   ]) {
-    testQueue('a name picked is queued for $backend', (tester) async {
+    testQueue('a name picked is queued as markup with $backend', (
+      tester,
+    ) async {
       final rig = await _pump(tester);
       await rig.type('Ask @Tide next');
       final field = tester.widget<TextField>(find.byType(TextField).first);
@@ -669,9 +706,35 @@ void main() {
       }
       await tester.tap(find.text(queueLabel));
       await tester.pump();
-      expect(rig.drafts.map((d) => d.text), [queued]);
+      expect(rig.drafts.map((d) => d.text), ['Ask <@M:tide|Tide> next']);
     });
   }
+
+  testQueue('a queued message shows the names picked in it, also as it is '
+      'edited, and keeps them', (tester) async {
+    final rig = await _pump(tester);
+    const marked = 'Ask <@M:tide|Tide> next';
+    rig.container.read(chatDraftQueueProvider.notifier).enqueue(marked);
+    await tester.pump();
+    // The line over the message box, then the card in the sheet.
+    expect(find.text('Ask @Tide next'), findsOneWidget);
+    await openQueue(tester);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ask @Tide next'), findsNWidgets(2));
+    expect(find.textContaining('<@M:'), findsNothing);
+    await tester.tap(
+      find.byKey(Key('chat-draft-edit-action-${rig.drafts.single.id}')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('<@M:'), findsNothing);
+    final box = find.byKey(Key('chat-draft-edit-${rig.drafts.single.id}'));
+    await tester.enterText(box, 'Then ask @Tide next');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(rig.drafts.single.text, 'Then ask <@M:tide|Tide> next');
+  });
 
   testQueue('while one answer of a comparison still runs the composer keeps '
       'Stop and Queue, and the queue goes out when the last answer ends', (

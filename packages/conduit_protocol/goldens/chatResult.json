@@ -20,6 +20,7 @@
         "markUnread": false,
         "generateTitle": false,
         "export": false,
+        "exportMarkdownOnly": false,
         "tags": false,
         "delete": false
       }
@@ -32,6 +33,7 @@
       "openWebUi": false,
       "export": false,
       "exportJsonOnly": false,
+      "exportMarkdownOnly": false,
       "rollback": false,
       "merge": false,
       "branch": false,
@@ -52,7 +54,8 @@
       "hermesContext": false,
       "continueResponse": false,
       "runCode": false,
-      "compact": false
+      "compact": false,
+      "takesReplies": false
     },
     "temporary": false,
     "tasks": [],

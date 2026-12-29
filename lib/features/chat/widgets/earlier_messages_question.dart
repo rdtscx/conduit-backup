@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
 import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart';
@@ -13,6 +15,7 @@ import '../../../shared/widgets/platform_ui/platform_ui.dart';
 import '../../../shared/widgets/themed_dialogs.dart';
 import 'chat_backend_not_ready_notice.dart';
 import 'temporary_chat_refused_notice.dart';
+import 'use_https_button.dart';
 
 /// Runs [turn] and, where it would take what was said in a temporary chat to a
 /// server that has not had it ([EarlierMessagesNotSent]), asks first: after a
@@ -23,7 +26,9 @@ import 'temporary_chat_refused_notice.dart';
 /// refuses it is thrown as it is.
 ///
 /// Where [context]'s own notices would be hidden, [tell] says them, and answers
-/// whether it did. [onAsk] runs before the question shows.
+/// whether it did; [offerHttps], given with it, says that the server takes
+/// messages only at its https address, with the way there. [onAsk] runs before
+/// the question shows.
 ///
 /// Through [container], which outlives the widget that asks: the page is drawn
 /// again under the chat's new id.
@@ -33,6 +38,7 @@ Future<bool> runAskingForEarlierMessages(
   Future<void> Function(EarlierMessagesYes? agreed) turn, {
   void Function()? onAsk,
   bool Function(String message)? tell,
+  bool Function()? offerHttps,
   // The message is on its way while its question is open.
 }) => onItsWay(container, () async {
   EarlierMessagesYes? agreed;
@@ -43,7 +49,13 @@ Future<bool> runAskingForEarlierMessages(
     } on EarlierMessagesNotSent catch (refusal) {
       onAsk?.call();
       if (!context.mounted) return false;
-      agreed = await _yesTo(context, container, refusal.earlier, tell);
+      agreed = await _yesTo(
+        context,
+        container,
+        refusal.earlier,
+        tell,
+        offerHttps,
+      );
       if (agreed == null) return false;
     } on TemporaryChatCannotGoOnException catch (refusal) {
       if (!context.mounted) return false;
@@ -61,6 +73,7 @@ Future<EarlierMessagesYes?> _yesTo(
   ProviderContainer container,
   EarlierMessages earlier,
   bool Function(String message)? tell,
+  bool Function()? offerHttps,
 ) async {
   final l10n = AppLocalizations.of(context)!;
   if (!await ThemedDialogs.confirm(
@@ -95,15 +108,27 @@ Future<EarlierMessagesYes?> _yesTo(
       error: error.runtimeType,
       stackTrace: stackTrace,
     );
-    final words =
-        error is TemporaryChatNeedsConnectionException && error.httpsOnly
-        ? l10n.serverTakesHttpsOnly
-        : l10n.errorMessage;
-    if (context.mounted && !(tell?.call(words) ?? false)) {
+    final forHttps =
+        error is TemporaryChatNeedsConnectionException && error.httpsOnly;
+    final words = forHttps ? l10n.serverTakesHttpsOnly : l10n.errorMessage;
+    final offers =
+        forHttps &&
+        httpsCanHelp(container.read(activeServerProvider).asData?.value);
+    if (context.mounted &&
+        !(offers && (offerHttps?.call() ?? false)) &&
+        !(tell?.call(words) ?? false)) {
+      // The page's own: the bar can outlast what asked.
+      final page = Navigator.of(context, rootNavigator: true).context;
       AdaptiveSnackBar.show(
         context,
-        message: words,
+        message: offers ? l10n.queuedNeedsHttps : words,
         type: AdaptiveSnackBarType.error,
+        action: offers ? l10n.serverHttpsOfferAccept : null,
+        onActionPressed: offers
+            ? () {
+                if (page.mounted) unawaited(useHttps(page, container));
+              }
+            : null,
       );
     }
   }

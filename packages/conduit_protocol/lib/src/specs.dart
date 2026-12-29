@@ -1,6 +1,7 @@
 import 'access.dart';
 import 'admin.dart';
 import 'accounts.dart';
+import 'artifacts.dart';
 import 'auth.dart';
 import 'automations.dart';
 import 'calendar.dart';
@@ -8,6 +9,7 @@ import 'capabilities.dart';
 import 'chat_prompts.dart';
 import 'channels.dart';
 import 'chat_settings.dart';
+import 'chat_export.dart';
 import 'chat_sharing.dart';
 import 'chats.dart';
 import 'composer.dart';
@@ -140,6 +142,12 @@ abstract final class ConduitMethodSpecs {
         ConduitMethods.accountsSignOut,
         params: AccountSignOut.fromJson,
         result: AccountChangeResult.fromJson,
+      );
+  static const accountsKeptOnlyHere =
+      ConduitMethodSpec<KeptOnlyHereQuery, KeptOnlyHereDto>(
+        ConduitMethods.accountsKeptOnlyHere,
+        params: KeptOnlyHereQuery.fromJson,
+        result: KeptOnlyHereDto.fromJson,
       );
   static const serversUpdate = ConduitMethodSpec<ServerDraft, ServerSummary>(
     ConduitMethods.serversUpdate,
@@ -1579,6 +1587,20 @@ abstract final class ConduitMethodSpecs {
         params: VisualizationLibraryQuery.fromJson,
         result: VisualizationLibrarySource.fromJson,
       );
+
+  // artifacts.*
+
+  static const artifactsList =
+      ConduitMethodSpec<ArtifactListQuery, ArtifactList>(
+        ConduitMethods.artifactsList,
+        params: ArtifactListQuery.fromJson,
+        result: ArtifactList.fromJson,
+      );
+  static const artifactsDelete = ConduitMethodSpec<ArtifactRef, ArtifactList>(
+    ConduitMethods.artifactsDelete,
+    params: ArtifactRef.fromJson,
+    result: ArtifactList.fromJson,
+  );
 
   // diagrams.*
 
@@ -3185,6 +3207,7 @@ abstract final class ConduitMethodSpecs {
         accountsSwitch,
         accountsRemove,
         accountsSignOut,
+        accountsKeptOnlyHere,
         serversUpdate,
         serversAddressesList,
         serversAddressesCheck,
@@ -3445,6 +3468,8 @@ abstract final class ConduitMethodSpecs {
         embedsArtifactMessage,
         embedsVisualization,
         embedsVisualizationLibrary,
+        artifactsList,
+        artifactsDelete,
         diagramsRender,
         speechGet,
         speechToggle,

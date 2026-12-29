@@ -3,19 +3,20 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:conduit_core/database/database_provider.dart'
     show appDatabaseProvider, openWebUiCertifiedDatabaseServerProvider;
 import 'package:conduit_core/providers/app_providers.dart';
-import 'package:conduit_core/services/connectivity_service.dart'
-    show isOnlineProvider;
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
+import 'package:conduit_services/src/message_blocks.dart' show chatFileDtos;
 import 'package:conduit_services/src/queued_completions_service.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_owui_auth_server.dart';
 import 'support/core.dart';
+import 'support/online.dart';
 import 'support/step_clock.dart';
 import 'support/window.dart';
 
@@ -25,6 +26,7 @@ void main() {
   late CoreRuntime runtime;
   late FakeOwuiAuthServer owui;
   late EventBus events;
+  late FilesService files;
   late TurnsService turns;
   late QueuedCompletionsService queued;
   late StepClock clock;
@@ -32,7 +34,10 @@ void main() {
   setUp(() async {
     final temporary = Directory.systemTemp.createTempSync('turns-queue');
     addTearDown(() => temporary.deleteSync(recursive: true));
-    runtime = await startTestCore(temporary);
+    runtime = await startTestCore(
+      temporary,
+      overrides: [onlineIsTheTests],
+    );
     addTearDown(runtime.dispose);
     owui =
         await FakeOwuiAuthServer.start(
@@ -83,9 +88,11 @@ void main() {
     clock = StepClock();
     queued = QueuedCompletionsService(runtime.container, events);
     addTearDown(queued.dispose);
+    files = FilesService(runtime.container);
     turns = TurnsService(
       runtime.container,
       events,
+      files: files,
       now: clock.now,
       pause: clock.pause,
       queued: queued,
@@ -109,16 +116,122 @@ void main() {
     return clock.during(done.future);
   }
 
-  /// Reports the network [online] or not, as the window does, and completes
-  /// once the core reads it so.
-  Future<void> reportNetwork({required bool online}) {
-    final read = Completer<void>();
-    final watch = runtime.container.listen<bool>(isOnlineProvider, (_, next) {
-      if (next == online && !read.isCompleted) read.complete();
+  for (final compare in [false, true]) {
+    test('the files of ${compare ? 'a compared message' : 'one'} sent while '
+        'the server is away keep their names', () async {
+      owui.models = const ['kettle-model', 'ladle-model'];
+      await runtime.container.refresh(modelsProvider.future);
+      const chatId = 'chat-harbour';
+      final chats = owui.chats..seed(chatId, userId: 'user-ada');
+      Future<String> upload(String name, String type) async =>
+          (await files.upload(
+            name: name,
+            bytes: Uint8List.fromList([1, 2, 3]),
+            contentType: type,
+            session: files.session(),
+          )).id;
+      final notes = await upload('tide-times.txt', 'text/plain');
+      final picture = await upload('slipway.png', 'image/png');
+      await clock.during(
+        turns.send(
+          const SendTurn(
+            chatId: chatId,
+            model: 'kettle-model',
+            text: 'Is the net dry?',
+          ),
+        ),
+      );
+      subscribeWindow(events, turns, 'probe', <String>[chatId]);
+      await until(
+        () =>
+            !turns.isRunning(chatId) &&
+            turns.openMessages(chatId)!.last.content == chats.answer,
+      );
+
+      chats.stopServer();
+      await runtime.container.setOnline(false);
+      final sent = await clock.during(
+        turns.send(
+          SendTurn(
+            chatId: chatId,
+            model: 'kettle-model',
+            compareModels: [if (compare) ...owui.models],
+            text: 'When can we launch?',
+            fileIds: [notes, picture],
+          ),
+        ),
+      );
+      await until(
+        () =>
+            !turns.isRunning(chatId) &&
+            queued.isQueued(chatId, sent.assistantMessageId),
+      );
+
+      final question = turns
+          .openMessages(chatId)!
+          .lastWhere((message) => message.role == 'user');
+      expect(
+        [
+          for (final file in chatFileDtos(question.files))
+            (file.name, file.image),
+        ],
+        [('tide-times.txt', false), ('slipway.png', true)],
+      );
     });
-    runtime.reportNetwork(online: online);
-    return read.future.whenComplete(watch.close);
   }
+
+  test('the files of one queued behind an answer, and sent once the server is '
+      'away, are what they were', () async {
+    const chatId = 'chat-harbour';
+    final chats = owui.chats..seed(chatId, userId: 'user-ada');
+    Future<String> upload(String name, String type) async => (await files.upload(
+      name: name,
+      bytes: Uint8List.fromList([1, 2, 3]),
+      contentType: type,
+      session: files.session(),
+    )).id;
+    final ids = [
+      await upload('tide-times.txt', 'text/plain'),
+      await upload('slipway.png', 'image/png'),
+    ];
+    const wanted = [('tide-times.txt', false), ('slipway.png', true)];
+    List<(String, bool)> told(List<ChatFileDto> files) => [
+      for (final file in files) (file.name, file.image),
+    ];
+    final hold = chats.holdStream = Completer<void>();
+    await clock.during(
+      turns.send(
+        const SendTurn(
+          chatId: chatId,
+          model: 'kettle-model',
+          text: 'Is the net dry?',
+        ),
+      ),
+    );
+    subscribeWindow(events, turns, 'probe', <String>[chatId]);
+    await until(() => turns.queueGet(chatId).offer);
+    final waiting = turns.queueAdd(
+      QueueAdd(chatId: chatId, text: 'When can we launch?', fileIds: ids),
+    );
+    expect(told(waiting.drafts.single.files), wanted);
+
+    final reads = chats.holdChatReads = Completer<void>();
+    hold.complete();
+    await clock.during(chats.chatReadAsked.future);
+    chats.stopServer();
+    await runtime.container.setOnline(false);
+    reads.complete();
+    await until(
+      () => turns.openMessages(chatId)!.any(
+        (message) => message.content == 'When can we launch?',
+      ),
+    );
+    await until(() => !turns.isRunning(chatId));
+    final question = turns
+        .openMessages(chatId)!
+        .lastWhere((message) => message.role == 'user');
+    expect(told(chatFileDtos(question.files)), wanted);
+  });
 
   for (final shown in [true, false]) {
     test('each follows the answer to the one before, in a chat '
@@ -139,7 +252,7 @@ void main() {
       );
 
       chats.stopServer();
-      await reportNetwork(online: false);
+      await runtime.container.setOnline(false);
       final second = await send('Second with the net');
       // Until that one waits, the chat counts as answering and takes no other.
       await until(
@@ -160,7 +273,7 @@ void main() {
         ),
       );
       chats.startServer();
-      runtime.reportNetwork(online: true);
+      await runtime.container.setOnline(true);
       await asksLeft(1);
       if (shown) {
         // The last answer is being written; the one before it is there.

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:conduit_core/features/visualizations/visualization_frame.dart';
 import 'package:conduit_core/features/visualizations/visualization_libraries.dart';
+import 'package:conduit_core/features/web_embed/page_message.dart';
+import 'package:conduit_core/features/web_embed/web_view_host_rules.dart';
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/api_service.dart';
@@ -14,6 +16,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
 import '../../support/composed_page.dart';
+import '../../support/run_node.dart';
 
 final _activeApiProvider = NotifierProvider<_ActiveApi, ApiService?>(
   _ActiveApi.new,
@@ -84,6 +87,56 @@ void main() {
       expect(frame.outerHtml, contains("script.nonce = 'conduit';"));
     });
 
+    test('tell why something failed, no more of it than fits', () {
+      final script = ComposedPage(page).frame.split('<script nonce="conduit">');
+      final said = runNode('''
+const hears = {}, said = [];
+const hear = (type, run) => (hears[type] ??= new Set()).add(run);
+const window = {addEventListener: hear, removeEventListener() {}};
+const parent = {postMessage() {}};
+const document = {addEventListener() {}, getElementById: () => ({}),
+  createElement: () => { throw new Error('No sanitizer here'); }};
+class ResizeObserver { observe() {} }
+new Function('window', 'document', 'parent', 'ResizeObserver',
+  ${jsonEncode(script.last.split('</script>').first)})(
+  window, document, parent, ResizeObserver);
+const say = (type, event) => { for (const run of hears[type]) run(event); };
+const port = {postMessage: (data) => said.push(data)};
+say('message', {source: parent, data: {type: 'visualization:connect'}, ports: [port]});
+port.onmessage({data: {type: 'init', purifierSource: ''}});
+say('error', {message: 'tides is not defined'});
+say('unhandledrejection', {reason: 'x'.repeat(${kVisualizationMaxErrorChars + 1})});
+console.log(JSON.stringify(said));
+''');
+      if (said == null) return;
+      expect(said, [
+        for (final message in [
+          'No sanitizer here',
+          'tides is not defined',
+          'x' * kVisualizationMaxErrorChars,
+        ])
+          {'type': 'error', 'message': message},
+      ]);
+    });
+
+    test('are the ones the Mac tries in a real web view', () {
+      Map<String, dynamic> fixture(String name) =>
+          jsonDecode(File('test/fixtures/$name').readAsStringSync())
+              as Map<String, dynamic>;
+      final tried = fixture('visualizations/page.json');
+      final names = fixture('mcp_apps/desktop_page.json');
+      expect(
+        tried['html'],
+        visualizationHostPage(
+          title: tried['title'] as String,
+          bridge: names['bridge'] as String,
+          deliverName: names['deliverName'] as String,
+        ),
+      );
+      expect(tried['frameScripts'], names['frameScripts']);
+      expect(jsonDecode(tried['contentRules'] as String), webViewHostRules());
+    });
+
     test('name nothing to load from anywhere', () {
       for (final document in [page, frameElement.attributes['srcdoc']!]) {
         expect(document, isNot(contains('http://')));
@@ -113,7 +166,8 @@ void main() {
 
     test('keep to the same limits', () {
       expect(cases['maxMessageLength'], kVisualizationMaxMessageChars);
-      expect(cases['maxSendLength'], kVisualizationMaxSendMessageChars);
+      expect(cases['maxSendLength'], kPageMessageMaxChars);
+      expect(cases['maxErrorLength'], kVisualizationMaxErrorChars);
     });
 
     for (final item in cases['fromPage'] as List) {

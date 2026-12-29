@@ -1774,7 +1774,7 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
       card.title,
       card.line,
       l10n,
-      proxySignIn: l10n.proxySignInEnded,
+      proxySignIn: proxySignInMessage(ref, l10n),
     );
     final icon = queuedCardIcon(card.title, failed: info.showsFailed);
 
@@ -2005,8 +2005,10 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
           Icon(Icons.info_outline, size: 20, color: errorColor),
           const SizedBox(width: Spacing.sm),
           Expanded(
-            child: Text(
-              displayText,
+            child: UseHttpsOffer(
+              error: error,
+              readOnly: widget.readOnly,
+              text: displayText,
               style: theme.textTheme.bodyMedium?.copyWith(color: errorColor),
             ),
           ),

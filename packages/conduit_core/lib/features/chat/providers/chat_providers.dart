@@ -27,10 +27,13 @@ import 'package:dio/dio.dart'
 import 'package:drift/drift.dart' show Value;
 import 'package:meta/meta.dart';
 import 'package:conduit_core/models/shared_chat.dart';
+import 'package:conduit_core/features/chat/providers/undecided_replies.dart'
+    show UndecidedReplies, undecidedRepliesProvider, uploadedFilesOf;
 import 'package:conduit_core/models/unlisted_chat.dart' show isUnlistedChat;
 import 'package:conduit_core/network/unanswered.dart'
     show UnansweredRequest, unansweredRequestOf;
 import 'package:conduit_core/sync/sync_api_client.dart' show saysChatIsGone;
+import 'package:conduit_core/features/chat/utils/shown_question_text.dart';
 import 'package:conduit_core/l10n/core_strings_locale.dart'
     show coreStringsProvider;
 import 'package:conduit_core/models/chat_title.dart';
@@ -87,6 +90,8 @@ export 'package:conduit_core/features/chat/services/openwebui_session_request.da
 import 'package:collection/collection.dart'
     show DeepCollectionEquality, ListEquality;
 import 'package:conduit_core/database/app_database.dart';
+import 'package:conduit_core/database/daos/sent_words.dart'
+    show EditPlace;
 import 'package:conduit_core/database/daos/outbox_completion_answers.dart';
 import 'package:conduit_core/database/daos/outbox_dao.dart';
 import 'package:conduit_core/database/daos/stored_chat_params.dart';
@@ -260,6 +265,8 @@ import 'package:conduit_core/features/hermes/models/hermes_model.dart';
 import 'package:conduit_core/features/hermes/controllers/hermes_busy_turn_controller.dart';
 
 import 'package:conduit_core/features/hermes/providers/hermes_connection_switch_prompt.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_gone_drafts.dart'
+    show hermesDraftOwnerProvider;
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_background_work_providers.dart'
     show chatSessionScopedHermesWorkOverrides;
@@ -282,7 +289,7 @@ import 'package:conduit_core/features/hermes/services/hermes_local_document_serv
 import 'package:conduit_core/features/hermes/services/hermes_local_document_trust_store.dart';
 import 'package:conduit_core/features/hermes/services/hermes_message_mapper.dart';
 import 'package:conduit_core/features/hermes/services/hermes_stored_prompt.dart'
-    show kHermesStoredPromptMeta;
+    show hermesFilesInPrompt, kHermesStoredPromptMeta;
 import 'package:conduit_core/features/hermes/services/hermes_answer_segments.dart';
 import 'package:conduit_core/features/hermes/services/hermes_answer_text.dart';
 import 'package:conduit_core/features/hermes/services/hermes_queued_answer.dart';
@@ -363,8 +370,10 @@ import 'package:conduit_core/features/chat/composer/composer_draft_context.dart'
         resolveComposerDraftContext,
         windowsKeepDraftsProvider;
 import 'package:conduit_core/features/chat/composer/draft_boxes.dart';
-import 'package:conduit_core/features/chat/composer/draft_model.dart'
-    show storedModel;
+import 'package:conduit_core/features/chat/composer/draft_model.dart';
+import 'package:conduit_core/features/chat/composer/left_in_box.dart';
+import 'package:conduit_core/features/chat/composer/new_chat_model.dart'
+    show DraftsModel, draftsModel, waitingModel, waitingModelProvider;
 import 'package:conduit_core/features/chat/composer/sent_messages.dart';
 import 'package:conduit_core/features/chat/composer/stored_composer_item.dart'
     show StoredComposerModel;
@@ -387,6 +396,7 @@ import 'package:conduit_core/utils/steady_stopwatch.dart';
 
 part 'chat_action_availability.dart';
 part 'chat_answer_landing.dart';
+part 'chat_answerer_notes.dart';
 part 'chat_attachments.dart';
 part 'chat_branch_controller.dart';
 part 'chat_capability_providers.dart';
@@ -417,6 +427,7 @@ part 'chat_hermes_push_watch.dart';
 part 'chat_hermes_replay.dart';
 part 'chat_hermes_session_cleanup.dart';
 part 'chat_hermes_session_reuse.dart';
+part 'chat_hermes_edits.dart';
 part 'chat_hermes_turns.dart';
 part 'chat_librechat_completions.dart';
 part 'chat_librechat_pauses.dart';

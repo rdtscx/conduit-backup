@@ -25,11 +25,15 @@ compile_error!(
 
 pub mod actions;
 #[cfg(all(target_os = "macos", feature = "harness"))]
+pub mod artifact_page_fixture;
+#[cfg(all(target_os = "macos", feature = "harness"))]
 pub mod calendar_fixture;
 #[cfg(all(target_os = "macos", feature = "harness"))]
 pub mod capture;
 #[cfg(all(target_os = "macos", feature = "harness"))]
 pub mod channel_fixture;
+#[cfg(all(target_os = "macos", feature = "harness"))]
+pub mod chart_page_fixture;
 #[cfg(all(target_os = "macos", feature = "harness"))]
 pub mod chat_fixture;
 mod copy_turn;
@@ -621,6 +625,18 @@ pub fn run() {
     #[cfg(all(target_os = "macos", feature = "harness"))]
     if web_media_fixture::requested(&args) {
         web_media_fixture::run();
+        return;
+    }
+    // A page a model made, in a real web view (tests/artifact_page.rs).
+    #[cfg(all(target_os = "macos", feature = "harness"))]
+    if artifact_page_fixture::requested(&args) {
+        artifact_page_fixture::run();
+        return;
+    }
+    // A chart's page in a real web view (tests/chart_page.rs).
+    #[cfg(all(target_os = "macos", feature = "harness"))]
+    if chart_page_fixture::requested(&args) {
+        chart_page_fixture::run();
         return;
     }
     // The sidebar and palette over canned data (tests/a11y.rs, perf).
@@ -1416,16 +1432,6 @@ fn register_actions(cx: &mut App) {
     cx.on_action(|_: &ToggleSidebar, cx| {
         if let Some(layout) = cx.try_global::<AppState>().map(|s| s.layout.clone()) {
             layout.update(cx, |l, cx| l.toggle_sidebar(cx));
-        }
-    });
-    // View › Show or Hide Side Pane (⌥⌘0), and the chat toolbar's button.
-    #[cfg(target_os = "macos")]
-    cx.on_action(|_: &ToggleSidePane, cx| {
-        if let Some(layout) = cx.try_global::<AppState>().map(|s| s.layout.clone()) {
-            layout.update(cx, |l, cx| {
-                let open = !l.state.side_pane_open;
-                l.set_side_pane_open(open, cx);
-            });
         }
     });
     // ⌥⌘↩ / ⌥⌘⌫ when the main window does not have focus (Settings, the

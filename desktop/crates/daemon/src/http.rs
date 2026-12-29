@@ -431,6 +431,18 @@ impl HttpClient {
         self.get_with(url, &draft_headers(chat, folder)).await
     }
 
+    /// `GET /chat-pictures/{name}`: a picture that `chat` holds itself
+    /// ([`conduit_protocol::ChatPictureDto`]).
+    pub async fn chat_picture(&self, chat: &str, name: &str) -> Result<FileBytes, RpcError> {
+        let url = format!(
+            "{}{}/{}",
+            self.base,
+            routes::CHAT_PICTURES,
+            encode_component(name)
+        );
+        self.get_with(url, &draft_headers(Some(chat), None)).await
+    }
+
     /// `GET /files/{server}/models/{model}`: a model's profile image (the
     /// one it keeps, or a picture on its server); 404 when it has none.
     pub async fn model_image(
@@ -487,7 +499,7 @@ impl HttpClient {
         );
         let (socket, _) = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            tokio_tungstenite::connect_async(request),
+            crate::link::connect(request),
         )
         .await
         .map_err(|_| error(codes::DAEMON_UNAVAILABLE, "the daemon did not answer"))?

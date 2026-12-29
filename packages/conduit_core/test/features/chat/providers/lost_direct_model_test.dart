@@ -57,6 +57,8 @@ import 'package:conduit_core/testing/openwebui_storage_overrides.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift/native.dart';
+import 'package:conduit_core/features/tailscale/services/tailscale_route_refused.dart'
+    show TailscaleRefusalReason;
 import 'package:riverpod/legacy.dart' show StateProvider;
 import 'package:riverpod/misc.dart' show Override;
 import 'package:riverpod/riverpod.dart';
@@ -105,6 +107,18 @@ final class _Api extends ApiService {
     String id, {
     ApiAuthSnapshot? authSnapshot,
   }) async => _chat('shared', id: id).copyWith(metadata: const {});
+
+  /// It tells nothing of a folder beyond its list, once this is over.
+  static Future<void>? folders;
+
+  @override
+  Future<Map<String, dynamic>?> getFolderById(
+    String id, {
+    ApiAuthSnapshot? authSnapshot,
+  }) async {
+    await folders;
+    return null;
+  }
 
   /// What the server offers beside its default.
   static List<Model> more = const [];
@@ -161,8 +175,14 @@ final class _Discovery extends DirectModelDiscoveryController {
   @override
   Future<void> refresh() async {}
 
-  void list(List<Model> models) {
-    final next = DirectModelDiscoveryState(models: models);
+  void list(
+    List<Model> models, {
+    Map<String, TailscaleRefusalReason> refused = const {},
+  }) {
+    final next = DirectModelDiscoveryState(
+      models: models,
+      alwaysRefused: refused,
+    );
     if (first.isCompleted) {
       state = AsyncData(next);
     } else {
@@ -171,7 +191,7 @@ final class _Discovery extends DirectModelDiscoveryController {
   }
 }
 
-DirectConnectionProfile _profile(String id) => DirectConnectionProfile(
+DirectConnectionProfile profileOf(String id) => DirectConnectionProfile(
   id: id,
   name: id,
   adapterKey: kOllamaAdapterKey,
@@ -278,7 +298,7 @@ final localId = DirectModelId.encode('local', 'sample');
 
 /// Mints [profile]'s one model, as reading its connection does.
 Model mint(ModelsApp app, String profile) => app.registry.replaceProfileModels(
-  _profile(profile),
+  profileOf(profile),
   [DirectRemoteModel(id: 'sample')],
 ).single;
 
@@ -287,9 +307,18 @@ Future<ModelsApp> start({
   PreferredBackend? primary,
   bool gateway = false,
   AppDatabase? database,
+  bool accountStorage = true,
   List<Override> overrides = const [],
+  List<Model> more = const [],
+  StateProvider<AuthStatus>? status,
+  StateProvider<bool>? client,
 }) async {
-  _Api.more = const [];
+  final (more: listed, :hidden) = (more: _Api.more, hidden: _Api.hidden);
+  addTearDown(() {
+    _Api.more = listed;
+    _Api.hidden = hidden;
+  });
+  _Api.more = more;
   _Api.hidden = const [];
   final workers = WorkerManager();
   final api = signedIn ? _Api(workers) : null;
@@ -304,20 +333,37 @@ Future<ModelsApp> start({
               (signedIn ? PreferredBackend.owui : PreferredBackend.direct),
         ),
       ),
-      isAuthenticatedProvider2.overrideWithValue(signedIn),
-      isAuthLoadingProvider2.overrideWithValue(false),
-      authStatusProvider.overrideWithValue(
-        signedIn ? AuthStatus.authenticated : AuthStatus.unauthenticated,
+      isAuthenticatedProvider2.overrideWith(
+        (ref) => ref.watch(authStatusProvider) == AuthStatus.authenticated,
+      ),
+      isAuthLoadingProvider2.overrideWith(
+        (ref) => ref.watch(authStatusProvider) == AuthStatus.loading,
+      ),
+      authStatusProvider.overrideWith(
+        (ref) => status != null
+            ? ref.watch(status)
+            : signedIn
+            ? AuthStatus.authenticated
+            : AuthStatus.unauthenticated,
       ),
       authTokenProvider3.overrideWithValue(signedIn ? 'token' : null),
       activeServerProvider.overrideWith(
         (ref) async => signedIn ? _server : null,
       ),
-      apiServiceProvider.overrideWithValue(api),
+      apiServiceProvider.overrideWith(
+        (ref) =>
+            ref.watch(isAuthLoadingProvider2) ||
+                client != null && !ref.watch(client)
+            ? null
+            : api,
+      ),
       socketServiceProvider.overrideWithValue(null),
       appSettingsProvider.overrideWith(_Settings.new),
       optimizedStorageServiceProvider.overrideWithValue(_Storage()),
-      ...openWebUiStorageOpenOverrides(database: database),
+      if (accountStorage)
+        ...openWebUiStorageOpenOverrides(database: database)
+      else
+        appDatabaseProvider.overrideWithValue(null),
       activeConversationProvider.overrideWith(_OpenChat.new),
       hermesConfigProvider.overrideWith(
         gateway || primary == PreferredBackend.hermes
@@ -349,6 +395,19 @@ Future<ModelsApp> start({
   return (container: container, discovery: discovery, registry: registry);
 }
 
+/// What the server offers beside its list from now on.
+void hide(List<Model> models) {
+  final before = _Api.hidden;
+  addTearDown(() => _Api.hidden = before);
+  _Api.hidden = models;
+}
+
+/// A folder's own data is answered after [until].
+void holdFolders(Future<void> until) {
+  _Api.folders = until;
+  addTearDown(() => _Api.folders = null);
+}
+
 void open(ModelsApp app, Conversation chat) =>
     app.container.read(activeConversationProvider.notifier).set(chat);
 
@@ -357,6 +416,12 @@ void pick(ModelsApp app, Model model, {bool selectFirst = false}) {
   if (!selectFirst) manual.set(true);
   app.container.read(selectedModelProvider.notifier).set(model);
   if (selectFirst) manual.set(true);
+}
+
+/// Settings › Default Model is set to [id].
+Future<void> setDefault(ModelsApp app, String id) async {
+  (app.container.read(appSettingsProvider.notifier) as _Settings).change(id);
+  await restoreDefaultModel(app.container);
 }
 
 Model? selected(ModelsApp app) => app.container.read(selectedModelProvider);
@@ -519,7 +584,7 @@ void main() {
       open(app, _chat(localId));
       await pumpEventQueue();
       // Read again, unchanged but that it now takes pictures: the same binding.
-      final seeing = app.registry.replaceProfileModels(_profile('local'), [
+      final seeing = app.registry.replaceProfileModels(profileOf('local'), [
         DirectRemoteModel(id: 'sample', isMultimodal: true),
       ]).single;
       app.discovery.list([mint(app, 'cloud'), seeing]);
@@ -534,7 +599,7 @@ void main() {
     app.discovery.list([mint(app, 'cloud'), mint(app, 'local')]);
     await pumpEventQueue();
     pick(app, mint(app, 'local'));
-    final seeing = app.registry.replaceProfileModels(_profile('local'), [
+    final seeing = app.registry.replaceProfileModels(profileOf('local'), [
       DirectRemoteModel(id: 'sample', isMultimodal: true),
     ]).single;
     app.discovery.list([mint(app, 'cloud'), seeing]);
@@ -561,7 +626,7 @@ void main() {
         }}, default on $fallback: '
         '${taken ? 'it takes its place' : 'nothing is sent'}', () async {
       final app = await start(signedIn: true);
-      final other = app.registry.replaceProfileModels(_profile('local'), [
+      final other = app.registry.replaceProfileModels(profileOf('local'), [
         DirectRemoteModel(id: 'other'),
       ]).single;
       app.discovery.list([other]);
@@ -614,7 +679,7 @@ void main() {
       );
       _Api.more = const [Model(id: 'heron', name: 'Heron')];
       Model connection() => app.registry.replaceProfileModels(
-        _profile('local'),
+        profileOf('local'),
         [DirectRemoteModel(id: 'sample')],
         source: source!,
         openWebUiUrlIndex: source == DirectModelSource.openWebUi ? 0 : null,
@@ -835,7 +900,7 @@ void main() {
                 'applePcc' => direct(
                   DirectConnectionProfile.applePrivateCloudCompute(),
                 ),
-                'cloud' => direct(_profile('cloud')),
+                'cloud' => direct(profileOf('cloud')),
                 'hermes' => gatewayModels[own ? 1 : 0],
                 'libreChat' => libre[own ? 1 : 0],
                 _ =>
@@ -1206,7 +1271,7 @@ void main() {
     final app = await start(signedIn: true);
     final other = app.registry
         .replaceProfileModels(
-          _profile('other'),
+          profileOf('other'),
           [DirectRemoteModel(id: localId)],
           source: DirectModelSource.openWebUi,
           openWebUiUrlIndex: 0,
@@ -1224,7 +1289,7 @@ void main() {
     final app = await start(signedIn: true);
     Model kept(String profile, int index) => app.registry
         .replaceProfileModels(
-          _profile(profile),
+          profileOf(profile),
           [DirectRemoteModel(id: 'shared')],
           source: DirectModelSource.openWebUi,
           openWebUiUrlIndex: index,

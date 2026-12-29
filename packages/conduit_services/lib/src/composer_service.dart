@@ -243,7 +243,9 @@ final class ComposerService {
         ? null
         : await _shownModel(query.modelId);
     final read = _container.read;
-    final kinds = composerAttachmentKinds(read, model);
+    final kinds = model == null
+        ? composerAttachmentKindsBeforeModel(read, conversation)
+        : composerAttachmentKinds(read, model);
     // A Hermes chat's files go to its gateway (`/hermes-files`), never
     // through the uploads to Open WebUI: offered only where the gateway
     // takes them. The phone reads a Hermes chat's files on the device.
@@ -568,10 +570,13 @@ final class ComposerService {
     }
     List<TerminalServerInfo>? servers;
     try {
-      servers = await readSettled(
-        _container,
-        terminalAvailableServersProvider.future,
-      );
+      // A list that failed is tried again meanwhile: nothing to wait for.
+      if (!_container.read(terminalAvailableServersProvider).retrying) {
+        servers = await readFirstAnswer(
+          _container,
+          terminalAvailableServersProvider,
+        );
+      }
     } on Object {
       // Unknown: the folder's machine is taken as usable.
     }

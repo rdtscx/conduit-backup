@@ -102,6 +102,138 @@ void main() {
       }
     });
 
+    test('an address is no formula, the words of its link can have one', () {
+      for (final address in [
+        r'https://a.example/Tide_\(chart\)',
+        r'https://a.example/?low=$1$,high',
+        r'https://a.example/Tide_(low)/$1$',
+        r'<https://a.example/High tide_\(chart\)>',
+      ]) {
+        for (final link in ['[it]($address)', '![it]($address "x")']) {
+          final math = MathTokenizer();
+          final text = math.tokenize('See $link.');
+          expect(math.restoreAddresses(text), 'See $link.');
+        }
+      }
+      final math = MathTokenizer();
+      final words = math.restoreAddresses(
+        math.tokenize(r'[at $h$](https://a.example/$1$)'),
+      );
+      expect(words, endsWith(r'](https://a.example/$1$)'));
+      expect(words, isNot(contains(r'$h$')));
+      // What is a formula and nothing else is no address.
+      for (final text in [r'from 0] up](\(h\))', r'[a, b]($h$).']) {
+        final tokens = math.tokenize(text);
+        expect(math.restoreAddresses(tokens), tokens);
+        expect(MathTokenizer.containsToken(tokens), isTrue);
+      }
+    });
+
+    test('an address is none wherever it stands', () {
+      for (final text in [
+        r'See [it](https://a.example/\[part\]) and ![it](https://a.example/$$p$$).',
+        r'- [it](https://a.example/\[part\])',
+        r'See https://a.example/Tide_\(chart\) or <https://a.example/\(c\)>.',
+        '[it][1]\n\n[1]: https://a.example/Tide_\\(chart\\)',
+        r'| https://a.example/$p$ | b |',
+      ]) {
+        final math = MathTokenizer();
+        final tokens = tokenizeMathOutsideDetailsTags(math, text);
+        expect(math.restoreAddresses(tokens), text);
+      }
+      // What only stands beside one is a formula.
+      for (final text in [
+        r'|https://a.example/|\(h\)|',
+        r'见https://a.example/x，\(h\)',
+        r'https://a.example/ \(h\)',
+        r'[a, b](\[h\])',
+      ]) {
+        final math = MathTokenizer();
+        final tokens = tokenizeMathOutsideDetailsTags(math, text);
+        expect(
+          MathTokenizer.containsToken(math.restoreAddresses(tokens)),
+          isTrue,
+          reason: text,
+        );
+      }
+    });
+
+    group('a formula on its own stays in', () {
+      for (final (name, text, apart) in [
+        (
+          'its step, and the steps go on',
+          '1. a\n   \$\$\n   x\n   \$\$\n   b\n2. c\n   \$\$y\$\$\n3. d',
+          '1. a\n   \n   X\n\n   b\n2. c\n   \n   X\n\n3. d',
+        ),
+        (
+          'its step, though not indented',
+          '1. a\n\$\$x\$\$\nb\n2. c\n\$\$y\$\$\n3. d',
+          '1. a\n\n   X\n\n   b\n2. c\n\n   X\n\n3. d',
+        ),
+        (
+          'a step that begins with it',
+          '1. \$\$x\$\$\n2. so \$\$y\$\$ and',
+          '1. X\n\n2. so \n\n   X\n\n    and',
+        ),
+        ('a nested item', '- a\n  - \\[x\\]\n    b', '- a\n  - X\n\n    b'),
+        ('a quote', '> a\n> \$\$x\$\$\n> b', '> a\n> \n> X\n>\n> b'),
+        ('a quote, unmarked', '> a \$\$x\$\$\nb', '> a \n>\n> X\n>\n> b'),
+        (
+          'a step with code',
+          '1. a\n\n   ```\n   x\n   ```\n\n   \$\$x\$\$\n2. b',
+          '1. a\n\n   ```\n   x\n   ```\n\n   X\n\n2. b',
+        ),
+        ('a row', '| a |\n|---|\n| \$\$x\$\$ |', '| a |\n|---|\n| I |'),
+        ('no list', 'a\n\$\$x\$\$\nb', 'a\n\n\nX\n\n\nb'),
+      ]) {
+        test(name, () {
+          final math = MathTokenizer();
+          final tokens = tokenizeMathOutsideDetailsTags(math, text);
+          expect(
+            math.replaceTokens(tokens, (_, span, {required place}) {
+              final sign = span.isDisplay ? 'X' : 'I';
+              return '${place?.before ?? ''}$sign${place?.after ?? ''}';
+            }),
+            apart,
+          );
+          expect(math.restore(tokens), text);
+        });
+      }
+    });
+
+    test('words that look like a token are none', () {
+      const words =
+          '${MathTokenizer.blockTokenPrefix}7${MathTokenizer.tokenSuffix}';
+      for (final text in [
+        '| $words | \$\$x\$\$ |',
+        'a $words b\n\n- c $words\n  \$\$x\$\$',
+        'a\n\n$words\n\n\$\$x\$\$',
+      ]) {
+        final math = MathTokenizer();
+        final tokens = tokenizeMathOutsideDetailsTags(math, text);
+        expect(math.restore(tokens), text);
+        expect(math.spans, hasLength(1));
+      }
+    });
+
+    test("an answer with a placeholder's own text is as it was written", () {
+      String words(int index) =>
+          '${MathTokenizer.blockTokenPrefix}$index${MathTokenizer.tokenSuffix}';
+      // Each formula has the text of a placeholder twice.
+      final text = [
+        for (var index = 0; index < 12; index++)
+          '\$\$${words(index)}${words(index)}\$\$',
+        '```\n${words(12)}\n```',
+        r'$$x$$',
+      ].join('\n\n');
+      final math = MathTokenizer();
+      final tokens = tokenizeMathOutsideDetailsTags(math, text);
+      final restored = math.restore(tokens);
+      expect(restored.length, text.length);
+      expect(restored, text);
+      expect(math.spans, hasLength(13));
+    });
+
     test('a backslash span holds at least one character', () {
       expect(mathIn(r'\[\]x\] \(\)y\)'), [r'\]x', r'\)y']);
       expect(mathIn(r'a \[\] b \(\) c \['), isEmpty);

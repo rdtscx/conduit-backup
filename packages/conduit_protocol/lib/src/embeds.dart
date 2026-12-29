@@ -10,8 +10,20 @@ part 'embeds.g.dart';
 /// tool call carried it.
 @freezed
 abstract class EmbedDocumentQuery with _$EmbedDocumentQuery {
-  const factory EmbedDocumentQuery({required EmbedDto embed}) =
-      _EmbedDocumentQuery;
+  const factory EmbedDocumentQuery({
+    required EmbedDto embed,
+
+    /// Whether the page tells its content's height, for a window that shows it
+    /// at that height: it posts `{"type":"height","height":N}`, in points, to
+    /// the web view's message handler `conduitHost`, from its main frame.
+    @Default(false) bool reportsHeight,
+
+    /// Whether an HTML page is under the rule of the account's server
+    /// (`Capabilities.embedRule`), and waits while that isn't known. False only
+    /// for one in a chat that isn't that server's: a Direct connection's, an
+    /// Apple model's, Hermes's or LibreChat's.
+    @Default(true) bool underServerRule,
+  }) = _EmbedDocumentQuery;
 
   factory EmbedDocumentQuery.fromJson(Map<String, dynamic> json) =>
       _$EmbedDocumentQueryFromJson(json);
@@ -33,6 +45,16 @@ abstract class EmbedDocument with _$EmbedDocument {
     /// Runs in every frame before the page's own scripts
     /// (`TailscaleWebViewProxyDto.pageScript`); empty when there is none.
     @Default('') String pageScript,
+
+    /// Run this too in every frame, before the page's own scripts: what keeps a
+    /// page that may load nothing from loading, and what tells the height when
+    /// it was asked for. Empty when there is neither.
+    @Default('') String frameScripts,
+
+    /// WebKit content rules (a rule list's JSON) that let the page load
+    /// nothing: set them before it loads, and load none where they can't be
+    /// set. Null for a page that may load.
+    String? contentRules,
   }) = _EmbedDocument;
 
   factory EmbedDocument.fromJson(Map<String, dynamic> json) =>

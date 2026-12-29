@@ -1238,7 +1238,6 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tray-icon",
@@ -5078,9 +5077,9 @@ dependencies = [
 [[package]]
 name = "markdown"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5cab8f2cadc416a82d2e783a1946388b31654d391d1c7d92cc1f03e295b1deb"
 dependencies = [
+ "html5ever 0.27.0",
+ "markup5ever_rcdom",
  "serde",
  "unicode-id",
 ]

@@ -98,6 +98,7 @@ pub fn synthetic(n: usize) -> ChatList {
                 answering: false,
                 awaiting_approval: false,
                 read_only: false,
+                stored_title: None,
                 id: format!("c{i:05}"),
                 title: format!("{} {}", TOPICS[i % TOPICS.len()], i / TOPICS.len() + 1),
                 updated_at_ms: at.timestamp_millis(),
@@ -157,6 +158,7 @@ pub fn all_areas() -> Capabilities {
         bulk_selection: true,
         embed_rule: Some(String::new()),
         notes: true,
+        artifacts: true,
         channels: true,
         hermes: true,
         terminal: true,
@@ -174,7 +176,7 @@ pub fn all_areas() -> Capabilities {
     }
 }
 
-/// `n` synthetic items for each listed area: notes, channels, Hermes
+/// `n` synthetic items for each listed area: notes, artifacts, channels, Hermes
 /// sessions (a tenth archived) and two terminal servers.
 fn area_answer(method: &str, n: usize) -> Option<Value> {
     let day = 86_400_000_i64;
@@ -194,6 +196,10 @@ fn area_answer(method: &str, n: usize) -> Option<Value> {
                 _ => "older",
             },
             "preview": "- [ ] Water the **seedlings**\nCheck the [frost forecast](https://example.com).",
+        })).collect::<Vec<_>>()}),
+        "artifacts.list" => json!({"total": n, "items": (0..n).map(|i| json!({
+            "id": format!("artifact-{i}"), "title": format!("Tide page {i}"), "mine": i % 3 != 0,
+            "ownerName": (i % 3 == 0).then_some("Avery Example"), "updatedAtMs": base - i as i64 * day,
         })).collect::<Vec<_>>()}),
         "channels.list" => json!({"enabled": true, "channels": (0..n).map(|i| json!({
             "id": format!("channel-{i}"),
@@ -660,6 +666,7 @@ pub(crate) fn stores(rpc: Rpc, scratch: &std::path::Path, cx: &mut App) -> Store
             takes_pasted_token: true,
             error_code: None,
             error_args: Default::default(),
+            behind_proxy: false,
         })
     });
     let speech = {
@@ -701,6 +708,7 @@ pub(crate) fn stores(rpc: Rpc, scratch: &std::path::Path, cx: &mut App) -> Store
         interface: cx.new(|_| crate::stores::interface::InterfaceStore::new(rpc.clone())),
         calendar: cx.new(|_| crate::stores::calendar::CalendarStore::new(rpc.clone())),
         tasks: cx.new(|_| crate::stores::tasks::TasksStore::new(rpc.clone())),
+        artifacts: cx.new(|_| crate::stores::artifacts::SavedArtifactsStore::new(rpc.clone())),
         hermes_rooms: cx.new(|_| crate::stores::hermes_rooms::HermesRoomsStore::new(rpc.clone())),
         notifications: cx
             .new(|_| crate::stores::notifications::NotificationsStore::new(rpc.clone())),
@@ -1478,6 +1486,7 @@ pub fn owui_chat_menu() -> conduit_protocol::ChatMenuAbilities {
         mark_unread: true,
         generate_title: true,
         export: true,
+        export_markdown_only: false,
         tags: true,
         delete: true,
     }

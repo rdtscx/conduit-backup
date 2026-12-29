@@ -9,8 +9,9 @@
 //! * Model-written HTML runs inside an `<iframe sandbox="allow-scripts"
 //!   srcdoc>`: an opaque origin with no same-origin access, top
 //!   navigation, popups or forms, which inherits the page's policy.
-//! * Mermaid and Chart.js are bundled (`assets/preview`, and the repo's
-//!   `assets/chartjs.min.js`), never loaded from a CDN.
+//! * Chart.js is bundled (the repo's `assets/chartjs.min.js`), never loaded
+//!   from a CDN. A Mermaid diagram is laid out by the core and stands in its
+//!   page as a drawing ([`super::diagrams::mermaid`]), without a script.
 //! * Every navigation away from the document is refused, and so are new
 //!   windows.
 //! * The web view is held to no host at all ([`super::held_page`]); in the
@@ -23,17 +24,11 @@
 
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity, Window};
 
+use super::diagrams::mermaid;
 use super::held_page::NETWORK_SCRIPT;
 use super::server_rule;
 use crate::stores::chat::{AccountMark, ChatStore};
 
-/// mermaid 12.2.0, pinned by its SHA-256 in `assets/preview/README.md`.
-/// The inline diagram renderer ([`super::diagram`]) uses this copy too.
-/// Statics, not consts: a const's 5.5 MB literal is copied into each
-/// codegen unit that uses it, and the binary carried it twice.
-pub(crate) static MERMAID_JS: &str = include_str!("../../../assets/preview/mermaid.min.js");
-/// The colours a Mermaid diagram is drawn in, its own among them.
-pub(crate) const DIAGRAM_THEME_JS: &str = include_str!("../../../assets/preview/diagram-theme.js");
 /// Chart.js 4.5.0, the copy the mobile app ships.
 pub(crate) static CHART_JS: &str = include_str!("../../../../../../assets/chartjs.min.js");
 
@@ -126,24 +121,6 @@ impl PreviewTheme {
         }
     }
 
-    /// As [`DIAGRAM_THEME_JS`] reads them, with the other appearance's for a
-    /// diagram that brings such a ground.
-    pub(crate) fn json(&self) -> serde_json::Value {
-        let colours = |t: &Self| {
-            serde_json::json!({
-                "dark": t.dark,
-                "bg": t.background,
-                "text": t.text,
-                "line": t.line,
-                "fill": t.fill,
-                "fillAlt": t.fill_alt,
-            })
-        };
-        let mut all = colours(self);
-        all["other"] = colours(&Self::plain(!self.dark));
-        all
-    }
-
     /// Plain black-on-white or white-on-black (tests and fallbacks).
     pub fn plain(dark: bool) -> Self {
         let s = |v: &str| v.to_string();
@@ -213,6 +190,12 @@ pub fn own_document(url: &str) -> bool {
         || url.starts_with("data:")
 }
 
+/// The page of a Mermaid diagram: `body` is its drawing, or what is said in its
+/// place.
+pub fn diagram_document(body: &str, theme: &PreviewTheme) -> String {
+    page(theme, "", &format!("<div class=\"wrap\">{body}</div>"))
+}
+
 /// The page that previews `code` as `kind`, somebody else's under `rule`
 /// ([`super::server_rule`]).
 pub fn preview_document(kind: PreviewKind, code: &str, rule: &str, theme: &PreviewTheme) -> String {
@@ -244,28 +227,10 @@ pub fn preview_document(kind: PreviewKind, code: &str, rule: &str, theme: &Previ
                 ),
             )
         }
-        // Monochrome, in the window's own greys, but for a diagram's own
-        // colours; the ground it was made for fills the window.
-        PreviewKind::Mermaid => page(
-            theme,
-            &format!(
-                "<script>{}</script><script>{DIAGRAM_THEME_JS}</script>",
-                script_safe(MERMAID_JS)
-            ),
-            &format!(
-                "<div class=\"wrap\"><pre class=\"mermaid\">{code}</pre></div>\
-                 <script>(async()=>{{try{{\
-                 const pre=document.querySelector('pre.mermaid');\
-                 const ground=await conduitDiagramTheme(pre.textContent,{colours});\
-                 if(ground)for(const part of [document.documentElement,document.body])\
-                 part.style.backgroundColor=ground;\
-                 await mermaid.run({{nodes:[pre]}});}}catch(e){{\
-                 document.body.innerHTML='<p class=error></p>';\
-                 document.querySelector('.error').textContent=String(e);}}}})();</script>",
-                code = escape_html(code),
-                colours = theme.json(),
-            ),
-        ),
+        // As its source: [`super::diagrams::mermaid`] has the drawing.
+        PreviewKind::Mermaid => {
+            diagram_document(&format!("<pre>{}</pre>", escape_html(code)), theme)
+        }
         PreviewKind::Chart => {
             // A Chart.js config as JSON, or a script that draws into
             // `#chart`.
@@ -382,50 +347,16 @@ host({type:'open',url:d.url});}\
 else if(d.type==='conduit-embed-part'){const top=Number(d.top);\
 if(Number.isFinite(top))host({type:'part',top});}});</script>";
 
-/// The core's scripts that keep the text of an answer's page readable, as on
-/// the phones: what is seen of it is told by the page itself, before its own
-/// scripts, and the page around it takes the ground for it. The core's tests
-/// hold these copies to its own.
-const EMBED_TEXT_SCRIPT: &str = include_str!("../../../assets/embed/text.js");
-const EMBED_GROUND_SCRIPT: &str = include_str!("../../../assets/embed/ground.js");
-
-/// The page for HTML or SVG a tool returned, shown inline in an answer:
-/// the Preview window's policy (no network: inline scripts and styles,
-/// `data:`/`blob:` media, nothing fetched), the markup in a
-/// `sandbox="allow-scripts allow-forms"` frame, given the tool call's
-/// arguments as `window.args` (as the phone gives them) and reporting its
-/// height. Chart.js is offered to a page that uses it, its CDN being
-/// blocked. It gets no colours of the app's, which a card of its own could
-/// swallow, but a ground its text shows on.
-pub fn embed_document(source: &str, args_text: &str, rule: &str, dark: bool) -> String {
-    let head = format!("<script>{EMBED_TEXT_SCRIPT}</script>");
-    let ground = format!("<script>{EMBED_GROUND_SCRIPT}conduitEmbedDark({dark});</script>");
-    html_document(source, args_text, rule, head, &ground)
-}
-
-/// The same for an HTML file, on the paper a browser puts behind a page that
-/// names no colour of its own.
-pub fn file_document(source: &str, rule: &str) -> String {
-    html_document(source, "", rule, String::new(), "")
-}
-
+/// The page for an HTML file: the Preview window's policy (no network: inline
+/// scripts and styles, `data:`/`blob:` media, nothing fetched), the markup in a
+/// `sandbox="allow-scripts allow-forms"` frame, reporting its height, on the
+/// paper a browser puts behind a page that names no colour of its own. Chart.js
+/// is offered to a page that uses it, its CDN being blocked.
+///
 /// `rule` ([`super::server_rule`]) comes after what the app puts into the page,
 /// which has to run under any, and before all of the page's own.
-fn html_document(
-    source: &str,
-    args_text: &str,
-    rule: &str,
-    mut head: String,
-    around: &str,
-) -> String {
-    if !args_text.trim().is_empty() {
-        head.push_str(&format!(
-            "<script>window.args = {};</script>",
-            js_string(args_text)
-        ));
-    }
-    head.push_str(PART_LINKS_HEAD);
-    head.push_str(&format!("<script>{EMBED_FRAME_SCRIPT}</script>"));
+pub fn file_document(source: &str, rule: &str) -> String {
+    let mut head = format!("{PART_LINKS_HEAD}<script>{EMBED_FRAME_SCRIPT}</script>");
     if source.contains("Chart") || source.contains("chart.js") {
         head.push_str(&format!("<script>{}</script>", script_safe(CHART_JS)));
     }
@@ -437,30 +368,9 @@ fn html_document(
         "light",
         CSP,
         &format!(
-            "{around}<iframe id=\"embed-frame\" sandbox=\"allow-scripts allow-forms\" \
+            "<iframe id=\"embed-frame\" sandbox=\"allow-scripts allow-forms\" \
              referrerpolicy=\"no-referrer\" srcdoc=\"{}\"></iframe>",
             escape_html(&inner)
-        ),
-    )
-}
-
-/// The page for a web page an answer embeds by its address: the page in a
-/// `sandbox="allow-scripts allow-forms"` frame, and nothing else reachable
-/// from the host page itself. The page is the network's, as on the phone.
-pub fn remote_embed_document(url: &url::Url, theme: &PreviewTheme) -> String {
-    let origin = url.origin().ascii_serialization();
-    let csp = format!(
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
-         frame-src {origin}; child-src {origin}; connect-src 'none'; \
-         form-action 'none'; base-uri 'none'"
-    );
-    embed_page(
-        theme.scheme(),
-        &csp,
-        &format!(
-            "<iframe id=\"embed-frame\" sandbox=\"allow-scripts allow-forms\" \
-             referrerpolicy=\"no-referrer\" src=\"{}\"></iframe>",
-            escape_html(url.as_str())
         ),
     )
 }
@@ -531,9 +441,9 @@ pub fn side_pane_here(
 ) -> Option<gpui_kit::Entity<crate::views::side_pane::SidePane>> {
     let state = cx.try_global::<crate::AppState>()?;
     let view = state.main_view.as_ref()?.read(cx);
-    // It stands beside a chat alone, not a channel.
+    // It stands beside a chat or the Artifacts page, not a channel.
     (state.main_window? == window.window_handle()
-        && view.shows_chat(cx)
+        && (view.shows_chat(cx) || view.lists_artifacts(cx))
         && view.side_pane_fits(window, cx))
     .then(|| view.side_pane.clone())
 }
@@ -767,8 +677,13 @@ pub fn open_preview_themed(
     // default browser, as the Preview window's Open in Browser does.
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (subtitle, page, theme);
-        open_in_browser(&title, &html, cx);
+        let _ = (subtitle, html);
+        let (own, dark) = (code.to_string(), theme.dark);
+        let shown = move |cx: &mut App| {
+            let html = shown_document(kind, &own, page.rule(), &theme, cx);
+            open_in_browser(&title, &html, cx);
+        };
+        mermaid::once_known(kind, code, dark, shown, cx);
         None
     }
 }
@@ -798,16 +713,16 @@ pub fn rule_for(kind: PreviewKind, code: &str, place: &Place, cx: &App) -> Optio
     }
 }
 
-/// [`preview_document`], or why there is none while its rule isn't known.
+/// [`mermaid::document`], or why there is none while its rule isn't known.
 fn shown_document(
     kind: PreviewKind,
     code: &str,
     rule: Option<&str>,
     theme: &PreviewTheme,
-    cx: &App,
+    cx: &mut App,
 ) -> String {
     match rule {
-        Some(rule) => preview_document(kind, code, rule, theme),
+        Some(rule) => mermaid::document(kind, code, rule, theme, cx),
         None => page(
             theme,
             "",
@@ -989,10 +904,6 @@ mod tests {
         let source = "<!doctype html><html><head><script>first()</script>";
         let rule = "script-src 'none'; img-src \"x\"";
         for (page, ours) in [
-            (
-                embed_document(source, "{}", rule, false),
-                EMBED_FRAME_SCRIPT,
-            ),
             (file_document(source, rule), EMBED_FRAME_SCRIPT),
             (
                 preview_document(PreviewKind::Html, source, rule, &theme),
@@ -1194,29 +1105,6 @@ mod tests {
 
     use super::*;
 
-    /// The vendored mermaid is the version its README pins: the file's
-    /// SHA-256 is the one written there.
-    #[test]
-    fn the_bundled_mermaid_is_the_pinned_one() {
-        use sha2::{Digest as _, Sha256};
-        let readme = include_str!("../../../assets/preview/README.md");
-        let pinned = readme
-            .split("SHA-256 of the file:")
-            .nth(1)
-            .and_then(|rest| rest.split('`').nth(1))
-            .expect("the README names the file's SHA-256");
-        let actual: String = Sha256::digest(MERMAID_JS.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        assert_eq!(
-            actual, pinned,
-            "assets/preview/mermaid.min.js changed: update its version and \
-             SHA-256 in assets/preview/README.md with it"
-        );
-        assert!(readme.contains("mermaid 12.2.0"));
-    }
-
     #[test]
     fn a_block_saves_as_its_kind_named_after_the_chat() {
         assert_eq!(
@@ -1285,7 +1173,6 @@ mod tests {
         let source = "<a href=\"#end\">End</a>";
         for page in [
             preview_document(PreviewKind::Html, source, "", &theme),
-            embed_document(source, "", "", false),
             file_document(source, ""),
         ] {
             assert!(page.contains(&escape_html(PART_LINKS_HEAD)));
@@ -1295,50 +1182,19 @@ mod tests {
     }
 
     #[test]
-    fn embeds_run_sandboxed_with_their_arguments_and_no_network() {
-        let doc = embed_document(
-            "<p>Board</p><script>draw(window.args)</script>",
-            "{\"port\":\"</script>\"}",
-            "",
-            false,
-        );
+    fn an_html_file_runs_sandboxed_with_no_network() {
+        let doc = file_document("<p>Board</p>", "");
         assert!(doc.contains("connect-src 'none'") && doc.contains("default-src 'none'"));
         assert!(doc.contains("sandbox=\"allow-scripts allow-forms\" referrerpolicy"));
         assert!(!doc.contains("allow-same-origin") && !doc.contains("allow-popups"));
-        // The arguments are a string the frame cannot break out of.
-        assert_eq!(
-            js_string("{\"port\":\"</script>\"}"),
-            "\"{\\\"port\\\":\\\"\\u003C/script\\u003E\\\"}\""
-        );
-        assert!(doc.contains("window.args = "));
-        assert!(!doc.contains("</script>\"}"));
         assert!(
             doc.contains("conduit-embed-height") && doc.contains("messageHandlers.conduitHost")
         );
-        let remote = remote_embed_document(
-            &url::Url::parse("https://example.com/harbour?cam=1").unwrap(),
-            &PreviewTheme::plain(true),
-        );
-        assert!(remote.contains("frame-src https://example.com;"));
-        assert!(remote.contains("src=\"https://example.com/harbour?cam=1\""));
-        assert!(remote.contains("connect-src 'none'"));
+        assert_eq!(js_string("</script>&"), "\"\\u003C/script\\u003E\\u0026\"");
     }
 
     #[test]
-    fn mermaid_and_chart_pages_bundle_their_scripts() {
-        let m = preview_document(
-            PreviewKind::Mermaid,
-            "graph TD\nA-->B",
-            "",
-            &PreviewTheme::plain(true),
-        );
-        assert!(m.contains("securityLevel: 'strict'") && m.contains("startOnLoad: false"));
-        // Monochrome: the window's greys, never Mermaid's lavender.
-        assert!(m.contains("\"dark\":true") && m.contains("\"fill\":\"#1c1c1c\""));
-        assert!(m.contains("A--&gt;B"));
-        // The ground a diagram brings goes on below a tall one.
-        assert!(m.contains("[document.documentElement,document.body]"));
-        assert!(m.len() > 1_000_000, "mermaid is inlined");
+    fn a_chart_page_bundles_its_script() {
         let c = preview_document(
             PreviewKind::Chart,
             "{\"type\":\"bar\",\"data\":{}}",
@@ -1356,9 +1212,8 @@ mod tests {
         );
         assert!(script.contains("draw(&#39;&lt;\\/SCRIPT&gt;&#39;)"));
         assert!(!script.contains("draw('</SCRIPT>')"));
-        // Other `</` stay as they are (regex literals in the bundles).
+        // Other `</` stay as they are (regex literals in the bundle).
         assert_eq!(script_safe("a=/^</,b=\"</div>\""), "a=/^</,b=\"</div>\"");
-        assert!(m.contains("startAngleBracket:/^</,"));
     }
 
     #[test]

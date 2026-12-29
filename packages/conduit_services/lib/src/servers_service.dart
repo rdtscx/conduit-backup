@@ -12,7 +12,7 @@ import 'package:conduit_core/auth/proxy_session.dart'
 import 'package:conduit_core/models/openwebui_registry.dart';
 import 'package:conduit_core/features/tailscale/models/tailscale_models.dart';
 import 'package:conduit_core/features/tailscale/services/tailscale_route_refused.dart'
-    show refusingAlways;
+    show refusingAlways, witnessedRefusal;
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/openwebui_accounts_controller.dart'
@@ -1162,23 +1162,24 @@ final class ServersService {
   /// to render; turning it into an RPC error would leave that page with
   /// nothing to say but "something went wrong".
   Future<ServerStatus> status() async {
-    final activeId = await _storage.getActiveServerId();
-    if (activeId == null) {
-      return const ServerStatus(
-        maxSupportedVersion: ServerVersionCompat.maxSupportedVersion,
-      );
-    }
+    const none = ServerStatus(
+      maxSupportedVersion: ServerVersionCompat.maxSupportedVersion,
+    );
+    if (await _storage.getActiveServerId() == null) return none;
 
     // Await the active server before reading the client. `apiServiceProvider`
     // is synchronous and derives from an async one, so immediately after a
     // connect it is still null -- not because there is no server, but because
     // the provider it depends on has not resolved yet. Reading it directly
     // here reported "unknown" for a server that was about to work.
-    await readSettled(_container, activeServerProvider.future);
+    final server = await readSettled(_container, activeServerProvider.future);
     // What the checks below find belongs to the account whose client is
-    // read here, taken once its server has settled.
+    // read here, taken once its server has settled: it is named, and not the
+    // one that was in use before the wait.
     final account = AccountScope.capture(_container);
     final api = _container.read(apiServiceProvider);
+    final activeId = api?.serverConfig.id ?? server?.id;
+    if (activeId == null) return none;
     if (api == null) {
       return ServerStatus(
         activeServerId: activeId,
@@ -1198,7 +1199,7 @@ final class ServersService {
     // `/health` tells those apart, because every Open WebUI serves it. A
     // server out of reach used to be reported as "not Open WebUI", which
     // sends the user to re-check an address that is fine.
-    final BackendConfig? config;
+    BackendConfig? config;
     try {
       config = await api.verifyAndGetConfig(withAudio: false);
     } on Object catch (error) {
@@ -1206,21 +1207,34 @@ final class ServersService {
     }
 
     if (config == null) {
+      // Refused before it left the device (Tailscale, or saved servers not
+      // read yet), it says nothing of the server.
+      final heldBack = witnessedRefusal() != null;
+      final HealthCheckResult health;
       try {
-        final health = await api.checkHealthWithProxyDetection();
+        health = await api.checkHealthWithProxyDetection();
         if (health == HealthCheckResult.unreachable) {
           return _unreachable(activeId, null);
         }
         _noteProxySession(health, account, api);
+        if (heldBack && health == HealthCheckResult.healthy) {
+          config = await api.verifyAndGetConfig(withAudio: false);
+          if (config == null && witnessedRefusal() != null) {
+            return _unreachable(activeId, null);
+          }
+        }
       } on Object catch (error) {
         return _unreachable(activeId, error);
       }
-      return ServerStatus(
-        activeServerId: activeId,
-        reachability: ServerReachability.notOpenWebUi,
-        errorCode: ConduitErrorCodes.connectionFailed,
-        maxSupportedVersion: ServerVersionCompat.maxSupportedVersion,
-      );
+      if (config == null) {
+        return ServerStatus(
+          activeServerId: activeId,
+          reachability: ServerReachability.notOpenWebUi,
+          errorCode: ConduitErrorCodes.connectionFailed,
+          maxSupportedVersion: ServerVersionCompat.maxSupportedVersion,
+          behindProxy: health == HealthCheckResult.proxyAuthRequired,
+        );
+      }
     }
 
     return ServerStatus(

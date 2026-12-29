@@ -24,6 +24,10 @@ import 'package:riverpod/riverpod.dart';
 import 'account_scope.dart';
 import 'composer_wire.dart';
 
+/// A save under way, for [account]: the [names] of the copies that it is about
+/// to store, and of those [free] for it though no draft names them.
+typedef _Save = ({AccountScope account, Set<String> names, Set<String> free});
+
 /// What the windows' unsent messages hold beside their words, stored with
 /// their drafts, and the copies of their files. The phone's own interface does
 /// this itself (the core's `DraftItems`), so its host has none of these.
@@ -70,6 +74,8 @@ final class DraftItemsService {
   /// under: only a window of that one can name it.
   final _made = <String, AccountScope>{};
 
+  final _saving = <_Save>[];
+
   /// The copies that a draft was given while a sweep read who names them.
   final _named = <String>{};
 
@@ -107,7 +113,9 @@ final class DraftItemsService {
   };
 
   bool _isAwaited(String name) =>
-      _making.contains(name) || (_made[name]?.isSameAccount ?? false);
+      _making.contains(name) ||
+      _saving.any((save) => save.names.contains(name)) ||
+      (_made[name]?.isSameAccount ?? false);
 
   /// What a draft holds that is [stored] so.
   static List<DraftItemDto> told(List<String> stored) {
@@ -134,40 +142,107 @@ final class DraftItemsService {
     ];
   }
 
-  /// [draft] holds exactly [items] from now on. A copy that is not this
-  /// account's is not named. False for a deleted chat's, which holds nothing.
-  /// Nothing is written when [atWrite] throws.
-  Future<bool> save(
+  /// [draft] holds exactly [items] from now on, and [beside] behind them,
+  /// which windows don't know of. A copy that is not this account's is not
+  /// named. The answer is [items] as they are stored: null for a deleted chat's,
+  /// which holds nothing. Nothing is written when [atWrite] throws.
+  Future<List<String>?> save(
     ComposerDraftContext draft,
     List<DraftItemDto> items, {
     required void Function() atWrite,
+    List<String> beside = const [],
+  }) async {
+    final save = _begin(items);
+    List<String>? stored;
+    try {
+      return stored = await _save(
+        draft,
+        items,
+        save,
+        atWrite: atWrite,
+        beside: beside,
+      );
+    } finally {
+      _saving.removeWhere((other) => identical(other.names, save.names));
+      if (stored == null) _look();
+    }
+  }
+
+  /// Whatever lets go of the copies in [items] until the save is over, as another
+  /// window can, they stay, and are free for it.
+  _Save _begin(List<DraftItemDto> items) {
+    final names = {for (final item in items) ?item.file?.kept};
+    final save = (
+      account: AccountScope.capture(_container),
+      names: names,
+      free: {
+        for (final MapEntry(:key, :value) in _made.entries)
+          if (value.isSameAccount) key,
+        for (final other in _saving)
+          if (other.account.isSameAccount) ...other.free.where(names.contains),
+      },
+    );
+    _saving.add(save);
+    return save;
+  }
+
+  /// Runs [work], which waits its turn to [save] these [items].
+  Future<T> beforeSave<T>(
+    List<DraftItemDto> items,
+    Future<T> Function() work,
+  ) async {
+    final save = _begin(items);
+    void end() =>
+        _saving.removeWhere((other) => identical(other.names, save.names));
+    try {
+      final result = await work();
+      end();
+      return result;
+    } on Object {
+      end();
+      // It may never have come to the save.
+      _look();
+      rethrow;
+    }
+  }
+
+  Future<List<String>?> _save(
+    ComposerDraftContext draft,
+    List<DraftItemDto> items,
+    _Save save, {
+    required void Function() atWrite,
+    required List<String> beside,
   }) async {
     final store = draft.store!;
     final before = await store.readItems(draft.scope, draft.chatId);
-    final known = {
+    final had = {
       for (final payload in before) ?StoredComposerItem.keptName(payload),
-      ...await _namedIn(_inCharge),
-      for (final MapEntry(:key, :value) in _made.entries)
-        if (value.isSameAccount) key,
     };
+    final known = {...had, ...await _namedIn(_inCharge), ...save.free};
     final after = [
       for (final item in items) ?_stored(item, known)?.encode(),
       // Those a later version of the app stored: no window has seen them.
       for (final payload in before)
         if (StoredComposerItem.decode(payload) == null) payload,
     ];
+    final all = [...after, ...beside];
     atWrite();
-    final stored = await store.saveItems(draft.scope, draft.chatId, after);
-    if (!stored) return false;
+    if (!await store.saveItems(draft.scope, draft.chatId, all)) return null;
     final names = {
-      for (final payload in after) ?StoredComposerItem.keptName(payload),
+      for (final payload in all) ?StoredComposerItem.keptName(payload),
     };
+    for (final other in _saving) {
+      // Another account can be in charge by now: what this one let go of is not
+      // that one's.
+      if (!save.account.isSameAccount || !other.account.isSameAccount) continue;
+      other.free.addAll(had.difference(names).where(other.names.contains));
+    }
     // A sweep can have read this draft before, and the one a file comes from
     // after.
     _named.addAll(names);
     // Not before they are stored: nobody would need them meanwhile.
     _made.removeWhere((name, _) => names.contains(name));
-    return true;
+    return after;
   }
 
   static StoredComposerItem? _stored(DraftItemDto item, Set<String> known) {
@@ -275,12 +350,11 @@ final class DraftItemsService {
         runBegan: DateTime.now().add(const Duration(days: 1)),
         inUse: (path) {
           final name = File(path).uri.pathSegments.last;
-          return _isAwaited(name) || needed.contains(name);
+          return _isAwaited(name) ||
+              needed.contains(name) ||
+              _named.contains(name);
         },
-        storedNames: () async => {
-          ...await _container.read(storedFileNamesProvider)(),
-          ..._named,
-        },
+        storedNames: _container.read(storedFileNamesProvider),
       );
     } on Object catch (error) {
       // As its storage closes, or the disk fails: the next one takes them.

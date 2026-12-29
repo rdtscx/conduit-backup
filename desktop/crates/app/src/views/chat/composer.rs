@@ -646,7 +646,7 @@ impl ChatComposer {
         let focus = cx.focus_handle();
         subscriptions.extend(keyboard::keyboard_back(
             &focus,
-            |this: &mut Self, window, cx| this.focus_input(window, cx),
+            |this: &mut Self, window, cx| this.take_keyboard_back(window, cx),
             window,
             cx,
         ));
@@ -1114,10 +1114,15 @@ impl ChatComposer {
     /// and Send Next need no more: they go to the turn or chat already
     /// running, not to a model the list names.
     fn has_message(&self, cx: &App) -> bool {
+        !self.composer.read(cx).uploading() && self.has_something_to_send(cx)
+    }
+
+    /// [`Self::has_message`], a file still on its way or not: without a model
+    /// it waits for one, which Send then says.
+    fn has_something_to_send(&self, cx: &App) -> bool {
         let composer = self.composer.read(cx);
         let has_text = !self.text(cx).trim().is_empty();
         !self.offline
-            && !composer.uploading()
             && !composer.send_blocked()
             && !composer.draft_reading()
             && !composer.awaiting_content()
@@ -1243,13 +1248,21 @@ impl ChatComposer {
         if !self.can_send(cx) {
             // No list for the chat (it failed, or a new daemon session has
             // not answered): Send asks for it again.
-            let had_message = self.has_message(cx);
+            let had_message = self.has_something_to_send(cx);
             self.composer
                 .update(cx, |c, cx| c.ask_list_again(had_message, cx));
             if self.streaming && self.has_message(cx) {
-                let waits = self.waits;
-                self.composer
-                    .update(cx, |c, cx| c.say_not_queueable(waits, cx));
+                // The queue and a running Hermes turn take words: files without
+                // any wait for its end.
+                let queues = self.follow_ups && self.queues(cx);
+                let (waits, words_alone) = (self.waits, queues || self.steers(cx));
+                self.composer.update(cx, |c, cx| {
+                    if words_alone {
+                        c.say_kept(waits, cx);
+                    } else {
+                        c.say_not_queueable(waits, cx);
+                    }
+                });
             }
             return;
         }
@@ -3284,9 +3297,17 @@ impl ChatComposer {
     }
 
     /// MCP Content › Insert: the prompt's or resource's text, at the caret.
+    /// The panel stays, and says so, when the field would hold too much.
     pub(crate) fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.takes_content(text, cx) {
+            if let Some(Panel::Mcp(p)) = &mut self.panel {
+                p.error = Some(cx.l10n().direct_mcp_content_composer_too_large());
+            }
+            return cx.notify();
+        }
         self.panel = None;
-        self.give_text(text, window, cx);
+        let ticket = self.composer.read(cx).ticket();
+        self.give_for(ticket, Given::Content(text.to_string()), window, cx);
     }
 
     pub(crate) fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4566,7 +4587,7 @@ impl Render for ChatComposer {
                     gpui_kit::MouseButton::Left,
                     cx.listener(|c, _, _, cx| {
                         if !c.send_offered(cx) {
-                            let had_message = c.has_message(cx);
+                            let had_message = c.has_something_to_send(cx);
                             c.composer
                                 .update(cx, |s, cx| s.ask_list_again(had_message, cx));
                         }
@@ -5300,7 +5321,9 @@ mod tests {
     mod comparison;
     mod dictation;
     mod keyboard;
+    mod mcp_content;
     mod menu_keys;
+    mod no_model;
     mod placeholder;
     mod waiting_answer;
 
@@ -7060,8 +7083,8 @@ mod tests {
             };
             let items = p.items(cx);
             assert_eq!(items.len(), 2);
-            p.read(items[0].clone(), cx);
-            p.read(items[1].clone(), cx);
+            p.read(items[0].clone(), Default::default(), cx);
+            p.read(items[1].clone(), Default::default(), cx);
         });
         cx.run_until_parked();
         held.release();

@@ -2,11 +2,16 @@ import 'dart:convert';
 
 import 'package:conduit_markdown/conduit_markdown.dart'
     show
-        ConduitMarkdownPreprocessor,
-        DetailsBlockSyntax,
+        FencedLine,
+        FencedText,
         LongAlphanumericRunSyntax,
         conduitGitHubWebExtensionSet,
-        matchWellFormedSemanticDetailsBlocks;
+        drawnSectionCount,
+        isMarkedCode,
+        markedCode,
+        matchWellFormedSemanticDetailsBlocks,
+        readFences,
+        verbatimInline;
 import 'package:html_unescape/html_unescape.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -83,9 +88,9 @@ final class SemanticDetailsBlock extends SemanticMessageBlock {
     final normalized = text.trim();
     final display = normalized.isEmpty
         ? ''
-        : LineSplitter.split(normalized)
-              .map((line) => line.startsWith('>') ? line : '> $line')
-              .join('\n');
+        // Each line gets a mark, one that quotes something too: readers take one
+        // off.
+        : LineSplitter.split(normalized).map((line) => '> $line').join('\n');
     // Never invent a duration: a finished block whose timing is unknown is
     // labelled by the renderer instead of reading "less than a second".
     final resolvedDuration = done ? duration : null;
@@ -237,10 +242,10 @@ bool _nextContentIsDetails(List<SemanticMessageBlock> blocks, int from) {
       case SemanticTextBlock(:final text, :final preservesSemanticDetails):
         if (text.trim().isEmpty) continue;
         return preservesSemanticDetails &&
-            _semanticDetailsBlocksOutsideFences(
-              text,
-              text.split('\n'),
-            ).isNotEmpty;
+            _readFences(
+              text.split('\n').map(_withoutCarriageReturn).toList(),
+              withBlocks: true,
+            ).sections.isNotEmpty;
     }
   }
   return false;
@@ -321,49 +326,46 @@ String _markdownCodeFence(String code, String language) {
 
 String _escape(String value) => _semanticHtmlEscape.convert(value);
 
-// Line-anchored fence patterns used by [_escapeText], mirroring the markdown
-// block parser (CommonMark fenced code blocks). A backtick fence opens on a
-// line of 3+ backticks (0-3 spaces indent) whose info string has no backtick; a
-// tilde fence opens on 3+ tildes. A fence closes on a line of the same fence
-// character repeated at least as many times as the opener, followed only by
-// whitespace. Because open/close detection matches the parser exactly, the code
-// regions [_escapeText] skips equal the parser's — a line-leading `<details>`/
-// `<summary>` can never be smuggled through unescaped (via a mid-line marker,
-// a longer/shorter closing fence, a backtick in the info string, etc.).
-final _openingBacktickFence = RegExp(r'^ {0,3}(`{3,})[^`]*$');
-final _openingTildeFence = RegExp(r'^ {0,3}(~{3,}).*$');
-final _closingFence = RegExp(r'^ {0,3}(`{3,}|~{3,})[ \t]*$');
 final _indentedCodeLine = RegExp(r'^(?:    | {0,3}\t)');
 
-/// A fence further in than [_openingBacktickFence] looks: of a list item, a
-/// quote, or indented. Whether it is one is for the parser to say
-/// ([_parserConfirmedNestedCodeLines]).
-final nestedFenceOpening = RegExp(
-  r'^(?! {0,3}[`~])[ \t]*(?:(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])[ \t]*)*'
-  '(?:`{3}|~{3})',
-  multiLine: true,
-);
-final _semanticDetailsBlockStart = RegExp(
-  r'^\s{0,3}<details(?:\s+[^>]*)?>',
+final _semanticTagStart = RegExp(
+  r'^\s*(?:<|&(?:amp;)*(?:lt|#0060);)/?details(?![\w-])',
   caseSensitive: false,
 );
-final _escapedMarkdownBlockquotePrefix = RegExp(r'^ {0,3}(?:&gt;[ \t]*)+');
-
-String _restoreMarkdownBlockquotePrefix(String line) => line.replaceFirstMapped(
-  _escapedMarkdownBlockquotePrefix,
-  (match) => match[0]!.replaceAll('&gt;', '>'),
+final _semanticDetailsBlockStart = RegExp(
+  r'^ {0,3}(?:<|&(?:amp;)*(?:lt|#0060);)details(?![\w-])',
+  caseSensitive: false,
 );
 
-// These alternatives mirror the Markdown package's line-local CodeSyntax,
-// AutolinkSyntax, and EmailAutolinkSyntax. Preserving only syntaxes the parser
-// will turn into code/link nodes prevents entity escaping from changing their
-// rendered text while leaving arbitrary angle-bracket HTML neutralized.
-final _safeInlineMarkdown = RegExp(
-  r'(?<!`)(`+(?!`))(.*?[^`])\1(?!`)|'
-  r'<(?:[a-zA-Z][a-zA-Z\-\+\.]+):(?://)?[^\s>]*>|'
-  r'''<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9]'''
-  r'''(?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'''
-  r'''(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>''',
+/// Whether [line] holds a section's tag as written that may come to open one
+/// though it is code by its indent: what the parser gives an item or a quote of
+/// the code beside it hangs on many things, so no such line is left as it is.
+///
+/// The tag leads the line, behind the marks of quotes and items or not. Or it is
+/// one of a tool, or goes on in the next line: behind words, the preparation
+/// gives that a line of its own.
+bool _mayOpenSection(String line) =>
+    _detailsTag.hasMatch(line) &&
+    (_leadingSectionTag.hasMatch(line) ||
+        _toolCalls.hasMatch(line) ||
+        _endsInTag.hasMatch(line));
+
+final _leadingSectionTag = RegExp(
+  r'^(?:\s|>|[-*+]\s|\d{1,9}[.)]\s)*</?details(?![\w-])',
+  caseSensitive: false,
+);
+final _toolCalls = RegExp('tool_calls', caseSensitive: false);
+final _endsInTag = RegExp(r'details\s*$', caseSensitive: false);
+
+/// The marks a line begins with: of quotes, whose `&gt;` was escaped, and of list
+/// items.
+final escapedContainerMarks = RegExp(
+  r'^[ \t]*(?:(?:&gt;|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)+',
+);
+
+String _restoreMarkdownBlockquotePrefix(String line) => line.replaceFirstMapped(
+  escapedContainerMarks,
+  (match) => match[0]!.replaceAll('&gt;', '>'),
 );
 
 // CodeSyntax accepts newlines, but only after the block parser has kept those
@@ -427,57 +429,6 @@ final class _RecordingIndentedCodeSyntax extends md.CodeBlockSyntax {
   }
 }
 
-/// The lines of answer text, prepared and parsed as they are drawn.
-List<md.Node> _drawn(List<String> lines) => md.Document(
-  extensionSet: conduitGitHubWebExtensionSet,
-  blockSyntaxes: const <md.BlockSyntax>[DetailsBlockSyntax()],
-  inlineSyntaxes: <md.InlineSyntax>[LongAlphanumericRunSyntax()],
-  encodeHtml: false,
-).parse(ConduitMarkdownPreprocessor.normalize(lines.join('\n')));
-
-/// The lines of [rendered], escaped text as it is drawn, that a nested fence
-/// makes code. A line in a semantic block is the block's.
-Set<int> _parserConfirmedNestedCodeLines(List<String> rendered) {
-  final text = rendered.join('\n');
-  var start = '\uE000conduit-nested-code';
-  while (text.contains(start)) {
-    start += '\uE000';
-  }
-  var end = '\uE001';
-  while (text.contains(end) || start.contains(end)) {
-    end += '\uE001';
-  }
-  final marked = [
-    for (final (index, line) in rendered.indexed)
-      if (line.contains(RegExp('[&<>]')))
-        '$line$start${index.toRadixString(36)}$end'
-      else
-        line,
-  ];
-  final marker = RegExp(
-    '${RegExp.escape(start)}([0-9a-z]+)${RegExp.escape(end)}',
-  );
-  final code = <int>{};
-  void look(md.Node node) {
-    if (node is! md.Element || node.tag == 'details') return;
-    if (node.tag == 'pre') {
-      for (final found in marker.allMatches(node.textContent)) {
-        code.add(int.parse(found[1]!, radix: 36));
-      }
-      return;
-    }
-    node.children?.forEach(look);
-  }
-
-  try {
-    _drawn(marked).forEach(look);
-  } catch (_) {
-    // Escaping is always safe.
-    return const <int>{};
-  }
-  return code;
-}
-
 Set<int> _parserConfirmedIndentedCodeLines(String value) {
   final lines = value.split('\n');
   final candidates = <int>[];
@@ -525,7 +476,8 @@ Set<int> _parserConfirmedIndentedCodeLines(String value) {
       blockSyntaxes: <md.BlockSyntax>[recorder],
       inlineSyntaxes: <md.InlineSyntax>[LongAlphanumericRunSyntax()],
       encodeHtml: false,
-    ).parse(markedLines.join('\n'));
+      // What is drawn has its tags escaped: none begins a block of HTML there.
+    ).parse(markedLines.join('\n').replaceAll('<', 'x'));
   } catch (_) {
     // Parser disagreement must fail closed: ordinary escaping is always safe.
     return const <int>{};
@@ -592,11 +544,13 @@ List<_SourceSpan> _parserConfirmedMultilineCodeSpans(String value) {
   ];
 }
 
+/// [value] with [transform] for all but what the parser takes as it is written
+/// ([verbatimInline]): there an entity would change what is shown.
 String _transformInlineMarkdownSegment(
   String value,
   String Function(String) transform,
 ) => value.splitMapJoin(
-  _safeInlineMarkdown,
+  verbatimInline,
   onMatch: (match) => match[0] ?? '',
   onNonMatch: transform,
 );
@@ -670,10 +624,9 @@ String _transformInlineMarkdownSegment(
 /// shape rules live in [matchWellFormedSemanticDetailsBlocks]; anything
 /// malformed or unterminated is escaped, and blocks inside code stay code.
 ///
-/// The scan is line-based and mirrors the block parser's fenced-code handling,
-/// including unclosed fences (which extend to end of input, e.g. mid-stream).
-/// A fence in a list or a quote, or one that is indented further, counts only
-/// where the parser says so ([_parserConfirmedNestedCodeLines]).
+/// What is fenced code [readFences] says, which mends the fences of the text that
+/// is drawn, including unclosed ones (which extend to the end of their container
+/// or of the input, e.g. mid-stream).
 /// Indented code is preserved only when the Markdown block parser confirms the
 /// exact source line as code. This includes code immediately after a completed
 /// non-paragraph block (for example a fence or ATX heading), while an indented
@@ -688,12 +641,24 @@ String _transformInlineMarkdownSegment(
 ({String text, String? openFence}) _escapeText(
   String value, {
   required bool preserveSemanticDetails,
-}) => _transformAnswerText(
-  value,
-  _semanticTextEscape.convert,
-  escapes: true,
-  preserveSemanticDetails: preserveSemanticDetails,
-);
+}) {
+  ({String text, String? openFence, int sections, bool tagLeft}) escape({
+    required bool keepsTags,
+  }) => _transformAnswerText(
+    value,
+    _semanticTextEscape.convert,
+    escapes: true,
+    preserveSemanticDetails: preserveSemanticDetails,
+    keepsTags: keepsTags,
+  );
+  var escaped = escape(keepsTags: true);
+  // What is code to one reader may be none to the parser that draws it. Where
+  // that would make a section of a tag in there, none is kept as written.
+  if (escaped.tagLeft && drawnSectionCount(escaped.text) > escaped.sections) {
+    escaped = escape(keepsTags: false);
+  }
+  return (text: escaped.text, openFence: escaped.openFence);
+}
 
 final _renderedAnswerUnescape = HtmlUnescape();
 
@@ -719,89 +684,53 @@ String unescapeRenderedAnswerText(
 String _withoutCarriageReturn(String line) =>
     line.endsWith('\r') ? line.substring(0, line.length - 1) : line;
 
-/// A section's tag, however often it is escaped. A line of nested code that has
-/// one stays escaped: whatever takes the text apart later, such a line can't
-/// become a section then. Escaped or not, it has one still, so that undoing the
-/// escapes finds the same lines.
+/// A section's tag, however often it is escaped: undoing the escapes finds the
+/// same lines.
 final _sectionTag = RegExp(
-  '(?:<|&(?:amp;)*lt;)/?details',
+  r'(?:<|&(?:amp;)*(?:lt|#0060);)/?details(?![\w-])',
   caseSensitive: false,
 );
+final _detailsTag = RegExp(r'</?details(?![\w-])', caseSensitive: false);
+final _quoteMarks = RegExp(r'[ \t>]*');
 
 final _detailsTagHint = RegExp('<details', caseSensitive: false);
 
-/// Complete semantic blocks (first line -> last line) that start outside
+bool _isCode(FencedLine line) =>
+    line == FencedLine.code || line == FencedLine.nested;
+
+/// The fences of [lines], and the complete semantic blocks that start outside
 /// fenced code.
-Map<int, int> _semanticDetailsBlocksOutsideFences(
-  String value,
-  List<String> rawLines,
-) {
-  if (!_detailsTagHint.hasMatch(value)) return const <int, int>{};
-  final lines = rawLines.map(_withoutCarriageReturn).toList(growable: false);
-  final first = _walkSemanticDetailsBlocks(
-    lines,
-    matchWellFormedSemanticDetailsBlocks(lines),
+FencedText _readFences(List<String> lines, {required bool withBlocks}) {
+  final text = lines.join('\n');
+  if (!withBlocks || !_detailsTagHint.hasMatch(text)) {
+    return readFences(text, sections: const <int, int>{});
+  }
+  final first = readFences(
+    text,
+    sections: matchWellFormedSemanticDetailsBlocks(lines),
   );
-  if (first.codeLines.isEmpty) return first.blocks;
+  final codeLines = {
+    for (final (index, line) in first.lines.indexed)
+      if (_isCode(line)) index,
+  };
+  if (codeLines.isEmpty) return first;
   // Match again with fenced lines as plain text, so a `<details>` example in
   // a code fence cannot count as a wrapper around the blocks after it.
-  return _walkSemanticDetailsBlocks(
-    lines,
-    matchWellFormedSemanticDetailsBlocks(lines, codeLines: first.codeLines),
-  ).blocks;
+  return readFences(
+    text,
+    sections: matchWellFormedSemanticDetailsBlocks(lines, codeLines: codeLines),
+  );
 }
 
-/// Keeps the [candidates] that start outside fenced code, and reports the
-/// lines that are fenced code. Fence lines inside a block do not toggle
-/// fence state: the details parser consumes the whole block before any fence
-/// rule runs.
-({Map<int, int> blocks, Set<int> codeLines}) _walkSemanticDetailsBlocks(
-  List<String> lines,
-  Map<int, int> candidates,
-) {
-  final blocks = <int, int>{};
-  final codeLines = <int>{};
-  String? openFenceChar;
-  var openFenceLength = 0;
-  for (var index = 0; index < lines.length; index++) {
-    final line = lines[index];
-    if (openFenceChar != null) {
-      codeLines.add(index);
-      final close = _closingFence.firstMatch(line);
-      if (close != null) {
-        final run = close.group(1)!;
-        if (run[0] == openFenceChar && run.length >= openFenceLength) {
-          openFenceChar = null;
-          openFenceLength = 0;
-        }
-      }
-      continue;
-    }
-    final end = candidates[index];
-    if (end != null) {
-      blocks[index] = end;
-      index = end;
-      continue;
-    }
-    final open =
-        _openingBacktickFence.firstMatch(line) ??
-        _openingTildeFence.firstMatch(line);
-    if (open != null) {
-      codeLines.add(index);
-      final run = open.group(1)!;
-      openFenceChar = run[0];
-      openFenceLength = run.length;
-    }
-  }
-  return (blocks: blocks, codeLines: codeLines);
-}
-
-/// [value] with the lines of [blocks] blanked (same offsets), so parser
-/// confirmation sees each block as a block boundary, as the details parser
-/// does, and no code span or indented code can extend into or out of one.
-String _blankSemanticBlockLines(List<String> rawLines, Map<int, int> blocks) {
-  final lines = List<String>.from(rawLines);
-  for (final entry in blocks.entries) {
+/// [rawLines] with their fenced code and semantic blocks blanked (same offsets),
+/// so parser confirmation sees each as a block boundary, and no code span or
+/// indented code can extend into or out of one.
+String _blankFencesAndBlocks(List<String> rawLines, FencedText fences) {
+  final lines = [
+    for (final (index, line) in rawLines.indexed)
+      fences.lines[index] == FencedLine.none ? line : ' ' * line.length,
+  ];
+  for (final entry in fences.sections.entries) {
     for (var index = entry.key; index <= entry.value; index++) {
       lines[index] = ' ' * lines[index].length;
     }
@@ -809,120 +738,91 @@ String _blankSemanticBlockLines(List<String> rawLines, Map<int, int> blocks) {
   return lines.join('\n');
 }
 
-bool _overlapsProtectedSpan(
-  List<_SourceSpan> spans,
-  int fromIndex,
-  int start,
-  int end,
-) {
-  for (var index = fromIndex; index < spans.length; index++) {
-    final span = spans[index];
-    if (span.start >= end) return false;
-    if (span.end > start) return true;
-  }
-  return false;
-}
-
 /// Applies [transform] to plain answer text outside fenced/indented code,
 /// inline code spans, angle autolinks, and (with [preserveSemanticDetails])
 /// passed-through semantic blocks. See [_escapeText] for the region rules;
 /// both directions must share this walk so they cannot drift.
 ///
-/// [openFence] is the fence that is still open at the end of [value], or null.
-({String text, String? openFence}) _transformAnswerText(
+/// Code stays as it is but for a line with a section's tag that could open one:
+/// always in nested code, in code by its indent where the tag may come to lead a
+/// line, and in all code unless [keepsTags]. Such a line is escaped whole and
+/// marked ([markedCode]); only marked ones are undone. Unless [keepsTags], a line
+/// with a tag in a code span is escaped whole, too: then none is left.
+///
+/// [openFence] is the fence that is still open at the end of [value], or null,
+/// and [sections] how many blocks passed through. [tagLeft] says whether a
+/// section's tag is left as written anywhere else.
+({String text, String? openFence, int sections, bool tagLeft})
+_transformAnswerText(
   String value,
   String Function(String) transform, {
   required bool escapes,
   required bool preserveSemanticDetails,
+  bool keepsTags = true,
 }) {
-  final lines = value.split('\n');
-  final semanticBlocks = preserveSemanticDetails
-      ? _semanticDetailsBlocksOutsideFences(value, lines)
-      : const <int, int>{};
-  final parserValue = semanticBlocks.isEmpty
-      ? value
-      : _blankSemanticBlockLines(lines, semanticBlocks);
+  String code(String line, {required bool keepsTag}) {
+    if (!escapes) return isMarkedCode(line) ? transform(line) : line;
+    if (!isMarkedCode(line) && (keepsTag || !_detailsTag.hasMatch(line))) {
+      return line;
+    }
+    // The marks of the quotes it stands in are no code.
+    final start = _quoteMarks.matchAsPrefix(line)!.end;
+    return line.substring(0, start) +
+        markedCode(transform(line.substring(start)));
+  }
+
+  final rawLines = value.split('\n');
+  // Normalize CRLF: split('\n') leaves a trailing '\r' the downstream renderer
+  // would otherwise mishandle.
+  final lines = rawLines.map(_withoutCarriageReturn).toList(growable: false);
+  final fences = _readFences(lines, withBlocks: preserveSemanticDetails);
+  final parserValue = _blankFencesAndBlocks(rawLines, fences);
   final multilineCodeSpans = _parserConfirmedMultilineCodeSpans(parserValue);
   final indentedCodeLines = _parserConfirmedIndentedCodeLines(parserValue);
   final result = <String>[];
-  String? openFenceChar;
-  var openFenceLength = 0;
   var inIndentedCode = false;
+  var tagLeft = false;
   var sourceStart = 0;
   var multilineSpanIndex = 0;
 
   for (var index = 0; index < lines.length; index++) {
-    final rawLine = lines[index];
-    // Normalize CRLF: split('\n') leaves a trailing '\r' the fence patterns
-    // (and the downstream renderer) would otherwise mishandle.
-    final line = _withoutCarriageReturn(rawLine);
-    if (openFenceChar != null) {
-      // Inside a fenced block: emit verbatim, closing on a matching fence line.
-      result.add(line);
-      final close = _closingFence.firstMatch(line);
-      if (close != null) {
-        final run = close.group(1)!;
-        if (run[0] == openFenceChar && run.length >= openFenceLength) {
-          openFenceChar = null;
-          openFenceLength = 0;
-        }
+    final line = lines[index];
+    final start = sourceStart;
+    sourceStart += rawLines[index].length + 1;
+
+    final semanticEnd = fences.sections[index];
+    if (semanticEnd != null) {
+      // A complete semantic block outside code: pass it through verbatim.
+      result.addAll(lines.getRange(index, semanticEnd + 1));
+      for (index++; index <= semanticEnd; index++) {
+        sourceStart += rawLines[index].length + 1;
       }
-      sourceStart += rawLine.length + 1;
+      index = semanticEnd;
+      inIndentedCode = false;
       continue;
     }
 
-    final semanticEnd = semanticBlocks[index];
-    if (semanticEnd != null) {
-      var blockEnd = sourceStart;
-      for (var blockIndex = index; blockIndex <= semanticEnd; blockIndex++) {
-        blockEnd += lines[blockIndex].length + 1;
-      }
-      if (!_overlapsProtectedSpan(
-        multilineCodeSpans,
-        multilineSpanIndex,
-        sourceStart,
-        blockEnd,
-      )) {
-        // A complete semantic block outside code: pass it through verbatim.
-        for (var blockIndex = index; blockIndex <= semanticEnd; blockIndex++) {
-          result.add(_withoutCarriageReturn(lines[blockIndex]));
-        }
-        inIndentedCode = false;
-        sourceStart = blockEnd;
-        index = semanticEnd;
-        continue;
-      }
+    final fenced = fences.lines[index];
+    if (_isCode(fenced)) {
+      final keepsTag = fenced == FencedLine.code && keepsTags;
+      tagLeft |= keepsTag && _detailsTag.hasMatch(line);
+      inIndentedCode = false;
+      result.add(code(line, keepsTag: keepsTag));
+      continue;
     }
 
     final isBlank = line.trim().isEmpty;
-    final isIndented = _indentedCodeLine.hasMatch(line);
+    final isIndented =
+        _indentedCodeLine.hasMatch(line) &&
+        // The parser is asked without the fences, and the lists they are in.
+        (fences.indented.contains(index) || !_sectionTag.hasMatch(line));
+    inIndentedCode = inIndentedCode
+        ? isBlank || isIndented
+        : isIndented && indentedCodeLines.contains(index);
     if (inIndentedCode) {
-      if (isBlank || isIndented) {
-        result.add(line);
-        sourceStart += rawLine.length + 1;
-        continue;
-      }
-      inIndentedCode = false;
-    }
-
-    if (isIndented &&
-        !_semanticDetailsBlockStart.hasMatch(line) &&
-        indentedCodeLines.contains(index)) {
-      inIndentedCode = true;
-      result.add(line);
-      sourceStart += rawLine.length + 1;
-      continue;
-    }
-
-    final open =
-        _openingBacktickFence.firstMatch(line) ??
-        _openingTildeFence.firstMatch(line);
-    if (open != null) {
-      final run = open.group(1)!;
-      openFenceChar = run[0];
-      openFenceLength = run.length;
-      result.add(line);
-      sourceStart += rawLine.length + 1;
+      final text = code(line, keepsTag: keepsTags && !_mayOpenSection(line));
+      tagLeft |= _detailsTag.hasMatch(text);
+      result.add(text);
       continue;
     }
 
@@ -931,35 +831,25 @@ bool _overlapsProtectedSpan(
     // these alternatives and remain escaped.
     final escapedLine = _transformInlineMarkdownLine(
       line,
-      sourceStart: sourceStart,
-      protectedSpans: multilineCodeSpans,
+      sourceStart: start,
+      // A tag that leads its line can end the paragraph of a code span.
+      protectedSpans: _semanticTagStart.hasMatch(line)
+          ? const <_SourceSpan>[]
+          : multilineCodeSpans,
       spanIndex: multilineSpanIndex,
       transform: transform,
     );
-    result.add(escapedLine.text);
+    final keepsTag = keepsTags || !escapes || !_detailsTag.hasMatch(line);
+    final text = keepsTag ? escapedLine.text : transform(line);
+    tagLeft |= _detailsTag.hasMatch(text);
+    result.add(text);
     multilineSpanIndex = escapedLine.nextSpanIndex;
-    sourceStart += rawLine.length + 1;
-  }
-
-  if (nestedFenceOpening.hasMatch(value)) {
-    // Both directions ask the same of the same text, so that they agree: of one
-    // that has the semantic blocks' tags and no other.
-    final given = lines.map(_withoutCarriageReturn).toList(growable: false);
-    final inBlocks = {
-      for (final MapEntry(key: first, value: last) in semanticBlocks.entries)
-        for (var index = first; index <= last; index++) index,
-    };
-    final asked = [
-      for (final (index, line) in (escapes ? result : given).indexed)
-        inBlocks.contains(index) ? line : line.replaceAll('<', '&lt;'),
-    ];
-    for (final index in _parserConfirmedNestedCodeLines(asked)) {
-      if (!_sectionTag.hasMatch(given[index])) result[index] = given[index];
-    }
   }
 
   return (
     text: result.join('\n'),
-    openFence: openFenceChar == null ? null : openFenceChar * openFenceLength,
+    openFence: fences.open,
+    sections: fences.sections.length,
+    tagLeft: tagLeft,
   );
 }

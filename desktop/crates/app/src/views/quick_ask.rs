@@ -37,13 +37,14 @@ use crate::stores::chat::{CHAT_EVENTS, ChatStore, ChatStoreEvent, PendingMessage
 use crate::stores::composer::new_chat_model::CallGoesTo;
 use crate::stores::composer::{ComposerEvent, ComposerPrefs, ComposerStore};
 use crate::stores::connection::ConnectionEvent;
+use crate::stores::navigation::NewChatPlace;
 use crate::stores::router::RouterEvent;
 use crate::stores::session::Route;
 use crate::stores::settings::SettingsStore;
 use crate::views::chat::composer::{
     ChatComposer, ChatComposerEvent, send_blocked_about, send_blocked_why,
 };
-use crate::views::chat::rows::{RowHost, RowSink};
+use crate::views::chat::rows::{RowHost, RowSink, again::failed_words};
 use crate::views::chat::transcript::Transcript;
 use crate::views::chat_pane::earlier::{Asker, send_asking};
 use crate::views::chat_pane::send_refusal::{action_failure_text, or_by_code, send_failure_text};
@@ -141,7 +142,7 @@ impl QuickAskView {
         composer_store.update(cx, |c, cx| {
             c.accounts = accounts;
             c.set_prefs(prefs, cx);
-            // Quick Ask's chats are ordinary chats, not temporary ones.
+            // Quick Ask asks for no temporary chat; a server may make it one.
             c.saves_without_draft = true;
         });
         let placeholder = cx.l10n().message_hint_text();
@@ -437,10 +438,16 @@ impl QuickAskView {
         if self.chat.is_some() || self.first.is_some() {
             return;
         }
-        let folder = self.stores.navigation.read(cx).usual_folder();
-        let folder = folder.map(str::to_string);
+        let usual = self.stores.navigation.read(cx).usual_folder();
+        let usual = usual.map(str::to_string);
+        let place = NewChatPlace {
+            id: self.generation,
+            folder: usual.clone(),
+            usual,
+            usually: true,
+        };
         self.composer_store
-            .update(cx, |c, cx| c.file_new_chat_in(folder, true, cx));
+            .update(cx, |c, cx| c.file_new_chat(place, cx));
     }
 
     /// Another account: drops everything of the last one's, the composer's
@@ -641,7 +648,8 @@ impl QuickAskView {
         // (see `body`): the transcript paints no fades of its own, which on
         // the translucent panel would never match what is beneath.
         cx.new(|cx| {
-            let t = Transcript::new(store.clone(), host, cx);
+            let mut t = Transcript::new(store.clone(), host, cx);
+            t.follow_hermes(&self.stores.hermes_admin, cx);
             if cfg!(target_os = "macos") {
                 t.without_painted_fades()
             } else {
@@ -696,23 +704,27 @@ impl QuickAskView {
             cx.subscribe_in(
                 &store,
                 window,
-                |this, _, event: &ChatStoreEvent, window, cx| match event {
+                |this, store, event: &ChatStoreEvent, window, cx| match event {
+                    ChatStoreEvent::AsksEarlier { .. } => this.ask_again(store, event, window, cx),
                     ChatStoreEvent::InsertText { text } => {
                         this.composer
                             .update(cx, |c, cx| c.give_text(text, window, cx));
                     }
                     // Heard as well as drawn, as in the main window.
                     ChatStoreEvent::AnswerFailed { error } => {
-                        let text = crate::views::chat::error_words::error_text(error, cx.l10n());
+                        let Some(chat) = &this.chat else { return };
                         conduit_components::announce::announce(
-                            text,
+                            failed_words(error, chat.transcript.read(cx), cx),
                             conduit_components::announce::Priority::High,
                             cx,
                         );
                     }
                     ChatStoreEvent::Queued { state } => {
-                        let (text, priority) =
-                            crate::views::chat::rows::queued_announcement(*state, cx.l10n());
+                        let (text, priority) = crate::views::chat::rows::queued_announcement(
+                            *state,
+                            cx.l10n(),
+                            crate::views::proxy_sign_in_again::Way::now(cx),
+                        );
                         conduit_components::announce::announce(text, priority, cx);
                     }
                     ChatStoreEvent::EffortNotCleared => {
@@ -786,7 +798,7 @@ impl QuickAskView {
             return;
         }
         self.notice = None;
-        let files = self.composer_store.read(cx).pending_files();
+        let pending = self.composer_store.read(cx).pending_message(text.clone());
         let model = self
             .composer_store
             .read(cx)
@@ -811,21 +823,16 @@ impl QuickAskView {
             return;
         };
         self.composer.update(cx, |c, _| c.went_out());
-        let pending = PendingMessage {
-            files,
-            ..PendingMessage::new(text.clone())
-        };
         if self.chat.is_some() {
-            self.send_here(options, pending, model, Some(used), window, cx);
+            self.send_here(options, pending, model, Some(used), window, cx)
+                .detach();
             return;
         }
-        let turn = options.into_turn(text.clone(), None, false);
-        let call = self
-            .stores
-            .connection
-            .read(cx)
-            .rpc()
-            .call::<methods::TurnsSend>(&turn);
+        let mut turn = options.into_turn(text.clone(), None, false);
+        // Its box is not New Chat's, whose pick may wait.
+        turn.picked.get_or_insert_default();
+        let rpc = self.stores.connection.read(cx).rpc();
+        let call = rpc.call::<methods::TurnsSend>(&turn);
         self.first_begins(pending.clone(), model.clone(), cx);
         let generation = self.generation;
         cx.notify();
@@ -957,10 +964,10 @@ impl QuickAskView {
             chrome.sync_fade(None, 0., 0.);
         }
         let ready = self.ready(cx);
-        let text = if ready {
-            l10n.desktop_quick_ask_empty()
-        } else {
-            l10n.desktop_quick_ask_needs_setup()
+        let text = match (ready, self.answer_saved(cx)) {
+            (true, true) => l10n.desktop_quick_ask_empty(),
+            (true, false) => l10n.desktop_quick_ask_empty_not_saved(),
+            (false, _) => l10n.desktop_quick_ask_needs_setup(),
         };
         div()
             .id("quick-ask-empty")

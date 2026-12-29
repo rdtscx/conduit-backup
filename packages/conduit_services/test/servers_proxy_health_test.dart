@@ -81,6 +81,42 @@ void main() {
     check(manager.issues).isEmpty();
   });
 
+  // The account changes while the server's address is read.
+  for (final (next, answer) in [
+    (_other, 'the account that took over'),
+    (null, 'no server once the last account is gone'),
+  ]) {
+    test('the status names $answer', () async {
+      final settles = Completer<ServerConfig?>();
+      final storage = _Storage();
+      final inPlace = next == null
+          ? null
+          : (_Api(next)..health.complete(HealthCheckResult.unreachable));
+      final container = ProviderContainer(
+        overrides: [
+          optimizedStorageServiceProvider.overrideWithValue(storage),
+          activeServerProvider.overrideWith((ref) => settles.future),
+          apiServiceProvider.overrideWithValue(inPlace),
+          authStateManagerProvider.overrideWith(_Manager.new),
+          openWebUiAuthSessionEpochProvider.overrideWithValue(epoch),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final status = ServersService(container).status();
+      await storage.asked.future;
+      settles.complete(next);
+
+      check(await status)
+        ..has((it) => it.activeServerId, 'activeServerId').equals(next?.id)
+        ..has((it) => it.reachability, 'reachability').equals(
+          next == null
+              ? const ServerStatus(maxSupportedVersion: '').reachability
+              : ServerReachability.unreachable,
+        );
+    });
+  }
+
   // #1860: the probe's client refused it before it left the device; the
   // status says so rather than "could not connect".
   test('a server Tailscale refused is told as such in the status', () async {
@@ -111,7 +147,63 @@ void main() {
         'errorArgs',
       ).deepEquals({'reason': 'needsLogin', 'routing': 'always'});
   });
+
+  group('the first question held back, and the next one let through', () {
+    /// The saved servers are read between the check's two questions.
+    Future<ServerStatus> checked({bool again = false}) async {
+      final asked = Uri.parse('${_server.url}/api/config');
+      var unread = true;
+      api.askForConfig = () {
+        if (!unread) return witnessedThrough(asked);
+        throw witnessed(
+          TailscaleRouteRefused(
+            TailscaleRefusalReason.savedServersUnread,
+            uri: asked,
+          ),
+        );
+      };
+      final status = withTailscaleRefusals(
+        () => ServersService(container).status(),
+      );
+      await api.asked.future;
+      unread = again;
+      api.answered = () => witnessedThrough(asked);
+      api.health.complete(HealthCheckResult.healthy);
+      return status;
+    }
+
+    test('asks again what the server is', () async {
+      api.config = const BackendConfig(version: '0.14.3');
+      check((await checked()).reachability)
+          .equals(ServerReachability.reachable);
+      check(api.configsAsked).equals(2);
+    });
+
+    test('says why when that one is held back, too', () async {
+      check(await checked(again: true))
+        ..has(
+          (it) => it.reachability,
+          'reachability',
+        ).equals(ServerReachability.unreachable)
+        ..has(
+          (it) => it.errorArgs,
+          'errorArgs',
+        ).deepEquals({'reason': 'savedServersUnread'});
+    });
+
+    test('and one that is not Open WebUI is told as such', () async {
+      check((await checked()).reachability)
+          .equals(ServerReachability.notOpenWebUi);
+    });
+  });
 }
+
+/// An account that takes over.
+const _other = ServerConfig(
+  id: 'account-wren',
+  name: 'Quay',
+  url: 'https://quay.example',
+);
 
 /// Reached through a sign-in proxy: its cookie rides on every request.
 const _server = ServerConfig(
@@ -122,18 +214,24 @@ const _server = ServerConfig(
 );
 
 final class _Storage implements OptimizedStorageService {
+  final asked = Completer<void>();
+
   @override
-  Future<String?> getActiveServerId() async => _server.id;
+  Future<String?> getActiveServerId() async {
+    if (!asked.isCompleted) asked.complete();
+    return _server.id;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError(invocation.memberName.toString());
 }
 
-/// No Open WebUI config comes back, and the health check is held by the
-/// test.
+/// No Open WebUI config comes back unless the test gives one, and it holds the
+/// health check.
 final class _Api extends ApiService {
-  _Api() : super(serverConfig: _server, workerManager: WorkerManager());
+  _Api([ServerConfig server = _server])
+    : super(serverConfig: server, workerManager: WorkerManager());
 
   final asked = Completer<void>();
   final health = Completer<HealthCheckResult>();
@@ -141,21 +239,38 @@ final class _Api extends ApiService {
   /// Asks the route as the client's own `findProxy` would, if set.
   void Function()? refuse;
 
+  /// Runs in the check's own call once `/health` has answered, if set.
+  void Function()? answered;
+
+  /// What `/api/config` answers, once [askForConfig] lets the question go.
+  BackendConfig? config;
+  void Function()? askForConfig;
+  int configsAsked = 0;
+
   @override
-  Future<BackendConfig?> verifyAndGetConfig({bool withAudio = true}) async =>
-      null;
+  Future<BackendConfig?> verifyAndGetConfig({bool withAudio = true}) async {
+    configsAsked++;
+    try {
+      askForConfig?.call();
+    } on Object {
+      return null;
+    }
+    return config;
+  }
 
   @override
   Future<HealthCheckResult> checkHealthWithProxyDetection({
     bool throwOnConnectionError = false,
-  }) {
+  }) async {
     try {
       refuse?.call();
     } on Object {
       // The client reports a refused probe as out of reach.
     }
     asked.complete();
-    return health.future;
+    final result = await health.future;
+    answered?.call();
+    return result;
   }
 }
 

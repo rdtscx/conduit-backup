@@ -3,5 +3,7 @@
     "kind": "html",
     "source": "<p>Tides</p>",
     "argsText": ""
-  }
+  },
+  "reportsHeight": true,
+  "underServerRule": false
 }

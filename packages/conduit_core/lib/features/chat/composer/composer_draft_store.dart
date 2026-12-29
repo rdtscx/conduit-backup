@@ -128,6 +128,16 @@ bool _shows(String row, SentWords sent) {
       '\n${all.trim()}'.endsWith('\n${end.trim()}');
 }
 
+/// Whether nothing but [sent] is in the draft [row]: not a text it covers either.
+bool _isAllOf(String row, SentWords sent) {
+  if (sent.plain) return row.trim() == sent.text.trim();
+  final (:shown, :covered) = uncoverDraft(row);
+  final (all, one) = (_written(shown), _written(_draftOfMessage(sent.text)));
+  return covered?.draft == null &&
+      all != null &&
+      '${all['text']}'.trim() == '${one?['text']}'.trim();
+}
+
 Map<String, dynamic>? _written(String? stored) =>
     switch (_draftMap(stored ?? '')) {
       {'v': 1, 'text': final String text} && final draft when text.isNotEmpty =>
@@ -146,9 +156,10 @@ bool draftIsBlank(String? draft) {
 }
 
 /// The draft stored as [row] with messages behind it that were written, but not
-/// sent: [texts], as they would go out, a blank line between them. [plain] where
-/// the host's drafts are plain texts. Of a text that covers a draft, they are
-/// behind the text, which is what the box shows.
+/// sent: [texts], as they would go out, a blank line between them. [plain] is
+/// for a host whose drafts are plain texts, with what was picked by its name. Of
+/// a text that covers a draft, they are behind the text, which is what the box
+/// shows.
 String draftWithMessages(
   String row,
   Iterable<String> texts, {
@@ -156,7 +167,12 @@ String draftWithMessages(
 }) {
   final written = texts.where((text) => text.trim().isNotEmpty);
   if (written.isEmpty) return row;
-  if (plain) return [if (row.trim().isNotEmpty) row, ...written].join('\n\n');
+  if (plain) {
+    return [
+      if (row.trim().isNotEmpty) row,
+      for (final text in written) text.replaceAllMapped(_picked, _shownName),
+    ].join('\n\n');
+  }
   final (:shown, :covered) = uncoverDraft(row);
   final below = written
       .map(_draftOfMessage)
@@ -167,6 +183,9 @@ String draftWithMessages(
 /// What was picked in the box as the message has it (`ComposerMention.wireToken`).
 final _picked = RegExp(r'<(?:@([MUC]):|\$)([^|>]+)\|([^>]+)>');
 
+String _shownName(Match picked) =>
+    '${picked[1] == null ? r'$' : '@'}${picked[3]}';
+
 String _draftOfMessage(String message) {
   final text = StringBuffer();
   final mentions = <Map<String, Object?>>[];
@@ -176,7 +195,7 @@ String _draftOfMessage(String message) {
     from = match.end;
     final (idType, id, label) = (match[1], match[2]!, match[3]!);
     final start = text.length;
-    text.write('${idType == null ? r'$' : '@'}$label');
+    text.write(_shownName(match));
     mentions.add({
       'start': start,
       'end': text.length,
@@ -203,7 +222,8 @@ Map<String, dynamic>? _draftMap(String stored) {
 /// The DAO is captured from the owning account's database, never resolved
 /// again after an asynchronous boundary.
 class ComposerDraftStore {
-  ComposerDraftStore(this._database);
+  ComposerDraftStore(this._database, {Set<String>? going})
+    : _going = going ?? {};
 
   final AppDatabase _database;
   late final recordings = ComposerRecordingStore(_database);
@@ -211,8 +231,68 @@ class ComposerDraftStore {
   int _lastUpdatedAt = 0;
 
   /// The sent messages of this run whose words are not to come back. Only who keeps
-  /// them says so (`SentMessages`); a read takes this as it is.
-  final _going = <String>{};
+  /// them says so (`SentMessages`); a read takes this as it is. One for the whole
+  /// run, as an account that is opened again has another store.
+  final Set<String> _going;
+
+  /// Those that waited and are in a draft now, in place of what was kept of them.
+  final _inDraft = <String>{};
+
+  final _lookedAt = <(String from, String scope, String chatId)>{};
+
+  /// What is unsent in [chatId] was kept at [from] once, and belongs to [scope].
+  /// Looked at once in a run, before anything asked for after this; again where
+  /// that failed. It stays at [from] if [staysThere] by the time it would move.
+  void takesFrom(
+    String from,
+    String scope,
+    String chatId, {
+    required bool Function() staysThere,
+  }) {
+    final look = (from, scope, chatId);
+    if (!_lookedAt.add(look)) return;
+    recordings.moving = _queue(
+      () => _bringOwn(from, scope, chatId, staysThere),
+    ).then(
+      (_) {},
+      onError: (Object error) {
+        _lookedAt.remove(look);
+        DebugLogger.warning(
+          'draft-not-moved',
+          scope: 'chat/drafts',
+          data: {'errorType': error.runtimeType.toString()},
+        );
+      },
+    );
+  }
+
+  /// Only the plain case: nothing is at [scope] yet, and at [from] no edit waits,
+  /// no message is on its way and no draft is covered. Anything else stays where it
+  /// is, as it is. Nothing goes that wasn't moved in the same write.
+  Future<void> _bringOwn(
+    String from,
+    String scope,
+    String chatId,
+    bool Function() staysThere,
+  ) =>
+      _database.transaction(() async {
+        final dao = _database.composerItemsDao;
+        final drafts = _database.composerDraftsDao;
+        if (await _database.keepsSentWords(scope, chatId) ||
+            !await _isIdle(scope, chatId, await dao.read(scope, chatId)) ||
+            await _database.keepsSentWords(from, chatId, but: _going)) {
+          return;
+        }
+        final row = await drafts.readDraft(from, chatId);
+        if (uncoverDraft(row?.content ?? '').covered != null) return;
+        await _putBack(from, chatId);
+        if (await _isIdle(from, chatId, await dao.read(from, chatId))) return;
+        if (staysThere()) return;
+        await dao.replace(scope, chatId, const []);
+        await dao.move(from, chatId, scope, chatId);
+        await _database.composerRecordingsDao.moveChat(from, chatId, scope);
+        await drafts.moveDraft(from, chatId, scope, updatedAt: _stamp());
+      });
 
   /// [words] are sent from the draft [scope]/[chatId] as message [id], with what
   /// is stored beside its words, unless not [withItems]; with [takes] that draft
@@ -243,6 +323,36 @@ class ComposerDraftStore {
     );
   }
 
+  /// Message [id] waits in the queue of the chat whose draft is [scope]/[chatId],
+  /// as [words] and [items]. Kept as one that is sent ([sending]). Whether they are
+  /// with their chat, which may not be stored yet ([placeWaiting]).
+  Future<bool> waiting(
+    String id,
+    String scope,
+    String chatId,
+    SentWords words,
+    List<String> items, {
+    StoredComposerModel? model,
+  }) {
+    _going.add(id);
+    return _queue(() async {
+      // Written once more as it was put into the draft: it is there.
+      if (_inDraft.contains(id)) return true;
+      return _database.putWaitingWords(
+        id,
+        scope,
+        chatId,
+        words,
+        items,
+        model: model?.encode(),
+      );
+    });
+  }
+
+  /// Puts the waiting message [id] with its chat [chatId], if that is stored now.
+  Future<bool> placeWaiting(String id, String chatId) =>
+      _queue(() => _database.placeWaitingWords(id, chatId));
+
   /// What became known of message [id] on its way.
   Future<void> sendingAs(String id, SentWords words) =>
       _queue(() => _database.updateSentWords(id, words));
@@ -253,6 +363,33 @@ class ComposerDraftStore {
     await _database.dropSentWords(id);
     _going.remove(id);
   });
+
+  /// Whether edits sent in chat [scope]/[chatId] before the app ended wait for that
+  /// chat to be read from its server ([settleEdits]). [read] leaves them out.
+  Future<bool> hasUnsettledEdits(String scope, String chatId) async =>
+      (await _queue(
+        () => _database.unsettledEdits(scope, chatId, going: _going),
+      )).isNotEmpty;
+
+  /// Asks Hermes for all the questions of the session each edit went into
+  /// ([questionsAt]; null where they can't be read now, and the edit waits). What
+  /// was taken is no draft; the rest is in it when it is read next.
+  Future<void> settleEdits(
+    String scope,
+    String chatId, {
+    required Future<List<HermesQuestion>?> Function(EditPlace edit) questionsAt,
+  }) async {
+    final edits = await _queue(
+      () => _database.unsettledEdits(scope, chatId, going: _going),
+    );
+    for (final MapEntry(key: id, value: words) in edits.entries) {
+      final edit = words.edit!;
+      final there = await questionsAt(edit);
+      if (there == null) continue;
+      final taken = edit.isTakenIn(there, words.text);
+      await _queue(() => _database.settleEdit(id, words, taken: taken));
+    }
+  }
 
   /// Message [id] is no longer on its way, and nobody has it.
   void notSent(String id) => _going.remove(id);
@@ -305,7 +442,7 @@ class ComposerDraftStore {
       ]);
       var row = (await drafts.readDraft(scope, chatId))?.content ?? '';
       for (final (:words, items: beside) in back) {
-        if (!_shows(row, words)) {
+        if (words.place != null || !_shows(row, words)) {
           row = draftWithMessages(row, [words.text], plain: words.plain);
         }
         items.addAll(
@@ -423,7 +560,18 @@ class ComposerDraftStore {
     List<String> items,
   ) async {
     final model = StoredComposerModel.among(items);
-    return model == null || await _isIdle(scope, chatId, items) ? null : model;
+    if (model == null || await _isIdle(scope, chatId, items)) return null;
+    // Still in the box of a message that is on its way, they are no more unsent.
+    final row = await _database.composerDraftsDao.readDraft(scope, chatId);
+    // What is beside them is that message's too, or not sent yet.
+    final onTheWay = await _database.sentWordsFrom(scope, chatId, ids: _going);
+    final allGoes = onTheWay.any(
+      (sent) =>
+          sent.words.place == null &&
+          _isAllOf(row?.content ?? '', sent.words) &&
+          items.where(_isNoModel).every(sent.items.contains),
+    );
+    return allGoes && !await recordings.listsAny(scope, chatId) ? null : model;
   }
 
   /// Whether nothing is unsent there. A recording alone is something.
@@ -433,6 +581,16 @@ class ComposerDraftStore {
         (await _database.composerDraftsDao.readDraft(scope, chatId))?.content,
       ) &&
       !await recordings.listsAny(scope, chatId);
+
+  /// The model of [scope]/[chatId] goes where nothing is unsent, so that it is not
+  /// taken for that of the next words there.
+  Future<void> forgetModelOfNothing(String scope, String chatId) => _queue(
+    () => _database.transaction(() async {
+      final items = await _database.composerItemsDao.read(scope, chatId);
+      if (items.isEmpty || !await _isIdle(scope, chatId, items)) return;
+      await _database.composerItemsDao.discardChat(scope, chatId);
+    }),
+  );
 
   /// What is unsent in [scope]/[chatId] is for [model], or for the usual one: that
   /// is not stored, as nobody picked it.
@@ -470,17 +628,22 @@ class ComposerDraftStore {
       _inTurn(() => _replaceItems(scope, chatId, items));
 
   /// [putItems], and makes [words] of the draft's row: all of it, or nothing.
-  /// [stored] is called once it is, before any later write.
+  /// [stored] is called once it is, before any later write. The messages [instead]
+  /// of which it is written, waiting ones, are kept no more.
   Future<void> putWithWords(
     String scope,
     String chatId,
     List<String> items,
     String Function(String row) words, {
     void Function()? stored,
+    Set<String> instead = const {},
   }) {
     final updatedAt = _stamp();
     return _inTurn(() async {
       await _database.transaction(() async {
+        for (final id in instead) {
+          await _database.dropSentWords(id);
+        }
         await _replaceItems(scope, chatId, items);
         final drafts = _database.composerDraftsDao;
         final row = await drafts.readDraft(scope, chatId);
@@ -491,6 +654,7 @@ class ComposerDraftStore {
           updatedAt: updatedAt,
         );
       });
+      _inDraft.addAll(instead);
       stored?.call();
     });
   }

@@ -4,13 +4,22 @@ import 'dart:io';
 import 'package:checks/checks.dart';
 import 'package:conduit_core/features/chat/services/answer_failure_rules.dart';
 import 'package:conduit_core/features/chat/services/chat_send_route.dart';
+import 'package:conduit_core/features/chat/services/chat_transcript_file.dart';
 import 'package:conduit_core/features/chat/views/transcript_actions.dart';
 import 'package:conduit_core/features/direct_connections/services/direct_model_registry.dart';
+import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/services/structured_output.dart';
 import 'package:conduit_core/services/structured_output_renderer.dart';
-import 'package:conduit_markdown/conduit_markdown.dart' show hasThinking;
+import 'package:conduit_markdown/conduit_markdown.dart'
+    show answerParts, hasThinking;
 import 'package:conduit_core/services/semantic_message_builder.dart';
 import 'package:test/test.dart';
+
+/// Fenced code to the reader of fences, while the parser that draws it goes on
+/// with the table: only the check of the result finds that.
+const codeTheParserMisses =
+    '2. a\n|a|\n|-|\n\t~~~\n# h\n> - ```\n~~~\na && b\n'
+    '<details type="reasoning"><summary>F</summary>x</details>';
 
 /// Runs the shared cases for a transcript's actions in
 /// `test/fixtures/transcript/`, which a Swift chat page is held to as well.
@@ -189,6 +198,23 @@ void main() {
       check(messageCopyText([split]))
           .equals('Boats:\nabout \$5 [1].\n\nHigh water\nat noon [1].');
     });
+    test('a tool call is left out, however its tag is written', () {
+      for (final tag in [
+        '<details type="openai_builtin_tool" done="true">',
+        '<details done="true" type="tool_calls">',
+        "<details type = 'tool_calls'>",
+        '<DETAILS TYPE="Tool_Calls">',
+      ]) {
+        final answer =
+            'One.\n\n$tag\n<summary>Tool</summary>\n&quot;low&quot;\n'
+            '</details>\n\nTwo.';
+        check(messageCopyText([answer])).equals('One.\n\nTwo.');
+        check(messageCopyText(['Write:\n\n```\n$tag</details>\n```']))
+            .equals('Write:\n\n```\n$tag</details>\n```');
+      }
+      const other = '<details data-type="tool_calls">x</details>';
+      check(messageCopyText([other])).equals(other);
+    });
     test('code is copied as it was written, words without their escapes', () {
       const code = 'a && b &amp; c &lt; d';
       final answer = renderSemanticMessageBlocks([
@@ -204,6 +230,43 @@ void main() {
           '# Further in\n    $code\n\nor `$code` &amp;';
       check(messageCopyText([answer])).equals(copied);
       check(messageCopyTextWithThinking([answer])).equals(copied);
+    });
+    test('a tag that begins a line of indented code is copied as written', () {
+      const text =
+          'So:\n\n    <details>\n    a && b &amp;\n    </details>\n\n'
+          '1. So:\n   ```html\n   <details> &lt;details\n   ```\n\nEnd.';
+      for (final block in [
+        const SemanticTextBlock(text),
+        SemanticTextBlock.openWebUI(text),
+      ]) {
+        final answer = renderSemanticMessageBlocks([block]);
+        check(messageCopyText([answer])).equals(text);
+        check(messageCopyTextWithThinking([answer])).equals(text);
+      }
+    });
+    test('so is one in fenced code that the parser takes for none', () {
+      final answer = renderSemanticMessageBlocks([
+        const SemanticTextBlock(codeTheParserMisses),
+      ]);
+      // Escaped, or it would be drawn as a section.
+      check(answer).contains('&#0060;details');
+      check(messageCopyText([answer])).equals(codeTheParserMisses);
+      check(messageCopyTextWithThinking([answer])).equals(codeTheParserMisses);
+      check(
+        writeChatTranscript(
+          title: 'Tides',
+          messages: [
+            ChatMessage(
+              id: 'a1',
+              role: 'assistant',
+              content: answer,
+              timestamp: DateTime.utc(2026, 12),
+            ),
+          ],
+          thinking: false,
+          modelName: (_, _) => null,
+        ),
+      ).endsWith('$codeTheParserMisses\n');
     });
     test('a grouped response joins its rows, then cleans them', () {
       final rows = [
@@ -260,6 +323,18 @@ void main() {
       // What only looks like thinking is the answer's.
       const shown = 'Write `<think>` first.';
       check(messageCopyTextWithThinking([shown])).equals(shown);
+    });
+    test('what a thought quotes stays a quote in it', () {
+      const thought = 'They wrote:\n\n> Low tide\n> > at noon?\n\nIt is.';
+      final answer = renderSemanticMessageBlocks([
+        SemanticDetailsBlock.reasoning(text: thought, done: true),
+        const SemanticTextBlock('Yes.'),
+      ]);
+      check(answerParts(answer).first.body).equals(thought);
+      check(messageCopyTextWithThinking([answer])).equals(
+        '> **Thinking**\n>\n> They wrote:\n>\n> > Low tide\n> > > at noon?\n'
+        '>\n> It is.\n\nYes.',
+      );
     });
     test('what a tool or code gave stays out, in the thinking too', () {
       const ran =

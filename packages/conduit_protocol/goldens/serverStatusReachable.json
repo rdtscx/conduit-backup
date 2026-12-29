@@ -7,6 +7,7 @@
     "hermes": false,
     "terminal": false,
     "calendar": false,
+    "artifacts": false,
     "automations": false,
     "scheduledTasks": false,
     "adminPanel": false,
@@ -46,5 +47,6 @@
   "versionNotice": false,
   "maxSupportedVersion": "0.11.3",
   "takesPastedToken": true,
-  "errorArgs": {}
+  "errorArgs": {},
+  "behindProxy": false
 }

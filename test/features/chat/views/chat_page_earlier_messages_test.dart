@@ -69,12 +69,24 @@ final class _Server implements HttpClientAdapter {
   /// Whether it fails at the account's settings, which a yes waits for.
   bool failsSettings = false;
 
+  /// Whether it is at its https address only.
+  bool httpsOnly = false;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    if (httpsOnly && options.path == '/api/v1/auths/') {
+      return ResponseBody.fromString(
+        '',
+        307,
+        headers: {
+          'location': ['${options.uri.replace(scheme: 'https')}'],
+        },
+      );
+    }
     Object body = const <String, dynamic>{};
     if (options.path == '/api/chat/completions') {
       final request = jsonDecode(jsonEncode(options.data)) as Map;
@@ -218,6 +230,9 @@ class _Heron extends HermesConfigController {
 
 void main() {
   late _Server server;
+
+  /// The account, at the address in use.
+  late ServerConfig home;
   late ProviderContainer container;
   final en = lookupAppLocalizations(const Locale('en'));
 
@@ -235,15 +250,17 @@ void main() {
     bool mayHaveOne = true,
     List<String>? sentByQueue,
     HermesBackendMode? hermes,
+    bool httpsOnly = false,
   }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     PlatformUiCapabilities.debugPlatformOverride = TargetPlatform.android;
     addTearDown(() => PlatformUiCapabilities.debugPlatformOverride = null);
-    server = _Server();
+    server = _Server()..httpsOnly = httpsOnly;
+    home = httpsOnly ? _home.copyWith(url: 'http://home.example.test') : _home;
     _Calls.started = 0;
-    final api = ApiService(serverConfig: _home, workerManager: WorkerManager());
+    final api = ApiService(serverConfig: home, workerManager: WorkerManager());
     api.dio
       ..httpClientAdapter = server
       ..interceptors.clear();
@@ -261,13 +278,14 @@ void main() {
         ...openWebUiStorageOpenOverrides(database: database),
         apiServiceProvider.overrideWithValue(api),
         socketServiceProvider.overrideWithValue(null),
-        activeServerProvider.overrideWith((_) async => _home),
-        serverConfigsProvider.overrideWith((_) async => const [_home]),
+        activeServerProvider.overrideWith((_) async => home),
+        serverConfigsProvider.overrideWith((_) async => [home]),
         isAuthenticatedProvider2.overrideWithValue(true),
         messagesOnTheirWayProvider.overrideWithValue(
           MessagesOnTheirWay(pause: (_) => Completer<void>().future),
         ),
         reviewerModeProvider.overrideWithValue(false),
+        if (httpsOnly) temporaryChatNeedsSocketProvider.overrideWithValue(true),
         temporaryChatEnforcedProvider.overrideWithValue(enforced),
         temporaryChatAllowedProvider.overrideWithValue(mayHaveOne),
         optimizedStorageServiceProvider.overrideWithValue(_Storage()),
@@ -298,6 +316,7 @@ void main() {
             onCommitted,
             agreed,
             askedBy,
+            kept,
           }) async {
             requireEarlierMessagesSent(ref, agreed);
             sentByQueue.add(text);
@@ -580,6 +599,25 @@ void main() {
     expect(said(), ['High tide?', 'At noon.']);
   });
 
+  testWidgets('a yes that meets the http address of a server at https only '
+      'offers Use https', (tester) async {
+    await mount(tester, httpsOnly: true);
+    await tester.enterText(field, 'Low tide?');
+    await settle(tester);
+    await send(tester);
+    await answer(tester, en.send);
+    expect(find.text(en.queuedNeedsHttps), findsOneWidget);
+    expect(find.text(en.serverTakesHttpsOnly), findsNothing);
+    expect(server.asked, isEmpty);
+    expect(typed(tester), 'Low tide?');
+
+    // This test keeps no servers to change: that is said.
+    await tester.tap(find.text(en.serverHttpsOfferAccept));
+    await settle(tester);
+    expect(find.text(en.errorMessage), findsOneWidget);
+    expect(server.asked, isEmpty);
+  });
+
   testWidgets('a call asks before it starts', (tester) async {
     await mount(tester);
     await tester.tap(find.byKey(const ValueKey('primary-btn-voice-call')));
@@ -719,6 +757,48 @@ void main() {
     expect(find.byKey(const Key('chat-draft-queue-notice')), findsNothing);
     await answer(tester, en.send);
     expect(server.asked, hasLength(1));
+  });
+
+  testWidgets('a yes from the queue\'s sheet that meets the http address of a '
+      'server at https only offers Use https in the sheet', (tester) async {
+    await mount(tester, httpsOnly: true);
+    await waitingInSheet(tester, 'Low tide?');
+    Finder inSheet(String words) =>
+        find.descendant(of: sheet, matching: find.text(words));
+    Future<void> sendWithYes() async {
+      await tester.tap(find.byKey(const Key('chat-draft-queue-retry')));
+      await settle(tester);
+      await answer(tester, en.send);
+    }
+
+    await sendWithYes();
+    expect(inSheet(en.queuedNeedsHttps), findsOneWidget);
+    expect(find.text(en.serverTakesHttpsOnly), findsNothing);
+
+    // This test keeps no servers to change: that is said in the sheet, too.
+    await tester.tap(inSheet(en.serverHttpsOfferAccept));
+    await settle(tester);
+    expect(inSheet(en.errorMessage), findsOneWidget);
+    expect(inSheet(en.queuedNeedsHttps), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+
+    // Offered again by the next Send, for as long as http is in use.
+    await sendWithYes();
+    expect(inSheet(en.errorMessage), findsNothing);
+    expect(inSheet(en.serverHttpsOfferAccept), findsOneWidget);
+    home = home.copyWith(url: 'https://home.example.test');
+    container.invalidate(activeServerProvider);
+    await settle(tester);
+    expect(inSheet(en.queuedNeedsHttps), findsNothing);
+    expect(inSheet(en.serverHttpsOfferAccept), findsNothing);
+    expect(server.asked, isEmpty);
+    expect(
+      container
+          .read(activeChatDraftQueueProvider)
+          ?.drafts
+          .map((draft) => draft.text),
+      ['Low tide?'],
+    );
   });
 
   testWidgets("a yes for one chat's queue lets nothing of another go that is "

@@ -227,6 +227,27 @@ abstract class AccountRef with _$AccountRef {
       _$AccountRefFromJson(json);
 }
 
+/// Params for `accounts.keptOnlyHere`: the account [accountId], or every one.
+@freezed
+abstract class KeptOnlyHereQuery with _$KeptOnlyHereQuery {
+  const factory KeptOnlyHereQuery({String? accountId}) = _KeptOnlyHereQuery;
+
+  factory KeptOnlyHereQuery.fromJson(Map<String, dynamic> json) =>
+      _$KeptOnlyHereQueryFromJson(json);
+}
+
+/// Whether there are [chats] and [notes] that no server has and that a sign-out
+/// deletes for good. A recording that waits for its note counts as a note.
+/// Where it can't be told, both are true.
+@freezed
+abstract class KeptOnlyHereDto with _$KeptOnlyHereDto {
+  const factory KeptOnlyHereDto({required bool chats, required bool notes}) =
+      _KeptOnlyHereDto;
+
+  factory KeptOnlyHereDto.fromJson(Map<String, dynamic> json) =>
+      _$KeptOnlyHereDtoFromJson(json);
+}
+
 /// Params for `accounts.signOut`: signs out of the active account.
 @freezed
 abstract class AccountSignOut with _$AccountSignOut {
@@ -250,12 +271,34 @@ enum AccountChangeOutcome {
   alreadyActive,
 
   /// Refused: an answer is still being written in the account that would be
-  /// left. Ask the user, then call again with `force`.
+  /// left, or messages that wait there would be lost
+  /// ([AccountChangeResult.leaving]). Ask the user, then call again with
+  /// `force`.
   blockedByActiveReply,
 
   /// Nothing changed: `accounts.cancelAdd` with no addition to leave, or one
   /// whose sign-in has finished.
   unchanged,
+}
+
+/// What leaving the account in charge takes along, for the question that
+/// [AccountChangeOutcome.blockedByActiveReply] is: it is also asked when
+/// messages that wait to be sent would be lost.
+@freezed
+abstract class AccountLeaving with _$AccountLeaving {
+  const factory AccountLeaving({
+    /// An answer is being written, which stops.
+    @Default(false) bool answering,
+
+    /// Messages that wait go to their chats' drafts.
+    @Default(false) bool keepsQueued,
+
+    /// Messages that wait are lost: a temporary chat's, or, signing out, any.
+    @Default(false) bool losesQueued,
+  }) = _AccountLeaving;
+
+  factory AccountLeaving.fromJson(Map<String, dynamic> json) =>
+      _$AccountLeavingFromJson(json);
 }
 
 /// Reply to the account changes: what happened, and the accounts after it.
@@ -264,6 +307,10 @@ abstract class AccountChangeResult with _$AccountChangeResult {
   const factory AccountChangeResult({
     required AccountChangeOutcome outcome,
     required AccountList accounts,
+
+    /// With [AccountChangeOutcome.blockedByActiveReply]. Null where the app's
+    /// own chat is in the way: an answer is being written there.
+    AccountLeaving? leaving,
   }) = _AccountChangeResult;
 
   factory AccountChangeResult.fromJson(Map<String, dynamic> json) =>

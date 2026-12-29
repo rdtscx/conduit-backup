@@ -1,5 +1,10 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart' show ListEquality;
+import 'package:conduit_core/features/chat/attachments/attachment_routing.dart'
+    show AttachmentDestination;
+import 'package:conduit_core/features/chat/providers/undecided_replies.dart'
+    show undecidedRepliesProvider;
 import 'package:conduit_core/database/chat_database_repository.dart'
     show ChatStorageKind;
 import 'package:conduit_core/database/database_provider.dart';
@@ -24,6 +29,8 @@ import 'package:conduit_core/providers/primary_account_providers.dart'
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
     show activeLibreChatAccountProvider, libreChatDatabaseProvider;
 import 'package:conduit_core/utils/debug_logger.dart';
+import 'package:conduit_core/features/hermes/services/hermes_local_document_trust_store.dart'
+    show kHermesConnectionIdentityMetadataKey;
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/models/model.dart';
@@ -31,11 +38,13 @@ import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:riverpod/misc.dart' show ProviderListenable;
 import 'package:riverpod/riverpod.dart';
 
+import 'composer_wire.dart' show contextToDto;
 import 'draft_items_service.dart';
 import 'hermes_service.dart';
 import 'settled.dart';
 import 'stored_chat.dart';
 import 'temporary_chats.dart';
+import 'waiting_messages.dart';
 
 /// The account that has the chats: no [id] while it isn't known yet, and
 /// Open WebUI's [session] alone, as LibreChat's opens for its account's user
@@ -56,14 +65,23 @@ final class DraftsService {
     required TemporaryChats temporary,
     bool windowsPickModels = false,
     DraftItemsService? items,
+    WaitingMessages? waiting,
     void Function()? modelsChanged,
   }) : _temporary = temporary,
        _modelsChanged = modelsChanged,
        _items = items,
+       _waiting = waiting,
        _windowsPickModels = windowsPickModels;
 
   final ProviderContainer _container;
   final TemporaryChats _temporary;
+
+  /// Reads a chat from its server, if it isn't open.
+  Future<void> Function(String chatId)? readsChat;
+
+  /// The connection that a Hermes session is known to be on, where it isn't the one
+  /// in use.
+  String? Function(String sessionId)? hermesElsewhere;
 
   /// Tells the windows that what was said of a model may be another now.
   final void Function()? _modelsChanged;
@@ -73,6 +91,7 @@ final class DraftsService {
 
   /// None where the app's own composer stores what it holds.
   final DraftItemsService? _items;
+  final WaitingMessages? _waiting;
 
   /// Whether each window shows a model of its own. The app's selected one is
   /// then no window's, and a new chat has one draft, whatever model it is for;
@@ -82,16 +101,86 @@ final class DraftsService {
   Future<Draft> get(DraftRef ref) async {
     final context = await contextFor(ref.chatId, ref.folderId);
     final store = context.store;
-    if (store == null) return const Draft(stored: false);
-    final stored = await store.readAll(context.scope, context.chatId);
-    return Draft(
-      text: stored.text,
-      items: _items == null ? null : DraftItemsService.told(stored.items),
-      model: switch (stored.model) {
-        final model? when ref.chatId == null => _told(model),
-        _ => null,
-      },
+    if (store == null) {
+      return switch (ref.chatId) {
+        final chatId? => _returnedTo(chatId),
+        null => const Draft(stored: false),
+      };
+    }
+    if (ref.chatId case final chatId?
+        when await store.hasUnsettledEdits(context.scope, context.chatId)) {
+      try {
+        // Its chat says whether Hermes has them.
+        await readsChat?.call(chatId);
+      } on Object {
+        // Not now: they are left out, and wait for the next read.
+      }
+    }
+    return _inDraft(context, (kept) async {
+      final stored = await store.readAll(context.scope, context.chatId);
+      return Draft(
+        text: kept?.text ?? stored.text,
+        items: _items == null
+            ? null
+            : DraftItemsService.told(kept?.items ?? stored.items),
+        model: switch (stored.model) {
+          final model? when ref.chatId == null => _told(model),
+          _ => null,
+        },
+      );
+    }, tells: true);
+  }
+
+  /// What was given back to the windows' chats of a sign-in, until one has said that
+  /// it has it.
+  final _given = Expando<Map<String, Draft>>();
+
+  /// The replies that did not arrive in another person's chat, with what went
+  /// along. Nothing else has them, and the answer can be lost: they are given until
+  /// a window's save names all of it ([_gotBack]).
+  Draft _returnedTo(String chatId) {
+    final replies = _container.read(undecidedRepliesProvider);
+    final given = _given[replies] ??= {};
+    final before = given[chatId];
+    final items = [...?before?.items];
+    final words = replies.takeReturned(
+          chatId,
+          into: (along) => items.addAll([
+            for (final file in along.files)
+              DraftItemDto(
+                file: DraftFileDto(
+                  name: file.fileName,
+                  size: file.fileSize,
+                  fileId: file.fileId,
+                  destination: AttachmentDestination.openWebUi.name,
+                  account: _container.read(apiServiceProvider)?.serverConfig.id,
+                ),
+              ),
+            for (final item in along.context)
+              DraftItemDto(context: contextToDto(item)),
+          ]),
+        );
+    final now = Draft(
+      text: [
+        if (before != null && before.text.isNotEmpty) before.text,
+        ...words,
+      ].join('\n\n'),
+      items: items.isEmpty ? null : items,
+      stored: false,
     );
+    if (now.text.isNotEmpty || items.isNotEmpty) given[chatId] = now;
+    return now;
+  }
+
+  /// A window has what chat [chatId] was given back, if its save names just that.
+  void _gotBack(String chatId, String? text, List<DraftItemDto>? items) {
+    final given = _given[_container.read(undecidedRepliesProvider)];
+    final Draft(text: words, items: along) =
+        given?[chatId] ?? const Draft(stored: false);
+    if (text == words &&
+        const ListEquality<DraftItemDto>().equals(items ?? [], along ?? [])) {
+      given?.remove(chatId);
+    }
   }
 
   DraftModelDto _told(StoredComposerModel model) {
@@ -149,6 +238,12 @@ final class DraftsService {
     );
   }
 
+  Future<T> _inDraft<T>(
+    ComposerDraftContext draft,
+    Future<T> Function(MessagesInDraft? kept) work, {
+    bool tells = false,
+  }) => _waiting?.inDraft(draft, work, tells: tells) ?? work(null);
+
   Future<Draft> save(DraftSave request) async {
     final DraftSave(:text, :items, :account, :model) = request;
     if (account != null) {
@@ -166,22 +261,41 @@ final class DraftsService {
     void sameAccount() => _checkAccount(its, settling: true);
     final context = await _context(request.chatId, request.folderId);
     final store = context.store;
-    if (store == null) return Draft(text: text ?? '', stored: false);
+    if (store == null) {
+      if (request.chatId case final chatId?) _gotBack(chatId, text, items);
+      return Draft(text: text ?? '', stored: false);
+    }
     try {
-      sameAccount();
-      // First: the words never stand there without the model they are for.
-      if (model != null && request.chatId == null) {
-        await store.saveModel(
-          context.scope,
-          context.chatId,
-          model.isEmpty ? null : _picked(model),
+      Future<bool> inTurn() => _inDraft(context, (kept) async {
+        sameAccount();
+        // First: the words never stand there without the model they are for.
+        if (model != null && request.chatId == null) {
+          await store.saveModel(
+            context.scope,
+            context.chatId,
+            model.isEmpty ? null : _picked(model),
+          );
+        }
+        if (text != null) {
+          final stored = kept?.behind(text) ?? text;
+          await store.save(context.scope, context.chatId, stored);
+          kept?.text = text;
+        }
+        if (items == null || _items == null) return true;
+        final stored = await _items.save(
+          context,
+          items,
+          atWrite: sameAccount,
+          beside: kept?.beside ?? const [],
         );
-      }
-      if (text != null) await store.save(context.scope, context.chatId, text);
-      if (items != null &&
-          await _items?.save(context, items, atWrite: sameAccount) == false) {
-        return Draft(text: text ?? '', stored: false);
-      }
+        if (stored != null) kept?.items = stored;
+        return stored != null;
+      });
+      final stored =
+          await (items == null || _items == null
+              ? inTurn()
+              : _items.beforeSave(items, inTurn));
+      if (!stored) return Draft(text: text ?? '', stored: false);
     } on StateError catch (error) {
       DebugLogger.warning(
         'draft-not-kept',
@@ -206,19 +320,24 @@ final class DraftsService {
     try {
       // The app's own composer sends all but a follow-up.
       final fromBox = !_windowsPickModels && !request.followUp;
-      final sent = _container
-          .read(sentMessagesProvider)
-          .keep(
-            await contextFor(request.chatId, request.folderId),
-            request.text,
-            model: _sentTo(request),
-            plain: _windowsPickModels,
-            withItems: fromBox || request.fromDraft,
-            takes: request.fromDraft,
-            boxHasIt: fromBox,
-          );
-      await sent?.stored;
-      return sent;
+      final draft = await contextFor(request.chatId, request.folderId);
+      Future<SentMessage?> keep() async {
+        final sent = _container
+            .read(sentMessagesProvider)
+            .keep(
+              draft,
+              request.text,
+              model: _sentTo(request),
+              plain: _windowsPickModels,
+              withItems: fromBox || request.fromDraft,
+              takes: request.fromDraft,
+              boxHasIt: fromBox,
+            );
+        await sent?.stored;
+        return sent;
+      }
+
+      return await (_waiting?.withoutThem(draft, keep) ?? keep());
     } on Object catch (error) {
       DebugLogger.warning(
         'sent-words-not-kept',
@@ -444,6 +563,7 @@ final class DraftsService {
           metadata: <String, dynamic>{
             'backend': 'hermes',
             'hermesSessionId': sessionId,
+            kHermesConnectionIdentityMetadataKey: ?hermesElsewhere?.call(sessionId),
           },
         ),
       );
@@ -454,6 +574,11 @@ final class DraftsService {
       return await _keptHere(chatId)
           ? withChatStorageProvenance(bare, ChatStorageKind.openWebUi)
           : bare;
+    }
+    // Another person's stays theirs, also while it can't be read: nothing of it is
+    // stored.
+    if (ownerOfReplied(_container, chatId) case final owner?) {
+      return bare.copyWith(userId: owner);
     }
     try {
       return await readStoredChat(_container, chatId);

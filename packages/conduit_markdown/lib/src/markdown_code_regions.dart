@@ -1,13 +1,18 @@
 import 'package:markdown/markdown.dart' as md;
 
+import 'code_tags.dart' show codeAsWritten;
+import 'fences.dart';
 import 'linear_inline_syntaxes.dart';
 
 /// A half-open range of source offsets.
 final class SourceRange {
-  const SourceRange(this.start, this.end);
+  const SourceRange(this.start, this.end, {this.isBlockCode = false});
 
   final int start;
   final int end;
+
+  /// Whether it is a line of fenced or indented code.
+  final bool isBlockCode;
 
   @override
   String toString() => 'SourceRange($start, $end)';
@@ -24,18 +29,17 @@ final _openingTildeFence = RegExp(r'^ {0,3}(~{3,}).*$');
 final _closingFence = RegExp(r'^ {0,3}(`{3,}|~{3,})[ \t]*$');
 final _indentedCodeLine = RegExp(r'^(?:    | {0,3}\t)');
 final _detailsBlockStart = RegExp(
-  r'^\s{0,3}<details(?:\s+[^>]*)?>',
+  r'^[^\S\t]{0,3}<details(?:\s+[^>]*)?>',
   caseSensitive: false,
 );
 
-// The Markdown package's line-local CodeSyntax, AutolinkSyntax and
-// EmailAutolinkSyntax.
-final _verbatimInline = RegExp(
+/// Code on one line and an address in angle brackets: what the parser takes as
+/// it is written. The addresses are its own patterns, so that nothing counts as
+/// one that it reads otherwise.
+final verbatimInline = RegExp(
   r'(?<!`)(`+(?!`))(.*?[^`])\1(?!`)|'
-  r'<(?:[a-zA-Z][a-zA-Z\-\+\.]+):(?://)?[^\s>]*>|'
-  r'''<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9]'''
-  r'''(?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'''
-  r'''(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>''',
+  '${md.AutolinkSyntax().pattern.pattern}|'
+  '${md.EmailAutolinkSyntax().pattern.pattern}',
 );
 
 final _backtickRun = RegExp(r'(?<!`)`+');
@@ -52,8 +56,8 @@ const int _maxMultilineCodeSpanCandidates = 4096;
 /// answer text outside code (issue #549): a line-based fence walk that
 /// matches the block parser (unclosed fences run to the end), indented code
 /// and multi-line code spans only where `package:markdown` confirms them, and
-/// single-line code spans and autolinks by pattern. Like the builder, it does
-/// not look inside list items or blockquotes for fences.
+/// single-line code spans and autolinks by pattern. Fences count in list
+/// items and quotes, too ([fencedLines]).
 ///
 /// Without [parse], `package:markdown` does not run, which is far cheaper:
 /// indented code and multi-line code spans are then left out.
@@ -62,7 +66,7 @@ List<SourceRange> findVerbatimMarkdownRanges(
   bool parse = true,
 }) {
   final lines = markdown.split('\n');
-  final fenced = fencedCodeLines(lines);
+  final fenced = fencedLines(lines);
   final multilineSpans = parse
       ? _parserConfirmedMultilineCodeSpans(markdown, lines, fenced)
       : const <SourceRange>[];
@@ -85,7 +89,7 @@ List<SourceRange> findVerbatimMarkdownRanges(
 
     if (fenced[index]) {
       inIndentedCode = false;
-      ranges.add(SourceRange(start, lineEnd));
+      ranges.add(SourceRange(start, lineEnd, isBlockCode: true));
       continue;
     }
 
@@ -93,7 +97,7 @@ List<SourceRange> findVerbatimMarkdownRanges(
     final isIndented = _indentedCodeLine.hasMatch(line);
     if (inIndentedCode) {
       if (isBlank || isIndented) {
-        ranges.add(SourceRange(start, lineEnd));
+        ranges.add(SourceRange(start, lineEnd, isBlockCode: true));
         continue;
       }
       inIndentedCode = false;
@@ -102,7 +106,7 @@ List<SourceRange> findVerbatimMarkdownRanges(
         !_detailsBlockStart.hasMatch(line) &&
         indentedLines.contains(index)) {
       inIndentedCode = true;
-      ranges.add(SourceRange(start, lineEnd));
+      ranges.add(SourceRange(start, lineEnd, isBlockCode: true));
       continue;
     }
 
@@ -266,7 +270,7 @@ void _addInline(String markdown, int start, int end, List<SourceRange> ranges) {
   if (!segment.contains('`') && !segment.contains('<')) return;
   var from = 0;
   while (from < segment.length) {
-    final match = _verbatimInline.allMatches(segment, from).firstOrNull;
+    final match = verbatimInline.allMatches(segment, from).firstOrNull;
     if (match == null) return;
     if (segment.startsWith('`', match.start) &&
         _escapedAt(segment, match.start)) {
@@ -313,6 +317,7 @@ final class VerbatimMask {
 
   /// [text] with each range replaced by a token made of private-use
   /// characters, an `x` and digits: no whitespace, `$`, `\`, `<`, `[` or `]`.
+  /// What [restore] gives back of a code block is as the model wrote it.
   factory VerbatimMask(String text, List<SourceRange> ranges) {
     if (ranges.isEmpty) {
       return VerbatimMask._(text, '', const <String>[]);
@@ -328,7 +333,8 @@ final class VerbatimMask {
       masked
         ..write(text.substring(cursor, range.start))
         ..write('${marker}x${originals.length}');
-      originals.add(text.substring(range.start, range.end));
+      final original = text.substring(range.start, range.end);
+      originals.add(range.isBlockCode ? codeAsWritten(original) : original);
       cursor = range.end;
     }
     masked.write(text.substring(cursor));

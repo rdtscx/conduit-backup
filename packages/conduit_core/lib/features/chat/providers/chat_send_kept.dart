@@ -9,6 +9,7 @@ SentMessage? _keepSent(
   String message, {
   required bool fromBox,
   required Model? model,
+  StoredComposerModel? waitsFor,
 }) {
   try {
     final messages = ref.read(sentMessagesProvider) as SentMessages;
@@ -28,13 +29,15 @@ SentMessage? _keepSent(
     return messages.keep(
       from,
       message,
-      model: model == null
-          ? StoredComposerModel.undecided
-          : storedModel(
-              ref.read,
-              model,
-              usual: !(ref.read(isManualModelSelectionProvider) as bool),
-            ),
+      model: switch ((model, active == null ? waitsFor : null)) {
+        (_, final waited?) => waited,
+        (final model?, _) => storedModel(
+          ref.read,
+          model,
+          usual: !(ref.read(isManualModelSelectionProvider) as bool),
+        ),
+        _ => StoredComposerModel.undecided,
+      },
       plain: windows,
       withItems: fromBox,
       boxHasIt: fromBox && !windows,
@@ -49,6 +52,26 @@ SentMessage? _keepSent(
     return null;
   }
 }
+
+/// [_keepSent] for a message that goes to the model of [turn].
+SentMessage? _keepSentWith(
+  dynamic ref,
+  String message,
+  TurnModel turn, {
+  required bool fromBox,
+}) => _keepSent(
+  ref,
+  message,
+  fromBox: fromBox,
+  model: turn.now(ref),
+  waitsFor: turn.waitsFor,
+);
+
+/// Keeps [words], to which a message of the chat on show was edited, until the edit
+/// is safe: who sent it says so, or that it was refused. Null where this chat keeps
+/// no drafts.
+SentMessage? keepEditedMessage(dynamic ref, String words) =>
+    _keepSent(ref, words, fromBox: false, model: null);
 
 /// Runs [send] while [sent] is kept for it, and tells it what became of the
 /// message. With [own] nobody else does.
@@ -87,6 +110,10 @@ Future<void> _whileKept(
     }
   }
 }
+
+/// [sent] stands in the chat on show, and unless it is safe nobody took it.
+void standsUntaken(dynamic ref, SentMessage sent) =>
+    standsFailed(sent, _shownIn(ref));
 
 ProviderContainer _shownIn(dynamic ref) => ref is ProviderContainer
     ? ref

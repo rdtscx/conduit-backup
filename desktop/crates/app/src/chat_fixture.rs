@@ -91,6 +91,7 @@ impl Daemon for FixtureDaemon {
                 ..Default::default()
             })
             .unwrap()),
+            "diagrams.render" => Ok(crate::diagram_fixture::scene()),
             other => Err(error(codes::METHOD_NOT_FOUND, other)),
         };
         Box::pin(async move { answer })
@@ -151,12 +152,14 @@ fn chat_value() -> Value {
                 merged: None,
                 answer: None,
                 question_actions: None,
+                author_name: None,
                 retry_without_effort: false,
                 comparison: vec![],
                 mergeable_ids: vec![],
                 id: format!("m{i}"),
                 role: if assistant { "assistant" } else { "user" }.into(),
                 content: content.clone(),
+                shown_text: None,
                 timestamp_ms: 1_700_000_000_000 + i as i64,
                 model: assistant.then(|| "Fixture model".into()),
                 model_name: None,
@@ -200,6 +203,7 @@ fn chat_value() -> Value {
                 answering: false,
                 awaiting_approval: false,
                 read_only: false,
+                stored_title: None,
                 id: "fixture".into(),
                 title: "A long synthetic chat".into(),
                 updated_at_ms: 1_700_000_000_000,

@@ -13,9 +13,6 @@ import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/chat/utils/conversation_unread.dart';
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/providers/app_providers.dart';
-import 'package:conduit_core/models/server_config.dart';
-import 'package:conduit_core/services/api_service.dart';
-import 'package:conduit_core/services/worker_manager.dart';
 import 'package:conduit_core/sync/chat_locks.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,13 +40,6 @@ final class _TitlingApi extends SidebarTestSidebarApiService {
   /// Completes the title request when set, so a test can act meanwhile.
   Completer<void>? holdTitle;
 
-  static final _snapshots = ApiService(
-    serverConfig: const ServerConfig(id: 's', name: 'S', url: 'http://s'),
-    workerManager: WorkerManager(),
-  );
-
-  @override
-  ApiAuthSnapshot captureAuthSnapshot() => _snapshots.captureAuthSnapshot();
   final titleRequests = <({String model, List<Map<String, dynamic>> messages})>[];
   final savedTitles = <({String id, String? title})>[];
 
@@ -492,6 +482,38 @@ void main() {
     await tester.pumpAndSettle();
     await renaming;
     expect(api.savedTitles, isEmpty);
+  });
+
+  testWidgets('a title that holds a picked model shows its name, and Rename '
+      'offers it as it is stored', (tester) async {
+    const stored = '<@M:tide|Tide bell> when?';
+    final server = chat('server').copyWith(title: stored);
+    await tester.pumpWidget(
+      sidebarTestBuildHarness(
+        controllers: SidebarTestSidebarHarnessControllers(),
+        conversations: [server],
+        apiService: _TitlingApi(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tile = find.byKey(
+      ValueKey<String>('drawer-chat-${conversationScopedId(server)}'),
+    );
+    expect(
+      find.descendant(of: tile, matching: find.text('@Tide bell when?')),
+      findsOneWidget,
+    );
+
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final renaming = menuOf(tester, server).actions
+        .singleWhere((action) => action.label == l10n.rename)
+        .onSelected();
+    await tester.pumpAndSettle();
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.controller.text, stored);
+    await tester.tap(find.text(l10n.cancel));
+    await tester.pumpAndSettle();
+    await renaming;
   });
 
   for (final refused in [false, true]) {

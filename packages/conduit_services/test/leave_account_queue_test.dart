@@ -25,13 +25,22 @@ import 'package:conduit_core/features/chat/providers/context_attachments_provide
 import 'package:conduit_core/features/chat/realtime_call/chat_bridge_call_host.dart';
 import 'package:conduit_core/features/chat/services/chat_draft_queue.dart';
 import 'package:conduit_core/features/chat/voice_mode/voice_call_account.dart';
+import 'package:conduit_core/features/direct_connections/direct_connections.dart'
+    show DirectModelId;
+import 'package:conduit_core/features/librechat/providers/librechat_composer_providers.dart'
+    show libreChatUploadedFilesProvider;
+import 'package:conduit_core/features/librechat/providers/librechat_model_providers.dart'
+    show libreChatModelCatalogProvider;
 import 'package:conduit_core/persistence/persistence_keys.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
 import 'package:conduit_core/ports/secure_key_value_store.dart';
+import 'package:conduit_core/ports/share_staging_port.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/providers/openwebui_accounts_controller.dart'
     show accountChangeStopRepliesProvider;
 import 'package:conduit_core/providers/primary_account_switcher.dart';
+import 'package:conduit_core/services/share_staging_cleanup.dart'
+    show keptFilesDirectoryName;
 import 'package:conduit_core/sync/sync_engine.dart' show syncEngineProvider;
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
@@ -40,6 +49,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
 import 'support/core.dart';
+import 'support/fake_librechat_chat.dart';
 import 'support/fake_owui_auth_server.dart';
 import 'support/window.dart';
 
@@ -79,6 +89,16 @@ final class _Secrets extends InMemorySecureKeyValueStore {
   }
 }
 
+/// Has a folder for the drafts' copies of files.
+final class _KeptIn extends NoNativeShareStaging {
+  const _KeptIn(this.root);
+
+  final Directory root;
+
+  @override
+  Future<Directory?> keptRoot() async => root;
+}
+
 /// A message that waits behind an answer, as that answer is stopped to leave
 /// the account. Leaving can take a while from there (another server is asked
 /// for a sign-in), with the account still in charge.
@@ -90,6 +110,13 @@ void main() {
   late EventBus events;
   late TurnsService turns;
   late AccountsService accounts;
+  late DraftsService drafts;
+  late WaitingMessages waiting;
+  late DirectFilesService files;
+  late DraftItemsService items;
+
+  /// Runs as the first queue is about to be stored.
+  void Function()? keeping;
   late AuthService auth;
   late String ada;
 
@@ -116,8 +143,13 @@ void main() {
   }
 
   setUp(() async {
+    keeping = null;
     final temporary = Directory.systemTemp.createTempSync('leave-account');
     addTearDown(() => temporary.deleteSync(recursive: true));
+    Directory('${temporary.path}/$keptFilesDirectoryName').createSync();
+    final before = ShareStagingPort.hostDefault;
+    ShareStagingPort.hostDefault = _KeptIn(temporary);
+    addTearDown(() => ShareStagingPort.hostDefault = before);
     secrets = _Secrets();
     runtime = await startTestCore(temporary, secureStore: secrets);
     addTearDown(runtime.dispose);
@@ -135,9 +167,41 @@ void main() {
           ..models = const ['kettle-model'];
     addTearDown(owui.close);
     events = EventBus();
-    turns = TurnsService(runtime.container, events);
+    files = DirectFilesService(
+      runtime.container,
+      resolveModel: (id) => turns.modelForTurn(id),
+      readChat: (id) => turns.readChat(id),
+      root: Directory('${temporary.path}/held')..createSync(),
+    );
+    addTearDown(files.dispose);
+    turns = TurnsService(runtime.container, events, directFiles: files);
     addTearDown(turns.dispose);
-    accounts = AccountsService(runtime.container, events: events, turns: turns);
+    items = DraftItemsService(runtime.container);
+    addTearDown(items.dispose);
+    waiting = WaitingMessages(
+      runtime.container,
+      chats: () => turns.chatsAnAccountChangeEnds,
+      draftOf: (chatId) {
+        final asks = keeping;
+        keeping = null;
+        asks?.call();
+        return drafts.contextFor(chatId, null);
+      },
+      copy: items.keep,
+    );
+    drafts = DraftsService(
+      runtime.container,
+      temporary: TemporaryChats(),
+      windowsPickModels: true,
+      items: items,
+      waiting: waiting,
+    );
+    accounts = AccountsService(
+      runtime.container,
+      events: events,
+      turns: turns,
+      waiting: waiting,
+    );
     addTearDown(accounts.dispose);
     auth = AuthService(runtime.container);
     addTearDown(auth.dispose);
@@ -526,6 +590,523 @@ void main() {
     check(pendingWipes.where(PreferencesStore.containsKey)).isEmpty();
     final database = await openDatabase();
     check(await database.chatsDao.getChat(chatId)).isNotNull();
+  });
+
+  group("in a window's chat", () {
+    const chat = DraftRef(chatId: chatId);
+    const note = ContextAttachmentDto(
+      id: 'n1',
+      kind: ContextAttachmentKind.note,
+      name: 'Tea times',
+      fileId: 'n1',
+    );
+    const list = ContextAttachmentDto(
+      id: 'n2',
+      kind: ContextAttachmentKind.note,
+      name: 'Shopping',
+      fileId: 'n2',
+    );
+    late String bo;
+    late Completer<void> answer;
+
+    /// Two messages wait behind an answer, the second with a note, and words
+    /// are in the box.
+    setUp(() async {
+      bo = await signIn('bo');
+      await accounts.switchTo(AccountRef(accountId: ada));
+      await inCharge(ada);
+      answer = owui.chats.holdStream!;
+      await turns.send(
+        const SendTurn(
+          chatId: chatId,
+          model: 'kettle-model',
+          text: 'Is the kettle on?',
+        ),
+      );
+      turns
+        ..queueAdd(
+          const QueueAdd(chatId: chatId, text: 'And the lid?', context: [note]),
+        )
+        ..queueAdd(
+          const QueueAdd(
+            chatId: chatId,
+            text: 'Then pour.',
+            fileIds: ['up-1'],
+            context: [note],
+          ),
+        );
+      await drafts.save(
+        const DraftSave(chatId: chatId, text: 'Half a thought', items: []),
+      );
+    });
+
+    Future<AccountChangeResult> leave({bool force = false}) =>
+        accounts.switchTo(
+          AccountRef(
+            accountId: bo,
+            force: force,
+            askedOver: force ? ada : null,
+          ),
+        );
+
+    Future<Draft> back() async {
+      await accounts.switchTo(AccountRef(accountId: ada));
+      await inCharge(ada);
+      return drafts.get(chat);
+    }
+
+    List<String> queued() => [
+      for (final draft in turns.queueGet(chatId).drafts) draft.text,
+    ];
+
+    test('they are in the message box again with the account, behind what was '
+        'there, a note of both once', () async {
+      final asks = await leave();
+      check(asks.outcome).equals(AccountChangeOutcome.blockedByActiveReply);
+      check(asks.leaving)
+          .equals(const AccountLeaving(answering: true, keepsQueued: true));
+      check(queued()).deepEquals(['And the lid?', 'Then pour.']);
+      check((await drafts.get(chat)).text).equals('Half a thought');
+
+      final left = await leave(force: true);
+      check(left.outcome).equals(AccountChangeOutcome.done);
+      await inCharge(bo);
+      final draft = await back();
+      check(draft.text).equals('Half a thought\n\nAnd the lid?\n\nThen pour.');
+      check(draft.items).isNotNull().deepEquals([
+        DraftItemDto(
+          file: DraftFileDto(
+            name: 'file',
+            size: 0,
+            fileId: 'up-1',
+            destination: 'openWebUi',
+            account: ada,
+          ),
+        ),
+        const DraftItemDto(context: note),
+      ]);
+      check(queued()).isEmpty();
+      check(asked()).deepEquals(['Is the kettle on?']);
+    });
+
+    test('with no answer running, nobody is asked, and they are kept '
+        'too', () async {
+      await turns.stopAnswersAnAccountChangeEnds();
+      final left = await leave();
+      check(left.outcome).equals(AccountChangeOutcome.done);
+      await inCharge(bo);
+      check((await back()).text)
+          .equals('Half a thought\n\nAnd the lid?\n\nThen pour.');
+    });
+
+    for (final again in [false, true]) {
+      test('what a window saves while the account is being left does not take '
+          'their place${again ? ', stored once more after it' : ''}', () async {
+        await waiting.during(() async {
+          await waiting.keep();
+          final shown = await drafts.get(chat);
+          check(shown.text).equals('Half a thought');
+          check(shown.items).isNotNull().isEmpty();
+          await drafts.save(
+            const DraftSave(
+              chatId: chatId,
+              text: 'Half a thought more',
+              items: [DraftItemDto(context: list)],
+            ),
+          );
+          if (again) await waiting.keep();
+          await runtime.container
+              .read(primaryAccountSwitcherProvider)
+              .switchOpenWebUi(bo, force: true);
+          await inCharge(bo);
+        });
+        final draft = await back();
+        check(draft.text)
+            .equals('Half a thought more\n\nAnd the lid?\n\nThen pour.');
+        check([
+          for (final item in draft.items!)
+            item.context?.name ?? item.file?.fileId,
+        ]).deepEquals(['Shopping', 'up-1', 'Tea times']);
+      });
+    }
+
+    test('an account that stays has its drafts and its queue as they '
+        'were', () async {
+      await waiting.during(() async {
+        await waiting.keep();
+        await drafts.save(
+          const DraftSave(chatId: chatId, text: 'Half a thought more'),
+        );
+      });
+      final draft = await drafts.get(chat);
+      check(draft.text).equals('Half a thought more');
+      check(draft.items).isNotNull().isEmpty();
+      final stored = await drafts.contextFor(chatId, null);
+      check(await stored.store!.read(stored.scope, chatId))
+          .equals('Half a thought more');
+      check(await stored.store!.readItems(stored.scope, chatId)).isEmpty();
+      check(queued()).deepEquals(['And the lid?', 'Then pour.']);
+
+      // They go out by themselves once the answer is over.
+      check(turns.queueGet(chatId).admissionFailed).isFalse();
+      owui.chats.taskStarted = Completer<void>();
+      answer.complete();
+      await owui.chats.taskStarted.future;
+      check(asked())
+          .deepEquals(['Is the kettle on?', 'And the lid?\n\nThen pour.']);
+      check((await drafts.get(chat)).text).equals('Half a thought more');
+    });
+
+    for (final stays in [true, false]) {
+      final (:end, :behind) = stays
+          ? (end: 'the account stays', behind: '')
+          : (end: 'it is left', behind: '\n\nAnd the lid?\n\nThen pour.');
+
+      /// Has them in the draft while [work] runs, and then the account stays, or
+      /// is left and used again.
+      Future<Draft> beside(Future<void> Function() work) async {
+        await waiting.during(() async {
+          await waiting.keep();
+          await work();
+          if (stays) return;
+          await runtime.container
+              .read(primaryAccountSwitcherProvider)
+              .switchOpenWebUi(bo, force: true);
+          await inCharge(bo);
+        });
+        return stays ? drafts.get(chat) : back();
+      }
+
+      test('a message that could not go out meanwhile is in the box, too, when '
+          '$end', () async {
+        final draft = await beside(() async {
+          final sent = await drafts.keepSent(
+            const SendTurn(chatId: chatId, text: 'Milk?'),
+          );
+          await sent!.putBack();
+          check((await drafts.get(chat)).text).startsWith('Half a thought');
+        });
+        check(draft.text).equals(
+          stays
+              ? 'Half a thought\n\nMilk?'
+              : 'Half a thought$behind\n\nMilk?',
+        );
+      });
+
+      test('what was sent from the box meanwhile is not in it again, when '
+          '$end', () async {
+        final draft = await beside(() async {
+          final sent = await drafts.keepSent(
+            const SendTurn(
+              chatId: chatId,
+              text: 'Half a thought',
+              fromDraft: true,
+            ),
+          );
+          await sent!.safe();
+          check((await drafts.get(chat)).text).equals('');
+        });
+        check(draft.text).equals(behind.trimLeft());
+        check(draft.items).isNotNull().length.equals(stays ? 0 : 2);
+      });
+    }
+
+    /// There and back before the first change is over: no window has seen the
+    /// other account, one of LibreChat if [libreChat].
+    Future<void> thereAndBack({required bool libreChat}) async {
+      FakeLibreChatChat? server;
+      if (libreChat) {
+        server = await FakeLibreChatChat.start();
+        addTearDown(server.close);
+        server.fake.addUser(email: 'bo@example.com', password: 'pw-bo');
+      }
+      final there = Completer<void>();
+      final first = waiting.during(() async {
+        if (server == null) {
+          await leave(force: true);
+          await inCharge(bo);
+        } else {
+          final signedIn =
+              await LibreChatService(
+                runtime.container,
+                events: events,
+                accounts: accounts,
+              ).signIn(
+                LibreChatSignIn(
+                  url: server.url,
+                  email: 'bo@example.com',
+                  password: 'pw-bo',
+                  force: true,
+                ),
+              );
+          check(signedIn.outcome).equals(LibreChatSignInOutcome.signedIn);
+        }
+        there.complete();
+        await pumpEventQueue();
+      });
+      await there.future;
+      check(queued()).isEmpty();
+      await accounts.switchTo(AccountRef(accountId: ada));
+      await inCharge(ada);
+      await first;
+      await pumpEventQueue();
+    }
+
+    for (final libreChat in [false, true]) {
+      final by = libreChat ? 'by way of LibreChat' : 'by way of another account';
+
+      test('back before the change is over $by, they are in the draft, '
+          'once', () async {
+        await thereAndBack(libreChat: libreChat);
+        const all = 'Half a thought\n\nAnd the lid?\n\nThen pour.';
+        final draft = await drafts.get(chat);
+        check(draft.text).equals(all);
+        check(draft.items).isNotNull().length.equals(2);
+        // It knows them now, and says what stays.
+        await drafts.save(
+          const DraftSave(chatId: chatId, text: 'And the lid?', items: []),
+        );
+        final less = await drafts.get(chat);
+        check(less.text).equals('And the lid?');
+        check(less.items).isNotNull().isEmpty();
+      });
+
+      test('back before the change is over $by, a window that was not told of '
+          'them stores its words beside them', () async {
+        await thereAndBack(libreChat: libreChat);
+        await drafts.save(
+          const DraftSave(
+            chatId: chatId,
+            text: 'Half a thought more',
+            items: [],
+          ),
+        );
+        final draft = await drafts.get(chat);
+        check(draft.text)
+            .equals('Half a thought more\n\nAnd the lid?\n\nThen pour.');
+        check(draft.items).isNotNull().length.equals(2);
+      });
+    }
+
+    test('signed in to the same account anew meanwhile, they are in the draft, '
+        'once: their queue went with the chat', () async {
+      await waiting.during(() async {
+        await waiting.keep();
+        runtime.container.invalidate(openWebUiAuthSessionEpochProvider);
+        await pumpEventQueue();
+        check(queued()).isEmpty();
+      });
+      check((await drafts.get(chat)).text)
+          .equals('Half a thought\n\nAnd the lid?\n\nThen pour.');
+    });
+
+    test('one taken out of the queue while the account stays is not in the '
+        'draft', () async {
+      await waiting.during(() async {
+        await waiting.keep();
+        for (final draft in turns.queueGet(chatId).drafts) {
+          turns.queueRemove(QueueDraftRef(chatId: chatId, draftId: draft.id));
+        }
+      });
+      check(queued()).isEmpty();
+      check((await drafts.get(chat)).text).equals('Half a thought');
+    });
+
+    test('a file kept on this computer is there again, as a copy of the '
+        "draft's own", () async {
+      final direct = await DirectService(runtime.container).save(
+        const DirectConnectionEdit(
+          name: 'Shed',
+          kind: DirectKind.openai,
+          baseUrl: 'http://127.0.0.1:9',
+          manualModelIds: ['shed-model'],
+        ),
+      );
+      final model = await turns.modelForTurn(
+        DirectModelId.encode(direct.connections.single.id, 'shed-model'),
+      );
+      final held = await files.hold(
+        name: 'tides.txt',
+        bytes: utf8.encode('Low at noon.'),
+        model: model,
+        chatId: chatId,
+        chat: (await files.chatOf(chatId)).chat,
+        contentType: 'text/plain',
+        key: 'tides',
+      );
+      turns.queueAdd(
+        QueueAdd(chatId: chatId, text: 'And these?', fileIds: [held.id]),
+        model: model,
+      );
+      await leave(force: true);
+      await inCharge(bo);
+      final file = (await back()).items!
+          .map((item) => item.file)
+          .nonNulls
+          .singleWhere((file) => file.name == 'tides.txt');
+      check(file.fileId).isNull();
+      check(file.destination).equals('device');
+      final context = await drafts.contextFor(chatId, null);
+      check(utf8.decode(await items.bytes(context, file.kept!)))
+          .equals('Low at noon.');
+      // What the queue held went with the account's chat.
+      await inCharge(ada);
+      await check(files.forTurn([held.id], model: model, chatId: chatId))
+          .throws<RpcError>(
+            (error) => error
+                .has((e) => e.args['reason'], 'reason')
+                .equals('heldFileGone'),
+          );
+    });
+
+    test('one queued while the others are stored is kept, too', () async {
+      keeping = () =>
+          turns.queueAdd(const QueueAdd(chatId: chatId, text: 'Milk?'));
+      await leave(force: true);
+      await inCharge(bo);
+      check((await back()).text)
+          .equals('Half a thought\n\nAnd the lid?\n\nThen pour.\n\nMilk?');
+    });
+
+    test('an account whose drafts can\'t be stored is not left, and they go on '
+        'waiting for their answer', () async {
+      final app = runtime.container;
+      await until(app, appDatabaseProvider, (database) => database != null);
+      await app
+          .read(appDatabaseProvider)!
+          .customStatement(
+            'CREATE TRIGGER full BEFORE UPDATE ON composer_drafts '
+            "BEGIN SELECT RAISE(ABORT, 'full'); END",
+          );
+      await check(leave(force: true)).throws<Object>();
+      check((await accounts.list()).activeAccountId).equals(ada);
+      check(turns.answersAnAccountChangeEnds).isTrue();
+      check(turns.queueGet(chatId).admissionFailed).isFalse();
+      check((await drafts.get(chat)).text).equals('Half a thought');
+
+      owui.chats.taskStarted = Completer<void>();
+      answer.complete();
+      await owui.chats.taskStarted.future;
+      check(asked())
+          .deepEquals(['Is the kettle on?', 'And the lid?\n\nThen pour.']);
+    });
+
+    test('of two chats, when the draft of one can\'t be stored, both go on '
+        'waiting', () async {
+      const other = 'chat-garden';
+      owui.chats
+        ..seed(other, userId: 'user-ada')
+        ..holdStream = Completer<void>();
+      await turns.send(
+        const SendTurn(chatId: other, model: 'kettle-model', text: 'Rain?'),
+      );
+      turns.queueAdd(const QueueAdd(chatId: other, text: 'And tomorrow?'));
+      final app = runtime.container;
+      await until(app, appDatabaseProvider, (database) => database != null);
+      await app
+          .read(appDatabaseProvider)!
+          .customStatement(
+            'CREATE TRIGGER full BEFORE INSERT ON composer_drafts '
+            "WHEN NEW.chat_id = '$other' "
+            "BEGIN SELECT RAISE(ABORT, 'full'); END",
+          );
+      await check(leave(force: true)).throws<Object>();
+      check((await drafts.get(chat)).text).equals('Half a thought');
+      owui.chats.taskStarted = Completer<void>();
+      answer.complete();
+      await owui.chats.taskStarted.future;
+      check(asked().last).equals('And the lid?\n\nThen pour.');
+    });
+
+    test('signing out says that they are lost, with no answer running '
+        'too', () async {
+      final asks = await accounts.remove(AccountRef(accountId: ada));
+      check(asks.leaving)
+          .equals(const AccountLeaving(answering: true, losesQueued: true));
+      await turns.stopAnswersAnAccountChangeEnds();
+      final still = await accounts.remove(AccountRef(accountId: ada));
+      check(still.outcome).equals(AccountChangeOutcome.blockedByActiveReply);
+      check(still.leaving).equals(const AccountLeaving(losesQueued: true));
+      check(queued()).isNotEmpty();
+    });
+
+    test('signing out of every account says so before any of them is gone, '
+        'with no answer running too', () async {
+      final profile = ProfileService(runtime.container, accounts: accounts);
+      Future<void> asks(AccountLeaving about) async {
+        final asked = await profile.signOutAll(const SignOutAll());
+        check(asked.outcome).equals(AccountChangeOutcome.blockedByActiveReply);
+        check(asked.leaving).equals(about);
+        check((await accounts.list()).accounts.map((account) => account.id))
+            .unorderedEquals([ada, bo]);
+        check(queued()).deepEquals(['And the lid?', 'Then pour.']);
+      }
+
+      await asks(const AccountLeaving(answering: true, losesQueued: true));
+      await turns.stopAnswersAnAccountChangeEnds();
+      await asks(const AccountLeaving(losesQueued: true));
+
+      final done = await profile.signOutAll(const SignOutAll(force: true));
+      check(done.outcome).equals(AccountChangeOutcome.done);
+      check((await accounts.list()).accounts).isEmpty();
+      check(queued()).isEmpty();
+      check(asked()).deepEquals(['Is the kettle on?']);
+    });
+  });
+
+  test("in a window's chat of LibreChat, it is in the message box again, its "
+      'file as one to attach again', () async {
+    final app = runtime.container;
+    final libreChat = LibreChatService(app, events: events, accounts: accounts);
+    late FakeLibreChatChat server;
+    late String account;
+    for (final user in ['bo', 'ada']) {
+      server = await FakeLibreChatChat.start();
+      addTearDown(server.close);
+      server.fake.addUser(email: '$user@example.com', password: 'pw-$user');
+      await libreChat.signIn(
+        LibreChatSignIn(
+          url: server.url,
+          email: '$user@example.com',
+          password: 'pw-$user',
+        ),
+      );
+    }
+    account = (await accounts.list()).activeLibreChatAccountId!;
+    await readSettled(app, libreChatModelCatalogProvider.future);
+    final sending = turns.send(
+      const SendTurn(model: FakeLibreChatChat.model, text: 'Is the kettle on?'),
+    );
+    await server.streamOpened;
+    server
+      ..created('question', 'Is the kettle on?')
+      ..text('answer', 'It is ');
+    final chat = (await sending).chatId;
+    server.fake.addConversation(chat);
+    app
+        .read(libreChatUploadedFilesProvider.notifier)
+        .record({'file_id': 'up-1', 'filename': 'kettle.txt'});
+    turns.queueAdd(
+      QueueAdd(chatId: chat, text: 'And the lid?', fileIds: ['up-1']),
+    );
+
+    final left = await accounts.switchTo(
+      AccountRef(accountId: ada, force: true, askedOver: account),
+    );
+    check(left.outcome).equals(AccountChangeOutcome.done);
+    await inCharge(ada);
+    await accounts.switchTo(AccountRef(accountId: account));
+    await until(
+      app,
+      chatDatabaseRepositoryProvider,
+      (chats) => chats.libreChatLocation != null,
+    );
+    final draft = await drafts.get(DraftRef(chatId: chat));
+    check(draft.text).equals('And the lid?');
+    check(draft.items!.single.file!)
+      ..has((file) => file.name, 'name').equals('kettle.txt')
+      ..has((file) => file.destination, 'destination').equals('libreChat')
+      ..has((file) => file.account, 'account').equals(account);
   });
 
   test("in a window's chat, too", () async {

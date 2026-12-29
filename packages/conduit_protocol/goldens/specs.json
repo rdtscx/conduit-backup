@@ -94,6 +94,11 @@
       "result": "AccountChangeResult"
     },
     {
+      "name": "accounts.keptOnlyHere",
+      "params": "KeptOnlyHereQuery",
+      "result": "KeptOnlyHereDto"
+    },
+    {
       "name": "servers.update",
       "params": "ServerDraft",
       "result": "ServerSummary"
@@ -1392,6 +1397,16 @@
       "name": "embeds.visualizationLibrary",
       "params": "VisualizationLibraryQuery",
       "result": "VisualizationLibrarySource"
+    },
+    {
+      "name": "artifacts.list",
+      "params": "ArtifactListQuery",
+      "result": "ArtifactList"
+    },
+    {
+      "name": "artifacts.delete",
+      "params": "ArtifactRef",
+      "result": "ArtifactList"
     },
     {
       "name": "diagrams.render",

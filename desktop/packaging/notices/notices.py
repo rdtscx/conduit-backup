@@ -59,8 +59,6 @@ def bundled(repo: Path, args) -> list[str]:
     whisper_tag = re.search(r"GIT_TAG\s+(\S+)", cmake).group(1)
     chart_header = read(repo / "assets/chartjs.min.js")[:300]
     chart_version = re.search(r"Chart\.js v(\S+)", chart_header).group(1)
-    mermaid_readme = read(desktop / "crates/app/assets/preview/README.md")
-    mermaid_version = re.search(r"mermaid (\d+\.\d+\.\d+)", mermaid_readme).group(1)
     registry = registry_root(args)
     texts = Path(__file__).parent / "texts"
 
@@ -74,6 +72,29 @@ def bundled(repo: Path, args) -> list[str]:
                 "`desktop/vendor/gpui-pre/PATCHES.md` describes every modification.",
                 "",
                 fence(read(desktop / "vendor/gpui-pre/LICENSE-APACHE")),
+            ],
+        )
+    )
+    # AccessKit's crates refer to this file and don't carry it.
+    out.append(
+        section(
+            "Chromium's accessibility code, in AccessKit",
+            [
+                "Parts of the AccessKit crates, which GPUI uses on every system, are derived",
+                "from Chromium's accessibility code (BSD-3-Clause).",
+                "",
+                fence(read(texts / "accesskit-LICENSE.chromium")),
+            ],
+        )
+    )
+    out.append(
+        section(
+            "markdown 1.0.0 (markdown-rs), vendored and modified",
+            [
+                "Titus Wormer's Markdown parser (MIT). Conduit vendors a copy in",
+                "`desktop/vendor/markdown`; its `PATCHES.md` describes every modification.",
+                "",
+                fence(read(desktop / "vendor/markdown/license")),
             ],
         )
     )
@@ -168,16 +189,6 @@ def bundled(repo: Path, args) -> list[str]:
     )
     out.append(
         section(
-            f"mermaid {mermaid_version}",
-            [
-                "Diagram rendering in the Preview window (MIT).",
-                "",
-                fence(read(desktop / "crates/app/assets/preview/MERMAID-LICENSE")),
-            ],
-        )
-    )
-    out.append(
-        section(
             f"Chart.js {chart_version}",
             [
                 "Chart rendering in the Preview window (MIT).",
@@ -186,6 +197,14 @@ def bundled(repo: Path, args) -> list[str]:
             ],
         )
     )
+    # The engine's own licence, among the Dart packages, names both without
+    # their texts.
+    dagre = repo / "third_party/mermaid/packages/mermaid_core/lib/src/vendor/dagre/LICENSE"
+    for title, about, text in (
+        ("mermaid", "conduitd's diagram engine, mermaid_core, is a port of mermaid.js (MIT).", texts / "mermaid-LICENSE"),
+        ("dart_dagre", "mermaid_core includes a modified copy of dart_dagre (Apache-2.0).", dagre),
+    ):
+        out.append(section(title, [about, "", fence(read(text))]))
     novnc = read(repo / "assets/computer/novnc-LICENSE.txt")
     novnc_version = re.search(r"noVNC (\d+\.\d+\.\d+)", novnc).group(1)
     out.append(

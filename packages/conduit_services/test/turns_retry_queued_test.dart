@@ -24,8 +24,6 @@ import 'package:conduit_core/models/chat_comparison.dart'
 import 'package:conduit_core/models/model.dart';
 import 'package:conduit_core/models/openwebui_chat_settings.dart';
 import 'package:conduit_core/providers/app_providers.dart';
-import 'package:conduit_core/services/connectivity_service.dart'
-    show isOnlineProvider;
 import 'package:conduit_core/sync/clock.dart' show syncClockProvider;
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
@@ -36,6 +34,7 @@ import 'package:test/test.dart';
 import 'support/core.dart';
 import 'support/fake_openai.dart';
 import 'support/fake_owui_auth_server.dart';
+import 'support/online.dart';
 import 'support/step_clock.dart';
 import 'support/window.dart';
 
@@ -77,6 +76,7 @@ void main() {
       temporary,
       overrides: [
         syncClockProvider.overrideWithValue(OutboxClock()),
+        onlineIsTheTests,
         openWebUiChatSettingsAccessProvider.overrideWith(
           (ref) async => ref.watch(_access),
         ),
@@ -191,7 +191,7 @@ void main() {
     );
 
     chats.stopServer();
-    if (!tried) runtime.reportNetwork(online: false);
+    if (!tried) await runtime.container.setOnline(false);
     final sent = await clock.during(
       turns.send(
         const SendTurn(chatId: chatId, model: 'gpt-5', text: 'And egrets?'),
@@ -204,8 +204,7 @@ void main() {
             .firstWhere((ops) => ops.any((op) => op.attempts > 0)),
       );
     }
-    runtime.reportNetwork(online: false);
-    await until(() => !runtime.container.read(isOnlineProvider));
+    await runtime.container.setOnline(false);
     await until(() => queued.isQueued(chatId, sent.assistantMessageId));
     return sent.assistantMessageId;
   }
@@ -293,7 +292,7 @@ void main() {
         ..chatSaveAsked = Completer<void>();
       final saving = chats.holdChatSaves = Completer<void>();
       chats.startServer();
-      runtime.reportNetwork(online: true);
+      await runtime.container.setOnline(true);
       await clock.during(chats.chatSaveAsked.future);
 
       final retrying = turns.retryQueued(
@@ -316,7 +315,7 @@ void main() {
     final chats = owui.chats..chatSaveAsked = Completer<void>();
     final saving = chats.holdChatSaves = Completer<void>();
     chats.startServer();
-    runtime.reportNetwork(online: true);
+    await runtime.container.setOnline(true);
     await clock.during(chats.chatSaveAsked.future);
     final retrying = expectLater(
       clock.during(
@@ -433,7 +432,7 @@ void main() {
       await db.outboxDao.markOfflineDeferred(answerSeq!, nextAttemptAt: 0);
       final asked = owui.chats.completions.length;
       owui.chats.startServer();
-      runtime.reportNetwork(online: true);
+      await runtime.container.setOnline(true);
       await db.outboxDao.watchOpBySeq(answerSeq!).firstWhere((op) => op == null);
       expect(owui.chats.completions, hasLength(asked));
       expect(completed, isNot(contains(answerId)));
@@ -487,7 +486,7 @@ void main() {
           .watchChatQueuesWithCompletions(chatId: chatId)
           .firstWhere((ops) => ops.any((op) => op.attempts > 0)),
     );
-    runtime.reportNetwork(online: false);
+    await runtime.container.setOnline(false);
     await until(() => queued.isQueued(chatId, main));
     final columns = <String>[
       for (final m in turns.openMessages(chatId)!)
@@ -504,7 +503,7 @@ void main() {
     ended.clear();
 
     chats.startServer();
-    runtime.reportNetwork(online: true);
+    await runtime.container.setOnline(true);
     await until(() => started.any((s) => s.messageId == main));
 
     final turn = started.singleWhere((s) => s.messageId == main);

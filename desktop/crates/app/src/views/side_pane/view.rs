@@ -22,14 +22,17 @@ use crate::stores::Stores;
 use crate::stores::chat::{ChatStore, ChatStoreEvent, ShownArtifact};
 use crate::stores::layout::LayoutStore;
 use crate::stores::settings::SettingsStore;
-use crate::views::chat::diagrams::fenced_codes;
+use crate::views::chat::diagrams::{fenced_codes, mermaid};
 use crate::views::chat::inline_web::{InlineWebView, inline_web_fill};
 use crate::views::chat::made_artifact_chip::name_of;
 use crate::views::chat::preview::{self, PreviewKind, PreviewTheme};
 use crate::views::chat::rows::drawn_texts;
+use crate::views::chat::web_guard::{self, Guard};
 
 mod made;
 use made::MadePage;
+#[cfg(feature = "harness")]
+pub use made::page_view;
 
 /// What the pane shows, ready to draw and act on.
 struct Shown {
@@ -69,6 +72,9 @@ pub struct SidePane {
     selection: Selection,
     /// A page the model made, in place of the selection.
     made: Option<(Entity<MadePage>, Subscription)>,
+    /// [`Self::made`] was opened from the Artifacts page: it stands beside
+    /// that list alone, whether the chats' pane is open or not.
+    listed: bool,
     /// The chat's artifacts, read at its store's revisions.
     entries: Option<(EntriesKey, Rc<Vec<ShownArtifact>>)>,
     /// The page's document, by what it was made from.
@@ -77,6 +83,8 @@ pub struct SidePane {
     block_checked: Option<(BlockCheck, bool)>,
     /// The page, while the pane is drawn.
     web: Option<Rc<InlineWebView>>,
+    /// The page says nothing to the app, and gets no file picker.
+    _guard: Option<Guard>,
     /// The document it holds (a hash): it loads again only when this
     /// changes.
     loaded: Option<u64>,
@@ -107,7 +115,7 @@ impl SidePane {
         let subscriptions = vec![
             cx.observe(&layout, |this, layout, cx| {
                 // Closed: the page stops (dropped, not hidden).
-                if !layout.read(cx).state.side_pane_open {
+                if !layout.read(cx).state.side_pane_open && !this.has_listed() {
                     this.release();
                 }
                 cx.notify();
@@ -126,10 +134,12 @@ impl SidePane {
             _chat_events: vec![],
             selection: Selection::default(),
             made: None,
+            listed: false,
             entries: None,
             document: None,
             block_checked: None,
             web: None,
+            _guard: None,
             loaded: None,
             refused: None,
             _asks: None,
@@ -186,6 +196,7 @@ impl SidePane {
     /// under way goes on.
     fn drop_page(&mut self) {
         self.web = None;
+        self._guard = None;
         self.loaded = None;
         self.refused = None;
         self._held = None;
@@ -395,8 +406,19 @@ impl SidePane {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        if self.has_listed() {
+            self.release();
+            return cx.notify();
+        }
         self.layout
             .update(cx, |l, cx| l.set_side_pane_open(false, cx));
+    }
+
+    /// The rule of the page Open in Browser saves, which stays without what isn't
+    /// there yet: none until all of it is.
+    fn browser_rule(&self, shown: &Shown, dark: bool, cx: &mut Context<Self>) -> Option<String> {
+        self.rule(shown, cx)
+            .filter(|_| mermaid::settled(shown.kind, &shown.code, dark, cx))
     }
 
     /// The page for `shown`, built or loaded again when its document
@@ -425,6 +447,7 @@ impl SidePane {
                 &theme.background,
                 &theme.text,
                 theme.dark,
+                mermaid::stage(shown.kind, &shown.code, theme.dark, cx),
             )
                 .hash(&mut h);
             h.finish()
@@ -432,12 +455,8 @@ impl SidePane {
         let document = match &self.document {
             Some((at, doc)) if *at == hash => doc.clone(),
             _ => {
-                let doc = Rc::new(preview::preview_document(
-                    shown.kind,
-                    &shown.code,
-                    &rule,
-                    &theme,
-                ));
+                let doc = mermaid::document(shown.kind, &shown.code, &rule, &theme, cx);
+                let doc = Rc::new(doc);
                 self.document = Some((hash, doc.clone()));
                 doc
             }
@@ -467,6 +486,7 @@ impl SidePane {
                 self.web = InlineWebView::held(builder, window, &[], &[]);
                 self.loaded = self.web.as_ref().map(|_| hash);
                 if let Some(web) = &self.web {
+                    self._guard = web_guard::guard(web.webview(), |_| {});
                     web.load(&document);
                     self._held = web.refused().map(|refused| {
                         cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
@@ -474,6 +494,7 @@ impl SidePane {
                                 this.update(cx, |s, cx| {
                                     s.refused = s.loaded.take();
                                     s.web = None;
+                                    s._guard = None;
                                     cx.notify();
                                 })
                                 .ok();
@@ -531,7 +552,7 @@ impl SidePane {
         // The arrows and where they stand, as the answer rows' versions.
         let len = entries.len();
         let position = self.selection.index().filter(|_| made.is_none());
-        let arrows = (len > 0).then(|| {
+        let arrows = (len > 0 && !self.has_listed()).then(|| {
             let at = position.map_or(0, |i| i + 1);
             div()
                 .flex()
@@ -579,7 +600,7 @@ impl SidePane {
             // One copy of what is shown for every command; each takes its
             // own only when clicked.
             let theme = page_theme(&shown, cx.conduit());
-            let browser_rule = self.rule(&shown, cx);
+            let browser_rule = self.browser_rule(&shown, theme.dark, cx);
             let (for_copy, for_save, for_browser, for_window) =
                 (shown.clone(), shown.clone(), shown.clone(), shown);
             div()
@@ -628,11 +649,12 @@ impl SidePane {
                         let Some(rule) = &browser_rule else {
                             return;
                         };
-                        let document = preview::preview_document(
+                        let document = mermaid::document(
                             for_browser.kind,
                             &for_browser.code,
                             rule,
                             &theme,
+                            cx,
                         );
                         preview::open_in_browser(&for_browser.title, &document, cx);
                     })),

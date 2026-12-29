@@ -3,13 +3,16 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
+import 'package:conduit_core/features/hermes/models/hermes_session.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart';
 import 'package:conduit_core/features/hermes/services/hermes_set_aside_session_store.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
 import 'package:conduit_core/ports/key_value_store.dart';
+import 'package:conduit_core/ports/browser_auth_port.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
 import 'package:riverpod/riverpod.dart';
@@ -18,6 +21,31 @@ import 'package:test/test.dart';
 import 'support/fake_hermes_gateway.dart';
 
 const _chat = 'local:hermes_stored-1';
+
+final class _KeptBack extends HermesSessionsController {
+  _KeptBack(this.error);
+
+  final Object error;
+
+  @override
+  Future<List<HermesSessionSummary>> build() async => throw error;
+}
+
+/// A browser closed without signing in.
+final class _ClosedBrowser implements BrowserAuthPort {
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<BrowserAuthResult> authorize(
+    Uri url, {
+    required Uri redirectUri,
+    bool preferEphemeral = false,
+  }) async => const BrowserAuthResult(outcome: BrowserAuthOutcome.cancelled);
+
+  @override
+  Future<void> cancel() async {}
+}
 
 /// A Desktop Gateway's sessions in the windows: search, read state,
 /// export and checkpoints.
@@ -353,6 +381,79 @@ void main() {
         }
       },
     );
+
+    test('a browser closed without signing in is no sign-in', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write('{"auth_required": true, "auth_flows": ["native_pkce"]}')
+          ..close();
+      });
+      final service = HermesDesktopApiService(
+        config: HermesConfig(
+          enabled: true,
+          mode: HermesBackendMode.desktopGateway,
+          baseUrl: 'http://127.0.0.1:${server.port}',
+          desktopAuthKind: HermesDesktopAuthKind.nativePkce,
+        ),
+        browserAuth: _ClosedBrowser(),
+      );
+      addTearDown(service.close);
+      final container = ProviderContainer(
+        overrides: [hermesApiServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+      final hermes = HermesService(container, events: events);
+      addTearDown(hermes.dispose);
+      await expectLater(
+        hermes.signIn(
+          HermesSignInRequest(connection: hermes.connection.current),
+        ),
+        throwsA(
+          isA<RpcError>().having(
+            (e) => e.code,
+            'code',
+            ConduitErrorCodes.cancelled,
+          ),
+        ),
+      );
+    });
+
+    test('a list Hermes keeps back says when its sign-in ended', () async {
+      for (final (error, code, args) in [
+        (
+          HermesDashboardSignInExpired(401, signedOut: true),
+          ConduitErrorCodes.unauthorized,
+          {'reason': 'signedOut'},
+        ),
+        // A proxy in front of it.
+        (
+          HermesDashboardSignInExpired(401),
+          ConduitErrorCodes.conflict,
+          <String, String>{},
+        ),
+      ]) {
+        final container = ProviderContainer(
+          overrides: [
+            hermesApiServiceProvider.overrideWith((ref) => current),
+            hermesSessionsProvider.overrideWith(() => _KeptBack(error)),
+          ],
+        );
+        addTearDown(container.dispose);
+        final hermes = HermesService(container, events: events);
+        addTearDown(hermes.dispose);
+        await expectLater(
+          hermes.sessions(),
+          throwsA(
+            isA<RpcError>()
+                .having((e) => e.code, 'code', code)
+                .having((e) => e.args, 'args', args),
+          ),
+        );
+      }
+    });
 
     test(
       'Mark All as Read begun under another connection asks nothing',

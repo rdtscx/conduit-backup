@@ -7,6 +7,7 @@ import 'package:conduit_core/models/channel.dart';
 import 'package:conduit_core/models/channel_message.dart';
 import 'package:conduit_core/models/user.dart';
 import 'package:conduit_core/providers/app_providers.dart';
+import 'package:conduit_core/providers/held_for_account.dart';
 import 'package:conduit_core/services/api_service.dart';
 import 'package:conduit_core/services/socket_service.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
@@ -75,12 +76,13 @@ final class _AskedList {
 
 /// Fetches and manages the list of all channels.
 @Riverpod(keepAlive: true)
-class ChannelsList extends _$ChannelsList {
+class ChannelsList extends _$ChannelsList with HeldForAccount<List<Channel>> {
   /// The list being read, until it is answered.
   _AskedList? _asked;
 
   @override
   Future<List<Channel>> build() async {
+    startForAccount();
     final api = ref.watch(apiServiceProvider);
     ref.watch(openWebUiSessionKeyProvider);
     ref.watch(openWebUiAuthSessionEpochProvider);
@@ -94,9 +96,12 @@ class ChannelsList extends _$ChannelsList {
     unawaited(_request(api, asked));
     final answer = await asked.answer.future;
     // Dropped: another build or a state set since stands in its place.
-    return answer == null
-        ? state.value ?? const <Channel>[]
-        : answer.requireValue;
+    if (answer == null) return state.value ?? const <Channel>[];
+    // `requireValue` wraps a failure, and the retry rules go by what it is.
+    if (answer case AsyncError(:final error, :final stackTrace)) {
+      Error.throwWithStackTrace(error, stackTrace);
+    }
+    return answer.requireValue;
   }
 
   /// Whose list it is: the server, the sign-in and its session.
@@ -404,7 +409,8 @@ mixin LiveMessages {
 /// Fetches paginated messages for a channel using skip/limit
 /// pagination.
 @Riverpod(keepAlive: true)
-class ChannelMessages extends _$ChannelMessages with LiveMessages {
+class ChannelMessages extends _$ChannelMessages
+    with LiveMessages, HeldForAccount<List<ChannelMessage>> {
   static const int _pageSize = 50;
   bool _hasMore = true;
   bool _loadMoreInFlight = false;
@@ -489,6 +495,7 @@ class ChannelMessages extends _$ChannelMessages with LiveMessages {
 
   @override
   Future<List<ChannelMessage>> build(String channelId) async {
+    startForAccount();
     // Seen once the channel is on screen and its messages are there,
     // whichever comes second.
     listenSelf((_, _) => _noteShown());
@@ -774,7 +781,8 @@ Future<ChannelMessage?> readThreadRoot(
 
 /// Fetches thread replies for a parent message.
 @Riverpod(keepAlive: true)
-class ThreadMessages extends _$ThreadMessages with LiveMessages {
+class ThreadMessages extends _$ThreadMessages
+    with LiveMessages, HeldForAccount<List<ChannelMessage>> {
   static const int _pageSize = 50;
   bool _hasMore = true;
   bool _loadMoreInFlight = false;
@@ -787,6 +795,7 @@ class ThreadMessages extends _$ThreadMessages with LiveMessages {
     String channelId,
     String parentMessageId,
   ) async {
+    startForAccount();
     // As the channel's own messages.
     ref.listen(channelRoomsJoinedProvider, (_, _) {
       if (canCatchUp) ref.invalidateSelf();

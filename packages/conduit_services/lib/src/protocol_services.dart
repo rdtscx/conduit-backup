@@ -22,6 +22,7 @@ import 'calendar_service.dart';
 import 'calls_service.dart';
 import 'capabilities_service.dart';
 import 'channels_service.dart';
+import 'chat_pictures.dart';
 import 'chat_prompts_service.dart';
 import 'chat_settings_service.dart';
 import 'chats_service.dart';
@@ -61,6 +62,7 @@ import 'queued_completions_service.dart';
 import 'recordings_service.dart';
 import 'release_notes_rpc_service.dart';
 import 'rpc_session.dart';
+import 'saved_artifacts_service.dart';
 import 'servers_service.dart';
 import 'settings_service.dart';
 import 'speech_service.dart';
@@ -74,6 +76,7 @@ import 'turns_service.dart';
 import 'ui_requests_service.dart';
 import 'valves_service.dart';
 import 'voice_service.dart';
+import 'waiting_messages.dart';
 import 'web_search_service.dart';
 import 'webhooks_service.dart';
 import 'window_ports.dart';
@@ -93,6 +96,7 @@ final class ProtocolHostPorts {
     this.chatDataFiles = const ChatDataFiles(),
     this.embedNetwork = WebEmbedNetwork.blocked,
     this.embedReady,
+    this.namesChatPictures = false,
   });
 
   /// The ports the windows answer; the container must hold the overrides
@@ -145,6 +149,10 @@ final class ProtocolHostPorts {
   /// address. A host whose web views take the Tailscale rule asks for it
   /// here; null for one that asks elsewhere.
   final Future<bool> Function([Uri? page])? embedReady;
+
+  /// A chat's own pictures go by name ([ChatPictures]), not inside its
+  /// messages. For a host all of whose windows read them so.
+  final bool namesChatPictures;
 }
 
 /// What a host that shares an app's container does not serve: the app does
@@ -256,6 +264,13 @@ final class ProtocolServices {
     ports.window.uiRequests.hermesChatOf = turns.hermesChatOf;
     // The list's unread dots and a chat's abilities read the turns.
     chats.turns = turns;
+    if (ports.namesChatPictures) {
+      final pictures = chats.pictures = turns.pictures = ChatPictures();
+      directFiles
+        ..onReleased = pictures.forget
+        ..onAccountChanged = pictures.forgetOthers;
+      temporary.onForgotten = pictures.forget;
+    }
     chats.directFiles = directFiles;
     // Changing the address in use asks first while one of them answers.
     servers.replies = turns;
@@ -276,14 +291,26 @@ final class ProtocolServices {
       claims: (chatId) => turns.hasScope(chatId) || events.watches(chatId),
     );
     ports.window.handoff.attach(handoff);
+    final waiting = shared
+        ? null
+        : WaitingMessages(
+            container,
+            chats: () => turns.chatsAnAccountChangeEnds,
+            draftOf: (chatId) => _drafts!.contextFor(chatId, null),
+            copy: (name, bytes) => _draftItems!.keep(name, bytes),
+          );
     _drafts = DraftsService(
       container,
+      waiting: waiting,
       temporary: temporary,
       windowsPickModels: !shared,
       items: _draftItems = shared ? null : DraftItemsService(container),
       modelsChanged: () => events.emit(ConduitEventSpecs.modelsChanged, null),
     );
     turns.keepsSent = drafts.keepSent;
+    drafts
+      ..readsChat = turns.readChat
+      ..hermesElsewhere = hermes.connection.elsewhere;
     _mcpApps = McpAppsService(
       container,
       events,
@@ -295,6 +322,7 @@ final class ProtocolServices {
       container,
       events: events,
       turns: turns,
+      waiting: waiting,
       sharesAppContainer: shared,
     );
     final temporaryChat = (
@@ -384,6 +412,7 @@ final class ProtocolServices {
     );
     _calendar = CalendarService(container, events: events);
     _automations = AutomationsService(container, events: events);
+    _artifacts = SavedArtifactsService(container);
     _releaseNotes = ReleaseNotesRpcService(container);
     _data = DataService(container, events: events, files: ports.chatDataFiles);
     _chatSettings = ChatSettingsService(
@@ -542,6 +571,7 @@ final class ProtocolServices {
   LibreChatService get libreChat => _libreChat!;
   CalendarService? _calendar;
   CalendarService get calendar => _calendar!;
+  SavedArtifactsService? _artifacts;
   AutomationsService? _automations;
   AutomationsService get automations => _automations!;
   ReleaseNotesRpcService? _releaseNotes;
@@ -639,6 +669,7 @@ final class ProtocolServices {
     handoff: _handoff,
     calendar: _calendar,
     automations: _automations,
+    artifacts: _artifacts,
     hermesRooms: _hermesRooms,
   );
 

@@ -416,6 +416,24 @@ pub struct AccountRef {
     pub asked_over: Option<String>,
 }
 
+/// Params for `accounts.keptOnlyHere`: the account `accountId`, or every one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptOnlyHereQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+}
+
+/// Whether there are `chats` and `notes` that no server has and that a sign-out
+/// deletes for good. A recording that waits for its note counts as a note.
+/// Where it can't be told, both are true.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptOnlyHereDto {
+    pub chats: bool,
+    pub notes: bool,
+}
+
 /// Params for `accounts.signOut`: signs out of the active account.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -438,7 +456,9 @@ pub enum AccountChangeOutcome {
     #[serde(rename = "alreadyActive")]
     AlreadyActive,
     /// Refused: an answer is still being written in the account that would be
-    /// left. Ask the user, then call again with `force`.
+    /// left, or messages that wait there would be lost
+    /// (`AccountChangeResult.leaving`). Ask the user, then call again with
+    /// `force`.
     #[serde(rename = "blockedByActiveReply")]
     BlockedByActiveReply,
     /// Nothing changed: `accounts.cancelAdd` with no addition to leave, or one
@@ -451,12 +471,33 @@ pub enum AccountChangeOutcome {
     Unknown,
 }
 
+/// What leaving the account in charge takes along, for the question that
+/// `AccountChangeOutcome.blockedByActiveReply` is: it is also asked when
+/// messages that wait to be sent would be lost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLeaving {
+    /// An answer is being written, which stops.
+    #[serde(default)]
+    pub answering: bool,
+    /// Messages that wait go to their chats' drafts.
+    #[serde(default)]
+    pub keeps_queued: bool,
+    /// Messages that wait are lost: a temporary chat's, or, signing out, any.
+    #[serde(default)]
+    pub loses_queued: bool,
+}
+
 /// Reply to the account changes: what happened, and the accounts after it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountChangeResult {
     pub outcome: AccountChangeOutcome,
     pub accounts: AccountList,
+    /// With `AccountChangeOutcome.blockedByActiveReply`. Null where the app's
+    /// own chat is in the way: an answer is being written there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaving: Option<AccountLeaving>,
 }
 
 /// Payload of `accounts.changed`: the accounts, or which one is active,
@@ -2240,6 +2281,98 @@ impl Default for AppleReport {
 
 fn default_apple_report_ok() -> bool {
     true
+}
+
+/// An artifact the account's Open WebUI server keeps, as `artifacts.list`
+/// names it. `embeds.artifact` opens it, by `id` and `title`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedArtifactDto {
+    pub id: String,
+    /// Somebody's words, on one line and not too long: plain text, never
+    /// markup. Can be empty.
+    #[serde(default)]
+    pub title: String,
+    /// Its page or its title was last changed, in milliseconds since the
+    /// epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<i64>,
+    /// The account's own, which `artifacts.delete` takes.
+    #[serde(default)]
+    pub mine: bool,
+    /// Whose it is, as `title`, when it is not the account's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+}
+
+/// Params for `artifacts.list`. Another search or `shown` starts from the
+/// first page; what is null stays as it was. Nothing set answers with the list
+/// as it stands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactListQuery {
+    /// Words the title has, in any order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// `all`, `mine` or `shared` (somebody else's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
+    /// Read again what was read so far.
+    #[serde(default)]
+    pub refresh: bool,
+    /// Read the next page.
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// Reply to `artifacts.list` and `artifacts.delete`: every page read so far,
+/// each artifact once, last changed first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactList {
+    #[serde(default)]
+    pub query: String,
+    /// `all`, `mine` or `shared`.
+    #[serde(default = "default_artifact_list_shown")]
+    pub shown: String,
+    #[serde(default)]
+    pub items: Vec<SavedArtifactDto>,
+    /// How many there are, on pages not read too.
+    #[serde(default)]
+    pub total: i64,
+    #[serde(default)]
+    pub has_more: bool,
+    /// Why the server's list could not be read, or not further: `offline`,
+    /// `signedOut`, `notAllowed` (switched off, no right, or a server without
+    /// artifacts) or `failed`. `items` then hold what was read before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+
+impl Default for ArtifactList {
+    fn default() -> Self {
+        Self {
+            query: Default::default(),
+            shown: default_artifact_list_shown(),
+            items: Default::default(),
+            total: Default::default(),
+            has_more: Default::default(),
+            failure: None,
+        }
+    }
+}
+
+fn default_artifact_list_shown() -> String {
+    "all".to_owned()
+}
+
+/// Params for `artifacts.delete`. It goes for everybody it is shared with, so
+/// ask first. Refused with `args.reason`: `notOwner` for somebody else's,
+/// which the server isn't asked to delete, else as `ArtifactList.failure`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactRef {
+    pub id: String,
 }
 
 /// Mirrors the core's `AuthStatus` one-for-one.
@@ -4545,6 +4678,9 @@ pub struct Capabilities {
     pub terminal: bool,
     #[serde(default)]
     pub calendar: bool,
+    /// Artifacts the server keeps (`artifacts.*`).
+    #[serde(default)]
+    pub artifacts: bool,
     /// Scheduled tasks.
     #[serde(default)]
     pub automations: bool,
@@ -5425,6 +5561,51 @@ fn default_channel_posted_alert() -> bool {
     true
 }
 
+/// What `chats.export` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChatExportFormat {
+    /// The whole chat, every branch, as the JSON Open WebUI imports.
+    #[serde(rename = "json")]
+    Json,
+    /// The branch the transcript shows, as readable Markdown.
+    #[serde(rename = "markdown")]
+    Markdown,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+/// Params for `chats.export`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportChat {
+    pub chat_id: String,
+    pub format: ChatExportFormat,
+    /// Whether a Markdown transcript has what the models wrote before their
+    /// answers. A JSON backup always does.
+    #[serde(default = "default_export_chat_thinking")]
+    pub thinking: bool,
+}
+
+fn default_export_chat_thinking() -> bool {
+    true
+}
+
+/// Reply to `chats.export`: the file to save, read from the chat's stored
+/// copy. The window asks where to save it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatExportFile {
+    /// The name the save panel suggests: the title, then a stamp.
+    pub file_name: String,
+    pub content: String,
+    pub mime_type: String,
+    /// Edits made here that have not reached the server yet are in it.
+    #[serde(default)]
+    pub has_unsynced_changes: bool,
+}
+
 /// What an Open WebUI prompt asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ChatPromptKind {
@@ -6178,6 +6359,11 @@ pub struct ChatSummary {
     pub id: String,
     /// Empty while the chat has no name; a UI then says "New Chat".
     pub title: String,
+    /// The title as it is stored, which Rename starts from, where `title`
+    /// draws it otherwise: it holds Open WebUI's markup of a picked model or
+    /// skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_title: Option<String>,
     pub updated_at_ms: i64,
     #[serde(default)]
     pub pinned: bool,
@@ -6256,6 +6442,10 @@ pub struct ChatMenuAbilities {
     /// Export as a JSON backup or a Markdown transcript.
     #[serde(default)]
     pub export: bool,
+    /// Export offers the Markdown transcript only: a chat with a Direct,
+    /// Apple or LibreChat model, which Open WebUI could not import.
+    #[serde(default)]
+    pub export_markdown_only: bool,
     /// Tags… (an Open WebUI chat the server holds).
     #[serde(default)]
     pub tags: bool,
@@ -6370,6 +6560,10 @@ pub struct ChatMessageDto {
     pub id: String,
     pub role: String,
     pub content: String,
+    /// A user's message as drawn, where `content` has markup for a picked
+    /// model or skill: with its name. Plain text; edits take `content`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_text: Option<String>,
     pub timestamp_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -6380,16 +6574,18 @@ pub struct ChatMessageDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<AnswerPresentationDto>,
     /// The links in this answer are its Open WebUI server's (the core's
-    /// `answerLinksAreOpenWebUi`): one to a channel there is asked about with
-    /// `channels.resolveLink`. In any other answer a link is a web link. A
-    /// version, and an answer being written, say it for themselves
-    /// (`ChatMessageVersionDto.openWebUiLinks`, `TurnBlocks.openWebUiLinks`).
+    /// `answerLinksAreOpenWebUi`): `channels.resolveLink` is asked about one to
+    /// a channel. A version and an answer being written say it for themselves.
     #[serde(default)]
     pub open_web_ui_links: bool,
     /// Enabled question actions in menu order (edit, copy, delete). Ignore
     /// unknown ids. Absent or empty means no actions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_actions: Option<Vec<String>>,
+    /// Who asked this question, where that was somebody else than the account:
+    /// a chat shared with replies has questions of several people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
     /// True while the daemon is still appending to `content`.
     #[serde(default)]
     pub streaming: bool,
@@ -6415,9 +6611,8 @@ pub struct ChatMessageDto {
     /// What was attached to a question, or generated with an answer.
     #[serde(default)]
     pub files: Vec<ChatFileDto>,
-    /// An assistant message, ready to draw: files, status, content,
-    /// error, code executions, sources and follow-ups, in the order
-    /// `MessageBlockKind` gives. Empty for the user's messages.
+    /// An assistant message, ready to draw, in the order `MessageBlockKind`
+    /// gives. Empty for the user's messages.
     #[serde(default)]
     pub blocks: Vec<MessageBlockDto>,
     /// An assistant message's artifacts, in order; empty for the user's
@@ -6551,9 +6746,10 @@ pub struct ChatSourceDto {
 ///
 /// By id: the renderer loads it from the daemon's `/files/{server}/{id}`,
 /// which proxies it with the server's credentials, so the window never
-/// holds one. `dataUrl` is only for old conversations whose images were
-/// stored inline; a remote URL is deliberately not carried, because an
-/// image fetched from anywhere is a tracking pixel.
+/// holds one. A picture that the chat itself holds is `inChat`, or a small
+/// one, and any of a host that names none, its `dataUrl`. A remote URL is
+/// deliberately not carried, because an image fetched from anywhere is a
+/// tracking pixel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatFileDto {
@@ -6566,6 +6762,8 @@ pub struct ChatFileDto {
     pub content_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_chat: Option<ChatPictureDto>,
     /// An Open WebUI library item (`canvas`, `artifact`, `chat` or
     /// `collection`, the core's `LibraryAttachmentKind`) rather than a
     /// file: its `name` alone, with no `id` and nothing to open.
@@ -6576,6 +6774,17 @@ pub struct ChatFileDto {
     /// `/files` route holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<ChatFileTerminalDto>,
+}
+
+/// A picture that a chat holds itself: read by its `name` from
+/// `GET /chat-pictures/{name}`, for the chat its message is in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPictureDto {
+    /// Made from what the picture is: another one has another.
+    pub name: String,
+    /// In bytes.
+    pub size: i64,
 }
 
 /// How an answer was produced, in the figures people read.
@@ -6626,6 +6835,9 @@ pub struct ChatUsageDto {
 pub struct ChatMessageVersionDto {
     pub id: String,
     pub content: String,
+    /// As `ChatMessageDto.shownText`, for an earlier version of a question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_text: Option<String>,
     pub timestamp_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -6729,6 +6941,10 @@ pub struct ChatAbilities {
     /// Desktop exports it).
     #[serde(default)]
     pub export_json_only: bool,
+    /// Export offers the Markdown transcript only: a chat with a Direct,
+    /// Apple or LibreChat model, which Open WebUI could not import.
+    #[serde(default)]
+    pub export_markdown_only: bool,
     /// Checkpoints: a Hermes chat's working-directory checkpoints, to look
     /// at and restore (`hermes.rollback.*`).
     #[serde(default)]
@@ -6812,6 +7028,11 @@ pub struct ChatAbilities {
     /// on a server with context compaction on. Refused while it answers.
     #[serde(default)]
     pub compact: bool,
+    /// Another person's chat (`ChatDetail.readOnly`) that takes this account's
+    /// messages: its message box is there. Nothing else its owner may do is
+    /// offered with it.
+    #[serde(default)]
+    pub takes_replies: bool,
 }
 
 impl Default for ChatAbilities {
@@ -6821,6 +7042,7 @@ impl Default for ChatAbilities {
             open_web_ui: Default::default(),
             export: Default::default(),
             export_json_only: Default::default(),
+            export_markdown_only: Default::default(),
             rollback: Default::default(),
             merge: Default::default(),
             branch: Default::default(),
@@ -6842,6 +7064,7 @@ impl Default for ChatAbilities {
             continue_response: Default::default(),
             run_code: Default::default(),
             compact: Default::default(),
+            takes_replies: Default::default(),
         }
     }
 }
@@ -7447,43 +7670,6 @@ pub struct ForkChat {
 #[serde(rename_all = "camelCase")]
 pub struct ChatForked {
     pub chat_id: String,
-}
-
-/// What `chats.export` writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ChatExportFormat {
-    /// The whole chat, every branch, as the JSON Open WebUI imports.
-    #[serde(rename = "json")]
-    Json,
-    /// The branch the transcript shows, as readable Markdown.
-    #[serde(rename = "markdown")]
-    Markdown,
-    /// A value this build does not know, from a newer daemon. It decodes
-    /// only: it encodes as `"unknown"`, which the daemon refuses.
-    #[serde(other, rename = "unknown")]
-    Unknown,
-}
-
-/// Params for `chats.export`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportChat {
-    pub chat_id: String,
-    pub format: ChatExportFormat,
-}
-
-/// Reply to `chats.export`: the file to save, read from the chat's stored
-/// copy. The window asks where to save it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatExportFile {
-    /// The name the save panel suggests: the title, then a stamp.
-    pub file_name: String,
-    pub content: String,
-    pub mime_type: String,
-    /// Edits made here that have not reached the server yet are in it.
-    #[serde(default)]
-    pub has_unsynced_changes: bool,
 }
 
 /// How `chats.generateTitle` ended.
@@ -8686,7 +8872,7 @@ pub enum DiagramOpKind {
     /// A path (`DiagramOpDto.path`).
     #[serde(rename = "path")]
     Path,
-    /// Text, wrapped to its box's width and drawn inside the box.
+    /// Text, its lines broken to fit its box's width, drawn inside the box.
     #[serde(rename = "text")]
     Text,
     /// A value this build does not know, from a newer daemon. It decodes
@@ -9283,6 +9469,21 @@ pub struct DirectContextLimit {
 #[serde(rename_all = "camelCase")]
 pub struct EmbedDocumentQuery {
     pub embed: EmbedDto,
+    /// Whether the page tells its content's height, for a window that shows it
+    /// at that height: it posts `{"type":"height","height":N}`, in points, to
+    /// the web view's message handler `conduitHost`, from its main frame.
+    #[serde(default)]
+    pub reports_height: bool,
+    /// Whether an HTML page is under the rule of the account's server
+    /// (`Capabilities.embedRule`), and waits while that isn't known. False only
+    /// for one in a chat that isn't that server's: a Direct connection's, an
+    /// Apple model's, Hermes's or LibreChat's.
+    #[serde(default = "default_embed_document_query_under_server_rule")]
+    pub under_server_rule: bool,
+}
+
+fn default_embed_document_query_under_server_rule() -> bool {
+    true
 }
 
 /// Reply to `embeds.document`: the page an embed is shown as, made by the
@@ -9300,6 +9501,16 @@ pub struct EmbedDocument {
     /// (`TailscaleWebViewProxyDto.pageScript`); empty when there is none.
     #[serde(default)]
     pub page_script: String,
+    /// Run this too in every frame, before the page's own scripts: what keeps a
+    /// page that may load nothing from loading, and what tells the height when
+    /// it was asked for. Empty when there is neither.
+    #[serde(default)]
+    pub frame_scripts: String,
+    /// WebKit content rules (a rule list's JSON) that let the page load
+    /// nothing: set them before it loads, and load none where they can't be
+    /// set. Null for a page that may load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_rules: Option<String>,
 }
 
 /// Params for `embeds.htmlFile`: a file's `text`, with the name and type its
@@ -13141,9 +13352,18 @@ pub struct HermesProviderPlanDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_limited_until_ms: Option<i64>,
     /// How much the chat's model draws on the plan: `free`, `low`,
-    /// `medium` or `top_tier`.
+    /// `medium` or `top_tier`. Hermes 0.23.6 and later say only `free`, and
+    /// give `usageMultiplier` for the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_level: Option<String>,
+    /// How many times as much of the plan a request on the chat's model draws
+    /// as one on `usageBasis`, as Hermes rounds it: `3×`, one decimal at most,
+    /// `<0.1×` below that. Both are given or neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_multiplier: Option<f64>,
+    /// Hermes's name for the model `usageMultiplier` is against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_basis: Option<String>,
 }
 
 /// Params for `hermes.context.compact`: summarize the chat's older
@@ -14086,6 +14306,9 @@ pub struct LibreChatSignInResult {
     /// For `LibreChatSignInOutcome.needsHttps`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub https_address: Option<String>,
+    /// With `LibreChatSignInOutcome.blockedByActiveReply`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaving: Option<AccountLeaving>,
 }
 
 /// Params for `librechat.composer`.
@@ -16068,15 +16291,17 @@ pub struct PasswordChangeResult {
     pub failure: Option<String>,
 }
 
-/// Params for `profile.signOutAll`: signs out of every saved Open WebUI
-/// account (the phone's "Sign Out of All Accounts"), each as Sign Out signs
-/// out of one: its chats on this computer go with it. Direct and Hermes
-/// connections stay; Settings › Data › Clear Local Data removes those too.
+/// Params for `profile.signOutAll`: signs out of every saved Open WebUI and
+/// LibreChat account, each as Sign Out signs out of one: its chats and notes on
+/// this computer go with it, also those its server never got
+/// (`accounts.keptOnlyHere`). Chats with Direct connections, Apple's models and
+/// Hermes stay, and so do the Direct and Hermes connections; Settings › Data ›
+/// Clear Local Data removes what of those is on this computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SignOutAll {
     /// Stops an answer being written, which otherwise refuses the sign-out
-    /// (`blockedByActiveReply`).
+    /// before any account is gone (`blockedByActiveReply`).
     #[serde(default)]
     pub force: bool,
 }
@@ -16470,9 +16695,13 @@ pub struct KeptDraftFile {
 #[serde(rename_all = "camelCase")]
 pub struct QueuedDraftDto {
     pub id: String,
-    /// The text as it will be sent (mentions in Open WebUI's wire format, for
-    /// a model on its server).
+    /// The text, with the names picked in it in Open WebUI's wire format. As
+    /// it goes out, it is written for the model it goes to.
     pub text: String,
+    /// `text` as the queue draws it, where that is not `text`
+    /// (`ChatMessageDto.shownText`), and as its editor shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_text: Option<String>,
     #[serde(default)]
     pub files: Vec<ChatFileDto>,
     #[serde(default)]
@@ -16731,7 +16960,8 @@ pub struct QueueFileRef {
     pub key: String,
 }
 
-/// Params for `queue.edit`.
+/// Params for `queue.edit`: `text` is what became of `QueuedDraftDto.shownText`.
+/// Each picked name it left alone stays one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEdit {
@@ -17177,6 +17407,11 @@ pub struct ServerStatus {
     /// always` when the server is set to Always use Tailscale.
     #[serde(default)]
     pub error_args: BTreeMap<String, String>,
+    /// A sign-in proxy answered in the server's place (`reachability` is
+    /// `notOpenWebUi` then). For an account being added, its sign-in goes
+    /// first: what that captures goes to `auth.completeExternal`.
+    #[serde(default)]
+    pub behind_proxy: bool,
 }
 
 fn default_server_status_reachability() -> ServerReachability {
@@ -20256,6 +20491,14 @@ pub struct SendTurn {
     /// draft stays as it is.
     #[serde(default)]
     pub from_draft: bool,
+    /// The model picked by hand in the message box this message comes from,
+    /// where it starts a chat: that chat goes on with it, whatever model this one
+    /// message, or its comparison, goes to. Empty when none was picked in that
+    /// box, as in Quick Ask or on a folder's page: a pick that waits in New Chat
+    /// stays there. Null for a caller that doesn't say: New Chat's pick goes to
+    /// the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<String>,
     /// In a temporary chat, a turn on a model that runs elsewhere than the one
     /// asked last is refused (`conflict`, `earlierMessagesNotSent`), writing
     /// nothing: everything said in the chat would go to the account's server, or
@@ -20340,6 +20583,10 @@ pub struct RegenerateTurn {
     pub code_interpreter: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_ids: Option<Vec<String>>,
+    /// As `SendTurn.earlierMessages`: the same refusal, the same question, and
+    /// the yes to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier_messages: Option<String>,
 }
 
 /// Params for `turns.rate`: a thumb up or down on an answer.
@@ -22615,6 +22862,18 @@ pub mod methods {
         const NAME: &'static str = "accounts.signOut";
         type Params = super::AccountSignOut;
         type Result = super::AccountChangeResult;
+    }
+
+    /// What signing out deletes that no server has (`KeptOnlyHereDto`).
+    ///
+    /// `accounts.keptOnlyHere`: KeptOnlyHereQuery -> KeptOnlyHereDto.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct AccountsKeptOnlyHere;
+
+    impl RpcMethod for AccountsKeptOnlyHere {
+        const NAME: &'static str = "accounts.keptOnlyHere";
+        type Params = super::KeptOnlyHereQuery;
+        type Result = super::KeptOnlyHereDto;
     }
 
     /// Edits the server an account is on: name, address, TLS and headers.
@@ -25892,6 +26151,26 @@ pub mod methods {
         const NAME: &'static str = "embeds.visualizationLibrary";
         type Params = super::VisualizationLibraryQuery;
         type Result = super::VisualizationLibrarySource;
+    }
+
+    /// `artifacts.list`: ArtifactListQuery -> ArtifactList.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct ArtifactsList;
+
+    impl RpcMethod for ArtifactsList {
+        const NAME: &'static str = "artifacts.list";
+        type Params = super::ArtifactListQuery;
+        type Result = super::ArtifactList;
+    }
+
+    /// `artifacts.delete`: ArtifactRef -> ArtifactList.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct ArtifactsDelete;
+
+    impl RpcMethod for ArtifactsDelete {
+        const NAME: &'static str = "artifacts.delete";
+        type Params = super::ArtifactRef;
+        type Result = super::ArtifactList;
     }
 
     /// A diagram's scene (`DiagramSceneDto`), with the engine the phone's
@@ -29252,6 +29531,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("AccountChangeResult"),
     },
     MethodSpec {
+        name: "accounts.keptOnlyHere",
+        params: Some("KeptOnlyHereQuery"),
+        result: Some("KeptOnlyHereDto"),
+    },
+    MethodSpec {
         name: "servers.update",
         params: Some("ServerDraft"),
         result: Some("ServerSummary"),
@@ -30550,6 +30834,16 @@ pub const METHODS: &[MethodSpec] = &[
         name: "embeds.visualizationLibrary",
         params: Some("VisualizationLibraryQuery"),
         result: Some("VisualizationLibrarySource"),
+    },
+    MethodSpec {
+        name: "artifacts.list",
+        params: Some("ArtifactListQuery"),
+        result: Some("ArtifactList"),
+    },
+    MethodSpec {
+        name: "artifacts.delete",
+        params: Some("ArtifactRef"),
+        result: Some("ArtifactList"),
     },
     MethodSpec {
         name: "diagrams.render",
@@ -32967,6 +33261,7 @@ pub mod conformance {
         "AccessState",
         "AccountChangeRef",
         "AccountChangeResult",
+        "AccountLeaving",
         "AccountList",
         "AccountRef",
         "AccountSecurityDto",
@@ -33054,8 +33349,11 @@ pub mod conformance {
         "ArtifactDocument",
         "ArtifactDocumentQuery",
         "ArtifactDto",
+        "ArtifactList",
+        "ArtifactListQuery",
         "ArtifactPageAnswer",
         "ArtifactPageMessage",
+        "ArtifactRef",
         "AttachmentAvailability",
         "AttachmentRouteDto",
         "AuthSnapshot",
@@ -33167,6 +33465,7 @@ pub mod conformance {
         "ChatMessageDto",
         "ChatMessageVersionDto",
         "ChatOlderResult",
+        "ChatPictureDto",
         "ChatPromptAnswer",
         "ChatPromptAnswerItem",
         "ChatPromptDecision",
@@ -33455,6 +33754,8 @@ pub mod conformance {
         "InterfaceSettingsDto",
         "InterfaceSettingsPatch",
         "KeptDraftFile",
+        "KeptOnlyHereDto",
+        "KeptOnlyHereQuery",
         "KnowledgeList",
         "KnowledgeQuery",
         "KnowledgeSummary",
@@ -33632,6 +33933,7 @@ pub mod conformance {
         "RouteRemap",
         "RpcError",
         "RunCode",
+        "SavedArtifactDto",
         "SavedCredentialsResult",
         "SectionGroupDto",
         "SelectModel",
@@ -33873,6 +34175,7 @@ pub mod conformance {
             "AccessState" => roundtrip::<super::AccessState>(json),
             "AccountChangeRef" => roundtrip::<super::AccountChangeRef>(json),
             "AccountChangeResult" => roundtrip::<super::AccountChangeResult>(json),
+            "AccountLeaving" => roundtrip::<super::AccountLeaving>(json),
             "AccountList" => roundtrip::<super::AccountList>(json),
             "AccountRef" => roundtrip::<super::AccountRef>(json),
             "AccountSecurityDto" => roundtrip::<super::AccountSecurityDto>(json),
@@ -33964,8 +34267,11 @@ pub mod conformance {
             "ArtifactDocument" => roundtrip::<super::ArtifactDocument>(json),
             "ArtifactDocumentQuery" => roundtrip::<super::ArtifactDocumentQuery>(json),
             "ArtifactDto" => roundtrip::<super::ArtifactDto>(json),
+            "ArtifactList" => roundtrip::<super::ArtifactList>(json),
+            "ArtifactListQuery" => roundtrip::<super::ArtifactListQuery>(json),
             "ArtifactPageAnswer" => roundtrip::<super::ArtifactPageAnswer>(json),
             "ArtifactPageMessage" => roundtrip::<super::ArtifactPageMessage>(json),
+            "ArtifactRef" => roundtrip::<super::ArtifactRef>(json),
             "AttachmentAvailability" => roundtrip::<super::AttachmentAvailability>(json),
             "AttachmentRouteDto" => roundtrip::<super::AttachmentRouteDto>(json),
             "AuthSnapshot" => roundtrip::<super::AuthSnapshot>(json),
@@ -34077,6 +34383,7 @@ pub mod conformance {
             "ChatMessageDto" => roundtrip::<super::ChatMessageDto>(json),
             "ChatMessageVersionDto" => roundtrip::<super::ChatMessageVersionDto>(json),
             "ChatOlderResult" => roundtrip::<super::ChatOlderResult>(json),
+            "ChatPictureDto" => roundtrip::<super::ChatPictureDto>(json),
             "ChatPromptAnswer" => roundtrip::<super::ChatPromptAnswer>(json),
             "ChatPromptAnswerItem" => roundtrip::<super::ChatPromptAnswerItem>(json),
             "ChatPromptDecision" => roundtrip::<super::ChatPromptDecision>(json),
@@ -34369,6 +34676,8 @@ pub mod conformance {
             "InterfaceSettingsDto" => roundtrip::<super::InterfaceSettingsDto>(json),
             "InterfaceSettingsPatch" => roundtrip::<super::InterfaceSettingsPatch>(json),
             "KeptDraftFile" => roundtrip::<super::KeptDraftFile>(json),
+            "KeptOnlyHereDto" => roundtrip::<super::KeptOnlyHereDto>(json),
+            "KeptOnlyHereQuery" => roundtrip::<super::KeptOnlyHereQuery>(json),
             "KnowledgeList" => roundtrip::<super::KnowledgeList>(json),
             "KnowledgeQuery" => roundtrip::<super::KnowledgeQuery>(json),
             "KnowledgeSummary" => roundtrip::<super::KnowledgeSummary>(json),
@@ -34550,6 +34859,7 @@ pub mod conformance {
             "RouteRemap" => roundtrip::<super::RouteRemap>(json),
             "RpcError" => roundtrip::<crate::RpcError>(json),
             "RunCode" => roundtrip::<super::RunCode>(json),
+            "SavedArtifactDto" => roundtrip::<super::SavedArtifactDto>(json),
             "SavedCredentialsResult" => roundtrip::<super::SavedCredentialsResult>(json),
             "SectionGroupDto" => roundtrip::<super::SectionGroupDto>(json),
             "SelectModel" => roundtrip::<super::SelectModel>(json),
@@ -34795,7 +35105,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xd82194a89a74, // dto AccessRef
     0x0cbe958e6070, // dto AccessState
     0x38687c4836d7, // dto AccountChangeRef
-    0x2d334161a660, // dto AccountChangeResult
+    0xa6ae5071bfbe, // dto AccountChangeResult
+    0x9a0fb714e224, // dto AccountLeaving
     0xdcad0105f01e, // dto AccountList
     0xee3fa8323be5, // dto AccountRef
     0x3f417d25611d, // dto AccountSecurityDto
@@ -34883,8 +35194,11 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xb4f9f3c6199b, // dto ArtifactDocument
     0x5dc60b6692b1, // dto ArtifactDocumentQuery
     0xbac2f952ad73, // dto ArtifactDto
+    0x755a52f3a616, // dto ArtifactList
+    0xb6966527b363, // dto ArtifactListQuery
     0x289905de1db2, // dto ArtifactPageAnswer
     0x9800219f642e, // dto ArtifactPageMessage
+    0xf8f13dbaa00b, // dto ArtifactRef
     0xcc44de578d52, // dto AttachmentAvailability
     0x3d495fb98a69, // dto AttachmentRouteDto
     0x6a1bf41088e1, // dto AuthSnapshot
@@ -34935,7 +35249,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x5347c96dd772, // dto CallState
     0x7ba30e87b971, // dto CallStopWork
     0x6229e530c27d, // dto CancelledResult
-    0xeb304071343e, // dto Capabilities
+    0xfebde00ef634, // dto Capabilities
     0x233aec468f67, // dto ChangedFileDto
     0xcd595ee19c5b, // dto ChannelAppAction
     0x3392a0668035, // dto ChannelAppActionDto
@@ -34978,7 +35292,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xab22fc01d0c4, // dto ChannelTyping
     0xc8864559b582, // dto ChannelTypingUsers
     0x8219208b22be, // dto ChannelUser
-    0x1a7168a42986, // dto ChatAbilities
+    0x243ba0b41570, // dto ChatAbilities
     0x2ee814e793ca, // dto ChatChangeRefused
     0x99fdf8c7f301, // dto ChatCompacted
     0xea0d36c628ae, // dto ChatCurrent
@@ -34988,14 +35302,15 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x181330a97e4f, // dto ChatElicitationFieldDto
     0xdb92df149098, // dto ChatElicitationValueDto
     0xd186d05b2f2f, // dto ChatExportFile
-    0x57c733a6d73b, // dto ChatFileDto
+    0x4d269d09f75d, // dto ChatFileDto
     0xffa4223b7f3e, // dto ChatFileTerminalDto
     0x115cd2bbfcba, // dto ChatForked
     0xa362ec6f1e1a, // dto ChatList
-    0xa2d7dab0204b, // dto ChatMenuAbilities
-    0x79b8889b4584, // dto ChatMessageDto
-    0xb93e4334f7fe, // dto ChatMessageVersionDto
+    0x7bfaabf4cc08, // dto ChatMenuAbilities
+    0x85264bbf4e94, // dto ChatMessageDto
+    0xc481f948f081, // dto ChatMessageVersionDto
     0x7ed9e5f85103, // dto ChatOlderResult
+    0x65489d1927aa, // dto ChatPictureDto
     0x2b48781db083, // dto ChatPromptAnswer
     0x7eb2e271c557, // dto ChatPromptAnswerItem
     0x54727b11d9f6, // dto ChatPromptDecision
@@ -35019,7 +35334,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x48a806dbab68, // dto ChatSettingsState
     0x31887429d9a6, // dto ChatShare
     0x8e672e524011, // dto ChatSourceDto
-    0x0519f73e5ff3, // dto ChatSummary
+    0x6fddef693b1d, // dto ChatSummary
     0x2bf6fecc4cb7, // dto ChatSystemPrompt
     0x3661b9d7d6f5, // dto ChatTagEdit
     0x5a753d68e806, // dto ChatTaskDto
@@ -35090,12 +35405,12 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x41160ffc543a, // dto DraftSave
     0x4f31b4c1d990, // dto EditAnswer
     0x0756721a2cf9, // dto EditTurn
-    0xd7f9d2c2fc75, // dto EmbedDocument
-    0x4654565a69cc, // dto EmbedDocumentQuery
+    0xc70120777e51, // dto EmbedDocument
+    0xd8d08bed1850, // dto EmbedDocumentQuery
     0x3dd687c2c911, // dto EmbedDto
     0x40d5acceca78, // dto EventEnvelope
     0xe40540ba1423, // dto EventSubscription
-    0x8d2ae13c3d56, // dto ExportChat
+    0x8fcc45e5c2b4, // dto ExportChat
     0x62f848522534, // dto ExternalAuthCompletion
     0x4ebd93d6c606, // dto FetchUrl
     0x56e3925128c9, // dto FetchedUrl
@@ -35213,7 +35528,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x21a81f657dfd, // dto HermesProcessKill
     0xebab55fa6f7c, // dto HermesProcessRef
     0x0f8aba4dc58a, // dto HermesProfiles
-    0x97d1bb22b371, // dto HermesProviderPlanDto
+    0xd92deb9658df, // dto HermesProviderPlanDto
     0xbe122f9cfb5f, // dto HermesQueueResult
     0x0b200e788230, // dto HermesQueuedTurnDto
     0x9f9313ae485d, // dto HermesQueuedTurnEdit
@@ -35284,6 +35599,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x61ad289f6474, // dto InterfaceSettingsDto
     0x0445bc04a14e, // dto InterfaceSettingsPatch
     0x13f9518a7a4b, // dto KeptDraftFile
+    0x1816ef598233, // dto KeptOnlyHereDto
+    0xedf5c4f94a29, // dto KeptOnlyHereQuery
     0x6464f5a92cc9, // dto KnowledgeList
     0xd04cdfd85c65, // dto KnowledgeQuery
     0xe9fd47c7e746, // dto KnowledgeSummary
@@ -35303,7 +35620,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xccd0c69f053b, // dto LibreChatSetRouting
     0x0659d43128a8, // dto LibreChatSetRoutingResult
     0x6ebb1fd833f1, // dto LibreChatSignIn
-    0xff1fd8d11a7a, // dto LibreChatSignInResult
+    0x4452cbf60de9, // dto LibreChatSignInResult
     0x0b545042b904, // dto LibreChatSsoCompletion
     0xb3117515a1a8, // dto LibreChatSsoPlan
     0xdc3299787ba3, // dto LibreChatSsoProviderDto
@@ -35429,7 +35746,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x7b6026350f3f, // dto QueueState
     0x03f13ed876a7, // dto QueuedAttachmentDto
     0xd59c8cb38b73, // dto QueuedCompletionDto
-    0xc795824d4c57, // dto QueuedDraftDto
+    0x282c9b4a8ff8, // dto QueuedDraftDto
     0xa1448fc55b17, // dto QueuedTurnRef
     0xbf6b28a7f085, // dto QuickPillOption
     0xdc46bd46d326, // dto QuickPillOptions
@@ -35447,7 +35764,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x0440612bc335, // dto RecordingTarget
     0x576750058bb8, // dto RecordingTranscribe
     0x15b55aa3d42c, // dto RefreshModels
-    0xb50467801fdd, // dto RegenerateTurn
+    0x090d4b83494e, // dto RegenerateTurn
     0xfdef94f13920, // dto ReleaseNoteBullet
     0x9dee014747c9, // dto ReleaseNoteDto
     0xb5e9af863876, // dto ReleaseNotesQuery
@@ -35461,10 +35778,11 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x1f11415407b6, // dto RouteRemap
     0x73e6d5358f00, // dto RpcError
     0x57d6f4965970, // dto RunCode
+    0x8e06e16619ce, // dto SavedArtifactDto
     0xc5494f0a7df8, // dto SavedCredentialsResult
     0xddf54be14e5a, // dto SectionGroupDto
     0xee8a5854cb31, // dto SelectModel
-    0xe6a38485dc61, // dto SendTurn
+    0x42a5cb0c6d09, // dto SendTurn
     0x2a2d9cd491b2, // dto SendTurnAccepted
     0x4900cda6eef7, // dto ServerAddressCheckRequest
     0x09ebcc6e94ef, // dto ServerAddressCheckResult
@@ -35484,7 +35802,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x185c5f308f1f, // dto ServerHttpsOfferRequest
     0x4dd05af60b7d, // dto ServerRef
     0x9783b750a5cc, // dto ServerSaidDto
-    0xc658b646802c, // dto ServerStatus
+    0x933376c30d27, // dto ServerStatus
     0x127930320db4, // dto ServerSummary
     0x811b8fabe2bc, // dto ServerUseHttpsRequest
     0x52d8c5a35582, // dto ServerVersionRef
@@ -35884,6 +36202,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x382d7a73958d, // method access.set
     0xd6a04fe10cca, // method accounts.add
     0x12cae14e1677, // method accounts.cancelAdd
+    0x8ae75c677fbc, // method accounts.keptOnlyHere
     0x62e4f7778fb2, // method accounts.list
     0xdf4a911535b6, // method accounts.remove
     0x90cf39e2c962, // method accounts.signOut
@@ -35919,6 +36238,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xaa0e7b1658d6, // method apple.refresh
     0xeb4d77ead32d, // method apple.report
     0x6826af160d50, // method apple.status
+    0xb99151806ac3, // method artifacts.delete
+    0x444bda96866f, // method artifacts.list
     0xa060b804bb1d, // method auth.beginWebSignIn
     0xef1c46e89101, // method auth.cancelWebSignIn
     0x2094065bc428, // method auth.completeExternal
@@ -36525,6 +36846,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x615d48520d99, // name ConduitEvents.voiceChanged
     0xedde06183e6e, // name ConduitEvents.workspaceChanged
     0xd5bc3dca9e5e, // name ConduitFeatures.turnDeltaAppend
+    0xe4f605d23ad0, // name ConduitHttpRoutes.chatPictures
     0x4724d0fdf55d, // name ConduitHttpRoutes.directFiles
     0x5c237e737db4, // name ConduitHttpRoutes.draftFiles
     0x33b29dd7a96a, // name ConduitHttpRoutes.hermesFiles
@@ -36540,6 +36862,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x69bbe6ce4b50, // name ConduitMethods.accessSet
     0xda46adcb10aa, // name ConduitMethods.accountsAdd
     0x98e6387113f3, // name ConduitMethods.accountsCancelAdd
+    0x9828e476f001, // name ConduitMethods.accountsKeptOnlyHere
     0xa10f9982e8a7, // name ConduitMethods.accountsList
     0x95ce9abff397, // name ConduitMethods.accountsPrefix
     0x1d780699416a, // name ConduitMethods.accountsRemove
@@ -36578,6 +36901,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xdf2d62ccddec, // name ConduitMethods.appleRefresh
     0xda318ca9d31f, // name ConduitMethods.appleReport
     0x394b1234dfbf, // name ConduitMethods.appleStatus
+    0x9b8fbf202d62, // name ConduitMethods.artifactsDelete
+    0xc3c3145aca41, // name ConduitMethods.artifactsList
     0x078e3f25d1f9, // name ConduitMethods.authBeginWebSignIn
     0x012cf5c57461, // name ConduitMethods.authCancelWebSignIn
     0xf15a1ecf3b40, // name ConduitMethods.authCompleteExternal

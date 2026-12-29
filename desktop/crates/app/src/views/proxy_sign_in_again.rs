@@ -15,7 +15,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, AsyncWindowContext, Context, Div, Entity, Task, WeakEntity, Window};
 
 use crate::l10n::ActiveL10n as _;
-use crate::shell::sso::{SsoOutcome, run_proxy_sso};
+use crate::shell::sheet::SheetSpec;
+use crate::shell::sso::{SsoOutcome, proxy_sign_in, run_proxy_sso};
 use crate::stores::Stores;
 use crate::stores::rpc::Rpc;
 use crate::views::status::notice_banner;
@@ -175,6 +176,85 @@ impl ProxySignInAgain {
     }
 }
 
+/// The way through a proxy that asks for its sign-in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Way {
+    /// Its page, where the account signed in before.
+    Again,
+    /// Its page, for one put in front of the server since the account was added.
+    First,
+    /// A custom header, where its page has no window.
+    Header,
+}
+
+impl Way {
+    /// The one for the account in use.
+    pub fn now(cx: &App) -> Self {
+        let state = cx.try_global::<crate::AppState>();
+        let auth = state.and_then(|s| s.stores.session.read(cx).auth.as_ref());
+        Self::of(auth, cx)
+    }
+
+    fn of(auth: Option<&AuthSnapshot>, cx: &App) -> Self {
+        if !proxy_sign_in::has_window(proxy_sign_in::os(cx)) {
+            Self::Header
+        } else if auth.is_none_or(|a| a.can_renew_proxy) {
+            Self::Again
+        } else {
+            Self::First
+        }
+    }
+
+    /// What is said while the proxy asks.
+    pub fn asks(self, l10n: &crate::l10n::L10n) -> String {
+        match self {
+            Self::Again => l10n.proxy_sign_in_ended(),
+            Self::First => l10n.proxy_auth_required(),
+            Self::Header => l10n.desktop_proxy_needs_header(),
+        }
+    }
+
+    /// The button beside it.
+    pub fn button(self, l10n: &crate::l10n::L10n) -> String {
+        match self {
+            Self::Again => l10n.proxy_auth_sign_in_again(),
+            Self::First => l10n.authenticate_through_proxy(),
+            Self::Header => l10n.desktop_server_settings_ellipsis(),
+        }
+    }
+}
+
+/// Asks whether to go to the page of the proxy that a server's address leads to.
+pub fn question(l10n: &crate::l10n::L10n) -> SheetSpec {
+    SheetSpec::new(
+        l10n.proxy_auth_required(),
+        l10n.proxy_auth_required_description(),
+        l10n.authenticate_through_proxy(),
+        l10n.cancel(),
+    )
+}
+
+/// Settings on the server of the account in use, whose addresses carry the
+/// custom headers.
+pub fn open_server_settings(cx: &mut App) {
+    // Once the window the click was in is free again.
+    cx.defer(|cx| {
+        let Some(server) = cx.try_global::<crate::AppState>().and_then(|state| {
+            let accounts = state.stores.accounts.read(cx);
+            accounts.active().map(|a| a.server_id.clone())
+        }) else {
+            return;
+        };
+        crate::open_settings(Some(crate::views::settings::Tab::Accounts), cx);
+        let Some((handle, view)) = cx.global::<crate::AppState>().settings_window.clone() else {
+            return;
+        };
+        let _ = handle.update(cx, |_, window, cx| {
+            view.update(cx, |v, cx| v.open_server(&server, window, cx));
+        });
+    });
+}
+
 /// Sign In to Proxy Again, asked for in a chat, Quick Ask's too: the main
 /// window's, which says how it went: shown first where it was closed, or never
 /// opened at a hidden start.
@@ -204,30 +284,32 @@ pub fn banner(view: &Entity<ProxySignInAgain>, cx: &App) -> Option<Div> {
         return None;
     }
     let l10n = cx.l10n();
-    let busy = s.trying.is_some();
-    let button = Button::new(
-        "proxy-sign-in-again",
-        if busy {
+    let way = Way::of(s.stores.session.read(cx).auth.as_ref(), cx);
+    let (text, button) = if way == Way::Header {
+        let button = Button::new("proxy-server-settings", way.button(l10n))
+            .on_click(Rc::new(|_, _, cx| open_server_settings(cx)));
+        (way.asks(l10n), button)
+    } else {
+        let busy = s.trying.is_some();
+        let label = if busy {
             l10n.desktop_signing_in()
         } else {
-            l10n.proxy_auth_sign_in_again()
-        },
-    )
-    .ghost()
-    .disabled(busy)
-    .on_click(Rc::new({
+            way.button(l10n)
+        };
         let view = view.clone();
-        move |_, window, cx| view.update(cx, |s, cx| s.sign_in(window, cx))
-    }));
-    let text = s
-        .failed
-        .clone()
-        .unwrap_or_else(|| l10n.proxy_sign_in_ended());
+        let button = Button::new("proxy-sign-in-again", label)
+            .disabled(busy)
+            .on_click(Rc::new(move |_, window, cx| {
+                view.update(cx, |s, cx| s.sign_in(window, cx))
+            }));
+        let text = s.failed.clone().unwrap_or_else(|| way.asks(l10n));
+        (text, button)
+    };
     Some(notice_banner(
         "proxy-sign-in-banner",
         icon(IconName::TriangleAlert, 14., cx.conduit().roles.warning),
         text.into(),
-        Some(button.into_any_element()),
+        Some(button.ghost().into_any_element()),
         cx,
     ))
 }
@@ -240,6 +322,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::keymap::KeyOs;
     use crate::stores::accounts::tests::{account, list};
     use crate::stores::rpc::fake::FakeDaemon;
     use crate::stores::session::Route;
@@ -326,6 +409,73 @@ mod tests {
         let sent = daemon.calls::<methods::AuthRenewProxy>();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[1]["account"], "a");
+    }
+
+    /// Where the proxy's page has no window, no sign-in is offered: the banner
+    /// and the Connection Issue page say what gets through, and lead to the
+    /// server's settings, which carry it.
+    #[gpui_kit::test]
+    fn without_a_window_the_servers_settings_are_offered(cx: &mut TestAppContext) {
+        use crate::views::connection_issue::ConnectionIssueView;
+        use crate::views::settings::server_sheet::ServerSheet;
+
+        struct Shown(Entity<ProxySignInAgain>, Entity<ConnectionIssueView>);
+        impl Render for Shown {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                gpui_kit::div()
+                    .children(banner(&self.0, cx))
+                    .child(self.1.clone())
+            }
+        }
+
+        let daemon = crate::views::main_window::chat_menu_tests::chats();
+        daemon.returns::<methods::ServersAddressesList>(
+            serde_json::from_value(json!({
+                "serverId": "srv", "name": "Harbour", "removable": true,
+                "addresses": [{"id": "e1", "url": "https://harbour.example", "inUse": true}],
+            }))
+            .unwrap(),
+        );
+        let (stores, _, vcx) =
+            crate::views::main_window::chat_menu_tests::bench_on_a_chat(&daemon, cx);
+        stores.session.update(vcx, |s, cx| {
+            s.auth = Some(snapshot(true));
+            cx.notify();
+        });
+        let mut cx = vcx.cx.clone();
+        let s = stores.clone();
+        let (_, vcx) = cx.add_window_view(move |window, cx| {
+            let again = cx.new(|cx| ProxySignInAgain::new(s.clone(), cx));
+            Shown(again, cx.new(|cx| ConnectionIssueView::new(s, window, cx)))
+        });
+        let l10n = vcx.update(|_, cx| cx.l10n().clone());
+        let buttons = |vcx: &mut gpui_kit::VisualTestContext, label: &str| {
+            let nodes = crate::views::test_nodes(vcx);
+            let of = |(role, name): &&(String, String)| role == "Button" && name == label;
+            nodes.iter().filter(of).count()
+        };
+        let sign_in = l10n.proxy_auth_sign_in_again();
+        let settings = l10n.desktop_server_settings_ellipsis();
+        assert_eq!((buttons(vcx, &sign_in), buttons(vcx, &settings)), (2, 0));
+        // One put in front of the server since is no sign-in to make again.
+        let renewable = |vcx: &mut gpui_kit::VisualTestContext, yes: bool| {
+            stores.session.update(vcx, |s, cx| {
+                s.auth.as_mut().unwrap().can_renew_proxy = yes;
+                cx.notify();
+            });
+        };
+        renewable(vcx, false);
+        let authenticate = l10n.authenticate_through_proxy();
+        let shown = (buttons(vcx, &sign_in), buttons(vcx, &authenticate));
+        assert_eq!(shown, (0, 1));
+        renewable(vcx, true);
+        vcx.update(|_, cx| cx.set_global(proxy_sign_in::SignInOs(KeyOs::Linux)));
+        assert_eq!((buttons(vcx, &sign_in), buttons(vcx, &settings)), (0, 2));
+
+        vcx.update(|_, cx| open_server_settings(cx));
+        vcx.run_until_parked();
+        let sheet = vcx.update(|_, cx| crate::views::sheet::current::<ServerSheet>(cx));
+        assert!(sheet.is_some(), "the server's sheet is open");
     }
 
     /// Quick Ask's card offers the sign-in too, and stays when the main window

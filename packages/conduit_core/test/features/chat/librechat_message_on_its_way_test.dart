@@ -11,9 +11,12 @@ import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/features/chat/composer/composer_draft_context.dart';
+import 'package:conduit_core/features/chat/composer/left_in_box.dart';
 import 'package:conduit_core/features/chat/composer/sent_messages.dart';
 import 'package:conduit_core/features/chat/composer/stored_composer_item.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
+import 'package:conduit_core/features/chat/services/chat_message_actions.dart';
+import 'package:conduit_core/features/chat/services/chat_draft_queue.dart';
 import 'package:conduit_core/features/chat/services/historical_message_regeneration.dart';
 import 'package:conduit_core/features/librechat/models/librechat_server.dart';
 import 'package:conduit_core/features/librechat/models/librechat_server_info.dart';
@@ -25,6 +28,7 @@ import 'package:conduit_core/features/librechat/services/librechat_provenance.da
 import 'package:conduit_core/features/librechat/services/librechat_stream_client.dart';
 import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/models/conversation.dart';
+import 'package:conduit_core/models/model.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
 import 'package:conduit_core/ports/key_value_store.dart';
 import 'package:conduit_core/ports/secure_key_value_store.dart';
@@ -94,6 +98,7 @@ final class _Device {
         ),
         directLocalDatabaseProvider.overrideWithValue(direct),
         isOnlineProvider.overrideWithValue(true),
+        libreChatStopFallbackProvider.overrideWithValue(Duration.zero),
         activeConversationProvider.overrideWith(_Active.new),
         isAuthenticatedProvider2.overrideWithValue(false),
         reviewerModeProvider.overrideWithValue(false),
@@ -259,6 +264,14 @@ final class _Device {
     await context.store!.save(context.scope, context.chatId, words);
     await context.store!.save(context.scope, context.chatId, '');
     await durableSend(app, words, null);
+  }
+
+  Future<void> untilTold(String words) {
+    final told = Completer<void>();
+    final listening = app.listen(streamingContentProvider, (_, said) {
+      if (!told.isCompleted && (said?.contains(words) ?? false)) told.complete();
+    }, fireImmediately: true);
+    return told.future.whenComplete(listening.close);
   }
 
   Future<void> untilAsked(int times) => _until(() => asked == times);
@@ -564,6 +577,44 @@ void main() {
     check(await device.draft()).contains('Which knot?');
   });
 
+  test('what the message box kept of one that failed is out of it once that was '
+      'answered', () async {
+    device.chat.startAnswers.add(
+      (_) => FakeLibreChatResponse.json({'message': 'No.'}, statusCode: 403),
+    );
+    await check(device.press('Which knot?')).throws<Object>();
+    final sent = device.app
+        .read(chatMessagesProvider)
+        .firstWhere((message) => message.role == 'user');
+    var takes = 0;
+    device.app.read(leftInBoxProvider).left(sent.id, () => takes++);
+    void again() => unawaited(
+      regenerateHistoricalMessageById(
+        device.app,
+        device.app.read(chatMessagesProvider).last.id,
+      ).catchError((Object _) {}),
+    );
+    // Left there by an answer before.
+    device.app.read(streamingContentProvider.notifier).set('A reef knot.');
+    again();
+    await device.untilStreamed();
+    check(takes).equals(0);
+    await device.app.read(stopGenerationSettledProvider)();
+    await device.untilQuiet();
+    check(
+      device.app.read(chatMessagesProvider).last,
+    ).has((message) => message.error, 'error').isNull();
+    check(takes, because: 'stopped before its first word').equals(0);
+
+    again();
+    await device._until(() => device.chat.streams.length == 2);
+    device.chat
+      ..created('u-1', 'Which knot?')
+      ..text('a-1', 'A bowline.');
+    await device.untilTold('A bowline.');
+    check(takes).equals(1);
+  });
+
   test('sent once more from the chat it failed in, it is that one', () async {
     await device.onTheServer('kites', ['Shall we fly?', 'Yes.']);
     await device.open('kites');
@@ -592,6 +643,242 @@ void main() {
 
     check(device.asked).equals(2);
     check(await device.draft()).isEmpty();
+  });
+
+  test('an edited message is in its chat\'s message box, once', () async {
+    await device.onTheServer('kites', ['Shall we fly?', 'Yes.']);
+    await device.open('kites');
+    final arrived = Completer<void>();
+    device.fake.beforeAnswer = (request) {
+      if (!_isMessage(request)) return Future<void>.value();
+      arrived.complete();
+      return silence.future;
+    };
+    resendEditedUserMessage(
+      device.app,
+      messageId: device.app.read(chatMessagesProvider).first.id,
+      newText: 'Shall we row?',
+    ).ignore();
+    await arrived.future;
+    await device.box.store!.flush();
+
+    await device.startAgain();
+    await device.open('kites');
+
+    final draft = await device.draft();
+    check('Shall we row?'.allMatches(draft)).length.equals(1);
+  });
+
+  // What waits goes out as one message, whose words are those of all.
+  for (final (how, then, back) in <(String, String, bool)>[
+    ('while they wait', 'waits', true),
+    ('as they go out, and nobody knows whether they came', 'unheard', true),
+    ('as they go out, and the server has them', 'arrived', false),
+    ('once the server took them', 'taken', false),
+    ('after the server refused them', 'refused', true),
+    ('after they were refused before they went out', 'kept', true),
+  ]) {
+    test('messages that waited, the app ended $how: ${back ? 'in the message '
+                  'box, once' : 'in the chat alone'}', () async {
+      await device.onTheServer('kites', ['Shall we fly?', 'Yes.']);
+      await device.open('kites');
+      device.app.listen(activeChatDraftQueueProvider, (_, _) {});
+      unawaited(durableSend(device.app, 'Which knot?', null));
+      await device.untilStreamed();
+      device.chat
+        ..created('kites-2', 'Which knot?', parent: 'kites-1')
+        ..text('kites-3', 'A bowline.');
+      final queue = device.app.read(chatDraftQueueProvider.notifier);
+      queue
+        ..enqueue('Who brings the rope?')
+        ..enqueue('And the tail?');
+      const all = 'Who brings the rope?\n\nAnd the tail?';
+      const asked = ['Shall we fly?', 'Yes.', 'Which knot?', 'A bowline.'];
+
+      switch (then) {
+        case 'unheard' || 'arrived':
+          serverSaysNothing();
+        case 'refused':
+          device.chat.startAnswers.add(
+            (_) =>
+                FakeLibreChatResponse.json({'message': 'No.'}, statusCode: 403),
+          );
+        case 'kept':
+          device.app.read(selectedModelProvider.notifier).set(
+            const Model(id: 'gone', name: 'Gone'),
+          );
+      }
+      if (then != 'waits') {
+        await device.onTheServer('kites', asked);
+        device.chat.finish('kites-3', 'A bowline.');
+        await switch (then) {
+          'kept' => device._until(
+            () =>
+                device.app.read(activeChatDraftQueueProvider)?.admissionFailed ??
+                false,
+          ),
+          'refused' => device._until(
+            () =>
+                device.asked == 2 &&
+                device.app.read(chatMessagesProvider).last.error != null,
+          ),
+          'taken' => device._until(() => device.chat.streams.length == 2),
+          _ => device.untilAsked(2),
+        };
+      }
+      await pumpEventQueue();
+      check(await device.draft(), because: 'the app runs').isEmpty();
+      check(
+        device.app.read(activeChatDraftQueueProvider)?.drafts.length ?? 0,
+      ).equals(then == 'waits' || then == 'kept' ? 2 : 0);
+
+      await device.startAgain();
+      if (then == 'arrived') {
+        await device.onTheServer('kites', [...asked, all, 'Kit does.']);
+      }
+      await device.open('kites');
+      final draft = await device.draft();
+      back
+          ? check(jsonDecode(draft))
+                .isA<Map<String, dynamic>>()
+                .has((it) => it['text'], 'text')
+                .equals(all)
+          : check(draft).isEmpty();
+      check(
+        (await device.libreChat.select(device.libreChat.composerDrafts).get())
+            .where((row) => row.scope.contains(':sent:')),
+        because: 'nothing is left behind',
+      ).isEmpty();
+      check(device.asked, because: 'nothing goes by itself').equals(
+        then == 'waits' || then == 'kept' ? 1 : 2,
+      );
+    });
+  }
+
+  group('a message its server refused', () {
+    const words = 'Who brings the rope?';
+    List<String> shown() => [
+      for (final message in device.app.read(chatMessagesProvider))
+        message.error == null ? message.content : '${message.content}(failed)',
+    ];
+    Future<void> refused() async {
+      device.chat.startAnswers.add(
+        (_) => FakeLibreChatResponse.json({'message': 'No.'}, statusCode: 403),
+      );
+      await check(
+        durableSend(device.app, words, null, contextAttachments: const []),
+      ).throws<Object>();
+    }
+
+    setUp(() async {
+      await device.onTheServer('kites', ['Shall we fly?', 'Yes.']);
+      await device.open('kites');
+      await refused();
+      check(shown()).deepEquals(['Shall we fly?', 'Yes.', words, '(failed)']);
+    });
+
+    test('stays below what another device said meanwhile, until it is sent '
+        'again', () async {
+      await device.onTheServer('kites', [
+        'Shall we fly?',
+        'Yes.',
+        'When?',
+        'At noon.',
+      ]);
+      await pumpEventQueue();
+      check(shown()).deepEquals([
+        'Shall we fly?',
+        'Yes.',
+        'When?',
+        'At noon.',
+        words,
+        '(failed)',
+      ]);
+      check(await device.draft(), because: 'it is in the chat').isEmpty();
+
+      unawaited(
+        regenerateHistoricalMessageById(
+          device.app,
+          device.app.read(chatMessagesProvider).last.id,
+        ),
+      );
+      await device.untilStreamed();
+      check((device.chat.starts.last)['parentMessageId']).equals('kites-3');
+      device.chat
+        ..created('kites-4', words, parent: 'kites-3')
+        ..text('kites-5', 'Kit does.');
+      await device.onTheServer('kites', [
+        'Shall we fly?',
+        'Yes.',
+        'When?',
+        'At noon.',
+        words,
+        'Kit does.',
+      ]);
+      device.chat.finish('kites-5', 'Kit does.');
+      await device.untilQuiet();
+      await pumpEventQueue();
+      check(shown()).deepEquals([
+        'Shall we fly?',
+        'Yes.',
+        'When?',
+        'At noon.',
+        words,
+        'Kit does.',
+      ]);
+    });
+
+    test('is there once where the server has it after all', () async {
+      await device.onTheServer('kites', [
+        'Shall we fly?',
+        'Yes.',
+        words,
+        'Kit does.',
+      ]);
+      await pumpEventQueue();
+      check(shown()).deepEquals([
+        'Shall we fly?',
+        'Yes.',
+        words,
+        'Kit does.',
+      ]);
+      check(await device.draft()).isEmpty();
+    });
+
+    test('is not in another chat, and in the draft of its own once that is '
+        'left', () async {
+      await device.onTheServer('boats', ['Shall we sail?', 'No.']);
+      await device.open('boats');
+      check(shown()).deepEquals(['Shall we sail?', 'No.']);
+      await device.open('kites');
+      await device.onTheServer('kites', ['Shall we fly?', 'Yes.', 'When?', 'At noon.']);
+      await pumpEventQueue();
+      check(shown()).deepEquals(['Shall we fly?', 'Yes.', 'When?', 'At noon.']);
+      check(await device.draft()).contains(words);
+    });
+
+    test('is not passed by one that waits behind it', () async {
+      final gate = Completer<void>();
+      device.fake.beforeAnswer = (request) =>
+          _isMessage(request) ? gate.future : Future<void>.value();
+      device.app.listen(activeChatDraftQueueProvider, (_, _) {});
+      final going = refused();
+      await device.untilAsked(2);
+      device.app.read(chatDraftQueueProvider.notifier).enqueue('And the tail?');
+      gate.complete();
+      await going;
+      await pumpEventQueue();
+      await device.onTheServer('kites', [
+        'Shall we fly?',
+        'Yes.',
+        'When?',
+        'At noon.',
+      ]);
+      await pumpEventQueue();
+      check(shown().last).equals('(failed)');
+      check(device.app.read(activeChatDraftQueueProvider)!.held).isTrue();
+      check(device.asked).equals(2);
+    });
   });
 
   test('a deleted chat, and what was sent in it, leave nothing', () async {

@@ -501,9 +501,11 @@ typedef _MemoryOperation = ({
 Duration? _doNotRetryMemoriesRead(int retryCount, Object error) => null;
 
 @Riverpod(keepAlive: true, retry: _doNotRetryMemoriesRead)
-class UserMemories extends _$UserMemories {
+class UserMemories extends _$UserMemories
+    with HeldForAccount<List<ServerMemory>> {
   @override
   Future<List<ServerMemory>> build() async {
+    startForAccount();
     ref.watch(activeServerProvider.select((s) => s.asData?.value?.id));
     // A same-server account switch keeps the same ApiService, so the auth
     // session is what retires one account's memories for the next.
@@ -730,8 +732,9 @@ class UserMemories extends _$UserMemories {
       state.asData?.value ?? const <ServerMemory>[];
 
   void _replaceState(List<ServerMemory> memories) {
-    // A list on its way was asked for before the change: it is read anew.
-    if (state.isLoading) {
+    // A list on its way was asked for before the change, and one that failed holds
+    // none of the others: it is read anew.
+    if (state is! AsyncData<List<ServerMemory>> || state.isLoading) {
       ref.invalidateSelf();
       return;
     }

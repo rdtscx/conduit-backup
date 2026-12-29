@@ -267,6 +267,12 @@ pub fn register(cx: &mut App) {
     });
 }
 
+/// The radius inside a card's one-point border. What fills the card takes it
+/// itself: a parent clips to its rectangle, not to its round corners.
+pub(super) fn inside_card(t: &ConduitTheme) -> gpui_kit::Pixels {
+    t.card_radius() - px(1.)
+}
+
 /// A file name for a picture at `url`: its last path segment when that
 /// names a picture, else its alt text, else "Image".
 pub fn image_name(url: &str, alt: &str, l10n: &L10n) -> String {
@@ -308,7 +314,7 @@ pub fn markdown_image(url: &str, alt: &str, window: &mut Window, cx: &mut App) -
     match classify(url, server.as_ref()) {
         LinkTarget::ServerFile(file) => {
             let state = match file_image_state(&file, window, cx) {
-                Some(Ok(render)) => Load::Ready(render, None),
+                Some(Ok(tile)) => Load::Ready(tile, None),
                 Some(Err(e)) if media::is_untrusted_svg(&e) => Load::Failed(MediaError::Untrusted),
                 Some(Err(_)) => Load::Failed(MediaError::Failed),
                 None => Load::Loading,
@@ -345,11 +351,8 @@ pub fn markdown_image(url: &str, alt: &str, window: &mut Window, cx: &mut App) -
 /// What a picture's tile shows.
 enum Load {
     Loading,
-    /// The frames, and its bytes when the tile has them (for the viewer).
-    Ready(
-        std::sync::Arc<gpui_kit::RenderImage>,
-        Option<std::sync::Arc<gpui_kit::Image>>,
-    ),
+    /// What it draws, and its bytes when the tile has them (for the viewer).
+    Ready(media::Tile, Option<std::sync::Arc<gpui_kit::Image>>),
     Failed(MediaError),
 }
 
@@ -366,7 +369,7 @@ fn loaded_or_loading(
     let t = cx.conduit().clone();
     let l10n = cx.l10n().clone();
     let state = match image_state(url, window, cx) {
-        Some(Ok(LoadedImage { encoded, render })) => Load::Ready(render, Some(encoded)),
+        Some(Ok(LoadedImage { encoded, tile })) => Load::Ready(tile, Some(encoded)),
         Some(Err(e)) => Load::Failed(e),
         None => Load::Loading,
     };
@@ -426,10 +429,9 @@ fn image_tile(
         alt.to_string()
     });
     match state {
-        Load::Ready(render, _) => {
+        Load::Ready(media::Tile { render, size }, _) => {
             remember(key, &viewer);
-            let size = render.size(0);
-            let (w, h) = fit_image(size.width.0 as f32, size.height.0 as f32);
+            let (w, h) = fit_image(size.0, size.1);
             let render = if t.dark {
                 super::diagram::themed(&render, r.raised, r.text).unwrap_or(render)
             } else {
@@ -459,7 +461,12 @@ fn image_tile(
                     r.border
                 })
                 .cursor_pointer()
-                .child(img(ImageSource::Render(render)).w(px(w)).h(px(h)))
+                .child(
+                    img(ImageSource::Render(render))
+                        .w(px(w))
+                        .h(px(h))
+                        .rounded(inside_card(t)),
+                )
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     window.dispatch_action(Box::new(ImageAction::Open(open_key.clone())), cx);

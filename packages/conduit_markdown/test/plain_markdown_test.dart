@@ -64,10 +64,41 @@ void main() {
       expect(plain(r'$a &amp;lt; b$'), r'$a &lt; b$');
       expect(
         plain('> So\n> \$\$\n> a &lt; b\n> \$\$'),
-        contains('\$\$\na < b\n\$\$'),
+        endsWith('> \$\$\n> a < b\n> \$\$'),
       );
       expect(plain(r'\(x &gt; 0\)'), r'$x > 0$');
       expect(plain(r'$f&#x27;(x)$ or $f&#39;(x)$'), r"$f'(x)$ or $f'(x)$");
+    });
+
+    test('a formula stays in its step, its quote and its row', () {
+      expect(
+        plain(
+          '1. a\n   \$\$\n   x\n   y\n   \$\$\n   b\n2. c\n   d\n\n'
+          '> e\n> \$\$z\$\$\n> f\n> g',
+        ),
+        '1. a  \n   \n   \$\$\n   x\n   y\n   \$\$\n\n   b\n2. c  \n   d\n\n'
+        '> e  \n> \n> \$\$\n> z\n> \$\$\n>\n> f  \n> g',
+      );
+      expect(
+        plain('1. a\n\n   ```\n   x\n   ```\n\n   \$\$y\$\$\n2. b'),
+        '1. a\n\n   ```\n   x\n   ```\n\n   \$\$\n   y\n   \$\$\n\n2. b',
+      );
+      expect(plain('| a |\n|---|\n| \$\$x\$\$ |'), '| a |\n|---|\n| \$x\$ |');
+    });
+
+    test('leaves an address as it is', () {
+      const link = r'[the $h$ page](https://a.example/Tide_\(chart\))';
+      expect(plain('$link \\(h\\)'), '$link \$h\$');
+      // Whatever else the answer has.
+      for (final address in [
+        r'https://a.example/$p$',
+        r'https://a.example/$$p$$',
+        r'[it](https://a.example/$$p$$)',
+        r'- https://a.example/\[p\]',
+      ]) {
+        expect(plain(address), address);
+        expect(plain('$address\n\n\$\$x\$\$'), startsWith('$address\n'));
+      }
     });
 
     test('leaves a raw < inside math alone', () {
@@ -76,6 +107,12 @@ void main() {
 
     test('folds line breaks inside inline math', () {
       expect(plain('\\(a +\n  b\\)'), r'$a + b$');
+    });
+
+    test("leaves a placeholder's own text as it is", () {
+      const words =
+          '${MathTokenizer.inlineTokenPrefix}0${MathTokenizer.tokenSuffix}';
+      expect(plain('$words and \\(x\\)'), '$words and \$x\$');
     });
 
     test('uses a longer delimiter when the TeX holds a dollar', () {
@@ -368,6 +405,13 @@ void main() {
     });
 
     test('indented code keeps everything; a lazy indented line is prose', () {
+      for (final code in [
+        '\t<details>\n\t\$5 <b>\n\t</details>',
+        // It opens nothing that a tag in the next code could end.
+        '\t<details>\n\n```\n</details>\n\$5 <b>\n```',
+      ]) {
+        expect(plain(code), code);
+      }
       expect(plain('Para\n\n    \$x\$ <i>\n'), 'Para\n\n    \$x\$ <i>\n');
       expect(plain('Para\n    \$5 <i>'), 'Para  \n    \\\$5 &lt;i>');
     });
@@ -401,6 +445,11 @@ void main() {
       expect(
         plain(r'See <https://example.invalid/a$b> or mail <a@example.invalid>'),
         r'See <https://example.invalid/a$b> or mail <a@example.invalid>',
+      );
+      // With a `<` in it the parser reads no address.
+      expect(
+        plain('See <https://example.invalid/<b>'),
+        'See &lt;https://example.invalid/&lt;b>',
       );
     });
   });
@@ -632,6 +681,19 @@ void main() {
         '```\n\n'
         '    indented \$4 <raw>\n\n'
         'After \\\$5 &lt;end>.',
+      );
+
+      // The sections in a block's code are as the model wrote them. No code span
+      // or link has the mark.
+      const tag = '&#0060;details&gt;';
+      expect(
+        plain('1. a\n   ```html\n   $tag\n   ```\n\n# b\n    $tag\n\n`$tag`'),
+        '1. a\n   ```html\n   <details>\n   ```\n\n'
+        '# b\n    <details>\n\n`$tag`',
+      );
+      expect(
+        plain('`$tag\nb` <https://a.example/&#0060;details>'),
+        '`$tag\nb` <https://a.example/&#0060;details>',
       );
 
       // Escaped backtick on the same line as an opening backtick that spans a

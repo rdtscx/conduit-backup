@@ -19,6 +19,7 @@
       "markUnread": false,
       "generateTitle": false,
       "export": false,
+      "exportMarkdownOnly": false,
       "tags": false,
       "delete": false
     }
@@ -30,6 +31,7 @@
     "openWebUi": false,
     "export": true,
     "exportJsonOnly": false,
+    "exportMarkdownOnly": false,
     "rollback": false,
     "merge": false,
     "branch": true,
@@ -50,7 +52,8 @@
     "hermesContext": false,
     "continueResponse": false,
     "runCode": false,
-    "compact": false
+    "compact": false,
+    "takesReplies": false
   },
   "temporary": false,
   "shareId": "b5c6d7e8-1f2a-4b3c-9d0e-6a7b8c9d0e1f",

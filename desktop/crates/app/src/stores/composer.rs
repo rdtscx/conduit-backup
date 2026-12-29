@@ -60,6 +60,7 @@ mod new_chat;
 pub mod new_chat_model;
 mod no_model;
 mod owed;
+mod picture_fit;
 mod pins;
 mod search;
 mod settings;
@@ -70,7 +71,8 @@ pub use new_chat::Turn;
 pub(crate) mod tool_sign_in;
 
 use super::accounts::UploadAccounts;
-use super::chat::{ReadSwitches, TurnOptions, TurnSwitches};
+use super::chat::{PendingMessage, ReadSwitches, TurnOptions, TurnSwitches};
+use super::held_pictures;
 use super::rpc::Rpc;
 
 /// Characters past which a paste goes as a file in a Hermes chat (Hermes
@@ -269,6 +271,14 @@ impl UploadError {
             limit: e.args.get("limit").and_then(|l| l.parse().ok()),
             refusal,
         }
+    }
+
+    /// Whether the file might be taken with another one gone.
+    fn is_over_limit(&self) -> bool {
+        matches!(
+            self.reason.as_deref(),
+            Some("tooManyDocuments" | "pdfsTooLarge" | "tooManyImages" | "imagesTooLarge")
+        )
     }
 }
 
@@ -582,9 +592,19 @@ pub struct Attachment {
     /// Refused for the message's limits (too many, or too large together):
     /// tried again when another file is removed.
     over_limit: bool,
+    /// Refused as its message was sent or queued, and not judged for its box yet
+    /// ([`ComposerStore::judge_refused`]).
+    refused_away: Option<UploadError>,
     /// The Direct (or Apple) model that does not read it: tried again for
     /// another of those ([`ComposerStore::check_refused_again`]).
     refused_by: Option<String>,
+    /// For a Direct (or Apple) model, and left out as the message went
+    /// elsewhere: held again once it goes to one of those.
+    left_out: bool,
+    /// Its bytes are a JPEG made here of the picture added: not made again.
+    converted: bool,
+    /// Which try at that is under way: the last one alone counts.
+    conversion: u64,
 }
 
 /// The model, the chat (none for a new one) and the daemon session a file
@@ -646,7 +666,11 @@ impl Attachment {
             held_for: None,
             added_for: None,
             over_limit: false,
+            refused_away: None,
             refused_by: None,
+            left_out: false,
+            converted: false,
+            conversion: 0,
         }
     }
 
@@ -668,6 +692,12 @@ impl Attachment {
             (Some(UploadTo::LibreChat), UploadState::Failed { .. }) => self.kept_file_id.clone(),
             _ => self.held_id(),
         }
+    }
+
+    fn is_picture(&self) -> bool {
+        self.content_type
+            .as_deref()
+            .is_some_and(|t| t.starts_with("image/"))
     }
 
     /// Read, and held until the open chat's models say where its message
@@ -727,6 +757,40 @@ impl Attachment {
 
     pub fn failed(&self) -> bool {
         matches!(self.state, UploadState::Failed { .. })
+    }
+
+    /// [`Self::refuse`], until it is judged for the box it comes back to.
+    fn refuse_away(&mut self, e: UploadError) -> ComposerEvent {
+        let says = self.refuse(e.clone());
+        self.refused_away = Some(e);
+        says
+    }
+
+    /// Its model does not take it, for `e`'s reason. The event says so.
+    fn refuse(&mut self, e: UploadError) -> ComposerEvent {
+        log::warn!("attachment {}: {}", self.name, e.message);
+        let reason = e.reason.as_deref();
+        // Not a failure: the model does not take it (the chip says so, the
+        // notice says what to do).
+        self.refused = Some(match reason {
+            Some("uploadsNotAllowed") => Refusal::NotAllowed,
+            _ => Refusal::NotYetForModel,
+        });
+        self.over_limit = e.is_over_limit();
+        // About the model, not the file or how many there are.
+        self.refused_by = matches!(reason, Some("noImages" | "unsupportedDocument"))
+            .then(|| self.held_for.as_ref().map(|(model, ..)| model.clone()))
+            .flatten();
+        self.state = UploadState::Failed {
+            error: e.message,
+            retry: self.bytes.is_some(),
+        };
+        ComposerEvent::DirectFileRefused {
+            id: self.local_id,
+            name: self.name.clone(),
+            reason: e.reason.unwrap_or_default(),
+            limit: e.limit,
+        }
     }
 
     /// The user may try this one again.
@@ -838,6 +902,8 @@ pub enum ComposerEvent {
     FilesRefusedForMessage,
     /// The same, as it would start a temporary chat the account may not have.
     FilesRefusedForTemporaryChat,
+    /// Files were refused, as the account may add none.
+    FilesNotAllowed,
     /// A file for a Direct (or Apple) model was refused by the core's limits
     /// (its reason, `DirectAttachmentRefusal`, with the limit it met).
     DirectFileRefused {
@@ -859,6 +925,8 @@ pub enum ComposerEvent {
     /// Several models were chosen where only one may answer now: the message
     /// went to `answers`, the first of them.
     ComparisonOff { answers: String },
+    /// An MCP item's text was given up: the field holds too much for it.
+    ContentTooLarge,
     /// The message may not be queued ([`ComposerStore::queueable`]) and stays
     /// in the box until the answer ends, or (`waits`) has been sent.
     KeptForAnswer { waits: bool },
@@ -891,7 +959,9 @@ pub enum ComposerEvent {
     ModelsNotRead(conduit_protocol::ErrorCode, Option<String>),
     /// Send, in a new chat that has no model: whether there is one to choose.
     NoModelChosen { any: bool },
-    /// The new chat has a model by now: what was said of it goes.
+    /// Send, while a file waits for a model, in a chat whose own is gone.
+    OwnModelGone,
+    /// The chat has a model by now: what was said of it goes.
     ModelChosen,
     /// Another change of the approval mode was asked for: what was said of
     /// the last one is over.
@@ -1050,6 +1120,8 @@ pub struct ComposerStore {
     /// Changes of the mode still out. No read starts meanwhile: its answer
     /// could be of before the change, and come after the change's own.
     approval_sets_out: std::rc::Rc<std::cell::Cell<u32>>,
+    /// How many changes of the mode have ended.
+    approval_sets_ended: u64,
     _approval: Option<Task<()>>,
     /// `@`: the server's users and channels for the query typed.
     pub mention_results: MentionList,
@@ -1257,6 +1329,7 @@ impl ComposerStore {
             approval_asked: 0,
             approval_answered: 0,
             approval_sets_out: Default::default(),
+            approval_sets_ended: 0,
             _approval: None,
             mention_results: MentionList::default(),
             channel: None,
@@ -2030,9 +2103,8 @@ impl ComposerStore {
     /// `models.select`: the daemon keeps it with the account.
     pub fn select_model(&mut self, id: &str, cx: &mut Context<Self>) {
         // It wins over a folder's default, also one still being looked up.
-        if self.chat_id().is_none() {
-            self.new_chat_model.own = new_chat_model::OwnModel::Picked;
-        }
+        let before = (self.chat_id().is_none()).then(|| self.picked_by_hand(id));
+        let picked = id.to_string();
         // A coding agent answers alone: a comparison prepared before goes.
         if self
             .models
@@ -2084,6 +2156,9 @@ impl ComposerStore {
                                 }
                             }
                             Err(e) => {
+                                if let Some(before) = before {
+                                    s.pick_refused(&picked, before);
+                                }
                                 cx.emit(ComposerEvent::ModelNotSelected(e.to_string()));
                                 // The list shown still names the refused
                                 // pick, so it is no longer this chat's
@@ -2526,13 +2601,7 @@ impl ComposerStore {
         let (model, chat, _) = self.held_for_now().unwrap_or_default();
         let tray = self
             .tray_before(id)
-            .map(|a| {
-                let image = a
-                    .content_type
-                    .as_deref()
-                    .is_some_and(|t| t.starts_with("image/"));
-                (a.name.clone(), a.size, image)
-            })
+            .map(|a| (a.name.clone(), a.size, a.is_picture()))
             .collect();
         DirectTarget { model, chat, tray }
     }
@@ -3287,6 +3356,7 @@ impl ComposerStore {
     /// where they are taken.
     fn refusal_for(&self, files: Files) -> Option<ComposerEvent> {
         match files {
+            Files::Unknown if self.refused_before_model() => Some(ComposerEvent::FilesNotAllowed),
             Files::Take | Files::Gateway | Files::Device | Files::LibreChat | Files::Unknown => {
                 None
             }
@@ -3341,6 +3411,7 @@ impl ComposerStore {
         self.ask_hermes_files(cx);
         let files = self.files();
         if files == Files::Unknown {
+            self.refuse_what_waits(cx);
             return;
         }
         // Files the gateway holds go with a message to Hermes only: one to
@@ -3450,6 +3521,7 @@ impl ComposerStore {
                 a.state = UploadState::Reading;
             } else {
                 a.refused = Some(Refusal::NotYetForModel);
+                a.left_out = true;
                 a.state = UploadState::Failed {
                     error: "held for another model".into(),
                     retry: a.bytes.is_some(),
@@ -3470,6 +3542,7 @@ impl ComposerStore {
         for (id, bytes) in held {
             self.upload(id, bytes, cx);
         }
+        self.judge_refused(cx);
         self.check_refused_again(cx);
         // A file restored, left out or held again shows so, whatever called.
         cx.notify();
@@ -3525,6 +3598,7 @@ impl ComposerStore {
         if converter.is_some()
             && let Some(a) = self.get(id)
         {
+            a.converted = true;
             a.state = UploadState::Converting;
         }
         let read = cx.background_executor().spawn(async move {
@@ -3724,7 +3798,11 @@ impl ComposerStore {
             held_for: None,
             added_for,
             over_limit: false,
+            refused_away: None,
             refused_by: None,
+            left_out: false,
+            converted: false,
+            conversion: 0,
         }
     }
 
@@ -3769,6 +3847,10 @@ impl ComposerStore {
             self.fail(id, "the daemon is not running".into(), false, cx);
             return;
         };
+        // Tried anew, it is judged by what comes of that.
+        if let Some(a) = self.get(id) {
+            a.refused_away = None;
+        }
         // A parked file is another chat's: held until its draft is back.
         let shown = self.attachments.iter().any(|a| a.local_id == id);
         let files = if shown { self.files() } else { Files::Unknown };
@@ -3820,6 +3902,9 @@ impl ComposerStore {
                 return;
             };
             a.bytes = Some(bytes);
+            // Whoever the message goes to instead. One that Try Again took from
+            // its model is for none.
+            a.left_out = files != Files::Unknown && a.to == Some(UploadTo::Device);
             match files {
                 Files::Unknown => a.state = UploadState::Reading,
                 // Kept for Try Again once the message goes elsewhere, or
@@ -3829,6 +3914,7 @@ impl ComposerStore {
                         error: "this Hermes connection takes no files".into(),
                         retry: true,
                     };
+                    a.refused = a.left_out.then_some(Refusal::NotYetForModel);
                     cx.emit(refusal);
                 }
                 // A message the core refuses, or a LibreChat model's: never
@@ -3845,6 +3931,7 @@ impl ComposerStore {
                 }
                 // Accepted for another destination: kept for Try Again.
                 _ => {
+                    a.refused = Some(Refusal::NotYetForModel);
                     a.state = UploadState::Failed {
                         error: "accepted for another destination".into(),
                         retry: true,
@@ -3875,6 +3962,7 @@ impl ComposerStore {
         a.size = total;
         a.refused = None;
         a.refused_by = None;
+        a.left_out = false;
         a.state = UploadState::Uploading { sent: 0, total };
         if a.image.is_none()
             && let Some(format) = a.content_type.as_deref().and_then(format_for_mime)
@@ -4074,6 +4162,7 @@ impl ComposerStore {
             // Held on this computer for a model the message no longer goes
             // to: let go, and kept here for Try Again.
             a.refused = Some(Refusal::NotYetForModel);
+            a.left_out = true;
             a.state = UploadState::Failed {
                 error: "held for another model".into(),
                 retry: a.bytes.is_some(),
@@ -4187,10 +4276,7 @@ impl ComposerStore {
             // The core's limits refused it: the sentence says why and what
             // to do; kept for Try Again once the message changes.
             (_, bytes) if e.reason.is_some() => {
-                let over_limit = matches!(
-                    e.reason.as_deref(),
-                    Some("tooManyDocuments" | "pdfsTooLarge" | "tooManyImages" | "imagesTooLarge")
-                );
+                let over_limit = e.is_over_limit();
                 // Judged beside a file refused, removed or resized since: the
                 // tray it was refused for is gone, so it is judged again.
                 if over_limit
@@ -4204,43 +4290,9 @@ impl ComposerStore {
                     self.upload(id, bytes, cx);
                     return;
                 }
-                let Some(a) = self.get(id) else {
-                    return;
-                };
-                log::warn!("attachment {}: {}", a.name, e.message);
-                let name = a.name.clone();
-                // Not a failure: the model does not take it (the chip says
-                // so, the notice says what to do).
-                a.refused = Some(match e.reason.as_deref() {
-                    Some("uploadsNotAllowed") => Refusal::NotAllowed,
-                    _ => Refusal::NotYetForModel,
-                });
-                a.over_limit = over_limit;
-                // About the model, not the file or how many there are.
-                a.refused_by = matches!(
-                    e.reason.as_deref(),
-                    Some("noImages" | "unsupportedDocument")
-                )
-                .then(|| a.held_for.as_ref().map(|(model, ..)| model.clone()))
-                .flatten();
-                let frees = !a.over_limit;
-                a.state = UploadState::Failed {
-                    error: e.message,
-                    retry: bytes.is_some(),
-                };
-                cx.emit(ComposerEvent::DirectFileRefused {
-                    id,
-                    name,
-                    reason: e.reason.unwrap_or_default(),
-                    limit: e.limit,
-                });
-                // Refused for what it is, it no longer counts beside the others.
-                if frees {
-                    self.make_room(cx);
+                if !self.fit_picture(id, &e, cx) {
+                    self.refuse_file(id, e, over_limit, cx);
                 }
-                // Another may have been chosen while this one was asked.
-                self.check_refused_again(cx);
-                cx.notify();
             }
             (retry, bytes) => {
                 let https_only = match retry {
@@ -4250,6 +4302,23 @@ impl ComposerStore {
                 self.fail_for(id, e.message, bytes.is_some(), https_only, cx)
             }
         }
+    }
+
+    /// The model does not take file `id`, for `e`'s reason; `over_limit`
+    /// when it might with another file gone.
+    fn refuse_file(&mut self, id: u64, e: UploadError, over_limit: bool, cx: &mut Context<Self>) {
+        let Some(a) = self.get(id) else {
+            return;
+        };
+        let refused = a.refuse(e);
+        cx.emit(refused);
+        // Refused for what it is, it no longer counts beside the others.
+        if !over_limit {
+            self.make_room(cx);
+        }
+        // Another may have been chosen while this one was asked.
+        self.check_refused_again(cx);
+        cx.notify();
     }
 
     /// Try Again on a failed upload: from the first try.
@@ -4285,6 +4354,7 @@ impl ComposerStore {
             )
         {
             a.to = None;
+            a.left_out = false;
         }
         // Try Again sends it where the message goes now: bound to the model
         // meant at the click, so a verdict still out sends it there or
@@ -4340,8 +4410,9 @@ impl ComposerStore {
     }
 
     /// Tries each file a Direct (or Apple) model does not read again, once the
-    /// message goes to another of those: it stays on this computer. Only Try
-    /// Again sends one to a server.
+    /// message goes to another of those, and each that was left out as the
+    /// message went elsewhere: it stays on this computer. Only Try Again sends
+    /// one to a server.
     fn check_refused_again(&mut self, cx: &mut Context<Self>) {
         if self.files() != Files::Device {
             return;
@@ -4353,7 +4424,7 @@ impl ComposerStore {
             .attachments
             .iter()
             .filter(|a| a.to == Some(UploadTo::Device) && a.can_retry())
-            .filter(|a| a.refused_by.as_ref().is_some_and(|by| *by != model))
+            .filter(|a| a.left_out || a.refused_by.as_ref().is_some_and(|by| *by != model))
             .map(|a| a.local_id)
             .collect();
         for id in again {
@@ -4504,23 +4575,24 @@ impl ComposerStore {
 
     /// Whether the message may be queued behind a running answer, or handed
     /// to it: not one with models of its own, which would go to the chat's;
-    /// nor with a file held on this computer for an `@` model, whose files go
-    /// with that model's own request, never the queued one.
+    /// nor with a file held on this computer for the `@` model.
     pub fn queueable(&self) -> bool {
+        let for_mention = |a: &Attachment| a.to == Some(UploadTo::Device) || a.waiting();
         !self.has_own_models()
-            && !(self.mention.is_some()
-                && self
-                    .attachments
-                    .iter()
-                    .any(|a| a.to == Some(UploadTo::Device) || a.waiting()))
+            && !(self.mention.is_some() && self.attachments.iter().any(for_mention))
     }
 
     /// Says why a message that may not be queued stays in the box, behind an
     /// answer that runs, or that `waits` to be sent.
     pub fn say_not_queueable(&self, waits: bool, cx: &mut Context<Self>) {
         if !self.queueable() {
-            cx.emit(ComposerEvent::KeptForAnswer { waits });
+            self.say_kept(waits, cx);
         }
+    }
+
+    /// Says that the message stays in the box until the answer has ended.
+    pub fn say_kept(&self, waits: bool, cx: &mut Context<Self>) {
+        cx.emit(ComposerEvent::KeptForAnswer { waits });
     }
 
     /// Something to send besides text.
@@ -4529,6 +4601,17 @@ impl ComposerStore {
             .iter()
             .any(|a| matches!(a.state, UploadState::Done { .. }))
             || !self.context.is_empty()
+    }
+
+    /// `text` with the uploaded files, as it shows until it is stored. A
+    /// picture held on this computer for it is shown from here: no server has
+    /// it, and the daemon lets it go once it is sent.
+    pub fn pending_message(&self, text: String) -> PendingMessage {
+        PendingMessage {
+            files: self.pending_files(),
+            held: self.attachments.iter().filter_map(held_picture).collect(),
+            ..PendingMessage::new(text)
+        }
     }
 
     /// The uploaded files, as the sent message shows them until it is
@@ -4543,6 +4626,7 @@ impl ComposerStore {
                     image: a.image.is_some(),
                     content_type: a.content_type.clone(),
                     data_url: None,
+                    in_chat: held_picture(a).map(|b| held_pictures::named(&b)),
                     library_kind: None,
                     terminal: None,
                 }),
@@ -4593,6 +4677,7 @@ impl ComposerStore {
                 // list catches up.
                 .or_else(|| self.selected_model().map(|m| m.id.clone())),
             folder_id: self.new_chats_folder(),
+            picked: self.picked_here(),
             chat_params: self.new_chat_params(),
             tool_ids: self.tool_ids.iter().cloned().collect(),
             filter_ids: self.filter_ids.iter().cloned().collect(),
@@ -4997,7 +5082,7 @@ impl ComposerStore {
             self.no_settings();
         }
         if !opened && let Some(folder) = folder {
-            self.resolve_folder_model(folder, cx);
+            self.go_by_folder(Some(folder), cx);
         }
         cx.emit(ComposerEvent::DraftSwitched);
         self.looks_for_model = !opened;
@@ -5262,11 +5347,31 @@ impl ComposerStore {
         if refusal.reason.is_none() {
             return false;
         }
-        // Its Try Again holds it anew.
-        self.release_held_ids(vec![held.clone()], cx);
         refusal.retry = Retry::Manual;
-        self.upload_failed(id, refusal, cx);
+        let Some(says) = self.get(id).map(|a| a.refuse_away(refusal)) else {
+            return false;
+        };
+        let held = Some(held.clone());
+        self.file_refused(owed::RefusedFile { id, held, says }, cx);
         true
+    }
+
+    /// The files here that were refused away from this box are judged for it, as
+    /// any other is that its model does not take: fitted, tried again where what
+    /// they were judged beside is gone, or refused. Not before it is known where
+    /// the message goes.
+    fn judge_refused(&mut self, cx: &mut Context<Self>) {
+        if self.files() != Files::Device {
+            return;
+        }
+        let refused: Vec<_> = (self.attachments.iter_mut())
+            .filter_map(|a| Some((a.local_id, a.refused_away.take()?)))
+            .collect();
+        for (id, e) in refused {
+            // What was said of it meanwhile is said again, if it still holds.
+            cx.emit(ComposerEvent::FileGone { id });
+            self.upload_failed(id, e, cx);
+        }
     }
 
     /// Another draft is shown in the same composer (a channel's thread
@@ -5937,6 +6042,14 @@ fn extension_for(format: ImageFormat) -> &'static str {
         ImageFormat::Svg => "svg",
         _ => "img",
     }
+}
+
+/// `a`'s bytes, when it is a picture held on this computer for a Direct (or
+/// Apple) model.
+fn held_picture(a: &Attachment) -> Option<Arc<Vec<u8>>> {
+    (a.to == Some(UploadTo::Device) && a.is_picture())
+        .then(|| a.bytes.clone())
+        .flatten()
 }
 
 #[cfg(test)]
@@ -8373,12 +8486,12 @@ mod tests {
             // The model shown, never the folder's, which came back later.
             assert_eq!(s.turn_options(vec![]).model.as_deref(), Some("a"));
         });
-        // A folder model this account is not offered is not sent either.
+        // A model this account is not offered is not sent either.
         store.update(cx, |s, _| {
-            s.new_chat_model.own = new_chat_model::OwnModel::Kept {
+            s.new_chat_model.own = Some(new_chat_model::OwnModel {
                 id: "gone".into(),
-                from: new_chat_model::ModelFrom::Folder,
-            }
+                from: new_chat_model::ModelFrom::Handoff,
+            })
         });
         store.read_with(cx, |s, _| {
             assert_eq!(s.selected_model().map(|m| m.id.as_str()), Some("a"));

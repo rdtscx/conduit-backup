@@ -63,7 +63,7 @@ void main() {
   late _Server server;
   late ProviderContainer container;
   late VisualizationPages pages;
-  late Future<void> Function(String? id) use;
+  late Future<void> Function(String? id, {String? at}) use;
   late Future<String> rule;
 
   setUp(() {
@@ -88,7 +88,7 @@ void main() {
     addTearDown(container.dispose);
     rule = Future.value('');
     pages = VisualizationPages(container, () => rule);
-    use = (id) async {
+    use = (id, {at}) async {
       ApiService? api;
       if (id != null) {
         final workers = WorkerManager();
@@ -97,7 +97,7 @@ void main() {
           serverConfig: ServerConfig(
             id: id,
             name: id,
-            url: 'https://$id.example',
+            url: 'https://${at ?? id}.example',
           ),
           workerManager: workers,
           authToken: 'made-up',
@@ -161,9 +161,11 @@ void main() {
     final page = pages.page(query);
     final library = pages.library(chart);
     await pumpEventQueue();
+    expect(server.asked, [endsWith('/chart.umd.min.js')]);
     container.read(_session.notifier).renew();
     known.complete('');
     await pumpEventQueue();
+    expect(server.asked.skip(1), [endsWith('/purify.min.js')]);
     container.read(_session.notifier).renew();
     answer.complete();
     expect((await page).purifier, contains('harbour.example'));
@@ -188,6 +190,7 @@ void main() {
     await use('pier');
     known.complete('');
     await refused;
+    expect(server.asked, isEmpty);
   });
 
   test(
@@ -202,6 +205,11 @@ void main() {
         'https://harbour.example/visualizations/purify.min.js',
         'https://harbour.example/visualizations/chart.umd.min.js',
       ]);
+
+      await use('harbour-second', at: 'harbour');
+      await pages.page(query);
+      await pages.library(chart);
+      expect(server.asked.skip(2), server.asked.take(2));
 
       await use('pier');
       final next = await pages.page(query);
@@ -240,6 +248,7 @@ void main() {
         ),
       );
       await pumpEventQueue();
+      expect(server.asked, [endsWith('/purify.min.js')]);
       await use('pier');
       answer.complete();
       await refused;

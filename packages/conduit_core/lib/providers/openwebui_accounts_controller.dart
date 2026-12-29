@@ -298,30 +298,32 @@ void fullSignOutOver(ProviderContainer container) {
 
 /// What a change of account does with the messages that wait in the app's own
 /// chats: [kept] says that some go to their message boxes
-/// ([keepWaitingMessagesProvider]), [lost] that some wait in a temporary chat,
-/// which ends with the account.
+/// ([keepWaitingMessagesProvider]), [lost] that some wait in a temporary chat
+/// or another person's, which keep nothing.
 final waitingMessagesProvider = Provider<({bool kept, bool lost}) Function()>((
   ref,
 ) {
-  return () {
-    final container = ref.container;
-    if (!container.read(chatDraftQueueProvider.exists)) {
-      return (kept: false, lost: false);
-    }
-    final leaving = container
-        .read(chatDraftQueueProvider)
-        .where(
-          (queue) =>
-              (queue.kind == ChatDraftQueueChat.openWebUi ||
-                  queue.kind == ChatDraftQueueChat.libreChat) &&
-              queue.account == chatDraftQueueAccount(container.read, queue.kind),
-        );
-    return (
-      kept: leaving.any((queue) => !queue.temporary),
-      lost: leaving.any((queue) => queue.temporary),
-    );
-  };
+  return () => waitingMessagesOf(ref.container);
 });
+
+/// [waitingMessagesProvider], of the chats whose queues [container] holds.
+({bool kept, bool lost}) waitingMessagesOf(ProviderContainer container) {
+  if (!container.read(chatDraftQueueProvider.exists)) {
+    return (kept: false, lost: false);
+  }
+  final leaving = container
+      .read(chatDraftQueueProvider)
+      .where(
+        (queue) =>
+            (queue.kind == ChatDraftQueueChat.openWebUi ||
+                queue.kind == ChatDraftQueueChat.libreChat) &&
+            queue.account == chatDraftQueueAccount(container.read, queue.kind),
+      );
+  return (
+    kept: leaving.any((queue) => !queue.goesWithAccount),
+    lost: leaving.any((queue) => queue.goesWithAccount),
+  );
+}
 
 /// Whether the user is asked before the account is left for another one: a
 /// reply would be cut off, or a waiting message lost.
@@ -443,10 +445,9 @@ final keepWaitingMessagesProvider = Provider<Future<void> Function()>((ref) {
         !container.read(draftItemsProvider.exists)) {
       return;
     }
-    await container.read(chatDraftQueueProvider.notifier).keepAll((
-      queue,
-      files,
-    ) async {
+    final queues = container.read(chatDraftQueueProvider.notifier);
+    await queues.keepAll((queue, files) async {
+      final instead = await queues.keptOf(queue);
       return _keepInStoredChat(ref, queue.id, (chat) async {
         final lost = await container
             .read(draftItemsProvider)
@@ -457,6 +458,7 @@ final keepWaitingMessagesProvider = Provider<Future<void> Function()>((ref) {
               beside: [
                 for (final draft in queue.drafts) ...draft.contextAttachments,
               ],
+              instead: instead,
             );
         if (lost.isNotEmpty) {
           DebugLogger.warning(

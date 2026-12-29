@@ -81,6 +81,7 @@ import 'package:conduit_core/features/chat/services/openwebui_session_request.da
         openWebUiAccountGone;
 import 'package:conduit_core/features/chat/providers/answer_requested_at.dart';
 import 'package:conduit_core/features/chat/providers/chat_handoff_providers.dart';
+import 'package:conduit_core/features/chat/providers/undecided_replies.dart';
 import 'package:conduit_core/features/chat/services/chat_model_service.dart';
 import 'package:conduit_core/features/integrations/personal_tool_execution.dart';
 import 'package:conduit_core/features/integrations/providers/personal_connections_providers.dart';
@@ -127,6 +128,7 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
         captureChatMutationOwner,
         chatMutationTokenStillActive,
         chatOwnsSelection,
+        folderModelLookupProvider,
         chatSessionRegistryProvider,
         keepOpenWebUiUserSettings,
         openChatIsOn,
@@ -140,6 +142,8 @@ import 'package:conduit_core/features/chat/composer/composer_draft_binding.dart'
     show messageBoxesProvider;
 import 'package:conduit_core/features/chat/composer/draft_boxes.dart'
     show draftBoxesProvider;
+import 'package:conduit_core/features/chat/composer/new_chat_model.dart'
+    show waitingModelProvider;
 import 'package:conduit_core/features/chat/composer/stored_composer_item.dart';
 import 'package:conduit_core/features/chat/providers/attached_files_provider.dart'
     show FileUploadState, queuedDraftAttachmentsProvider;
@@ -170,6 +174,7 @@ import 'package:conduit_core/database/database_manager.dart'
 import 'package:conduit_core/database/database_provider.dart';
 
 import 'package:conduit_core/ports/app_lifecycle.dart';
+import 'package:conduit_core/providers/held_for_account.dart';
 import 'package:conduit_core/providers/host_ports.dart';
 
 import 'package:conduit_core/database/chat_database_repository.dart';
@@ -178,6 +183,7 @@ import 'package:conduit_core/database/local_conversation_loader.dart';
 
 import 'package:conduit_core/database/mappers/conversation_assembler.dart';
 
+import 'package:conduit_core/sync/others_chats.dart';
 import 'package:conduit_core/sync/chat_locks.dart';
 import 'package:conduit_core/sync/id_remapper.dart' show RemapEvent;
 import 'package:conduit_core/sync/pull_sync.dart';

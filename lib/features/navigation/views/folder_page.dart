@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart';
+import 'package:conduit_core/features/chat/composer/left_in_box.dart';
 import 'package:conduit_core/features/chat/services/chat_send_route.dart';
 import 'package:conduit_core/features/chat/services/url_context.dart';
 import 'package:conduit_core/features/chat/views/chat_page_rules.dart'
@@ -52,6 +53,7 @@ import '../../../core/services/media_upload_controller.dart';
 
 import 'package:conduit_core/services/file_refusal.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
+import 'package:conduit_core/utils/read_settled.dart';
 
 import '../../../shared/widgets/adaptive_route_shell.dart';
 import '../../../shared/widgets/adaptive_toolbar_components.dart';
@@ -723,6 +725,14 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
     final draft = _composerResetNonce;
     final selection = container.read(conversationSelectionProvider).generation;
     chat.ChatSendPlaceholderHandle? pendingSend;
+    void Function()? retireFiles;
+    // The message is in its chat, failed, and its files are in the tray still.
+    void leaveFiles() {
+      final (id, retire) = (pendingSend?.userMessageId, retireFiles);
+      if (id == null || retire == null) return;
+      container.read(leftInBoxProvider).left(id, retire);
+    }
+
     // The user may go elsewhere, begin opening a chat or start the draft again
     // while this waits. The message then stays in the field, unsent.
     bool stillSends() =>
@@ -750,6 +760,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
         retiredSentFiles = true;
         _retireSentFiles(media, files);
       }
+      retireFiles = retireSentFilesOnce;
 
       final uploadedFileIds = _uploadedFileIds(files);
       final hermesTurn = await chat.prepareHermesTurn(
@@ -817,9 +828,11 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
       if (!admissionConfirmed && pendingSend != null && !signalsTurnStart) {
         onDraftCommitted?.call(pendingSend!);
       }
-      if (!signalsTurnStart || admissionConfirmed) {
-        retireSentFilesOnce();
+      if (signalsTurnStart && !admissionConfirmed) {
+        leaveFiles();
+        return null;
       }
+      retireSentFilesOnce();
       return pendingSend;
     } on ChatBackendNotReadyException catch (error) {
       if (await _isBack() && mounted) {
@@ -853,6 +866,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
         stackTrace: stackTrace,
       );
       chat.recoverFailedChatSend(container, e, pendingSend);
+      leaveFiles();
       return null;
     } finally {
       unawaited(media.releaseSentAttachments(files));
@@ -1008,11 +1022,13 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
 
     if (Platform.isIOS) {
       unawaited(() async {
-        final files = await ref.read(userFilesProvider.future);
-        if (!mounted || files.isEmpty) {
-          return;
-        }
         try {
+          final container = ProviderScope.containerOf(context, listen: false);
+          forgetFailure(container, userFilesProvider);
+          final files = await readFirstAnswer(container, userFilesProvider);
+          if (!mounted || files.isEmpty) {
+            return;
+          }
           final selectedId = await NativeSheetBridge.instance
               .presentOptionsSelector(
                 title: AppLocalizations.of(context)!.files,

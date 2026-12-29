@@ -216,7 +216,7 @@ void main() {
       'Desktop workflow (cargo tests, builds and the generated code)',
     ]);
 
-    final embed = _plan(['desktop/crates/app/assets/embed/text.js']);
+    final embed = _plan(['desktop/crates/app/assets/embed/height.js']);
     check(_names(embed))
         .deepEquals(['Embed scripts', 'Desktop format', 'Desktop build']);
     check(embed.steps.first.directory).equals('packages/conduit_core');
@@ -274,6 +274,12 @@ void main() {
     check(plugins.leftToCi)
         .deepEquals(['Push server plugins (pytest and the --check scripts)']);
 
+    // The plugin reads picked names as the app does, by the app's own cases.
+    check(
+      _plan(['packages/conduit_core/test/fixtures/question_mentions.json'])
+          .leftToCi,
+    ).contains('Push server plugins (pytest and the --check scripts)');
+
     // Nothing maps a fixture to the tests that read it. The core's shared
     // case files are also read by the tests of the desktop app and of the
     // native iPhone screens.
@@ -304,6 +310,30 @@ void main() {
       'Desktop daemon (Windows and Linux build and smoke test)',
       'Desktop workflow (cargo tests, builds and the generated code)',
     ]);
+  });
+
+  test('changed licence texts run the tests that read them', () {
+    const android = 'Android native tests and the foss build';
+    const swiftPackages =
+        'ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved';
+    for (final (path, inAndroid) in [
+      ('THIRD_PARTY_NOTICES.md', false),
+      ('native/THIRD_PARTY_NOTICES.md', true),
+      ('ios/THIRD_PARTY_NOTICES.md', false),
+      (swiftPackages, false),
+      ('android/app/src/foss/assets/flutter_assets/android/licenses.md', true),
+    ]) {
+      final plan = _plan([path]);
+      check(because: path, plan.steps.single.command).deepEquals([
+        'flutter',
+        'test',
+        'test/core/services/bundled_licenses_test.dart',
+        'test/tool/native_licenses_test.dart',
+      ]);
+      check(because: path, plan.leftToCi.contains(android)).equals(inAndroid);
+    }
+    // Android's job compares Gradle's list with the texts through it.
+    check(_plan(['tool/native_licenses.dart']).leftToCi).contains(android);
   });
 
   test('host-agnostic Swift is checked against the package boundaries', () {
