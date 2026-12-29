@@ -1,4 +1,7 @@
 import 'package:conduit_core/features/web_embed/html_file_page.dart';
+import 'package:conduit_core/features/web_embed/web_embed_server_rule.dart';
+import 'package:conduit_core/providers/app_providers.dart'
+    show activeServerProvider, settledServerAnswer;
 import 'package:conduit_core/services/worker_manager.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:flutter/widgets.dart';
@@ -8,6 +11,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../../shared/theme/theme_extensions.dart';
 import '../../../shared/widgets/platform_ui/platform_ui.dart';
 import '../../../shared/widgets/web_content_embed.dart';
+import '../../../shared/widgets/web_embed_rule_wait.dart';
 import '../../hermes/services/hermes_dashboard_webview_policy.dart';
 
 /// An HTML file drawn as a page, with its [source] a tap away.
@@ -34,16 +38,60 @@ class HtmlFilePreview extends ConsumerStatefulWidget {
 }
 
 class _HtmlFilePreviewState extends ConsumerState<HtmlFilePreview> {
+  /// The page, and the rule of the server's admin it was made under.
   HtmlFilePage? _page;
+  String? _rule;
+
+  /// The server the file is of: another one's rule is none for it.
+  String? _server;
+
+  /// Whether another server is in use now, or none: there is no rule to wait
+  /// for, and the file is its source alone.
+  bool _elsewhere = false;
+
+  /// Whether the server in use is being read, as on the way to another.
+  bool _switching = false;
   bool _showsSource = false;
   bool _failed = false;
   bool _webViewTooOld = false;
+
+  /// The try to make the page that counts: the same rule and text can come back
+  /// while an earlier one is out.
+  int _attempt = 0;
 
   bool get _tooLong => widget.html.length > kHtmlFilePageMaxLength;
 
   @override
   void initState() {
     super.initState();
+    ref
+      ..listenManual(activeServerProvider, (_, _) => _look())
+      ..listenManual(webEmbedServerRuleProvider, (_, _) => _look());
+    _look();
+  }
+
+  /// Takes the rule of the file's own server as it is now.
+  void _look() {
+    final answer = ref.read(activeServerProvider);
+    final server = settledServerAnswer(answer)?.id;
+    _server ??= server;
+    final rule = server == _server
+        ? ref.read(webEmbedServerRuleProvider)
+        : null;
+    final elsewhere =
+        server != _server && !answer.isLoading && !answer.hasError;
+    if (elsewhere != _elsewhere || answer.isLoading != _switching) {
+      setState(() {
+        _elsewhere = elsewhere;
+        _switching = answer.isLoading;
+      });
+    }
+    if (rule == _rule) return;
+    setState(() {
+      _rule = rule;
+      _page = null;
+      _failed = false;
+    });
     _makePage();
   }
 
@@ -57,8 +105,11 @@ class _HtmlFilePreviewState extends ConsumerState<HtmlFilePreview> {
   }
 
   Future<void> _makePage() async {
-    if (_tooLong) return;
+    final attempt = ++_attempt;
+    final rule = _rule;
+    if (_tooLong || rule == null) return;
     final html = widget.html;
+    bool current() => mounted && attempt == _attempt;
     try {
       // What keeps the page in runs before its own scripts, or the page does
       // not run at all.
@@ -66,11 +117,14 @@ class _HtmlFilePreviewState extends ConsumerState<HtmlFilePreview> {
         if (mounted) setState(() => _webViewTooOld = true);
         return;
       }
-      if (!mounted || !identical(html, widget.html)) return;
+      if (!current()) return;
       final page = await ref
           .read(workerManagerProvider)
-          .schedule(htmlFilePage, html, debugLabel: 'html_file_page');
-      if (mounted && identical(html, widget.html)) {
+          .schedule(htmlFilePage, (
+            html: html,
+            serverRule: rule,
+          ), debugLabel: 'html_file_page');
+      if (current()) {
         setState(() => _page = page);
       }
     } catch (error, stackTrace) {
@@ -80,7 +134,7 @@ class _HtmlFilePreviewState extends ConsumerState<HtmlFilePreview> {
         error: error,
         stackTrace: stackTrace,
       );
-      if (mounted && identical(html, widget.html)) {
+      if (current()) {
         setState(() => _failed = true);
       }
     }
@@ -91,7 +145,11 @@ class _HtmlFilePreviewState extends ConsumerState<HtmlFilePreview> {
     final l10n = AppLocalizations.of(context)!;
     final theme = context.conduitTheme;
     final page = _page;
-    final sourceOnly = _tooLong || _webViewTooOld || _failed;
+    final sourceOnly =
+        _tooLong ||
+        _webViewTooOld ||
+        _failed ||
+        _rule == null && !_switching;
     Widget note(String words) => Padding(
       padding: const EdgeInsets.only(bottom: Spacing.sm),
       child: Text(
@@ -111,7 +169,10 @@ class _HtmlFilePreviewState extends ConsumerState<HtmlFilePreview> {
             note(l10n.htmlFileTooLong)
           else if (_webViewTooOld)
             note(l10n.htmlFileWebViewTooOld)
-          else if (!_failed) ...[
+          else if (_rule == null && !_switching) ...[
+            if (!_elsewhere)
+              WaitsForServerRule(child: note(l10n.weCouldntReachServer)),
+          ] else if (!_failed) ...[
             AdaptiveSegmentedControl(
               labels: [l10n.htmlFilePage, l10n.htmlFileSource],
               selectedIndex: _showsSource ? 1 : 0,

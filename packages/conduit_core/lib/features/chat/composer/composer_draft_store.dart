@@ -5,7 +5,12 @@ import 'package:clock/clock.dart';
 import 'package:drift/drift.dart' show TableUpdateQuery;
 
 import '../../../database/app_database.dart';
+import '../../../database/daos/composer_drafts_dao.dart' show ComposerDraftsDao;
+import '../../../database/daos/sent_words.dart';
+import '../../../utils/debug_logger.dart';
+import '../../hermes/models/hermes_model.dart' show kHermesDefaultModelId;
 import 'composer_recording_store.dart';
+import 'stored_composer_item.dart';
 
 /// What a text the app put in lies over, until that is sent or emptied: the
 /// [draft] that was there, and its recordings, those begun by [since]. With no
@@ -109,12 +114,36 @@ bool draftHolds(String? draft, String words) {
       '\n${all['text']}'.endsWith('\n${end['text']}');
 }
 
+/// Whether the draft [row] is [sent], or ends with it: a message box that was not
+/// emptied for it has it still, as it was typed.
+bool _shows(String row, SentWords sent) {
+  final (String? all, String? end) = sent.plain
+      ? (row, sent.text)
+      : (
+          _written(uncoverDraft(row).shown)?['text'] as String?,
+          _written(_draftOfMessage(sent.text))?['text'] as String?,
+        );
+  return all != null &&
+      end != null &&
+      '\n${all.trim()}'.endsWith('\n${end.trim()}');
+}
+
 Map<String, dynamic>? _written(String? stored) =>
     switch (_draftMap(stored ?? '')) {
       {'v': 1, 'text': final String text} && final draft when text.isNotEmpty =>
         draft,
       _ => null,
     };
+
+/// Whether a stored [draft] says nothing, a text put in over it included.
+bool draftIsBlank(String? draft) {
+  final (:shown, :covered) = uncoverDraft(draft ?? '');
+  return switch (_draftMap(shown)) {
+    {'text': final String text} => text.trim().isEmpty,
+    _ => shown.trim().isEmpty,
+  } &&
+      covered?.draft == null;
+}
 
 /// The draft stored as [row] with messages behind it that were written, but not
 /// sent: [texts], as they would go out, a blank line between them. [plain] where
@@ -181,13 +210,144 @@ class ComposerDraftStore {
   Future<void> _pending = Future<void>.value();
   int _lastUpdatedAt = 0;
 
-  Future<String?> read(String scope, String chatId) async {
-    await _pending;
-    return (await _database.composerDraftsDao.readDraft(
-      scope,
-      chatId,
-    ))?.content;
+  /// The sent messages of this run whose words are not to come back. Only who keeps
+  /// them says so (`SentMessages`); a read takes this as it is.
+  final _going = <String>{};
+
+  /// [words] are sent from the draft [scope]/[chatId] as message [id], with what
+  /// is stored beside its words, unless not [withItems]; with [takes] that draft
+  /// is empty then. Kept until [safe], also when the process ends;
+  /// once that has happened, or with [notSent], reading the draft has them in it
+  /// again. [model]: the one it goes to.
+  Future<void> sending(
+    String id,
+    String scope,
+    String chatId,
+    SentWords words, {
+    bool withItems = true,
+    bool takes = false,
+    StoredComposerModel? model,
+  }) {
+    _going.add(id);
+    return _queue(
+      () => _database.putSentWords(
+        id,
+        scope,
+        chatId,
+        words,
+        withItems: withItems,
+        takes: takes,
+        // A stored chat has a model of its own.
+        model: chatId.isEmpty ? model?.encode() : null,
+      ),
+    );
   }
+
+  /// What became known of message [id] on its way.
+  Future<void> sendingAs(String id, SentWords words) =>
+      _queue(() => _database.updateSentWords(id, words));
+
+  /// Message [id] is stored in its chat, its server has it, or its words are in
+  /// a message box: nothing of it is kept here.
+  Future<void> safe(String id) => _queue(() async {
+    await _database.dropSentWords(id);
+    _going.remove(id);
+  });
+
+  /// Message [id] is no longer on its way, and nobody has it.
+  void notSent(String id) => _going.remove(id);
+
+  /// What [read] finds of the draft [scope]/[chatId] once what was sent from it
+  /// and never became safe is back in it: behind the words it has by now, and once
+  /// only. One transaction, so that nothing asked of the database comes between.
+  Future<T> _withTakenBack<T>(
+    String scope,
+    String chatId,
+    Future<T> Function() read,
+  ) async {
+    try {
+      return await _queue(
+        () => _database.transaction(() async {
+          await _putBack(scope, chatId);
+          return read();
+        }),
+      );
+    } catch (error) {
+      // The draft is read all the same. They stay where they are, and are looked
+      // for again next time.
+      DebugLogger.warning(
+        'sent-words-not-put-back',
+        scope: 'chat/drafts',
+        data: {'errorType': error.runtimeType.toString()},
+      );
+      return read();
+    }
+  }
+
+  Future<void> _putBack(String scope, String chatId) =>
+    _database.transaction(() async {
+      final back = await _database.takeSentWords(
+        scope,
+        chatId,
+        going: _going,
+      );
+      if (back.isEmpty) return;
+      final drafts = _database.composerDraftsDao;
+      final there = await _database.composerItemsDao.read(scope, chatId);
+      final items = [...there.where(_isNoModel)];
+      final model = StoredComposerModel.whereMet([
+        (
+          holds: !await _isIdle(scope, chatId, there),
+          model: StoredComposerModel.among(there),
+        ),
+        for (final (words: _, items: beside) in back)
+          (holds: true, model: StoredComposerModel.ofMessage(beside)),
+      ]);
+      var row = (await drafts.readDraft(scope, chatId))?.content ?? '';
+      for (final (:words, items: beside) in back) {
+        if (!_shows(row, words)) {
+          row = draftWithMessages(row, [words.text], plain: words.plain);
+        }
+        items.addAll(
+          beside.where((item) => _isNoModel(item) && !items.contains(item)),
+        );
+      }
+      items.addAll([?model?.encode()]);
+      try {
+        await drafts.saveDraft(
+          scope: scope,
+          chatId: chatId,
+          content: row,
+          updatedAt: _stamp(),
+        );
+        await _database.composerItemsDao.replace(scope, chatId, items);
+      } on StateError {
+        // Its chat was deleted, and what was unsent there with it.
+      }
+    });
+
+  /// All that is unsent in [scope]/[chatId], as it is at one moment.
+  Future<({String text, List<String> items, StoredComposerModel? model})>
+  readAll(String scope, String chatId) => _withTakenBack(
+    scope,
+    chatId,
+    () => _database.transaction(() async {
+      final row = await _database.composerDraftsDao.readDraft(scope, chatId);
+      final items = await _database.composerItemsDao.read(scope, chatId);
+      return (
+        text: row?.content ?? '',
+        items: [...items.where(_isNoModel)],
+        model: await _modelOf(scope, chatId, items),
+      );
+    }),
+  );
+
+  Future<String?> read(String scope, String chatId) => _withTakenBack(
+    scope,
+    chatId,
+    () async =>
+        (await _database.composerDraftsDao.readDraft(scope, chatId))?.content,
+  );
 
   Future<String> resolveChatId(String scope, String chatId) =>
       _database.composerDraftsDao.resolveChatId(scope, chatId);
@@ -219,14 +379,86 @@ class ComposerDraftStore {
 
   /// What the draft holds beside its words, each as `StoredComposerItem.encode`
   /// gave it.
-  Future<List<String>> readItems(String scope, String chatId) async {
-    await _pending;
-    return _database.composerItemsDao.read(scope, chatId);
+  Future<List<String>> readItems(String scope, String chatId) => _withTakenBack(
+    scope,
+    chatId,
+    () async => [
+      ...(await _database.composerItemsDao.read(scope, chatId)).where(
+        _isNoModel,
+      ),
+    ],
+  );
+
+  static bool _isNoModel(String item) => !StoredComposerModel.isOne(item);
+
+  /// The draft holds [items], and the model it is for as before.
+  Future<bool> _replaceItems(
+    String scope,
+    String chatId,
+    List<String> items,
+  ) => _database.transaction(() async {
+    final dao = _database.composerItemsDao;
+    return dao.replace(scope, chatId, [
+      ...items,
+      ...(await dao.read(scope, chatId)).where(StoredComposerModel.isOne),
+    ]);
+  });
+
+  /// The model that somebody picked for what is unsent in [scope]/[chatId]. None
+  /// where nobody did, or nothing is unsent.
+  Future<StoredComposerModel?> readModel(String scope, String chatId) =>
+      _withTakenBack(
+        scope,
+        chatId,
+        () async => _modelOf(
+          scope,
+          chatId,
+          await _database.composerItemsDao.read(scope, chatId),
+        ),
+      );
+
+  Future<StoredComposerModel?> _modelOf(
+    String scope,
+    String chatId,
+    List<String> items,
+  ) async {
+    final model = StoredComposerModel.among(items);
+    return model == null || await _isIdle(scope, chatId, items) ? null : model;
   }
+
+  /// Whether nothing is unsent there. A recording alone is something.
+  Future<bool> _isIdle(String scope, String chatId, List<String> items) async =>
+      items.every(StoredComposerModel.isOne) &&
+      draftIsBlank(
+        (await _database.composerDraftsDao.readDraft(scope, chatId))?.content,
+      ) &&
+      !await recordings.listsAny(scope, chatId);
+
+  /// What is unsent in [scope]/[chatId] is for [model], or for the usual one: that
+  /// is not stored, as nobody picked it.
+  Future<void> saveModel(
+    String scope,
+    String chatId,
+    StoredComposerModel? model,
+  ) => _queue(() => _setModel(scope, chatId, model));
+
+  Future<void> _setModel(
+    String scope,
+    String chatId,
+    StoredComposerModel? model,
+  ) => _database.transaction(() async {
+    final dao = _database.composerItemsDao;
+    final there = await dao.read(scope, chatId);
+    if (model == null && there.every(_isNoModel)) return;
+    await dao.replace(scope, chatId, [
+      ...there.where(_isNoModel),
+      ?model?.encode(),
+    ]);
+  });
 
   /// False for a deleted chat, whose draft holds nothing.
   Future<bool> saveItems(String scope, String chatId, List<String> items) =>
-      _queue(() => _database.composerItemsDao.replace(scope, chatId, items));
+      _queue(() => _replaceItems(scope, chatId, items));
 
   /// Runs [work], which ends before the account's storage is closed: what is
   /// made ready to be stored counts, too.
@@ -235,7 +467,7 @@ class ComposerDraftStore {
 
   /// [saveItems] within [whileOpen], also when the storage waits to be closed.
   Future<void> putItems(String scope, String chatId, List<String> items) =>
-      _inTurn(() => _database.composerItemsDao.replace(scope, chatId, items));
+      _inTurn(() => _replaceItems(scope, chatId, items));
 
   /// [putItems], and makes [words] of the draft's row: all of it, or nothing.
   /// [stored] is called once it is, before any later write.
@@ -249,7 +481,7 @@ class ComposerDraftStore {
     final updatedAt = _stamp();
     return _inTurn(() async {
       await _database.transaction(() async {
-        await _database.composerItemsDao.replace(scope, chatId, items);
+        await _replaceItems(scope, chatId, items);
         final drafts = _database.composerDraftsDao;
         final row = await drafts.readDraft(scope, chatId);
         await drafts.saveDraft(
@@ -315,6 +547,29 @@ class ComposerDraftStore {
       final moving = await drafts.newChatsWhere(where);
       if (moving.scopes.isEmpty) return;
       final there = await drafts.readDraft(to, '');
+      Future<UnsentPart> part(String scope) async {
+        final items = await _database.composerItemsDao.read(scope, '');
+        return (
+          holds: !await _isIdle(scope, '', items),
+          model:
+              StoredComposerModel.among(items) ??
+              // Its own place says whose words they are.
+              switch (ComposerDraftsDao.hermesOwnerOf(scope)) {
+                final owner? => StoredComposerModel(
+                  id: kHermesDefaultModelId,
+                  name: 'Hermes',
+                  service: 'hermes',
+                  hermesOwner: owner,
+                ),
+                null => null,
+              },
+        );
+      }
+
+      final model = StoredComposerModel.whereMet([
+        await part(to),
+        for (final scope in moving.scopes) await part(scope),
+      ]);
       if (moving.drafts.isNotEmpty) {
         await drafts.saveDraft(
           scope: to,
@@ -329,8 +584,10 @@ class ComposerDraftStore {
       await _database.composerRecordingsDao.moveNewChats(moving.scopes, to);
       for (final scope in moving.scopes) {
         await _database.composerItemsDao.move(scope, '', to, '');
+        await _database.moveSentWords(scope, '', to, '');
         await drafts.deleteDraft(scope, '');
       }
+      await _setModel(to, '', model);
       atWrite();
     }),
   );

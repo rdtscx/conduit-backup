@@ -1,3 +1,4 @@
+import 'package:conduit/shared/utils/chat_title_text.dart';
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
 import 'package:conduit_core/features/librechat/models/librechat_share.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart';
@@ -139,8 +140,11 @@ Future<void> showChatShareSheet({
   );
 }
 
-String _shownTitle(AppLocalizations l10n, Conversation chat) =>
-    chat.title.isEmpty ? l10n.untitled : chat.title;
+/// Why the link could not be made or updated.
+String _notShared(AppLocalizations l10n, Object error) =>
+    error is chat.ChatShareForbiddenException
+    ? l10n.libraryAccessAccountCantShare
+    : failedOrNotReached(l10n, error, l10n.chatShareFailed);
 
 Future<void> _showNativeChatShareSheet({
   required BuildContext context,
@@ -222,10 +226,7 @@ Future<void> _showNativeChatShareSheet({
         showMessage(l10n.sharedChatCopied, type: AdaptiveSnackBarType.success);
       }
     } catch (error) {
-      showMessage(
-        failedOrNotReached(l10n, error, l10n.chatShareFailed),
-        type: AdaptiveSnackBarType.error,
-      );
+      showMessage(_notShared(l10n, error), type: AdaptiveSnackBarType.error);
     }
   }
 
@@ -236,10 +237,7 @@ Future<void> _showNativeChatShareSheet({
         ShareParams(text: url, sharePositionOrigin: shareOriginForContext()),
       );
     } catch (error) {
-      showMessage(
-        failedOrNotReached(l10n, error, l10n.chatShareFailed),
-        type: AdaptiveSnackBarType.error,
-      );
+      showMessage(_notShared(l10n, error), type: AdaptiveSnackBarType.error);
     }
   }
 
@@ -324,7 +322,7 @@ Future<void> _showNativeChatShareSheet({
           await ResourceSharingSheet.showWith(
             context,
             audience,
-            resourceName: _shownTitle(l10n, conversation),
+            resourceName: chatTitleText(l10n, conversation.title),
           );
         }
         break;
@@ -522,10 +520,7 @@ class _ChatShareSheetState extends ConsumerState<ChatShareSheet> {
       ConduitHaptics.success();
       _showSnack(l10n.sharedChatCopied, type: AdaptiveSnackBarType.success);
     } catch (error) {
-      _showSnack(
-        failedOrNotReached(l10n, error, l10n.chatShareFailed),
-        type: AdaptiveSnackBarType.error,
-      );
+      _showSnack(_notShared(l10n, error), type: AdaptiveSnackBarType.error);
     } finally {
       if (mounted) {
         setState(() => _isSharing = false);
@@ -541,10 +536,7 @@ class _ChatShareSheetState extends ConsumerState<ChatShareSheet> {
       final url = asIs ? _linkAsIs() : await _ensureShareUrl();
       await widget.share(ShareParams(text: url));
     } catch (error) {
-      _showSnack(
-        failedOrNotReached(l10n, error, l10n.chatShareFailed),
-        type: AdaptiveSnackBarType.error,
-      );
+      _showSnack(_notShared(l10n, error), type: AdaptiveSnackBarType.error);
     } finally {
       if (mounted) {
         setState(() => _isSharing = false);
@@ -712,7 +704,10 @@ class _ChatShareSheetState extends ConsumerState<ChatShareSheet> {
                     onTap: () => ResourceSharingSheet.showWith(
                       context,
                       _audience!,
-                      resourceName: _shownTitle(l10n, widget.conversation),
+                      resourceName: chatTitleText(
+                        l10n,
+                        widget.conversation.title,
+                      ),
                     ),
                   ),
                 ],

@@ -1215,6 +1215,14 @@ class RpcSession {
       ConduitMethodSpecs.embedsArtifactMessage,
       (r) => _need(_mcpApps).artifactMessage(r, window: sessionId),
     );
+    _on(
+      ConduitMethodSpecs.embedsVisualization,
+      (r) => _need(_mcpApps).visualizations.page(r),
+    );
+    _on(
+      ConduitMethodSpecs.embedsVisualizationLibrary,
+      (r) => _need(_mcpApps).visualizations.library(r),
+    );
     // diagrams.*: pure, one layout service for every session in the process.
     _on(ConduitMethodSpecs.diagramsRender, _diagrams.render);
 
@@ -2105,8 +2113,13 @@ class RpcSession {
     });
     _on(
       ConduitMethodSpecs.notesDiscardDraft,
-      (ref) async =>
-          NoteResult(note: await _requireNotes().discardDraft(ref.id)),
+      (open) async =>
+          NoteResult(
+            note: await _requireNotes().discardDraft(
+              open.id,
+              pageId: open.pageId,
+            ),
+          ),
     );
     _on(
       ConduitMethodSpecs.notesGenerateTitle,

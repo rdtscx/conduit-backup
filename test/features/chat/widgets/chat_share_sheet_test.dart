@@ -16,6 +16,8 @@ import 'package:conduit_core/testing.dart' show openWebUiStorageOpenOverrides;
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit/core/services/native_sheet_bridge.dart';
 import 'package:conduit/features/chat/widgets/chat_share_sheet.dart';
+import 'package:conduit_core/features/chat/providers/chat_providers.dart'
+    show ChatShareForbiddenException;
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
 import 'package:conduit_core/features/librechat/models/librechat_capabilities.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_providers.dart';
@@ -467,6 +469,22 @@ void main() {
       expect(find.byKey(const Key('chat-share-delete')), findsOneWidget);
     });
 
+    testWidgets('names a chat still called New Chat in the app\'s language '
+        'where its audience is set', (tester) async {
+      tester.platformDispatcher.localesTestValue = const [Locale('de')];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      await _pumpSignedInSheet(
+        tester,
+        api: _RecordingShareApiService(serverShareId: 'web-link'),
+        conversation: _chat().copyWith(title: 'New Chat'),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('chat-share-audience')));
+      await tester.pumpAndSettle();
+      expect(find.text('Neuer Chat'), findsOneWidget);
+      expect(find.text('New Chat'), findsNothing);
+    });
+
     testWidgets('offers a first share for a chat without a link', (
       tester,
     ) async {
@@ -774,6 +792,11 @@ void main() {
           l10n.unableToConnectServer,
         ),
         (StateError('refused'), refused),
+        if (button != 'chat-share-delete')
+          (
+            const ChatShareForbiddenException(),
+            l10n.libraryAccessAccountCantShare,
+          ),
       ]) {
         final api = _RecordingShareApiService(serverShareId: 'existing-share')
           ..changeError = error;

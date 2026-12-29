@@ -867,6 +867,14 @@
   "@themePaletteTangerineDescription": {
     "description": "Description of the Tangerine palette."
   },
+  "themePaletteDeviceLabel": "Colores del dispositivo",
+  "@themePaletteDeviceLabel": {
+    "description": "Palette name for the colors Android makes from the wallpaper or theme."
+  },
+  "themePaletteDeviceDescription": "Los colores del tema de tu dispositivo.",
+  "@themePaletteDeviceDescription": {
+    "description": "Description of the Device Colors palette."
+  },
   "@notAnImageFile": {
     "description": "Error when a referenced file is not an image.",
     "placeholders": {
@@ -5612,6 +5620,7 @@
   "@voiceCallHermesUnavailable": {"description": "Why a voice call can't start: Hermes has no usable server URL or API key."},
   "voiceCallDirectUnavailable": "La conexión directa seleccionada no está disponible.",
   "@voiceCallDirectUnavailable": {"description": "Why a voice call can't start: the chosen Direct connection is gone or turned off."},
+  "voiceCallModelsUnread": "No se pudo cargar la lista de modelos. Inténtalo de nuevo.",
   "voiceCallNotAllowed": "Tu cuenta no puede hacer llamadas de voz en este servidor.",
   "voiceCallSignInRequired": "Inicia sesión para empezar una llamada de voz.",
   "@voiceCallSignInRequired": {"description": "Why a voice call can't start: the model needs a signed-in Open WebUI account."},
@@ -5849,6 +5858,10 @@
   "@embedPreviewDescription": {
     "description": "Text on the card for embedded web content that has not been loaded yet, saying it loads when the user asks."
   },
+  "embedWantsInternet": "Esta página quiere cargar algo de internet. «Abrir vista previa» le permite cargar todo lo que pida.",
+  "@embedWantsInternet": {
+    "description": "Under a page in an answer that was drawn without the internet, once the page tried to load something from it. The button below it is openPreview: name it as openPreview does."
+  },
   "embedLoadFailed": "No se pudo cargar el contenido incrustado.",
   "@embedLoadFailed": {
     "description": "Shown in place of embedded web content that could not be loaded."
@@ -5942,6 +5955,7 @@
   "answerErrorAccountBlocked": "{name} ha bloqueado tu cuenta por ahora. Pregunta a quien administra el servidor.",
   "answerErrorHermesReadOnly": "Este chat pertenece a otra app de Hermes, así que aquí solo puedes leerlo. Elige Continuar en una copia para seguir.",
   "answerErrorHermesChatGone": "Hermes ya no tiene este chat. Empieza un chat nuevo para seguir.",
+  "answerErrorMaybeSent": "Puede que {name} ya tenga este mensaje. Cópialo y abre el chat de nuevo para comprobarlo antes de volver a enviarlo.",
   "answerErrorHermesUnsure": "Puede que Hermes lo haya terminado de todos modos. Revisa el chat antes de volver a enviarlo.",
   "answerErrorHermesTooOld": "Este Hermes es demasiado antiguo para esto. Actualiza Hermes e inténtalo de nuevo.",
   "answerErrorHermesSavedMessage": "Hermes guardó tu mensaje y lo ejecutará cuando vuelva. No lo envíes de nuevo.",
@@ -6128,7 +6142,7 @@
   "appleIntelligenceUnsupported": "Este dispositivo no es compatible con Apple Intelligence.",
   "appleIntelligenceOff": "Activa Apple Intelligence para usar Apple On-Device.",
   "appleOnDeviceNotReady": "El modelo en el dispositivo de Apple aún se está descargando o todavía no está listo.",
-  "serverTakesChangesHttpsOnly": "Este servidor solo acepta cambios en su dirección https. Cambia su dirección en Ajustes › Cuentas › Direcciones.",
+  "answerErrorLibreChatHttpsOnly": "Este servidor solo acepta mensajes, cambios y archivos en su dirección https. Vuelve a iniciar sesión allí en Ajustes › Cuentas › Añadir cuenta.",
   "serverTakesFilesHttpsOnly": "Este servidor solo acepta archivos en su dirección https. Cambia su dirección en Ajustes › Cuentas › Direcciones.",
   "shortcutFocusMessageBox": "Ir al cuadro de mensaje",
   "shortcutDictate": "Iniciar o detener el dictado"

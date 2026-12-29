@@ -1,5 +1,6 @@
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
 import 'package:conduit_core/database/chat_database_repository.dart';
+import 'package:conduit_core/models/chat_title.dart';
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/models/folder.dart';
 import 'package:conduit_core/providers/app_providers.dart';
@@ -356,7 +357,9 @@ List<ConduitContextMenuAction> buildConversationActionsWithFolders({
       context,
       ref,
       selectionId,
-      conversation.title,
+      // Without a name, an empty field: the stored text is not what the
+      // list shows.
+      chatNameOf(conversation.title),
       isOnDevice: isOnDevice,
       isLibreChat: isLibreChat,
     );
@@ -454,6 +457,7 @@ List<ConduitContextMenuAction> buildConversationActionsWithFolders({
         switch (error.reason) {
           ChatBranchFailure.responseRunning => l10n.chatBranchWaitForResponse,
           ChatBranchFailure.responseWaiting => l10n.chatBranchWaitForSend,
+          ChatBranchFailure.forkForbidden => l10n.chatForkForbidden,
           _ => failed,
         },
         error,

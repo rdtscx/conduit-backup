@@ -12,10 +12,12 @@ import '../../assistant_detail_header.dart';
 import '../../closes_for_chat.dart';
 import '../../themed_sheets.dart';
 import '../../web_content_embed.dart';
+import '../../web_embed_scope.dart';
 import '../../../theme/theme_extensions.dart';
 import '../compiled_markdown_document.dart';
 import '../markdown_render_gate.dart';
 
+import 'package:conduit/features/chat/widgets/chat_timeline_viewport.dart';
 import 'package:conduit/features/chat/widgets/mcp_app_embed.dart';
 import 'package:conduit/features/chat/widgets/visualization_tool_call.dart';
 import 'package:conduit_core/features/mcp_apps/openwebui_mcp_app.dart';
@@ -330,7 +332,7 @@ class _MarkdownDetailsBlockState extends State<MarkdownDetailsBlock> {
       routeSettings: const ClosesForChat(),
       constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width),
       // The sheet's embeds came from the same chat as the block's.
-      builder: (sheetContext) => WebEmbedServerMediaScope.carry(
+      builder: (sheetContext) => WebEmbedServerScope.carry(
         context,
         _buildDetailsBottomSheet(sheetContext),
       ),
@@ -768,6 +770,11 @@ class _MarkdownDetailsBlockState extends State<MarkdownDetailsBlock> {
                 argsText: data.argumentsText,
                 previewTitle: l10n.toolCallEmbeddedOutput,
                 previewDescription: l10n.toolCallEmbeddedOutputDescription,
+                opensItself: true,
+                onResize: ChatTimelineViewport.preserveMcpAppScrollPosition,
+                placeId: widget.mcpAppCacheId == null
+                    ? null
+                    : '${widget.mcpAppCacheId}|embed:$index',
               ),
             ),
           ],

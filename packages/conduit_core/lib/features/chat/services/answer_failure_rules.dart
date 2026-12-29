@@ -129,6 +129,8 @@ String answerErrorSentence(
     AnswerErrorCode.optionsConflict => strings.answerErrorOptionsConflict,
     AnswerErrorCode.accountBlocked => strings.answerErrorAccountBlocked(kind),
     AnswerErrorCode.httpsOnly => strings.serverTakesHttpsOnly,
+    AnswerErrorCode.libreChatHttpsOnly => strings.answerErrorLibreChatHttpsOnly,
+    AnswerErrorCode.maybeSent => strings.answerErrorMaybeSent(kind),
     AnswerErrorCode.hermesReadOnly => strings.answerErrorHermesReadOnly,
     AnswerErrorCode.hermesChatGone => strings.answerErrorHermesChatGone,
     AnswerErrorCode.hermesUnsure => strings.answerErrorHermesUnsure,

@@ -101,6 +101,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     codeExecution: true,
     bulkSelection: true,
     adminPanel: true,
+    embedRule: "default-src 'none'; img-src data:",
   ),
   'capabilitiesHermesOnly': const Capabilities(hermes: true, hermesOnly: true),
   'capabilitiesSharedContainer': const Capabilities(
@@ -618,6 +619,12 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     messageId: 'msg-assistant-1',
     ok: true,
     queued: true,
+  ),
+  'turnFinishedStoppedEmpty': const TurnFinished(
+    chatId: 'chat-7c1f0b2a',
+    messageId: 'msg-assistant-1',
+    ok: true,
+    stoppedEmpty: true,
   ),
   'stopTurn': const StopTurn(chatId: 'chat-7c1f0b2a'),
   'stopTurnAnswer': const StopTurn(
@@ -2817,6 +2824,19 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   ),
   'keptDraftFile': const KeptDraftFile(name: '5b1c-tides.csv'),
   'draftUnstored': const Draft(stored: false),
+  'draftModel': const Draft(
+    text: 'Half a thought',
+    model: DraftModelDto(
+      id: 'hermes:agent:default',
+      name: 'Harbour',
+      state: 'offered',
+    ),
+  ),
+  'draftModelDto': const DraftModelDto(id: ''),
+  'draftSaveModel': const DraftSave(
+    text: 'Half a thought',
+    model: 'hermes:agent:default',
+  ),
   'composerInsertText': const ComposerInsertText(
     chatId: 'chat-7c1f0b2a',
     text: 'Summarise the packing list',
@@ -4630,6 +4650,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     chatId: 'chat-9a2e4d1b',
     messageIds: <String>['msg-a1'],
     version: 0,
+    withThinking: true,
   ),
   'messageCopyText': const MessageCopyText(
     text: 'Measure the pond first, then buy a 3 m liner.',
