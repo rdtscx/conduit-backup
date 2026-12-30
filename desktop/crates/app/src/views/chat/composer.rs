@@ -487,20 +487,21 @@ impl ChatComposer {
                     // The draft read landed: the stored draft goes into the
                     // field, before the words of a new chat that was opened as
                     // temporary. It never writes over text.
-                    ComposerEvent::DraftLoaded { key, text }
+                    ComposerEvent::DraftLoaded { key, words }
                         if store.read(cx).draft_key() == Some(key) =>
                     {
                         let typed = this.text(cx);
-                        if typed.is_empty() {
-                            this.set_text(text, window, cx);
+                        let picked = words.mentions();
+                        if typed.is_empty() && picked.is_empty() {
+                            this.set_text(words, window, cx);
                         } else if typed.trim().is_empty() {
-                            this.restore_with(text, &[], window, cx);
+                            this.restore_with(words, picked, window, cx);
                             this.text_changed(cx);
                         } else {
                             // Someone may be typing: the caret stays with it.
                             let state = this.input.read(cx);
                             let after = state.value().len() - state.cursor();
-                            this.restore_with(text, &[], window, cx);
+                            this.restore_with(words, picked, window, cx);
                             this.input.update(cx, |s, cx| {
                                 let caret = s.value().len() - after;
                                 s.set_selected_range(caret..caret, cx);
@@ -512,10 +513,24 @@ impl ChatComposer {
                     // in now, after the draft.
                     ComposerEvent::DraftReadEnded => this.give_waiting(window, cx),
                     ComposerEvent::DraftBack(text, mentions) => {
+                        let input = this.input.read(cx);
+                        let (before, caret) = (input.value(), input.selected_range());
                         this.input.update(cx, |s, cx| s.set_value("", window, cx));
                         let left = store.read(cx).left_mentions();
                         let mentions = left.as_ref().unwrap_or(mentions);
                         this.restore_with(text, mentions, window, cx);
+                        // More came behind what was there: the caret stays in that,
+                        // unless it was at its end and the words go on there.
+                        this.input.update(cx, |s, cx| {
+                            let value = s.value();
+                            let at_end = caret == (before.len()..before.len());
+                            let stays = value
+                                .strip_prefix(&*before)
+                                .is_some_and(|more| !at_end || more.starts_with("\n\n"));
+                            if stays && !before.is_empty() {
+                                s.set_selected_range(caret, cx);
+                            }
+                        });
                         this.text_changed(cx);
                         this.give_waiting(window, cx);
                     }
@@ -1463,8 +1478,9 @@ impl ChatComposer {
         let state = self.input.read(cx);
         let value = state.value().to_string();
         let cursor = state.cursor();
+        let mentions = self.mentions(cx);
         self.composer
-            .update(cx, |c, cx| c.draft_changed(&value, cx));
+            .update(cx, |c, cx| c.draft_changed(&value, mentions, cx));
         let options = self.composer.read(cx).options.clone();
         // `#` as the model the message goes to takes context (an `@` one's).
         let context = self.composer.read(cx).context_offered();
@@ -3543,7 +3559,8 @@ fn context_chip(
 }
 
 pub(crate) use super::composer_notices::{
-    composer_notice, composer_notice_about, send_blocked_about, send_blocked_why,
+    attachment_failed_text, composer_notice, composer_notice_about, send_blocked_about,
+    send_blocked_why,
 };
 
 /// Where a held file goes, as its chip's tooltip and accessible label say.
@@ -3614,7 +3631,14 @@ fn attachment_view(
         .read(cx)
         .held_destination(a)
         .map(|(name, apple)| held_destination_text(&l10n, name.as_deref(), apple));
-    let label = attachment_label(&a.name, &detail, destination.as_deref());
+    // The chip has one short line: the rest of why it failed is said here.
+    let why = (a.said().filter(|_| a.refusal().is_none()))
+        .map(|said| attachment_failed_text(&a.name, Some(said), &l10n));
+    let label = attachment_label(
+        &a.name,
+        why.as_deref().unwrap_or(&detail),
+        destination.as_deref(),
+    );
     let id = a.local_id;
     let retry = a.can_retry().then(|| {
         let composer = composer.clone();
@@ -3650,9 +3674,9 @@ fn attachment_view(
         .id(ElementId::NamedInteger("composer-attachment".into(), id))
         .role(Role::Group)
         .aria_label(SharedString::from(label))
-        .when_some(destination, |d, goes| {
+        .when_some(destination.or(why), |d, more| {
             d.tooltip(conduit_components::views::focus::tooltip_builder(
-                goes.into(),
+                more.into(),
                 None,
             ))
         })

@@ -10,6 +10,8 @@ use super::aside::NEW_CHAT;
 use super::lasting::Held;
 use super::*;
 
+mod waited;
+
 /// Whose message something is. In New Chat what came from outside has the box
 /// beside the draft ([`aside`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -30,8 +32,10 @@ impl From<DraftKey> for Home {
 /// What a stored draft is to hold, and which save asked for it last.
 #[derive(Default)]
 pub(super) struct Owed {
-    drafts: HashMap<DraftKey, (u64, String)>,
+    pub(super) drafts: HashMap<DraftKey, (u64, DraftWords)>,
     saves: u64,
+    /// What the daemon last said it has of each.
+    pub(super) stored: HashMap<DraftKey, String>,
     /// The drafts last stored as none.
     emptied: HashSet<DraftKey>,
     /// The drafts whose message is being sent, with the number of that send (of
@@ -42,7 +46,7 @@ pub(super) struct Owed {
     pub(super) sending: HashMap<DraftKey, u64>,
     /// What was typed for drafts that could not be read, and left: it goes
     /// below them once they can be.
-    below: HashMap<DraftKey, String>,
+    pub(super) below: HashMap<DraftKey, DraftWords>,
     /// What went with the words of unsent messages, for chats that are not
     /// open: a message left there, or one that was not sent. What of it outlasts
     /// the app is stored apart ([`lasting`]).
@@ -57,28 +61,26 @@ pub(super) struct Owed {
     /// knows: it gives it until then.
     returned: HashMap<DraftKey, (String, Vec<DraftItemDto>)>,
     /// The temporary chat Save Chat is on its way for, and the words of its box.
-    pub(super) saving: Option<(String, String)>,
+    pub(super) saving: Option<(String, DraftWords)>,
     /// Messages whose home is to be stored with them, each with the number of the last
     /// save before that ([`ComposerStore::let_go_once_stored`]).
     leaving: Vec<(WayHome, u64)>,
+    /// The draft whose read after a new daemon is still out ([`waited`]).
+    waited: Option<waited::AskedDraft>,
 }
 
 /// The seconds until a draft that could not be read is asked for again; the
 /// last one from then on.
 const WAITS: [u64; 3] = [2, 5, 10];
 
-fn waits() -> impl Iterator<Item = Duration> {
+pub(super) fn waits() -> impl Iterator<Item = Duration> {
     let last = WAITS[WAITS.len() - 1];
     let waits = WAITS.into_iter().chain(std::iter::repeat(last));
     waits.map(Duration::from_secs)
 }
 
-fn joined(stored: &str, typed: &str) -> String {
-    match (stored.trim().is_empty(), typed.trim().is_empty()) {
-        (true, _) => typed.to_string(),
-        (_, true) => stored.to_string(),
-        _ => format!("{stored}\n\n{typed}"),
-    }
+fn joined(stored: impl Into<DraftWords>, typed: impl Into<DraftWords>) -> DraftWords {
+    stored.into().above(typed.into())
 }
 
 /// Whether `stored` has `words` in it as [`joined`] puts them: lines of their own.
@@ -91,6 +93,7 @@ impl Owed {
     /// Another account: nothing of the last one's is saved there.
     pub(super) fn forget(&mut self) {
         self.drafts.clear();
+        self.stored.clear();
         self.emptied.clear();
         self.sending.clear();
         self.below.clear();
@@ -99,6 +102,12 @@ impl Owed {
         self.returned.clear();
         self.saving = None;
         self.leaving.clear();
+        self.waited = None;
+    }
+
+    /// No words are owed, and nothing waits that was not sent.
+    pub(super) fn is_nothing(&self) -> bool {
+        self.drafts.is_empty() && self.below.is_empty() && self.unsent.is_empty()
     }
 
     /// A chat's id moved: what is owed for it goes to its new one.
@@ -112,7 +121,7 @@ impl Owed {
         for (key, typed) in self.below.extract_if(|key, _| old(key)).collect::<Vec<_>>() {
             let key = self.now(&key);
             let there = self.below.entry(key).or_default();
-            *there = joined(there, &typed);
+            *there = joined(std::mem::take(there), typed);
         }
         for (mut home, used) in self
             .unsent
@@ -137,6 +146,10 @@ impl Owed {
         {
             let key = self.now(&key);
             self.drafts.insert(key, owed);
+        }
+        let stored = self.stored.extract_if(|key, _| old(key));
+        for (key, words) in stored.collect::<Vec<_>>() {
+            self.stored.insert(self.now(&key), words);
         }
     }
 
@@ -183,6 +196,7 @@ impl OneShot {
                     id: Some(file.local_id),
                     name: file.name.clone(),
                     https_only: None,
+                    said: None,
                 },
             });
         }
@@ -265,27 +279,36 @@ impl ComposerStore {
         }
     }
 
-    /// `key`'s draft is `text` from now on (empty: none).
-    pub(super) fn save_now(&mut self, key: &DraftKey, text: &str, cx: &mut Context<Self>) {
+    /// `key`'s draft is `words` from now on (empty: none).
+    pub(super) fn save_now(
+        &mut self,
+        key: &DraftKey,
+        words: impl Into<DraftWords>,
+        cx: &mut Context<Self>,
+    ) {
+        let words = words.into();
         if self.owed.is_gone(key) {
             return;
         }
+        self.owed.writes_over_waited(key);
         self.owed.sending.remove(key);
-        if text.is_empty() {
+        if words.is_empty() {
             self.owed.emptied.insert(key.clone());
         } else {
             self.owed.emptied.remove(key);
         }
         self.owed.saves += 1;
         let save = self.owed.saves;
-        self.owed
-            .drafts
-            .insert(key.clone(), (save, text.to_string()));
-        let (home, saved) = (key.clone(), text.to_string());
+        self.owed.drafts.insert(key.clone(), (save, words.clone()));
+        if self.is_unsure_of_drafts() {
+            return;
+        }
+        let (home, saved, scope) = (key.clone(), words.to_string(), self.scope);
         let call = self.rpc.call::<methods::DraftsSave>(&DraftSave {
             chat_id: key.chat_id.clone(),
             folder_id: key.folder_id.clone(),
-            text: Some(text.to_string()),
+            text: Some(words.to_string()),
+            mentions: words.picked(),
             items: None,
             model: None,
             account: self.accounts.in_charge.clone(),
@@ -293,6 +316,8 @@ impl ComposerStore {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = call.await;
             let _ = this.update(cx, |s, cx| match result {
+                // Another account's by now.
+                Ok(_) if s.scope != scope => {}
                 // Words nothing stores stay owed, which keeps them while the app
                 // runs: another person's chat. Not a temporary one, which leaves
                 // nothing behind.
@@ -303,6 +328,7 @@ impl ComposerStore {
                         *last != save || !draft.stored && !words.is_empty() && on_server
                     });
                     if draft.stored {
+                        s.owed.stored.insert(s.owed.now(&home), saved.clone());
                         s.is_stored(&home, save, &saved, cx);
                     }
                 }
@@ -322,7 +348,7 @@ impl ComposerStore {
             self.owed.sending.entry(key.clone()).or_insert(send);
         } else {
             self.owed.sending.insert(key.clone(), send);
-            let emptied = (send, String::new());
+            let emptied = (send, DraftWords::default());
             self.owed.drafts.insert(key.clone(), emptied);
             self.owed.emptied.insert(key.clone());
         }
@@ -478,15 +504,16 @@ impl ComposerStore {
             return;
         };
         let known = self.draft_reading.is_none() && !self.draft_unknown;
-        if known && text != self.draft_saved {
+        let words = self.box_words(text);
+        if known && words != self.draft_saved {
             self._draft = None;
-            self.save_now(&key, text, cx);
-            self.draft_saved = text.to_string();
+            self.save_now(&key, words.clone(), cx);
+            self.draft_saved = words;
         }
     }
 
-    /// The app quits with `text` in the box: the saves the daemon has not
-    /// confirmed, to wait for before it stops. Asked here once more, as
+    /// The app quits, or the account is about to be left, with `text` in the box: the
+    /// saves the daemon has not confirmed, to wait for before that. Asked here once more, as
     /// [`Self::save_now`]'s own tasks no longer run by then.
     pub fn save_on_quit(
         &mut self,
@@ -497,11 +524,12 @@ impl ComposerStore {
         self.save_typed(text, cx);
         let sending = &self.owed.sending;
         let owed = (self.owed.drafts.iter()).filter(|(key, _)| !sending.contains_key(key));
-        owed.map(|(key, (_, text))| {
+        owed.map(|(key, (_, words))| {
             let call = self.rpc.call::<methods::DraftsSave>(&DraftSave {
                 chat_id: key.chat_id.clone(),
                 folder_id: key.folder_id.clone(),
-                text: Some(text.clone()),
+                text: Some(words.to_string()),
+                mentions: words.picked(),
                 items: None,
                 model: None,
                 account: self.accounts.in_charge.clone(),
@@ -515,18 +543,18 @@ impl ComposerStore {
     /// The message `used` went with was not sent: the stored draft it took is
     /// stored again, unless a newer one is by now, and shown where it is open.
     pub(crate) fn put_draft_back(&mut self, used: &OneShot, cx: &mut Context<Self>) {
-        let Some((key, text)) = used.along.draft.clone() else {
+        let Some((key, words)) = used.along.draft.clone() else {
             return;
         };
         let from = used.ticket();
         if from.scope != self.scope || !self.owed.emptied.contains(&key) {
             return;
         }
-        self.save_now(&key, &text, cx);
+        self.save_now(&key, words.clone(), cx);
         // Its own composition gets the words back from the message.
         if self.holds(from) {
-            self.draft_saved = text;
-        } else if !self.stored_aside(from, &text)
+            self.draft_saved = words;
+        } else if !self.stored_aside(from, &words)
             && self.draft.as_ref() == Some(&key)
             && !self.from_outside()
         {
@@ -541,8 +569,8 @@ impl ComposerStore {
         if self.owed.sending.contains_key(key) {
             return;
         }
-        if let Some((_, text)) = self.owed.drafts.get(key).cloned() {
-            self.save_now(key, &text, cx);
+        if let Some((_, words)) = self.owed.drafts.get(key).cloned() {
+            self.save_now(key, words, cx);
         }
     }
 
@@ -567,7 +595,7 @@ impl ComposerStore {
                     let Ok(Some(call)) = asked else {
                         return;
                     };
-                    let Ok(text) = call.await else {
+                    let Ok(words) = call.await else {
                         continue;
                     };
                     let _ = this.update(cx, |s, cx| {
@@ -575,8 +603,8 @@ impl ComposerStore {
                             return;
                         };
                         s.draft_unknown = false;
-                        s.draft_saved = text.clone();
-                        cx.emit(ComposerEvent::DraftLoaded { key, text });
+                        s.draft_saved = words.clone();
+                        cx.emit(ComposerEvent::DraftLoaded { key, words });
                         s.put_unsent_back(cx);
                     });
                     return;
@@ -593,12 +621,12 @@ impl ComposerStore {
 
     /// `typed` was left in `key`'s chat, whose draft could not be read: it is
     /// stored below that draft once it can be.
-    pub(super) fn save_below(&mut self, key: DraftKey, typed: &str, cx: &mut Context<Self>) {
+    pub(super) fn save_below(&mut self, key: DraftKey, typed: DraftWords, cx: &mut Context<Self>) {
         if typed.trim().is_empty() || self.owed.is_gone(&key) {
             return;
         }
         let above = self.owed.below.remove(&key).unwrap_or_default();
-        self.owed.below.insert(key.clone(), joined(&above, typed));
+        self.owed.below.insert(key.clone(), joined(above, typed));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             for wait in waits() {
                 cx.background_executor().timer(wait).await;
@@ -642,7 +670,8 @@ impl ComposerStore {
         has: bool,
         cx: &mut Context<Self>,
     ) {
-        // A stored draft is words alone.
+        // What is picked in them is stored with the words.
+        let words = DraftWords::new(text, &used.mentions);
         let mut used = used.with_mentions(vec![]).with_along(Along::default());
         // What was chosen there since is newer, and stays.
         let home = Home::from(key.clone());
@@ -651,9 +680,9 @@ impl ComposerStore {
         }
         self.hold_unsent(home, used, cx);
         if has {
-            self.save_now(&self.owed.now(&key), text, cx);
+            self.save_now(&self.owed.now(&key), words, cx);
         } else {
-            self.save_below(key, text, cx);
+            self.save_below(key, words, cx);
         }
         self.store_items(cx);
     }
@@ -756,6 +785,7 @@ impl ComposerStore {
         let of_it = |key: &DraftKey| key.chat_id.as_deref() == Some(id);
         self.owed.gone.insert(id.to_string());
         self.owed.drafts.retain(|key, _| !of_it(key));
+        self.owed.stored.retain(|key, _| !of_it(key));
         self.owed.sending.retain(|key, _| !of_it(key));
         self.owed.below.retain(|key, _| !of_it(key));
         if self.draft.as_ref().is_some_and(of_it) {
@@ -815,6 +845,7 @@ impl ComposerStore {
 
     /// Another account: nothing owed in the last one is saved or shown there.
     pub(super) fn drop_owed(&mut self, cx: &mut Context<Self>) {
+        self.leave_behind(cx);
         for used in std::mem::take(&mut self.owed.unsent).values() {
             self.let_go(used, cx);
         }
@@ -854,18 +885,15 @@ impl ComposerStore {
                 let text = s.take_returned(&key, draft.text, draft.items.unwrap_or_default(), cx);
                 if s.draft.as_ref() == Some(&key) && s.draft_reading.is_none() {
                     if !text.is_empty() {
-                        cx.emit(ComposerEvent::DraftLoaded { key, text });
+                        let words = text.into();
+                        cx.emit(ComposerEvent::DraftLoaded { key, words });
                     }
                     s.put_unsent_back(cx);
                 } else if !text.is_empty() {
                     // Left, or just opened again: behind what is kept for it.
-                    let kept = s
-                        .owed
-                        .drafts
-                        .get(&key)
-                        .map_or("", |(_, text)| text.as_str());
-                    let text = joined(kept, &text);
-                    s.save_now(&key, &text, cx);
+                    let kept = s.owed.drafts.get(&key).map(|(_, words)| words.clone());
+                    let words = joined(kept.unwrap_or_default(), text);
+                    s.save_now(&key, words, cx);
                 }
             });
         })
@@ -904,6 +932,7 @@ impl ComposerStore {
             chat_id: key.chat_id.clone(),
             folder_id: key.folder_id.clone(),
             text: Some(all.0.clone()),
+            mentions: None,
             items: Some(all.1.clone()),
             model: None,
             account: self.accounts.in_charge.clone(),
@@ -930,7 +959,8 @@ impl ComposerStore {
         &mut self,
         key: &DraftKey,
         cx: &mut Context<Self>,
-    ) -> Task<Result<String, RpcError>> {
+    ) -> Task<Result<DraftWords, RpcError>> {
+        self.owed.reads_waited(key);
         self.save_again(key, cx);
         let call = self.rpc.call::<methods::DraftsGet>(&DraftRef {
             chat_id: key.chat_id.clone(),
@@ -942,8 +972,12 @@ impl ComposerStore {
             let read = call.await;
             // From where nothing is stored come words the core gave back.
             let returned = matches!(&read, Ok(draft) if !draft.stored);
+            let kept_in = read.as_ref().ok().and_then(|draft| draft.kept_in.clone());
             let (mut stored, items) = match read {
-                Ok(draft) => (Ok(draft.text), draft.items),
+                Ok(draft) => {
+                    let picked = draft.mentions.unwrap_or_default();
+                    (Ok(DraftWords::new(draft.text, &picked)), draft.items)
+                }
                 Err(e) => (Err(e), None),
             };
             let _ = this.update(cx, |s, cx| {
@@ -952,37 +986,48 @@ impl ComposerStore {
                     return;
                 }
                 let key = s.owed.now(&key);
+                s.first_read_from(&kept_in);
                 match (&mut stored, returned) {
-                    (Ok(text), true) => {
-                        let words = std::mem::take(text);
-                        *text = s.take_returned(&key, words, items.unwrap_or_default(), cx);
+                    (Ok(words), true) => {
+                        let text = words.to_string();
+                        let new = s.take_returned(&key, text, items.unwrap_or_default(), cx);
+                        *words = new.into();
                     }
                     _ => s.items_read(&key, items, cx),
                 }
-                let words = stored.as_ref().map_or("", String::as_str).to_string();
-                if let Some((_, text)) = s.owed.drafts.get(&key) {
+                let back = stored
+                    .as_ref()
+                    .map_or_else(|_| DraftWords::default(), Clone::clone);
+                let nothing_back = back.is_empty();
+                if stored.is_ok() {
+                    s.owed.stored.insert(key.clone(), back.to_string());
+                }
+                if let Some((_, owed)) = s.owed.drafts.get(&key) {
                     stored = Ok(match returned {
-                        true => joined(text, &words),
-                        false => text.clone(),
+                        true => joined(owed.clone(), back),
+                        false => owed.clone(),
                     });
                 }
                 // The daemon keeps them no longer.
                 if returned
-                    && !words.is_empty()
-                    && let Ok(text) = &stored
+                    && !nothing_back
+                    && let Ok(words) = &stored
                 {
-                    s.save_now(&key, text, cx);
+                    s.save_now(&key, words.clone(), cx);
+                }
+                if let Ok(words) = &mut stored {
+                    s.with_left_behind(&key, words, kept_in, cx);
                 }
                 if let Some((chat, words)) = &s.owed.saving
                     && key.chat_id.as_deref() == Some(chat)
                 {
                     stored = Ok(words.clone());
                 }
-                if let Ok(text) = &mut stored
+                if let Ok(words) = &mut stored
                     && let Some(typed) = s.owed.below.remove(&key)
                 {
-                    *text = joined(text, &typed);
-                    s.save_now(&key, text, cx);
+                    *words = joined(std::mem::take(words), typed);
+                    s.save_now(&key, words.clone(), cx);
                 }
             });
             stored
@@ -1047,8 +1092,8 @@ mod tests {
         cx.update(|cx| {
             let read = read.clone();
             cx.subscribe(&store, move |_, e: &ComposerEvent, _| {
-                if let ComposerEvent::DraftLoaded { text, .. } = e {
-                    *read.borrow_mut() = text.clone();
+                if let ComposerEvent::DraftLoaded { words, .. } = e {
+                    *read.borrow_mut() = words.to_string();
                 }
             })
             .detach();
@@ -1232,6 +1277,28 @@ mod tests {
         assert_eq!(left_and_back("a", ""), "");
         assert_eq!(left_and_back("local:t1", "And storks?"), "");
         assert!(store.read_with(cx, |s, _| s.owed.drafts.is_empty()));
+
+        // What is picked in them, too.
+        let skill = ComposerMentionDto {
+            start: 4,
+            end: 10,
+            id: "tide-tables".into(),
+            label: "Tides".into(),
+            id_type: "M".into(),
+            kind: conduit_protocol::MentionKind::Skill,
+        };
+        let typed = "Ask $Tides now";
+        store.update(cx, |s, cx| s.switch_draft(chat("a"), "", cx));
+        cx.run_until_parked();
+        store.update(cx, |s, cx| {
+            s.draft_changed(typed, vec![skill.clone()], cx);
+            s.switch_draft(chat("b"), typed, cx);
+        });
+        cx.run_until_parked();
+        store.update(cx, |s, cx| s.switch_draft(chat("a"), "", cx));
+        cx.run_until_parked();
+        let kept = store.read_with(cx, |s, _| s.draft_saved.clone());
+        assert_eq!(kept, DraftWords::new(typed, &[skill]));
     }
 
     /// Words the core gives back to a chat that stores none, of a reply that did
@@ -1244,8 +1311,10 @@ mod tests {
                 Ok(serde_json::json!({"text": p["text"], "stored": false}))
             });
             daemon.returns::<methods::DraftsGet>(conduit_protocol::Draft {
+                kept_in: None,
                 text: String::new(),
                 stored: false,
+                mentions: None,
                 items: None,
                 model: None,
             });
@@ -1268,8 +1337,10 @@ mod tests {
                 error: None,
             };
             daemon.once::<methods::DraftsGet>(Ok(conduit_protocol::Draft {
+                kept_in: None,
                 text: "And storks?".into(),
                 stored: false,
+                mentions: None,
                 items: Some(vec![conduit_protocol::DraftItemDto {
                     file: Some(tides),
                     context: None,
@@ -1303,8 +1374,10 @@ mod tests {
 
     fn gives_back(text: &str, daemon: &FakeDaemon) -> Given {
         let draft = conduit_protocol::Draft {
+            kept_in: None,
             text: text.into(),
             stored: false,
+            mentions: None,
             items: Some(vec![conduit_protocol::DraftItemDto {
                 file: Some(conduit_protocol::DraftFileDto {
                     name: "Tides.pdf".into(),

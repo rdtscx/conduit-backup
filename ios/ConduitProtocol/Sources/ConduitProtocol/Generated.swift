@@ -21749,21 +21749,29 @@ public struct EmbedDocumentQuery: Codable, Equatable, Sendable {
   /// for one in a chat that isn't that server's: a Direct connection's, an
   /// Apple model's, Hermes's or LibreChat's.
   public var underServerRule: Bool
+  /// Whether an HTML page may ask to send a message, for a window that puts
+  /// it to the person by the core's rule (`page_messages.json`): it posts
+  /// `{"type":"sendMessage","text":"…"}` to `conduitHost`, from its main
+  /// frame. Never for a web page's address.
+  public var asksToSend: Bool
 
   public init(
     embed: EmbedDto,
     reportsHeight: Bool = false,
-    underServerRule: Bool = true
+    underServerRule: Bool = true,
+    asksToSend: Bool = false
   ) {
     self.embed = embed
     self.reportsHeight = reportsHeight
     self.underServerRule = underServerRule
+    self.asksToSend = asksToSend
   }
 
   private enum CodingKeys: String, CodingKey {
     case embed
     case reportsHeight
     case underServerRule
+    case asksToSend
   }
 
   public init(from decoder: Decoder) throws {
@@ -21771,6 +21779,7 @@ public struct EmbedDocumentQuery: Codable, Equatable, Sendable {
     self.embed = try container.decode(EmbedDto.self, forKey: .embed)
     self.reportsHeight = try container.decodeIfPresent(Bool.self, forKey: .reportsHeight) ?? false
     self.underServerRule = try container.decodeIfPresent(Bool.self, forKey: .underServerRule) ?? true
+    self.asksToSend = try container.decodeIfPresent(Bool.self, forKey: .asksToSend) ?? false
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -21778,6 +21787,7 @@ public struct EmbedDocumentQuery: Codable, Equatable, Sendable {
     try container.encode(self.embed, forKey: .embed)
     try container.encode(self.reportsHeight, forKey: .reportsHeight)
     try container.encode(self.underServerRule, forKey: .underServerRule)
+    try container.encode(self.asksToSend, forKey: .asksToSend)
   }
 }
 
@@ -39309,12 +39319,16 @@ public struct DraftRef: Codable, Equatable, Sendable {
 }
 
 /// Params for `drafts.save`: what the composer holds now. What is null stays
-/// as it is stored.
+/// as it is stored, but for [DraftSave.mentions], which go with the text.
 public struct DraftSave: Codable, Equatable, Sendable {
   public var chatId: String?
   public var folderId: String?
   /// Empty: the draft has no words.
   public var text: String?
+  /// What was picked in [text] (`@`, `$`). It is written with that: null beside a
+  /// text clears what was stored, and without one it is not looked at. One counts
+  /// only while its name stands at its place.
+  public var mentions: [ComposerMentionDto]?
   /// All that the message holds beside its words, in order.
   public var items: [DraftItemDto]?
   /// The id of the model that somebody picked for this new chat, by hand, by a
@@ -39330,6 +39344,7 @@ public struct DraftSave: Codable, Equatable, Sendable {
     chatId: String? = nil,
     folderId: String? = nil,
     text: String? = nil,
+    mentions: [ComposerMentionDto]? = nil,
     items: [DraftItemDto]? = nil,
     model: String? = nil,
     account: String? = nil
@@ -39337,6 +39352,7 @@ public struct DraftSave: Codable, Equatable, Sendable {
     self.chatId = chatId
     self.folderId = folderId
     self.text = text
+    self.mentions = mentions
     self.items = items
     self.model = model
     self.account = account
@@ -39346,6 +39362,7 @@ public struct DraftSave: Codable, Equatable, Sendable {
     case chatId
     case folderId
     case text
+    case mentions
     case items
     case model
     case account
@@ -39356,6 +39373,7 @@ public struct DraftSave: Codable, Equatable, Sendable {
     self.chatId = try container.decodeIfPresent(String.self, forKey: .chatId)
     self.folderId = try container.decodeIfPresent(String.self, forKey: .folderId)
     self.text = try container.decodeIfPresent(String.self, forKey: .text)
+    self.mentions = try container.decodeIfPresent([ComposerMentionDto].self, forKey: .mentions)
     self.items = try container.decodeIfPresent([DraftItemDto].self, forKey: .items)
     self.model = try container.decodeIfPresent(String.self, forKey: .model)
     self.account = try container.decodeIfPresent(String.self, forKey: .account)
@@ -39366,6 +39384,7 @@ public struct DraftSave: Codable, Equatable, Sendable {
     try container.encodeIfPresent(self.chatId, forKey: .chatId)
     try container.encodeIfPresent(self.folderId, forKey: .folderId)
     try container.encodeIfPresent(self.text, forKey: .text)
+    try container.encodeIfPresent(self.mentions, forKey: .mentions)
     try container.encodeIfPresent(self.items, forKey: .items)
     try container.encodeIfPresent(self.model, forKey: .model)
     try container.encodeIfPresent(self.account, forKey: .account)
@@ -39376,6 +39395,9 @@ public struct DraftSave: Codable, Equatable, Sendable {
 /// `ComposerDraftStore`). Reply to `drafts.get` and `drafts.save`.
 public struct Draft: Codable, Equatable, Sendable {
   public var text: String
+  /// What was picked in [text], where its name stands; null: nothing. The host's
+  /// own composer keeps its own.
+  public var mentions: [ComposerMentionDto]?
   /// False where nothing is kept: a temporary or read-only chat, or no
   /// account database. The composer then holds the text only while open.
   public var stored: Bool
@@ -39386,40 +39408,55 @@ public struct Draft: Codable, Equatable, Sendable {
   /// `drafts.get`. Null where nobody did, or nothing is unsent: the usual one
   /// then.
   public var model: DraftModelDto?
+  /// Stands for the account's stored drafts, in the reply to `drafts.get`: the same
+  /// word for as long as they are there, and another once they were deleted. Null
+  /// where it can't be told, and from a host whose own composer keeps the drafts.
+  /// It means nothing else.
+  public var keptIn: String?
 
   public init(
     text: String = "",
+    mentions: [ComposerMentionDto]? = nil,
     stored: Bool = true,
     items: [DraftItemDto]? = nil,
-    model: DraftModelDto? = nil
+    model: DraftModelDto? = nil,
+    keptIn: String? = nil
   ) {
     self.text = text
+    self.mentions = mentions
     self.stored = stored
     self.items = items
     self.model = model
+    self.keptIn = keptIn
   }
 
   private enum CodingKeys: String, CodingKey {
     case text
+    case mentions
     case stored
     case items
     case model
+    case keptIn
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     self.text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+    self.mentions = try container.decodeIfPresent([ComposerMentionDto].self, forKey: .mentions)
     self.stored = try container.decodeIfPresent(Bool.self, forKey: .stored) ?? true
     self.items = try container.decodeIfPresent([DraftItemDto].self, forKey: .items)
     self.model = try container.decodeIfPresent(DraftModelDto.self, forKey: .model)
+    self.keptIn = try container.decodeIfPresent(String.self, forKey: .keptIn)
   }
 
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(self.text, forKey: .text)
+    try container.encodeIfPresent(self.mentions, forKey: .mentions)
     try container.encode(self.stored, forKey: .stored)
     try container.encodeIfPresent(self.items, forKey: .items)
     try container.encodeIfPresent(self.model, forKey: .model)
+    try container.encodeIfPresent(self.keptIn, forKey: .keptIn)
   }
 }
 
@@ -39884,7 +39921,7 @@ public enum QueuePhase: Codable, Hashable, Sendable {
 ///
 /// Every draft waiting when the answer finishes goes out as one message
 /// (the texts joined by a blank line, the files in order), as Open WebUI's
-/// own queue does. Queued drafts live in the daemon's memory only.
+/// own queue does.
 public struct QueueState: Codable, Equatable, Sendable {
   public var chatId: String
   public var drafts: [QueuedDraftDto]
@@ -39929,9 +39966,13 @@ public struct QueueState: Codable, Equatable, Sendable {
   public var stop: Bool
   /// What a Hermes Desktop Gateway takes while it works.
   public var hermes: QueueHermes
+  /// What is queued here is in the chat's message box again if Conduit ends
+  /// before it was sent. False in a chat that keeps no drafts, such as a
+  /// temporary one: it is lost then.
+  public var kept: Bool
   /// Only on `queue.add`'s reply: the first message queued in the queue
   /// controller's life (the app's on a phone, each chat's on a daemon).
-  /// Queued messages are not kept across a restart, which is said once.
+  /// Only where they are not [kept], which is said once.
   public var firstInSession: Bool
 
   public init(
@@ -39947,6 +39988,7 @@ public struct QueueState: Codable, Equatable, Sendable {
     answering: Bool = false,
     stop: Bool = false,
     hermes: QueueHermes = .none,
+    kept: Bool = false,
     firstInSession: Bool = false
   ) {
     self.chatId = chatId
@@ -39961,6 +40003,7 @@ public struct QueueState: Codable, Equatable, Sendable {
     self.answering = answering
     self.stop = stop
     self.hermes = hermes
+    self.kept = kept
     self.firstInSession = firstInSession
   }
 
@@ -39977,6 +40020,7 @@ public struct QueueState: Codable, Equatable, Sendable {
     case answering
     case stop
     case hermes
+    case kept
     case firstInSession
   }
 
@@ -39994,6 +40038,7 @@ public struct QueueState: Codable, Equatable, Sendable {
     self.answering = try container.decodeIfPresent(Bool.self, forKey: .answering) ?? false
     self.stop = try container.decodeIfPresent(Bool.self, forKey: .stop) ?? false
     self.hermes = try container.decodeIfPresent(QueueHermes.self, forKey: .hermes) ?? .none
+    self.kept = try container.decodeIfPresent(Bool.self, forKey: .kept) ?? false
     self.firstInSession = try container.decodeIfPresent(Bool.self, forKey: .firstInSession) ?? false
   }
 
@@ -40011,6 +40056,7 @@ public struct QueueState: Codable, Equatable, Sendable {
     try container.encode(self.answering, forKey: .answering)
     try container.encode(self.stop, forKey: .stop)
     try container.encode(self.hermes, forKey: .hermes)
+    try container.encode(self.kept, forKey: .kept)
     try container.encode(self.firstInSession, forKey: .firstInSession)
   }
 }
@@ -40025,6 +40071,11 @@ public struct QueueAdd: Codable, Equatable, Sendable {
   /// server's files.
   public var fileIds: [String]
   public var context: [ContextAttachmentDto]
+  /// The windows' message box queues what it holds: the draft stored for it
+  /// (`drafts.get`), words and files, is empty once the message is stored,
+  /// as with `turns.send`'s `fromDraft`. Nothing where it isn't stored
+  /// ([QueueState.kept]).
+  public var fromDraft: Bool
   /// Queue in the app's open chat (`chats.open`), as `turns.send`'s
   /// `openChat`: [chatId] is that chat's. Refused (`rpc.unsupported`) by a
   /// host with no such chat; refused (`conflict`) once another is open.
@@ -40046,6 +40097,7 @@ public struct QueueAdd: Codable, Equatable, Sendable {
     mentions: [ComposerMentionDto] = [],
     fileIds: [String] = [],
     context: [ContextAttachmentDto] = [],
+    fromDraft: Bool = false,
     openChat: Bool = false,
     shownTray: [String]? = nil
   ) {
@@ -40054,6 +40106,7 @@ public struct QueueAdd: Codable, Equatable, Sendable {
     self.mentions = mentions
     self.fileIds = fileIds
     self.context = context
+    self.fromDraft = fromDraft
     self.openChat = openChat
     self.shownTray = shownTray
   }
@@ -40064,6 +40117,7 @@ public struct QueueAdd: Codable, Equatable, Sendable {
     case mentions
     case fileIds
     case context
+    case fromDraft
     case openChat
     case shownTray
   }
@@ -40075,6 +40129,7 @@ public struct QueueAdd: Codable, Equatable, Sendable {
     self.mentions = try container.decodeIfPresent([ComposerMentionDto].self, forKey: .mentions) ?? []
     self.fileIds = try container.decodeIfPresent([String].self, forKey: .fileIds) ?? []
     self.context = try container.decodeIfPresent([ContextAttachmentDto].self, forKey: .context) ?? []
+    self.fromDraft = try container.decodeIfPresent(Bool.self, forKey: .fromDraft) ?? false
     self.openChat = try container.decodeIfPresent(Bool.self, forKey: .openChat) ?? false
     self.shownTray = try container.decodeIfPresent([String].self, forKey: .shownTray)
   }
@@ -40086,6 +40141,7 @@ public struct QueueAdd: Codable, Equatable, Sendable {
     try container.encode(self.mentions, forKey: .mentions)
     try container.encode(self.fileIds, forKey: .fileIds)
     try container.encode(self.context, forKey: .context)
+    try container.encode(self.fromDraft, forKey: .fromDraft)
     try container.encode(self.openChat, forKey: .openChat)
     try container.encodeIfPresent(self.shownTray, forKey: .shownTray)
   }
@@ -61805,16 +61861,16 @@ let wireEntries: [UInt64] = [
   0x1e044beb7fa0, // dto DirectRef
   0xd55c7c0a2f5f, // dto DirectTestResult
   0x023d5cd4e85b, // dto DirectVoiceProviderDto
-  0x28cdc6d37f34, // dto Draft
+  0x63e19ec85571, // dto Draft
   0x98c8d3837ea8, // dto DraftFileDto
   0x496df1b7f239, // dto DraftItemDto
   0xbf6f48210bbf, // dto DraftModelDto
   0xa8d70f7a0ad8, // dto DraftRef
-  0x41160ffc543a, // dto DraftSave
+  0x7fbe4e0256d0, // dto DraftSave
   0x4f31b4c1d990, // dto EditAnswer
   0x0756721a2cf9, // dto EditTurn
   0xc70120777e51, // dto EmbedDocument
-  0xd8d08bed1850, // dto EmbedDocumentQuery
+  0x151022e4a218, // dto EmbedDocumentQuery
   0x3dd687c2c911, // dto EmbedDto
   0x40d5acceca78, // dto EventEnvelope
   0xe40540ba1423, // dto EventSubscription
@@ -62145,13 +62201,13 @@ let wireEntries: [UInt64] = [
   0x3fb51688ad35, // dto PromptInput
   0x94003f793ca7, // dto PromptList
   0x312ab9825e18, // dto PromptSummary
-  0xaf77b08fbd93, // dto QueueAdd
+  0x5bb31e1ae6ed, // dto QueueAdd
   0x719a6ac36156, // dto QueueDraftRef
   0xe887a3347085, // dto QueueEdit
   0x5c4d7891dabc, // dto QueueFileRef
   0x36287ce2d0ab, // dto QueueRetry
   0x6e8ea836d008, // dto QueueSendNowResult
-  0x7b6026350f3f, // dto QueueState
+  0xe7cae736d466, // dto QueueState
   0x03f13ed876a7, // dto QueuedAttachmentDto
   0xd59c8cb38b73, // dto QueuedCompletionDto
   0x282c9b4a8ff8, // dto QueuedDraftDto

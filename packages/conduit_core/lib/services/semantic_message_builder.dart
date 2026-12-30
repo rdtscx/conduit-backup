@@ -11,7 +11,8 @@ import 'package:conduit_markdown/conduit_markdown.dart'
         markedCode,
         matchWellFormedSemanticDetailsBlocks,
         readFences,
-        verbatimInline;
+        verbatimInline,
+        withWholeSemanticOpeners;
 import 'package:html_unescape/html_unescape.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -243,7 +244,10 @@ bool _nextContentIsDetails(List<SemanticMessageBlock> blocks, int from) {
         if (text.trim().isEmpty) continue;
         return preservesSemanticDetails &&
             _readFences(
-              text.split('\n').map(_withoutCarriageReturn).toList(),
+              _withWholeOpeners(text)
+                  .split('\n')
+                  .map(_withoutCarriageReturn)
+                  .toList(),
               withBlocks: true,
             ).sections.isNotEmpty;
     }
@@ -324,7 +328,12 @@ String _markdownCodeFence(String code, String language) {
   return '$fence$language\n$code\n$fence';
 }
 
-String _escape(String value) => _semanticHtmlEscape.convert(value);
+/// A line separator is the end of a line to the patterns that read a tag, and
+/// so of its value.
+String _escape(String value) => _semanticHtmlEscape
+    .convert(value)
+    .replaceAll('\u2028', '&#8232;')
+    .replaceAll('\u2029', '&#8233;');
 
 final _indentedCodeLine = RegExp(r'^(?:    | {0,3}\t)');
 
@@ -622,7 +631,8 @@ String _transformInlineMarkdownSegment(
 /// well-formed reasoning/tool_calls/code_interpreter block that starts outside
 /// code passes through unchanged, as Open WebUI's own renderer shows it. The
 /// shape rules live in [matchWellFormedSemanticDetailsBlocks]; anything
-/// malformed or unterminated is escaped, and blocks inside code stay code.
+/// malformed or unterminated is escaped, and blocks inside code stay code. Raw
+/// output in an attribute of such a block does not spoil it ([_withWholeOpeners]).
 ///
 /// What is fenced code [readFences] says, which mends the fences of the text that
 /// is drawn, including unclosed ones (which extend to the end of their container
@@ -642,10 +652,11 @@ String _transformInlineMarkdownSegment(
   String value, {
   required bool preserveSemanticDetails,
 }) {
+  final whole = preserveSemanticDetails ? _withWholeOpeners(value) : value;
   ({String text, String? openFence, int sections, bool tagLeft}) escape({
     required bool keepsTags,
   }) => _transformAnswerText(
-    value,
+    whole,
     _semanticTextEscape.convert,
     escapes: true,
     preserveSemanticDetails: preserveSemanticDetails,
@@ -658,6 +669,39 @@ String _transformInlineMarkdownSegment(
     escaped = escape(keepsTags: false);
   }
   return (text: escaped.text, openFence: escaped.openFence);
+}
+
+/// [value] with the opening tags of its sections on one line each
+/// ([withWholeSemanticOpeners]), where that makes a section that passes through:
+/// any other, as in code, also in that of a section, stays as it was written.
+String _withWholeOpeners(String value) => withWholeSemanticOpeners(
+  value,
+  (whole) =>
+      _linesOfSections(whole.split('\n').map(_withoutCarriageReturn).toList())
+          .contains,
+);
+
+/// The lines of [lines] that belong to a section passing through, but for the code
+/// in it, as the one who draws it reads that: what is said there is an example.
+Set<int> _linesOfSections(List<String> lines) {
+  final sections = _readFences(lines, withBlocks: true).sections;
+  final passed = <int>{};
+  for (var first = 0; first < lines.length; first++) {
+    final last = sections[first];
+    if (last == null) continue;
+    passed.addAll([first, last]);
+    final section = lines.sublist(first, last + 1).join('\n');
+    final drawn = readFences(section).lines;
+    // An example that isn't whole has tags that end the wrong code.
+    final asWords = readFences(section, sections: const <int, int>{}).lines;
+    for (var index = 0; index < drawn.length; index++) {
+      if (!_isCode(drawn[index]) || !_isCode(asWords[index])) {
+        passed.add(first + index);
+      }
+    }
+    first = last;
+  }
+  return passed;
 }
 
 final _renderedAnswerUnescape = HtmlUnescape();
