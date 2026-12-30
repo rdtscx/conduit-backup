@@ -68,6 +68,7 @@ pub use aside::RequestTicket;
 pub use lasting::{Copies, NoCopy};
 pub use model_lines::{match_models, model_description, picker_row_line};
 pub use new_chat::Turn;
+pub use owed::WayHome;
 pub(crate) mod tool_sign_in;
 
 use super::accounts::UploadAccounts;
@@ -385,8 +386,8 @@ pub struct Along {
     /// no more.
     pub draft: Option<(DraftKey, String)>,
     /// The draft it goes out from, and the number of that send
-    /// ([`ComposerStore::draft_settled`]).
-    pub sending: Option<(DraftKey, u64)>,
+    /// ([`ComposerStore::draft_settled`]); those of each, where several became one.
+    pub sending: Vec<(DraftKey, u64)>,
 }
 
 /// What one message uses up ([`ComposerStore::one_shot`]).
@@ -534,7 +535,7 @@ impl OneShot {
             along: Along {
                 recordings: later.along.recordings.or(first.along.recordings),
                 draft: later.along.draft.or(first.along.draft),
-                sending: later.along.sending.or(first.along.sending),
+                sending: [first.along.sending, later.along.sending].concat(),
             },
             from_outside: later.from_outside,
         };
@@ -5199,7 +5200,7 @@ impl ComposerStore {
         };
         Along {
             recordings: None,
-            sending: Some(self.send_draft(&key, !stored.is_empty())),
+            sending: vec![self.send_draft(&key, !stored.is_empty())],
             draft: (self.temporary && !stored.is_empty()).then_some((key, stored)),
         }
     }
@@ -5313,46 +5314,6 @@ impl ComposerStore {
         }
         self.release_held(cx);
         cx.notify();
-        true
-    }
-
-    /// A send given back because the daemon's count, at send, refused the
-    /// file it names (`args.fileId`): that file is marked as an upload the
-    /// limits refused, with its sentence, so the next Send carries the
-    /// others. False when no file here is that one.
-    pub fn refused_at_send(&mut self, e: &RpcError, cx: &mut Context<Self>) -> bool {
-        let Some(held) = e.args.get("fileId") else {
-            return false;
-        };
-        let Some(id) = self
-            .attachments
-            .iter()
-            .find(|a| a.held_id().as_ref() == Some(held))
-            .map(|a| a.local_id)
-        else {
-            let refusal = UploadError::from_rpc(e);
-            if refusal.reason.as_deref() == Some("heldFileGone") {
-                self.gone_from_unsent(held, &refusal.message);
-            }
-            return false;
-        };
-        let mut refusal = UploadError::from_rpc(e);
-        // Gone from where the daemon held it: not sent, and Try Again holds
-        // it anew from the composer's own copy.
-        if refusal.reason.as_deref() == Some("heldFileGone") {
-            let retry = self.get(id).is_some_and(|a| a.bytes.is_some());
-            self.fail(id, refusal.message, retry, cx);
-            return true;
-        }
-        if refusal.reason.is_none() {
-            return false;
-        }
-        refusal.retry = Retry::Manual;
-        let Some(says) = self.get(id).map(|a| a.refuse_away(refusal)) else {
-            return false;
-        };
-        let held = Some(held.clone());
-        self.file_refused(owed::RefusedFile { id, held, says }, cx);
         true
     }
 

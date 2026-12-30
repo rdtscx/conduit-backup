@@ -4,6 +4,8 @@
 use super::*;
 use crate::stores::rpc::fake::Hold;
 
+mod refused_words;
+
 const ACCEPTED: &str = r#"{"chatId": "c1", "userMessageId": "m1", "assistantMessageId": "a1"}"#;
 
 /// A new chat with "Any herons?" just sent, its answer held.
@@ -32,9 +34,27 @@ fn sent_in(
     &mut VisualTestContext,
 ) {
     let (daemon, stores, pane, vcx) = bench(cx);
+    let held = sends_first(temporary, refused, &daemon, &stores, &pane, vcx);
+    (daemon, stores, pane, held, vcx)
+}
+
+fn sends_first(
+    temporary: bool,
+    refused: bool,
+    daemon: &FakeDaemon,
+    stores: &Stores,
+    pane: &Entity<ChatPane>,
+    vcx: &mut VisualTestContext,
+) -> Hold {
     daemon.on::<methods::TurnsSend>(move |_| match refused {
         true => Err(conduit_daemon::protocol::error("internal", "refused")),
-        false => Ok(serde_json::from_str(ACCEPTED).unwrap()),
+        false => {
+            let mut accepted: serde_json::Value = serde_json::from_str(ACCEPTED).unwrap();
+            if temporary {
+                accepted["chatId"] = "local:t1".into();
+            }
+            Ok(accepted)
+        }
     });
     daemon.returns::<methods::TurnsStop>(conduit_protocol::StoppedResult { stopped: true });
     daemon.returns::<methods::QueueAdd>(crate::stores::chat::empty_queue("c1".into()));
@@ -51,8 +71,8 @@ fn sent_in(
     });
     vcx.run_until_parked();
     let held = daemon.hold::<methods::TurnsSend>();
-    type_and_send("Any herons?", &pane, vcx);
-    (daemon, stores, pane, held, vcx)
+    type_and_send("Any herons?", pane, vcx);
+    held
 }
 
 fn type_and_send(text: &str, pane: &Entity<ChatPane>, vcx: &mut VisualTestContext) {
@@ -347,22 +367,25 @@ fn what_went_with_refused_words_waits_for_a_draft_that_cannot_be_read(cx: &mut T
     assert_eq!(shown(vcx), ("And egrets?".into(), vec!["k1".into()]));
 }
 
-/// "Which heron?" goes out with a file the daemon will say it no longer holds.
-fn sends_a_file_that_is_gone(
-    daemon: &FakeDaemon,
-    pane: &Entity<ChatPane>,
-    vcx: &mut VisualTestContext,
-) -> Hold {
+/// The daemon refuses the file "Heron.png" for `reason`.
+fn refused_for(reason: &str) -> conduit_daemon::RpcError {
+    let mut refusal = conduit_daemon::RpcError::new(conduit_protocol::ErrorCode::Conflict);
+    for (key, value) in [
+        ("reason", reason),
+        ("limit", "4"),
+        ("fileId", "direct-local:held-7"),
+    ] {
+        refusal.args.insert(key.into(), value.into());
+    }
+    refusal
+}
+
+/// "Heron.png" is in the message box, held on this computer.
+fn holds_a_file(daemon: &FakeDaemon, pane: &Entity<ChatPane>, vcx: &mut VisualTestContext) {
     daemon.on::<methods::ComposerOptions>(|_| {
         Ok(serde_json::json!({"attachmentRoute": {"destination": "device"}}))
     });
-    daemon.on::<methods::TurnsSend>(|_| {
-        let mut gone = conduit_daemon::RpcError::new(conduit_protocol::ErrorCode::NotFound);
-        gone.args.insert("reason".into(), "heldFileGone".into());
-        gone.args
-            .insert("fileId".into(), "direct-local:held-7".into());
-        Err(gone)
-    });
+    daemon.returns::<methods::FilesReleaseHeld>(conduit_protocol::OkResult { ok: true });
     pane.update(vcx, |p, cx| {
         p.composer_store.update(cx, |c, cx| {
             c.hold_for_test(7, "Heron.png", "direct-local:held-7");
@@ -370,6 +393,17 @@ fn sends_a_file_that_is_gone(
         })
     });
     vcx.run_until_parked();
+}
+
+/// "Which heron?" goes out with a file the daemon will refuse for `reason`.
+fn sends_a_file_refused_for(
+    reason: &'static str,
+    daemon: &FakeDaemon,
+    pane: &Entity<ChatPane>,
+    vcx: &mut VisualTestContext,
+) -> Hold {
+    daemon.on::<methods::TurnsSend>(move |_| Err(refused_for(reason)));
+    holds_a_file(daemon, pane, vcx);
     let sending = daemon.hold::<methods::TurnsSend>();
     type_and_send("Which heron?", pane, vcx);
     sending
@@ -383,35 +417,71 @@ fn the_file_failed(pane: &Entity<ChatPane>, vcx: &mut VisualTestContext) {
     });
 }
 
-/// A first message refused because the daemon no longer holds its file, with
-/// another chat open: the file is back in New Chat as one that failed, not as
-/// one the next Send takes along.
+/// A first message refused for its file, which the daemon no longer holds or has no
+/// room for, with another chat open: the file is back in New Chat as one that failed,
+/// not as one the next Send takes along.
 #[gpui_kit::test]
-fn a_file_gone_at_send_is_back_as_failed_from_elsewhere(cx: &mut TestAppContext) {
-    let (daemon, stores, pane, held, vcx) = sent(true, cx);
-    refuse_the_queue(&daemon);
-    held.release();
-    vcx.run_until_parked();
-    let sending = sends_a_file_that_is_gone(&daemon, &pane, vcx);
-    stores.navigation.update(vcx, |n, cx| n.open("c9", cx));
-    vcx.run_until_parked();
-    sending.release();
-    vcx.run_until_parked();
-    stores.navigation.update(vcx, |n, cx| n.new_chat(false, cx));
-    vcx.run_until_parked();
-    assert_eq!(typed(&pane, vcx), "Which heron?");
-    the_file_failed(&pane, vcx);
+fn a_file_refused_at_send_is_back_as_failed_from_elsewhere(cx: &mut TestAppContext) {
+    for reason in ["heldFileGone", "tooManyDocuments"] {
+        let (daemon, stores, pane, held, vcx) = sent(true, cx);
+        refuse_the_queue(&daemon);
+        held.release();
+        vcx.run_until_parked();
+        let sending = sends_a_file_refused_for(reason, &daemon, &pane, vcx);
+        stores.navigation.update(vcx, |n, cx| n.open("c9", cx));
+        vcx.run_until_parked();
+        sending.release();
+        vcx.run_until_parked();
+        stores.navigation.update(vcx, |n, cx| n.new_chat(false, cx));
+        vcx.run_until_parked();
+        assert_eq!(typed(&pane, vcx), "Which heron?");
+        the_file_failed(&pane, vcx);
+    }
+}
+
+/// The same in an open chat: with another shown by then, and shown again. Its words
+/// are in its stored draft, once.
+#[gpui_kit::test]
+fn a_file_refused_in_an_open_chat_is_back_with_it(cx: &mut TestAppContext) {
+    for shown_again in [false, true] {
+        let (daemon, stores, pane, vcx) = bench(cx);
+        keeps_drafts(&daemon);
+        let open = |chat: &str, vcx: &mut VisualTestContext| {
+            stores.navigation.update(vcx, |n, cx| n.open(chat, cx));
+            vcx.run_until_parked();
+        };
+        pane.update(vcx, |p, cx| p.composer.update(cx, |c, _| c.offline = false));
+        open("c1", vcx);
+        let sending = sends_a_file_refused_for("tooManyDocuments", &daemon, &pane, vcx);
+        let sent = daemon.calls::<methods::TurnsSend>();
+        assert_eq!(sent.len(), 1, "not sent");
+        assert_eq!(sent[0]["chatId"], "c1");
+        open("c9", vcx);
+        if shown_again {
+            open("c1", vcx);
+        }
+        sending.release();
+        vcx.run_until_parked();
+        if !shown_again {
+            assert!(pane.read_with(vcx, |p, cx| {
+                p.composer_store.read(cx).attachments.is_empty()
+            }));
+            open("c1", vcx);
+        }
+        assert_eq!(typed(&pane, vcx), "Which heron?", "again: {shown_again}");
+        the_file_failed(&pane, vcx);
+    }
 }
 
 /// The same while New Chat's draft is still being read: the message waits for
 /// that, and its file comes back as failed with it.
 #[gpui_kit::test]
-fn a_file_gone_at_send_is_failed_also_behind_a_draft_being_read(cx: &mut TestAppContext) {
+fn a_file_refused_at_send_is_failed_also_behind_a_draft_being_read(cx: &mut TestAppContext) {
     let (daemon, stores, pane, held, vcx) = sent(true, cx);
     refuse_the_queue(&daemon);
     held.release();
     vcx.run_until_parked();
-    let sending = sends_a_file_that_is_gone(&daemon, &pane, vcx);
+    let sending = sends_a_file_refused_for("heldFileGone", &daemon, &pane, vcx);
     stores.navigation.update(vcx, |n, cx| n.open("c9", cx));
     vcx.run_until_parked();
     let reading = daemon.hold::<methods::DraftsGet>();
@@ -422,11 +492,50 @@ fn a_file_gone_at_send_is_failed_also_behind_a_draft_being_read(cx: &mut TestApp
     vcx.run_until_parked();
     assert_eq!(typed(&pane, vcx), "", "not waiting for the draft");
     let told = stores.toasts.read_with(vcx, |t, _| t.toasts.len());
-    assert_eq!(told, 0, "its chip says it");
+    assert_eq!(told, 1, "once, as a file that failed says it anywhere");
     reading.release();
     vcx.run_until_parked();
     assert_eq!(typed(&pane, vcx), "Which heron?");
     the_file_failed(&pane, vcx);
+}
+
+/// The account was switched before a message is refused for its file, by its chat or
+/// by the queue: nothing names the last one's file.
+#[gpui_kit::test]
+fn a_file_refused_after_another_account_is_not_named(cx: &mut TestAppContext) {
+    for queued in [false, true] {
+        let (daemon, stores, pane, held, vcx) = sent(!queued, cx);
+        refuse_the_queue(&daemon);
+        held.release();
+        vcx.run_until_parked();
+        daemon.on::<methods::QueueAdd>(|_| Err(refused_for("heldFileGone")));
+        let adding = daemon.hold::<methods::QueueAdd>();
+        let sending = if queued {
+            holds_a_file(&daemon, &pane, vcx);
+            pane.update_in(vcx, |p, window, cx| {
+                p.composer.update(cx, |c, cx| {
+                    c.set_text("Which heron?", window, cx);
+                    (c.streaming, c.queue_offer) = (true, true);
+                    c.submit(window, cx)
+                })
+            });
+            vcx.run_until_parked();
+            let adds = daemon.calls::<methods::QueueAdd>();
+            assert_eq!(adds[0]["fileIds"][0], "direct-local:held-7");
+            adding
+        } else {
+            sends_a_file_refused_for("heldFileGone", &daemon, &pane, vcx)
+        };
+        switch_account(&stores, vcx);
+        sending.release();
+        vcx.run_until_parked();
+        let said = stores.toasts.read_with(vcx, |t, _| {
+            let texts = t.toasts.iter().map(|t| t.message.to_string());
+            texts.collect::<Vec<_>>()
+        });
+        assert!(!said.iter().any(|text| text.contains("Heron")), "{said:?}");
+        assert_eq!(notices(&stores, vcx), 1, "queued: {queued}, {said:?}");
+    }
 }
 
 /// Several refused ones are back in the order they were sent, a new chat's as
@@ -628,14 +737,12 @@ enum ByThen {
     Reading,
 }
 
-/// Files held on this computer wait with their messages. One the queue has no
-/// room for is back with its words, wherever its chat is by then, and says why on
-/// its own chip; the file of the message the queue took is the queue's.
-fn a_refused_file_is_back(by_then: ByThen, cx: &mut TestAppContext) {
-    let (daemon, stores, pane, held, vcx) = sent(false, cx);
-    // Each chat's draft is what was saved of it last.
-    let drafts: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>> =
-        Default::default();
+/// The stored words by their chat; New Chat's by an empty id.
+type Drafts = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>;
+
+/// Each chat's draft is what was saved of it last.
+fn keeps_drafts(daemon: &FakeDaemon) -> Drafts {
+    let drafts = Drafts::default();
     let of = |p: &serde_json::Value| p["chatId"].as_str().unwrap_or_default().to_string();
     daemon.on::<methods::DraftsGet>({
         let drafts = drafts.clone();
@@ -644,12 +751,22 @@ fn a_refused_file_is_back(by_then: ByThen, cx: &mut TestAppContext) {
             Ok(serde_json::json!({"text": text.unwrap_or_default()}))
         }
     });
+    let saved = drafts.clone();
     daemon.on::<methods::DraftsSave>(move |p| {
         if let Some(text) = p["text"].as_str() {
-            drafts.lock().unwrap().insert(of(p), text.to_string());
+            saved.lock().unwrap().insert(of(p), text.to_string());
         }
         Ok(serde_json::json!({"text": p["text"].as_str().unwrap_or_default()}))
     });
+    drafts
+}
+
+/// Files held on this computer wait with their messages. One the queue has no
+/// room for is back with its words, wherever its chat is by then, and says why on
+/// its own chip; the file of the message the queue took is the queue's.
+fn a_refused_file_is_back(by_then: ByThen, cx: &mut TestAppContext) {
+    let (daemon, stores, pane, held, vcx) = sent(false, cx);
+    keeps_drafts(&daemon);
     daemon.on::<methods::ComposerOptions>(|_| {
         Ok(serde_json::json!({"attachmentRoute": {"destination": "device"}}))
     });
