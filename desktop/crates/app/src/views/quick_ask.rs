@@ -60,6 +60,7 @@ pub struct QuickChat {
     _subscriptions: Vec<Subscription>,
 }
 
+mod not_read;
 mod render;
 mod requests;
 mod send_here;
@@ -204,13 +205,17 @@ impl QuickAskView {
             cx.subscribe(&stores.connection, |this, _, event, cx| {
                 this.on_connection(event, cx)
             }),
+            not_read::follow_server(&stores, cx),
             // Another gateway: files it held for the last one are held again.
             cx.subscribe(
                 &stores.hermes_admin,
                 |this, _, event: &crate::stores::hermes_admin::HermesAdminEvent, cx| {
-                    if let crate::stores::hermes_admin::HermesAdminEvent::Switched { .. } = event {
-                        this.composer_store
-                            .update(cx, |c, cx| c.hermes_connection_changed(cx));
+                    use crate::stores::hermes_admin::HermesAdminEvent;
+                    match event {
+                        HermesAdminEvent::Switched { .. } => (this.composer_store)
+                            .update(cx, |c, cx| c.hermes_connection_changed(cx)),
+                        HermesAdminEvent::SignedIn => this.read_failed_chat_again(cx),
+                        HermesAdminEvent::SkillsReloaded => {}
                     }
                 },
             ),
@@ -573,7 +578,8 @@ impl QuickAskView {
                 }
             }
             ConnectionEvent::Reachable => {
-                self.composer_store.update(cx, |c, cx| c.look_for_model(cx))
+                self.composer_store.update(cx, |c, cx| c.look_for_model(cx));
+                self.read_failed_chat_again(cx);
             }
             ConnectionEvent::LocalDataReset { .. } => {}
         }
@@ -650,6 +656,7 @@ impl QuickAskView {
         cx.new(|cx| {
             let mut t = Transcript::new(store.clone(), host, cx);
             t.follow_hermes(&self.stores.hermes_admin, cx);
+            let t = t.without_queued_pins();
             if cfg!(target_os = "macos") {
                 t.without_painted_fades()
             } else {
@@ -840,8 +847,11 @@ impl QuickAskView {
             let result = call.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // New Chat or another account since: this send is no longer
-                // the panel's (the chat stays in the sidebar).
+                // the panel's (the chat stays in the sidebar), but its words are.
                 if this.generation != generation {
+                    if let Err(e) = &result {
+                        this.not_sent(&text, used, e, window, cx);
+                    }
                     return;
                 }
                 this.first = None;
@@ -856,20 +866,7 @@ impl QuickAskView {
                     }
                     Err(e) => {
                         log::warn!("turns.send (quick ask): {e}");
-                        // A file the daemon refused says so on its own chip.
-                        if !this
-                            .composer
-                            .update(cx, |c, cx| c.send_failed(&text, used, &e, window, cx))
-                        {
-                            let models = this.composer_store.read(cx).models.clone();
-                            let said = send_failure_text(&e.args, models.as_ref(), cx.l10n());
-                            this.notice = Some(or_by_code(
-                                said,
-                                Some(&e.code),
-                                e.args.get("reason").map(String::as_str),
-                                cx.l10n(),
-                            ));
-                        }
+                        this.not_sent(&text, used, &e, window, cx);
                         // The daemon may have picked the model just now. A
                         // chat that opened lists itself (`follow_chat`).
                         this.composer_store.update(cx, |m, cx| m.refresh_models(cx));
@@ -1468,6 +1465,7 @@ mod tests {
 
     mod failed_sends;
     mod new_chat_settings;
+    mod not_read;
     mod notices;
     mod requests;
     mod sent_once;

@@ -201,32 +201,48 @@ void _drainLibreChat(dynamic ref) {
   );
 }
 
-/// Renames Open WebUI chat [conversationId] to [title] on its server, and
-/// stores the title as the server's own.
+/// Renames Open WebUI chat [conversationId] to [title]: here at once, on its
+/// server behind that ([_changeOpenWebUiChatHere]). The name is a choice, also
+/// when it is the one the chat has: a waiting request makes up no other.
 ///
-/// In the chat's lock, as a save of the chat is: a save under way finishes
-/// first, so it cannot land after the rename with the title it read before;
-/// and a save queued for later reads the new title from the stored copy,
-/// which it sends whole. Throws [OpenWebUiAccountChangedException] when the
-/// account changed while it waited for the chat, and leaves the stored copy
-/// alone when the server refuses the rename. A stored chat the server does not
-/// have yet is renamed here, and there once it has it.
+/// A chat that isn't on this device, or is somebody else's, is renamed on its
+/// server first, in the chat's lock, as a save of the chat is: one under way
+/// finishes first, so it cannot land after the rename with the title it read
+/// before; and one queued for later reads the new title from the stored copy.
 ///
-/// Returns whether the account renamed in is still the signed-in one, by its
-/// auth session: a new route or new proxy cookies rebuild the client within
-/// one, and the rename goes through the client in use once the chat is free
-/// ([sendInOpenWebUiSession]).
-/// When the account changed during the request, the rename stands and is
-/// stored with that account's chats, and the caller leaves the new account's
-/// alone. [ref] is read after the request: pass one that outlives the
-/// caller's page.
+/// Throws [OpenWebUiAccountChangedException] when the account changed before
+/// the rename was made. Returns whether the account renamed in is still the
+/// signed-in one, by its auth session. [ref] is read after the first wait: pass
+/// one that outlives the caller's page.
 Future<bool> renameOpenWebUiConversation(
   dynamic ref,
   String conversationId,
   String title,
 ) async {
-  var rawId = ChatStorageIdentity.parse(conversationId).rawId;
   final session = _readProvider(ref, openWebUiAuthSessionEpochProvider);
+  final here = await _changeOpenWebUiChatHere(
+    ref,
+    conversationId,
+    write: (db, rawId) async {
+      if ((await db.chatsDao.getChat(rawId))?.title == title) {
+        db.chatsDao.noteTitleWritten(rawId, title);
+      }
+      await db.chatsDao.updateEnvelopeWithOutbox(
+        rawId,
+        title: Value(title),
+        enqueue: true,
+      );
+      await db.outboxDao.nameCompletions(rawId);
+    },
+    show: (chat) => chat.copyWith(title: title),
+  );
+  if (here != null) {
+    return identical(
+      session,
+      _readProvider(ref, openWebUiAuthSessionEpochProvider),
+    );
+  }
+  var rawId = ChatStorageIdentity.parse(conversationId).rawId;
   if (_readProvider(ref, apiServiceProvider) == null) {
     rawId = await untilOpenWebUiClientBack(ref, session, rawId);
   }
@@ -237,6 +253,8 @@ Future<bool> renameOpenWebUiConversation(
     ref,
     conversationsProvider.notifier,
   );
+  final sync = _readProvider(ref, syncEngineProvider.notifier);
+  String? missing;
   bool current() =>
       identical(session, _readProvider(ref, openWebUiAuthSessionEpochProvider));
   // The title is stored where the account keeps its chats, which a switch
@@ -256,19 +274,7 @@ Future<bool> renameOpenWebUiConversation(
       rawId,
       () => _inLockOfChat(chatLocks, database, rawId, (rawId) async {
         final stored = await database?.chatsDao.getChat(rawId);
-        if (database != null && stored != null && rawId.startsWith('local:')) {
-          if (!current()) throw const OpenWebUiAccountChangedException();
-          await database.transaction(() async {
-            await database.chatsDao.updateEnvelopeWithOutbox(
-              rawId,
-              title: Value(title),
-              enqueue: true,
-            );
-            await database.outboxDao.nameCompletions(rawId);
-          });
-          if (current()) chats.showTitle(rawId, title);
-          return;
-        }
+        missing = stored == null ? rawId : null;
         if (stored?.title == title) {
           // Nothing to send, but a choice all the same.
           if (!current()) throw const OpenWebUiAccountChangedException();
@@ -298,6 +304,7 @@ Future<bool> renameOpenWebUiConversation(
   } finally {
     await lease?.release();
   }
+  if (current()) await _fetchMissingChat(sync, missing);
   return current();
 }
 
@@ -391,122 +398,6 @@ Future<bool> _setLibreChatShareId(
     ).set(active!.copyWith(shareId: shareId));
   }
   return true;
-}
-
-/// A shared chat's public link and its share id.
-typedef ChatShareLink = ({String shareId, String url});
-
-/// The account's permissions no longer let it share its chats.
-final class ChatShareForbiddenException implements Exception {
-  const ChatShareForbiddenException();
-
-  @override
-  String toString() => 'ChatShareForbiddenException';
-}
-
-/// Shares [conversationId] and returns its public link: a new share, or the
-/// existing one re-snapshotted so the link shows the chat as it is now.
-///
-/// Open WebUI chats share at `/s/{id}` on their server; LibreChat chats at
-/// `/share/{id}` under the base their web app is served from.
-///
-/// [unconfirmedShareId] is the share id the caller showed (empty for
-/// none), for LibreChat or an unconfirmed Open WebUI lookup. The server
-/// is asked first, and a link other than that one is
-/// handed out as it is: snapshotting it again would show its recipients
-/// newer messages unasked. For a LibreChat chat it stands in for the link
-/// the chat's row holds, which another reader may have recorded since.
-///
-/// Throws [ChatShareForbiddenException] where Open WebUI refuses it for want
-/// of `chat.share`.
-Future<ChatShareLink> shareConversationLink(
-  dynamic ref,
-  String conversationId, {
-  String? unconfirmedShareId,
-}) async {
-  if (_libreChatSelection(ref, conversationId)) {
-    return _shareLibreChatConversation(
-      ref,
-      conversationId,
-      unconfirmedShareId: unconfirmedShareId,
-    );
-  }
-  if (unconfirmedShareId != null) {
-    Object? unanswered;
-    final now = await lookUpOpenWebUiShareLink(
-      ref,
-      conversationId,
-      onUnanswered: (error) => unanswered = error,
-    );
-    if (!now.confirmed) {
-      throw unanswered ??
-          StateError('The server could not say whether the chat has a link');
-    }
-    if (now.shareId.isNotEmpty && now.shareId != unconfirmedShareId) {
-      final api = _readProvider(ref, apiServiceProvider);
-      if (api == null) throw StateError('API service not available');
-      return (
-        shareId: now.shareId,
-        url: buildChatShareUrl(serverUrl: api.baseUrl, shareId: now.shareId),
-      );
-    }
-  }
-  final account = _readProvider(ref, openWebUiAuthSessionEpochProvider);
-  try {
-    return await shareConversation(ref, conversationId);
-  } on DioException catch (error) {
-    if (!const {401, 403}.contains(error.response?.statusCode)) rethrow;
-    // The same answer stands for a chat that is gone. The sheet offered to
-    // share by permissions read earlier: those of now tell the two apart.
-    await _readProvider(ref, userPermissionsRereadsProvider).changed();
-    if (!identical(
-          account,
-          _readProvider(ref, openWebUiAuthSessionEpochProvider),
-        ) ||
-        openWebUiAccountMay(ref.read, 'share')) {
-      rethrow;
-    }
-    throw const ChatShareForbiddenException();
-  }
-}
-
-Future<ChatShareLink> _shareLibreChatConversation(
-  dynamic ref,
-  String conversationId, {
-  String? unconfirmedShareId,
-}) async {
-  final api =
-      _readProvider(ref, libreChatApiServiceProvider) ??
-      (throw StateError('The LibreChat account is not signed in.'));
-  final account =
-      _readProvider(ref, activeLibreChatAccountProvider) ??
-      (throw StateError('The LibreChat account is not signed in.'));
-  final rawId = ChatStorageIdentity.parse(conversationId).rawId;
-  final db = _libreChatDatabaseFor(ref);
-  return _holdingLibreChatDatabase(ref, db, () async {
-    final stored = await db.chatsDao.getChat(rawId);
-    final existing = await api.sharedLink(rawId);
-    final plan = libreChatPublish(
-      shown: unconfirmedShareId ?? stored?.shareId,
-      server: existing,
-    );
-    final shareId = switch (plan.action) {
-      LibreChatPublishAction.create => await api.createSharedLink(rawId),
-      LibreChatPublishAction.update => await api.refreshSharedLink(
-        existing!.shareId,
-        snapshotFiles: plan.snapshotFiles,
-      ),
-      LibreChatPublishAction.copy => existing!.shareId,
-    };
-    await _setLibreChatShareId(ref, db, conversationId, shareId);
-    return (
-      shareId: shareId,
-      url: buildLibreChatShareUrl(
-        baseUrl: account.server.baseUrl,
-        shareId: shareId,
-      ),
-    );
-  });
 }
 
 /// Asks LibreChat whether chat [conversationId] has a share link, without
@@ -715,7 +606,7 @@ Future<ChatShareLinkState> lookUpChatShareLink(
         ).timeout(timeout);
         return capabilities.sharedLinks;
       } catch (_) {
-        return false;
+        return _readProvider(ref, libreChatSharingOfferedProvider);
       }
     }();
     String? answer;
@@ -747,16 +638,16 @@ Future<ChatShareLinkState> lookUpChatShareLink(
     );
   }
   // Open WebUI makes or updates a link only for an admin or an account with
-  // `chat.share`, as for its other chat actions: one that cannot be read in
-  // time, or at all, reads as not allowed. A link there is still shows.
+  // `chat.share`, as for its other chat actions. One that cannot be read in
+  // time goes by the server's last word. A link there is still shows.
   Future<bool> mayShare() async {
     try {
-      return await _readProvider(
-        ref,
-        openWebUiChatActionAllowedProvider('share').future,
+      return await allowedNow(
+        ref.read,
+        openWebUiChatActionAllowedProvider('share'),
       ).timeout(timeout);
     } catch (_) {
-      return false;
+      return _readProvider(ref, openWebUiChatActionOfferedProvider('share'));
     }
   }
 
@@ -1289,30 +1180,46 @@ bool _libreChatInCharge(dynamic ref) =>
     _readProvider(ref, primaryAccountKindProvider) ==
     PrimaryAccountKind.libreChat;
 
-/// Archives (or unarchives) the Open WebUI chat [conversationId] by [send],
-/// the server's write, which gives the id the chat went by, and leaves the chat on screen once the server has
-/// taken an archive: the open chat stays until then, so a refused one is left
-/// as it was, picks and all, with nothing to put back and no blank composer
-/// standing in for it meanwhile. Another chat opened or started meanwhile,
-/// with picks of its own, is left alone, and so is the same chat opened under
-/// another account or server. The sidebar's archive and a native screen's
-/// (`chats.setArchived`) both go through it.
-Future<void> archiveOpenWebUiConversation(
+/// Archives (or unarchives) the Open WebUI chat [conversationId] here, at once,
+/// and has the outbox tell the server. An archived one leaves the screen; the
+/// server's refusal brings it back to the list, not to the screen.
+///
+/// One that is not on this device, or is somebody else's, is archived by
+/// [send], the server's write, which gives the id the chat went by. It leaves
+/// the screen once the server has taken it.
+///
+/// Another chat opened or started meanwhile, with picks of its own, is left
+/// alone, and so is the same chat opened under another account or server. The
+/// sidebar's archive and a native screen's (`chats.setArchived`) both go
+/// through it. Gives the id the chat went by.
+Future<String> archiveOpenWebUiConversation(
   dynamic ref,
   String conversationId,
   bool archived,
   Future<String> Function() send,
 ) async {
   final session = _readProvider(ref, openWebUiAuthSessionEpochProvider);
-  final sentAs = await send();
+  final sentAs =
+      await _changeOpenWebUiChatHere(
+        ref,
+        conversationId,
+        write: (db, rawId) => db.chatsDao.updateEnvelopeWithOutbox(
+          rawId,
+          archived: Value(archived),
+          enqueue: true,
+        ),
+        show: (chat) => chat.copyWith(archived: archived),
+      ) ??
+      await _archiveThere(ref, send);
   if (!archived ||
       openChatAskedFor(ref, session, asked: conversationId, now: sentAs) ==
           null) {
-    return;
+    return sentAs;
   }
   clearSelectedFiltersForConversationBoundary(ref);
   _readProvider(ref, activeConversationProvider.notifier).clear();
   _readProvider(ref, chatMessagesProvider.notifier).clearMessages();
+  return sentAs;
 }
 
 // Archive/Unarchive conversation
@@ -1377,11 +1284,6 @@ Future<void> archiveConversation(
         store: (database, rawId, _) => database.chatsDao.updateEnvelope(
           rawId,
           archived: Value(archived),
-        ),
-        unsent: (database, rawId) => database.chatsDao.updateEnvelopeWithOutbox(
-          rawId,
-          archived: Value(archived),
-          enqueue: true,
         ),
         show: (rawId, _) =>
             _readProvider(ref, conversationsProvider.notifier)

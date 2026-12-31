@@ -317,11 +317,16 @@ void main() {
       ];
       box.addNote(noteId: 'seen', displayName: 'Seen');
       await send();
-      final failed = c.read(activeConversationProvider)!;
-      check(isUnstoredChat(failed)).isTrue();
+      final failed = c.read(activeConversationProvider);
+      // A message stands there with Retry. A comparison is New Chat's again.
+      check(failed == null).equals(compares);
+      check(isUnstoredChat(failed)).equals(!compares);
       check(shown()).deepEquals(['seen']);
       if (compares) {
-        final other = failed.copyWith(id: 'other');
+        final at = DateTime.utc(2026);
+        final other = Conversation(
+          id: 'other', title: 'Other', createdAt: at, updatedAt: at,
+        );
         c.read(draftBoxesProvider).opening(other);
         c.read(activeConversationProvider.notifier).set(other);
         check(shown()).isEmpty();
@@ -1395,7 +1400,7 @@ void main() {
         ),
       ).equals(('Wading birds', null, true, true));
       final chat = '/api/v1/chats/$chatId';
-      check(app.web.asked)..contains(chat)..contains('$chat/folder');
+      check(app.web.asked.where((path) => path.startsWith(chat))).isEmpty();
       check(app.web.asked.where((path) => path.contains('local:'))).isEmpty();
     });
 

@@ -1611,6 +1611,7 @@
   },
   "desktopQuickAskEmpty": "隨意提問。回答會顯示在這裡，並儲存到你的對話中。",
   "desktopQuickAskEmptyNotSaved": "隨意提問。回答會顯示在這裡。",
+  "desktopQuickAskNotSentInChat": "您的訊息未傳送。它在所屬聊天的輸入框中。",
   "desktopOpenInConduit": "在 Conduit 中開啟",
   "desktopOpenFilesTooMany": "另有 {count} 個檔案未附加：一次最多可開啟 {max} 個。",
   "@desktopOpenFilesTooMany": {
@@ -1722,7 +1723,7 @@
   "desktopTrayOpen": "開啟 Conduit",
   "desktopTrayQuickAsk": "快速提問",
   "desktopCloseToMenuBar": "關閉時保留在選單列",
-  "desktopCloseToMenuBarDescription": "關閉視窗後，Conduit 會在選單列中繼續執行，快速提問和通知將持續運作。",
+  "desktopCloseToMenuBarDescription": "關閉視窗後，Conduit 會在選單列中繼續執行，快速提問和通知將持續運作。此選項開啟期間，Conduit 在 Dock 中沒有圖像，螢幕最上方也沒有選單。",
   "desktopLaunchAtLoginHint": "登入時開啟 Conduit。開啟「關閉時保留在選單列」後，它會在選單列中啟動。",
   "desktopLoginItemNeedsApproval": "請在「系統設定」›「一般」›「登入項目」中允許 Conduit。",
   "desktopLoginItemNotFound": "macOS 找不到此 Conduit 副本。請將它移到「應用程式」資料夾後再試一次。",

@@ -1611,6 +1611,7 @@
   },
   "desktopQuickAskEmpty": "Chiedi quello che vuoi. La risposta compare qui e viene salvata con le tue chat.",
   "desktopQuickAskEmptyNotSaved": "Chiedi quello che vuoi. La risposta compare qui.",
+  "desktopQuickAskNotSentInChat": "Il tuo messaggio non è stato inviato. È nella casella di testo della sua chat.",
   "desktopOpenInConduit": "Apri in Conduit",
   "desktopOpenFilesTooMany": "{count, plural, one{1 altro file non è stato allegato: puoi aprirne fino a {max} alla volta.} other{Altri {count} file non sono stati allegati: puoi aprirne fino a {max} alla volta.}}",
   "@desktopOpenFilesTooMany": {
@@ -1722,7 +1723,7 @@
   "desktopTrayOpen": "Apri Conduit",
   "desktopTrayQuickAsk": "Domanda rapida",
   "desktopCloseToMenuBar": "Chiudi nella barra dei menu",
-  "desktopCloseToMenuBarDescription": "Chiudendo la finestra, Conduit resta attivo nella barra dei menu, così la domanda rapida e le notifiche continuano a funzionare.",
+  "desktopCloseToMenuBarDescription": "Chiudendo la finestra, Conduit resta attivo nella barra dei menu, così la domanda rapida e le notifiche continuano a funzionare. Finché l’opzione è attiva, Conduit non ha un’icona nel Dock né menu in cima allo schermo.",
   "desktopLaunchAtLoginHint": "Conduit si apre all'accesso. Con «Chiudi nella barra dei menu» attivo, parte nella barra dei menu.",
   "desktopLoginItemNeedsApproval": "Consenti Conduit in Impostazioni di Sistema › Generali › Elementi login.",
   "desktopLoginItemNotFound": "macOS non trova questa copia di Conduit. Spostala in Applicazioni e riprova.",

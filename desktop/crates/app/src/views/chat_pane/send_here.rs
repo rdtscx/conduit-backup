@@ -26,19 +26,24 @@ impl ChatPane {
         }
     }
 
-    /// Sends `text` as [`Self::send_suggestion`] does, or nothing while the
-    /// chat's own list has not answered: the turn would name another chat's
-    /// model. What it gives says whether the chat took it.
+    /// Whether [`Self::send_alone`] sends now. Not while the chat's own list has
+    /// not answered: the turn would name another chat's model.
+    pub fn takes_words(&self, cx: &App) -> bool {
+        self.chat.is_some() && self.composer_store.read(cx).can_name_model()
+    }
+
+    /// Sends `text` as [`Self::send_suggestion`] does, or nothing where it can't
+    /// go now ([`Self::takes_words`]). What it gives says whether the chat took it.
     pub fn send_alone(
         &mut self,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::Task<bool>> {
-        let composer = self.composer_store.read(cx);
-        if self.chat.is_none() || !composer.can_name_model() {
+        if !self.takes_words(cx) {
             return None;
         }
+        let composer = self.composer_store.read(cx);
         let options = composer.words_alone();
         let model = composer.selected_model().map(|m| m.name.clone());
         let pending = PendingMessage::new(text);
@@ -79,12 +84,16 @@ impl ChatPane {
         let replied = (store.read(cx).takes_replies())
             .then(|| self.composer_store.read(cx).sent_from())
             .flatten();
-        chat.transcript.update(cx, |t, cx| t.scroll_to_end(cx));
+        chat.transcript.update(cx, |t, cx| t.pin_sent(false, cx));
+        let transcript = chat.transcript.downgrade();
         let composer = self.composer.downgrade();
         let models = self.composer_store.downgrade();
         let account = self.account.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let sent = earlier::send_asking(&asker, store, turn, pending, task, cx).await;
+            let pin = move |cx: &mut App| {
+                let _ = transcript.update(cx, |t, cx| t.pin_sent(false, cx));
+            };
+            let sent = earlier::send_asking(&asker, store, turn, pending, task, pin, cx).await;
             if sent.is_err() {
                 Self::accounts_settled(&this, cx).await;
                 let ours = this.update(cx, |p, _| p.account == account);

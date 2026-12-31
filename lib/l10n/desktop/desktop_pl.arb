@@ -1611,6 +1611,7 @@
   },
   "desktopQuickAskEmpty": "Zapytaj o cokolwiek. Odpowiedź pojawi się tutaj i zostanie zapisana z twoimi czatami.",
   "desktopQuickAskEmptyNotSaved": "Zapytaj o cokolwiek. Odpowiedź pojawi się tutaj.",
+  "desktopQuickAskNotSentInChat": "Twoja wiadomość nie została wysłana. Jest w polu wiadomości swojego czatu.",
   "desktopOpenInConduit": "Otwórz w Conduit",
   "desktopOpenFilesTooMany": "{count, plural, one{Nie dołączono jeszcze 1 pliku: możesz otworzyć naraz najwyżej {max}.} few{Nie dołączono jeszcze {count} plików: możesz otworzyć naraz najwyżej {max}.} many{Nie dołączono jeszcze {count} plików: możesz otworzyć naraz najwyżej {max}.} other{Nie dołączono jeszcze {count} pliku: możesz otworzyć naraz najwyżej {max}.}}",
   "@desktopOpenFilesTooMany": {
@@ -1722,7 +1723,7 @@
   "desktopTrayOpen": "Otwórz Conduit",
   "desktopTrayQuickAsk": "Szybkie pytanie",
   "desktopCloseToMenuBar": "Zamykaj do paska menu",
-  "desktopCloseToMenuBarDescription": "Po zamknięciu okna Conduit działa dalej w pasku menu, więc szybkie pytanie i powiadomienia nadal działają.",
+  "desktopCloseToMenuBarDescription": "Po zamknięciu okna Conduit działa dalej w pasku menu, więc szybkie pytanie i powiadomienia nadal działają. Gdy ta opcja jest włączona, Conduit nie ma ikony w Docku ani menu u góry ekranu.",
   "desktopLaunchAtLoginHint": "Conduit otwiera się po zalogowaniu. Gdy opcja „Zamykaj do paska menu” jest włączona, startuje w pasku menu.",
   "desktopLoginItemNeedsApproval": "Zezwól na Conduit w Ustawieniach systemowych › Ogólne › Rzeczy otwierane po zalogowaniu.",
   "desktopLoginItemNotFound": "macOS nie może znaleźć tej kopii Conduit. Przenieś ją do folderu Aplikacje i spróbuj ponownie.",

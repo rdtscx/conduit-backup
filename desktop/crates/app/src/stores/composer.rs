@@ -68,12 +68,14 @@ mod pins;
 mod same_drafts;
 mod search;
 mod settings;
+mod whose;
 pub use aside::RequestTicket;
 pub use draft_words::DraftWords;
 pub use lasting::{Copies, NoCopy};
 pub use model_lines::{match_models, model_description, picker_row_line};
 pub use new_chat::Turn;
 pub use owed::WayHome;
+pub use whose::DraftsRead;
 pub(crate) mod tool_sign_in;
 
 use super::accounts::UploadAccounts;
@@ -984,6 +986,8 @@ pub enum ComposerEvent {
     ControlNotSaved(String),
     /// `models.select` was refused.
     ModelNotSelected(String),
+    /// `models.setPinned` was refused: the model is as it was.
+    PinNotSaved,
     /// Hermes didn't change its approval mode: the one it has, None when that
     /// can't be read either.
     ApprovalModeNotChanged { kept: Option<String> },
@@ -5298,23 +5302,51 @@ impl ComposerStore {
     /// Takes attachments another window's composer hands over (Quick Ask's
     /// Open in Conduit), under this window's ids.
     pub fn adopt_attachments(&mut self, attachments: Vec<Attachment>, cx: &mut Context<Self>) {
-        for mut a in attachments {
-            self.next_id += 1;
-            a.local_id = self.next_id;
-            // Held under another composer's rounds: held again here (under
-            // the same hold key, so the daemon keeps one copy).
-            if a.to == Some(UploadTo::HermesGateway)
-                && a.bytes.is_some()
-                && matches!(a.state, UploadState::Done { .. })
-            {
-                a.attempt = 1;
-                a.state = UploadState::Reading;
-            }
+        for a in attachments {
+            let a = self.adopted(a);
             self.attachments.push(a);
         }
         // Where this window's next message goes decides them.
         self.release_held(cx);
         cx.notify();
+    }
+
+    /// `used`, for a box that has back whatever was sent from it: whichever
+    /// composition that was, it is of the one shown now.
+    pub fn for_this_box(&self, mut used: OneShot) -> OneShot {
+        if self.takes_back(&used) {
+            used.draft = self.draft_round;
+        }
+        used
+    }
+
+    /// `used` up in another window's composer, under this one's ids: that has let go
+    /// of it.
+    pub fn take_over(&mut self, used: OneShot) -> OneShot {
+        let files = used.attachments.into_iter().map(|a| self.adopted(a));
+        OneShot {
+            attachments: files.collect(),
+            scope: self.scope,
+            draft: 0,
+            along: Along::default(),
+            from_outside: false,
+            ..used
+        }
+    }
+
+    fn adopted(&mut self, mut a: Attachment) -> Attachment {
+        self.next_id += 1;
+        a.local_id = self.next_id;
+        // Held under another composer's rounds: held again here (under
+        // the same hold key, so the daemon keeps one copy).
+        if a.to == Some(UploadTo::HermesGateway)
+            && a.bytes.is_some()
+            && matches!(a.state, UploadState::Done { .. })
+        {
+            a.attempt = 1;
+            a.state = UploadState::Reading;
+        }
+        a
     }
 
     /// The uploaded attachments, taken out of this composer.
@@ -5579,10 +5611,11 @@ impl ComposerStore {
         self.web_search = false;
         self.image_generation = false;
         self.code_interpreter = false;
-        self.draft = None;
-        (self.asked_temporary, self.temporary) = (None, true);
+        // What is left behind goes by the chat it was written in.
         self.drop_owed(cx);
         self.drop_aside(cx);
+        self.draft = None;
+        (self.asked_temporary, self.temporary) = (None, true);
         self.new_chat_folder = None;
         self.filed_in = None;
         self.draft_saved = DraftWords::default();
@@ -9290,12 +9323,10 @@ mod tests {
     fn a_draft_is_read_for_its_chat_and_kept_when_typing_stops(cx: &mut TestAppContext) {
         let daemon = FakeDaemon::new();
         daemon.returns::<methods::DraftsGet>(Draft {
-            kept_in: None,
             text: "kept".into(),
             stored: true,
-            mentions: None,
             items: None,
-            model: None,
+            ..Default::default()
         });
         daemon.returns::<methods::DraftsSave>(Draft::default());
         let store = store(&daemon, Arc::default(), cx);
