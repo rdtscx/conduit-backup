@@ -1,16 +1,21 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart' show ListEquality;
+import 'package:conduit_core/auth/openwebui_account_owner_marker.dart'
+    show openWebUiAccountOwnerMarkerStoreProvider;
+import 'package:conduit_core/auth/openwebui_account_summaries.dart'
+    show openWebUiAccountSummariesProvider;
 import 'package:conduit_core/features/chat/attachments/attachment_routing.dart'
     show AttachmentDestination;
 import 'package:conduit_core/features/chat/providers/undecided_replies.dart'
     show undecidedRepliesProvider;
+import 'package:conduit_core/database/app_database.dart' show AppDatabase;
 import 'package:conduit_core/database/chat_database_repository.dart'
     show ChatStorageKind;
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/chat/composer/composer_draft_context.dart';
 import 'package:conduit_core/features/chat/composer/composer_draft_store.dart'
-    show draftWithMessages;
+    show draftIsBlank, draftWithMessages;
 import 'package:conduit_core/features/chat/composer/draft_model.dart';
 import 'package:conduit_core/features/chat/composer/sent_messages.dart';
 import 'package:conduit_core/features/chat/composer/stored_composer_item.dart'
@@ -115,6 +120,7 @@ final class DraftsService {
     String? folderId,
   ) => (chatId: chatId, folderId: chatId == null ? folderId : null);
   ProviderSubscription<Object>? _afterDemo;
+  ProviderSubscription<int>? _signedOutOfDemo;
   Future<void>? _takingOver;
 
   bool _keptInDemo(String? chatId) =>
@@ -125,6 +131,11 @@ final class DraftsService {
     _afterDemo ??= _container.listen(
       newChatDraftStoresProvider,
       (_, _) => unawaited(_takeOver()),
+    );
+    // Signed out of, it takes them along.
+    _signedOutOfDemo ??= _container.listen(
+      demoRunProvider,
+      (_, _) => _demo.clear(),
     );
     final box = _boxOf(request.chatId, request.folderId);
     final before = _demo[box] ?? const Draft();
@@ -172,13 +183,34 @@ final class DraftsService {
     }
   }();
 
+  /// The words left in the demo's New Chat, while the account added from there is in
+  /// use and its storage isn't open yet: its box has them at once.
+  Draft? _stillToStore() {
+    final left = _demo[_boxOf(null, null)];
+    final account = demoWentTo(_container)?.account;
+    if (left == null ||
+        left.text.isEmpty ||
+        account == null ||
+        account != _account().id ||
+        demoIsOn(_container.read) ||
+        DraftItemsService.storageOfAccount(_container) != null) {
+      return null;
+    }
+    return left.copyWith(items: _items == null ? null : const []);
+  }
+
   Future<Draft> get(DraftRef ref) async {
     if (_keptInDemo(ref.chatId)) {
       return _demo[_boxOf(ref.chatId, ref.folderId)] ?? const Draft();
     }
-    if (ref.chatId == null && _demo.isNotEmpty) await _takeOver();
+    if (ref.chatId == null && _demo.isNotEmpty) {
+      await _takeOver();
+      if (ref.folderId == null) {
+        if (_stillToStore() case final left?) return left;
+      }
+    }
     final context = await contextFor(ref.chatId, ref.folderId);
-    final account = _items?.ofAccount;
+    final storage = await _storageInCharge();
     final store = context.store;
     if (store == null) {
       if (ref.chatId case final chatId?
@@ -187,7 +219,7 @@ final class DraftsService {
       }
       return switch (ref.chatId) {
         final chatId? => _returnedTo(chatId).copyWith(
-          keptIn: await DraftItemsService.idOf(account),
+          keptIn: await DraftItemsService.idOf(storage),
         ),
         null => const Draft(stored: false),
       };
@@ -216,7 +248,7 @@ final class DraftsService {
         final model? when ref.chatId == null => _told(model),
         _ => null,
       },
-      keptIn: await DraftItemsService.idOf(account),
+      keptIn: await DraftItemsService.idOf(storage),
       returned: returned.isEmpty ? null : returned,
     );
   }
@@ -227,6 +259,7 @@ final class DraftsService {
     String text,
     List<ComposerMentionDto> mentions,
     List<String> returned,
+    ({StoredComposerModel? model})? wordsFor,
   ) async {
     if (_items case final items?) {
       await items.saveWords(
@@ -234,6 +267,7 @@ final class DraftsService {
         text,
         DraftMentions.encode(text, mentions),
         returned: returned,
+        wordsFor: wordsFor,
       );
     } else {
       await draft.store!.save(draft.scope, draft.chatId, text);
@@ -372,20 +406,24 @@ final class DraftsService {
       return Draft(text: text ?? '', stored: false);
     }
     try {
-      // In line before what the draft held is looked at. The words don't stand in
-      // that line: their write names the messages itself.
+      // In line before what the draft held is looked at, and before the words.
       final has = returned == null
           ? null
           : store.hasReturned(context.scope, context.chatId, returned);
       has?.ignore();
       Future<bool> save([SeenInDraft? seen]) async {
         sameAccount();
-        // First: the words never stand there without the model they are for.
-        if (model != null && request.chatId == null) {
+        final wordsFor = model != null && request.chatId == null
+            ? (model: model.isEmpty ? null : _picked(model))
+            : null;
+        // Before what it is for, if not in one write with that.
+        if (wordsFor != null && (text == null || _items == null)) {
           await store.saveModel(
             context.scope,
             context.chatId,
-            model.isEmpty ? null : _picked(model),
+            wordsFor.model,
+            // Alone it is a pick; else it goes along with what is written.
+            picked: text == null && items == null,
           );
         }
         if (text != null) {
@@ -394,16 +432,29 @@ final class DraftsService {
             text,
             mentions ?? const [],
             returned ?? const [],
+            wordsFor,
           );
         }
-        if (items == null || _items == null) return true;
-        final stored = await _items.save(
-          context,
-          items,
-          atWrite: sameAccount,
-          seen: seen,
-        );
-        return stored != null;
+        if (items != null && _items != null) {
+          final stored = await _items.save(
+            context,
+            items,
+            atWrite: sameAccount,
+            seen: seen,
+          );
+          if (stored == null) return false;
+        }
+        // Now, not as somebody reads it: another window may just have picked one.
+        if (request.chatId == null &&
+            (text != null || items != null) &&
+            draftIsBlank(text)) {
+          try {
+            await store.forgetModelOfNothing(context.scope, context.chatId);
+          } on StateError {
+            // Its storage is closed. What was to be stored is.
+          }
+        }
+        return true;
       }
 
       final stored =
@@ -534,6 +585,42 @@ final class DraftsService {
     );
   }
 
+  /// Whether nobody ever signed in to [account]. It has no words then, and a new
+  /// chat's are this device's, where its messages go too. The sign-in's own state
+  /// is the same for an account whose session ran out. [account] can be another one
+  /// by the time this is answered.
+  Future<bool> _nobodysYet(_Account account) async {
+    final id = account.id;
+    if (id == null ||
+        account.kind != PrimaryAccountKind.openWebUi ||
+        _container.read(openWebUiAccountSummariesProvider)[id]?.name != null ||
+        // Older versions left this one only.
+        _container.read(openWebUiAccountOwnerMarkerStoreProvider).read(id) !=
+            null) {
+      return false;
+    }
+    try {
+      // Neither could be written, perhaps, as somebody signed in.
+      final signedIn = await _container
+          .read(optimizedStorageServiceProvider)
+          .accountIdsWithSession();
+      return !signedIn.contains(id);
+    } on Object {
+      // Not known: as an account's.
+      return false;
+    }
+  }
+
+  /// What [Draft.keptIn] stands for: the storage of the account in charge, or this
+  /// device's where that one is [_nobodysYet].
+  Future<AppDatabase?> _storageInCharge() async {
+    if (_items == null) return null;
+    return _items.ofAccount ??
+        (await _nobodysYet(_account())
+            ? _container.read(directLocalDatabaseProvider)
+            : null);
+  }
+
   static final _notOpenYet = TimeoutException(
     "the account's storage is not open yet",
   );
@@ -563,10 +650,13 @@ final class DraftsService {
       } else {
         await _serverKnown();
       }
+      final nobodys = _nobodysYet(_checkAccount(account));
+      await inTime(nobodys);
+      final isNobodys = await nobodys;
       account = _checkAccount(account);
       final draft = newChatDraftOfAnyModel(_container.read, folderId: folderId);
       if (draft.store == null && _storageToCome()) throw _notOpenYet;
-      _checkStorage(account);
+      if (!isNobodys) _checkStorage(account);
       return (draft: draft, account: account);
     });
   }

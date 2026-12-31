@@ -167,6 +167,11 @@ String? hermesUnstreamedReasoning(String streamed, String terminal) {
   return terminal.substring(i);
 }
 
+/// How often, and how far apart, a run or a response that outlives the quick
+/// reads is looked at while Hermes says that it works on it.
+const int _kExtendedHermesPolls = 300;
+const Duration _kExtendedHermesPollInterval = Duration(seconds: 5);
+
 HermesResponseRecoverer hermesResponseRecoverer(
   HermesApiService service, [
   HermesReachWait? reach,
@@ -178,6 +183,7 @@ HermesResponseRecoverer hermesResponseRecoverer(
       cancelToken: cancelToken,
       maxPolls: maxPolls,
       pollInterval: pollInterval,
+      maxExtendedPolls: _kExtendedHermesPolls,
     ).whenComplete(() => reach?.close());
 
 Future<bool> dispatchHermesTurn({
@@ -208,6 +214,9 @@ Future<bool> dispatchHermesTurn({
 
   /// Hermes has what the turn says, or may have it ([hermesMayHaveTurn]).
   void Function()? onMayHaveTurn,
+
+  /// The session was cut for the turn ([HermesResponseStream.transcriptCut]).
+  void Function()? onTranscriptCut,
 
   /// Told whether Hermes can be reached.
   HermesReachWait? reach,
@@ -288,6 +297,7 @@ Future<bool> dispatchHermesTurn({
     completeStreamingUi();
     return false;
   }
+  if (responseStream.transcriptCut?.call() ?? false) onTranscriptCut?.call();
   // A turn that ends before its prompt reaches Hermes leaves it unsent.
   final taken = responseStream.promptAccepted?.call() ?? true;
   if (taken || (responseStream.promptUnsure?.call() ?? false)) {
@@ -648,8 +658,8 @@ Future<void> dispatchHermesRun({
   Duration queuedPollInterval = const Duration(seconds: 10),
   int maxStreamResumes = 3,
   Duration streamResumeDelay = const Duration(seconds: 1),
-  int maxExtendedRecoveryPolls = 300,
-  Duration extendedRecoveryPollInterval = const Duration(seconds: 5),
+  int maxExtendedRecoveryPolls = _kExtendedHermesPolls,
+  Duration extendedRecoveryPollInterval = _kExtendedHermesPollInterval,
   required void Function(String content) appendContent,
   void Function(String content)? replaceContent,
   required void Function(ChatStatusUpdate update) appendStatus,
@@ -712,13 +722,17 @@ Future<void> dispatchHermesRun({
 
   String runId;
   try {
-    final announcedRunId = await service.createRunWithReasoning(
-      input: input,
-      sessionId: sessionId,
-      previousResponseId: previousResponseId,
-      conversationHistory: conversationHistory,
-      reasoningEffort: reasoningEffort,
-      cancelToken: runCancelToken,
+    final announcedRunId = await registry.requests.run(
+      runCancelToken,
+      (request) => service.createRunWithReasoning(
+        input: input,
+        sessionId: sessionId,
+        previousResponseId: previousResponseId,
+        conversationHistory: conversationHistory,
+        reasoningEffort: reasoningEffort,
+        cancelToken: request,
+      ),
+      wait: remoteStopTimeout,
     );
     runId =
         _validatedHermesOpaqueIdentifier(
@@ -760,12 +774,14 @@ Future<void> dispatchHermesRun({
       finishStreaming();
       completeStreamingUi();
     }
-    await _bestEffortStopRemote(
-      service,
-      runId,
-      timeout: remoteStopTimeout,
-      onFailure: reportStopFailure,
-    );
+    if (!hermesTurnIsLeft(runCancelToken)) {
+      await _bestEffortStopRemote(
+        service,
+        runId,
+        timeout: remoteStopTimeout,
+        onFailure: reportStopFailure,
+      );
+    }
     registry.complete(registryKey(), cancelToken: runCancelToken);
     return;
   }
@@ -830,6 +846,7 @@ Future<void> dispatchHermesRun({
         cancelToken: eventCancelToken,
         maxResumes: maxStreamResumes,
         resumeDelay: streamResumeDelay,
+        reach: reach,
       ).listen(
         (event) {
           // A queued run.cancelled/run.stopped frame may race Conduit's own
@@ -1286,6 +1303,11 @@ Future<({String text, String status})?> recoverHermesCheckpoint({
   required CancelToken cancelToken,
   int maxPolls = 120,
   Duration pollInterval = const Duration(seconds: 1),
+  int maxExtendedPolls = 0,
+  HermesReachWait? reach,
+
+  /// Hears what a run waits for the person on, with each look at it.
+  void Function(List<HermesRunEvent> events)? onPendingControls,
 }) {
   final sensitiveValues = _hermesSensitiveValues(service);
   final safeRunId = _validatedHermesOpaqueIdentifier(
@@ -1314,6 +1336,8 @@ Future<({String text, String status})?> recoverHermesCheckpoint({
       cancelToken: cancelToken,
       maxPolls: maxPolls,
       pollInterval: pollInterval,
+      maxExtendedPolls: maxExtendedPolls,
+      reach: reach,
     );
   }
   if (safeRunId == null) {
@@ -1325,8 +1349,49 @@ Future<({String text, String status})?> recoverHermesCheckpoint({
     cancelToken: cancelToken,
     maxPolls: maxPolls,
     pollInterval: pollInterval,
+    maxExtendedPolls: maxExtendedPolls,
+    reach: reach,
+    onPendingControls: onPendingControls,
   );
 }
+
+/// The cards of [waiting], what run [runId] waits for the person on, as an answer's
+/// metadata has them: the first of each kind.
+Map<String, dynamic> hermesPromptCards(
+  List<HermesRunEvent> waiting, {
+  required String? runId,
+  required Iterable<String> sensitiveValues,
+}) {
+  final cards = <String, dynamic>{};
+  for (final event in waiting) {
+    final asked = applyHermesRunEventForTest(
+      ChatMessage(
+        id: '',
+        role: 'assistant',
+        content: '',
+        timestamp: DateTime.utc(2000),
+      ),
+      event,
+      runId: runId,
+      sensitiveValues: sensitiveValues,
+    ).metadata;
+    for (final key in const [kHermesApprovalMeta, kHermesDecisionMeta]) {
+      if (asked?[key] case final Object card) cards.putIfAbsent(key, () => card);
+    }
+  }
+  return cards;
+}
+
+/// Whether [status], a run's or a response's, is one it stays in.
+bool hermesTurnIsOver(Object? status) => const {
+  'completed',
+  'failed',
+  'cancelled',
+  'canceled',
+  'stopped',
+  'incomplete',
+  'interrupted',
+}.contains(_hermesRecoveryStatus(status));
 
 /// Polls `GET /v1/runs/{id}` until the server reports a terminal state.
 ///
@@ -1341,7 +1406,7 @@ Future<({String text, String status})?> _recoverRunOutput(
   required Duration pollInterval,
   int maxConsecutiveErrors = 3,
   int maxExtendedPolls = 0,
-  Duration extendedPollInterval = const Duration(seconds: 5),
+  Duration extendedPollInterval = _kExtendedHermesPollInterval,
   HermesReachWait? reach,
   bool outlastsReach = false,
   void Function(List<HermesRunEvent> events)? onPendingControls,
@@ -1397,15 +1462,7 @@ Future<({String text, String status})?> _recoverRunOutput(
       run['output'] ?? run['response'] ?? run['message'],
       maxCharacters: service.streamLimits.maxCharacters,
     );
-    final terminal =
-        status == 'completed' ||
-        status == 'failed' ||
-        status == 'cancelled' ||
-        status == 'canceled' ||
-        status == 'stopped' ||
-        status == 'incomplete' ||
-        status == 'interrupted';
-    if (terminal) {
+    if (hermesTurnIsOver(status)) {
       // A finished run asks nothing more: the cards still open close.
       onPendingControls?.call(const <HermesRunEvent>[]);
       // A turn that ran out of steps is `failed` with its wrap-up answer and
@@ -1500,7 +1557,9 @@ Future<({String text, String status})?> _recoverRunOutput(
 /// error cuts it, this reconnects with `Last-Event-ID` and Hermes replays the
 /// missed events. Servers without `seq`, a run Hermes no longer streams
 /// (404), a run saved during a restart (`run.queued`), and [maxResumes]
-/// attempts without new events all end the stream so the caller polls.
+/// attempts without new events all end the stream so the caller polls. Out of reach
+/// for longer, it goes on once a look at the run gets there, for as long as [reach]
+/// waits.
 Stream<HermesRunEvent> _resumableHermesRunEvents(
   HermesApiService service,
   String runId, {
@@ -1508,6 +1567,7 @@ Stream<HermesRunEvent> _resumableHermesRunEvents(
   required CancelToken cancelToken,
   required int maxResumes,
   required Duration resumeDelay,
+  required HermesReachWait? reach,
 }) {
   // A controller rather than `await for`: cancelling the returned stream must
   // reach the live connection at once (Stop, account revocation), not at the
@@ -1526,6 +1586,28 @@ Stream<HermesRunEvent> _resumableHermesRunEvents(
   }
 
   late void Function() connect;
+
+  Future<void> goOnOnceInReach(HermesReachWait reach) async {
+    bool stopped() => closed || cancelToken.isCancelled;
+    while (await reach.again(until: cancelToken.whenCancel) && !stopped()) {
+      // Its own: the time that a recovery has counts from its first look.
+      final look = CancelToken();
+      unawaited(cancelToken.whenCancel.then((_) => look.cancel()));
+      try {
+        await service.getRun(runId, cancelToken: look);
+      } catch (error) {
+        if (hermesOutOfReach(error)) continue;
+        break;
+      }
+      reach.back();
+      if (stopped()) break;
+      attemptsWithoutProgress = 0;
+      return connect();
+    }
+    // Else the look for the run's end goes on with the wait, and closes it.
+    if (stopped()) reach.close();
+    close();
+  }
 
   void connectionEnded({
     required int? resumeFrom,
@@ -1566,6 +1648,14 @@ Stream<HermesRunEvent> _resumableHermesRunEvents(
         ? attemptsWithoutProgress + 1
         : 0;
     totalResumes++;
+    if (attemptsWithoutProgress >= maxResumes &&
+        totalResumes <= _maxHermesRunStreamResumes &&
+        reach != null &&
+        error != null &&
+        hermesOutOfReach(error)) {
+      unawaited(goOnOnceInReach(reach));
+      return;
+    }
     if (attemptsWithoutProgress >= maxResumes ||
         totalResumes > _maxHermesRunStreamResumes) {
       close();
@@ -1722,6 +1812,7 @@ Future<({String text, String status})?> _recoverResponseOutput(
   required CancelToken cancelToken,
   required int maxPolls,
   required Duration pollInterval,
+  int maxExtendedPolls = 0,
   HermesReachWait? reach,
 }) async {
   if (maxPolls <= 0) {
@@ -1729,10 +1820,19 @@ Future<({String text, String status})?> _recoverResponseOutput(
   }
   var consecutiveErrors = 0;
   var polls = 0;
+  var active = false;
+  Future<void> untilNext() {
+    final slower =
+        polls >= maxPolls && pollInterval < _kExtendedHermesPollInterval;
+    return Future<void>.delayed(
+      slower ? _kExtendedHermesPollInterval : pollInterval,
+    );
+  }
+
   while (!cancelToken.isCancelled) {
-    if (polls >= maxPolls) {
+    if (polls >= maxPolls + (active ? maxExtendedPolls : 0)) {
       throw TimeoutException(
-        'Hermes response remained pending after $maxPolls polls',
+        'Hermes response remained pending after $polls polls',
       );
     }
     polls++;
@@ -1760,7 +1860,7 @@ Future<({String text, String status})?> _recoverResponseOutput(
       }
       consecutiveErrors++;
       if (consecutiveErrors >= 3) rethrow;
-      await Future<void>.delayed(pollInterval);
+      await untilNext();
       continue;
     }
     String status;
@@ -1789,7 +1889,8 @@ Future<({String text, String status})?> _recoverResponseOutput(
     if (status != 'queued' && status != 'in_progress') {
       return (text: text, status: status);
     }
-    await Future<void>.delayed(pollInterval);
+    active = true;
+    if (polls < maxPolls + maxExtendedPolls) await untilNext();
   }
   return null;
 }

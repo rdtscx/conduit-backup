@@ -3642,7 +3642,6 @@
   "hermesRoomRefreshFailed": "Impossible d’actualiser le salon.",
   "hermesRoomGone": "Ce salon n’est plus disponible.",
   "hermesRoomNotRunning": "Hermes n’exécute pas ce salon pour le moment, il ne peut donc pas recevoir de messages.",
-  "hermesRoomSendUnclear": "Hermes n’a pas confirmé le message. Renvoyez-le ; il ne sera pas publié deux fois.",
   "hermesRoomStoppedCount": "{count, plural, =0{Rien n’était en cours} =1{1 tâche arrêtée} other{{count} tâches arrêtées}}",
   "@hermesRoomStoppedCount": {"placeholders": {"count": {"type": "int", "example": "2"}}},
   "hermesRoomRefused": "Hermes a refusé : {reason}",
@@ -4015,6 +4014,7 @@
   "noteReadOnlyNotice": "Cette note est en lecture seule. Vous pouvez la lire, mais pas la modifier.",
   "chatChangeRefused": "Votre serveur n'a pas accepté la modification de « {title} », elle n'y est donc pas enregistrée.",
   "chatMoveRefused": "Votre serveur n'a pas déplacé « {title} ». Le chat est de nouveau là où il était.",
+  "chatDeleteRefused": "Votre serveur n'a pas supprimé « {title} ». Le chat est de nouveau dans vos chats.",
   "chatGoneFromServer": "« {title} » n'est plus sur votre serveur, la modification n'y a donc pas été enregistrée.",
   "chatChangesRefused": "Votre serveur n'a pas accepté des modifications de plusieurs chats.",
   "noteDeleteRefused": "Conduit n'a pas pu supprimer « {title} ». Seules les personnes qui peuvent modifier la note peuvent la supprimer.",
@@ -5199,6 +5199,7 @@
     }
   },
   "hermesMcpActionFailed": "L'action MCP de Hermes a échoué.",
+  "hermesMcpNotReloaded": "Enregistré. Les conversations Hermes ouvertes n'ont peut-être pas encore la modification.",
   "hermesMcpKeepsValues": "Hermes conserve chaque valeur pour {name}.",
   "@hermesMcpKeepsValues": {
     "placeholders": {

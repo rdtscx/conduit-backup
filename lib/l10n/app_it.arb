@@ -3642,7 +3642,6 @@
   "hermesRoomRefreshFailed": "Impossibile aggiornare la stanza.",
   "hermesRoomGone": "Questa stanza non è più disponibile.",
   "hermesRoomNotRunning": "Hermes non sta eseguendo questa stanza al momento, quindi non può ricevere messaggi.",
-  "hermesRoomSendUnclear": "Hermes non ha confermato il messaggio. Invialo di nuovo; non verrà pubblicato due volte.",
   "hermesRoomStoppedCount": "{count, plural, =0{Non c'era nulla in esecuzione} =1{1 attività fermata} other{{count} attività fermate}}",
   "@hermesRoomStoppedCount": {"placeholders": {"count": {"type": "int", "example": "2"}}},
   "hermesRoomRefused": "Hermes ha rifiutato: {reason}",
@@ -4015,6 +4014,7 @@
   "noteReadOnlyNotice": "Questa nota è di sola lettura. Puoi leggerla, ma non modificarla.",
   "chatChangeRefused": "Il tuo server non ha accettato la modifica a “{title}”, quindi non è salvata lì.",
   "chatMoveRefused": "Il tuo server non ha spostato “{title}”. La chat è di nuovo dov'era.",
+  "chatDeleteRefused": "Il tuo server non ha eliminato “{title}”. La chat è di nuovo tra le tue chat.",
   "chatGoneFromServer": "“{title}” non è più sul tuo server, quindi la modifica non è stata salvata lì.",
   "chatChangesRefused": "Il tuo server non ha accettato le modifiche a diverse chat.",
   "noteDeleteRefused": "Conduit non è riuscito a eliminare “{title}”. Solo chi può modificare la nota può eliminarla.",
@@ -5199,6 +5199,7 @@
     }
   },
   "hermesMcpActionFailed": "L'azione MCP di Hermes non è riuscita.",
+  "hermesMcpNotReloaded": "Salvato. Le chat di Hermes aperte potrebbero non avere ancora la modifica.",
   "hermesMcpKeepsValues": "Hermes conserva ogni valore per {name}.",
   "@hermesMcpKeepsValues": {
     "placeholders": {

@@ -1,50 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
 import 'package:conduit_core/features/hermes/models/hermes_bot.dart';
-import 'package:conduit_core/features/hermes/models/hermes_config.dart';
 import 'package:conduit_core/features/hermes/models/hermes_room.dart';
 import 'package:conduit_core/features/hermes/models/hermes_room_log.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_failed_lists.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_list_rows.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_room_names.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_room_providers.dart';
-import 'package:conduit_core/features/hermes/services/hermes_backend_service.dart';
 import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart';
 import 'package:conduit_core/features/hermes/services/hermes_desktop_transport.dart';
 import 'package:conduit_core/features/hermes/services/hermes_room_projection.dart';
-import 'package:crypto/crypto.dart';
-import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
-import 'package:mocktail/mocktail.dart';
 import 'package:riverpod/misc.dart' show ProviderListenable, ProviderOrFamily;
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
-final class _StatusAdapter implements HttpClientAdapter {
-  @override
-  void close({bool force = false}) {}
-
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async => ResponseBody.fromString(
-    jsonEncode({'auth_required': false, 'gateway_running': true}),
-    200,
-    headers: {
-      Headers.contentTypeHeader: [Headers.jsonContentType],
-    },
-  );
-}
-
-final class _MockWebSocketChannel extends Mock implements WebSocketChannel {}
-
-final class _MockWebSocketSink extends Mock implements WebSocketSink {}
+import '../../support/socket_gateway.dart';
 
 /// [value] as Hermes's socket sends it: Python's `json.dumps` with its
 /// default separators, `", "` and `": "`.
@@ -57,87 +31,6 @@ String _spacedJson(Object? value) => switch (value) {
   _ => jsonEncode(value),
 };
 
-/// A gateway socket that answers each request with [answer] (a result, or
-/// a `{'error': ...}` map, or a future of one), else an empty object.
-final class _Gateway {
-  _Gateway([Object? Function(String method, Map params)? answer])
-    : answer = answer ?? ((_, _) => null) {
-    when(() => channel.ready).thenAnswer((_) async {});
-    when(() => channel.stream).thenAnswer((_) {
-      scheduleMicrotask(
-        () => incoming.add(
-          jsonEncode({
-            'jsonrpc': '2.0',
-            'method': 'event',
-            'params': {'type': 'gateway.ready', 'payload': {}},
-          }),
-        ),
-      );
-      return incoming.stream;
-    });
-    when(() => channel.sink).thenReturn(sink);
-    when(() => sink.close()).thenAnswer((_) async {});
-    when(() => sink.add(any())).thenAnswer((invocation) {
-      final frame = Map<String, dynamic>.from(
-        jsonDecode(invocation.positionalArguments.single as String) as Map,
-      );
-      sent.add(frame);
-      final id = frame['id'];
-      if (id == null) return;
-      final method = frame['method']?.toString() ?? '';
-      void reply(Object? value) {
-        final reply = value ?? {};
-        final error = reply is Map ? reply['error'] : null;
-        incoming.add(
-          jsonEncode({
-            'jsonrpc': '2.0',
-            'id': id,
-            if (error != null) 'error': error else 'result': reply,
-          }),
-        );
-      }
-
-      final answer = this.answer(method, frame['params'] as Map);
-      if (answer is Future) {
-        answer.then(reply);
-      } else {
-        scheduleMicrotask(() => reply(answer));
-      }
-    });
-  }
-
-  Object? Function(String method, Map params) answer;
-  final channel = _MockWebSocketChannel();
-  final sink = _MockWebSocketSink();
-  final incoming = StreamController<dynamic>.broadcast();
-  final sent = <Map<String, dynamic>>[];
-
-  List<Map<String, dynamic>> params(String method) => [
-    for (final frame in sent)
-      if (frame['method'] == method)
-        Map<String, dynamic>.from(frame['params'] as Map),
-  ];
-}
-
-HermesDesktopApiService _service(_Gateway gateway) {
-  final service = HermesDesktopApiService(
-    config: HermesConfig(
-      enabled: true,
-      baseUrl: 'https://hermes.example',
-      mode: HermesBackendMode.desktopGateway,
-      desktopProfile: 'ops',
-      desktopCredentials: HermesDesktopCredentials(legacyToken: 'token'),
-    ),
-    dio: Dio()..httpClientAdapter = _StatusAdapter(),
-    rpc: HermesDesktopRpcClient(
-      channelFactory: (_, _, {httpClient}) => gateway.channel,
-    ),
-  );
-  addTearDown(service.close);
-  addTearDown(gateway.incoming.close);
-  return service;
-}
-
 const _research = {
   'member_id': 'research',
   'profile': 'research',
@@ -145,6 +38,95 @@ const _research = {
   'display_name': 'Research',
 };
 const _scout = {'member_id': 'scout', 'profile': 'scout', 'handle': 'scout'};
+
+/// A room on a gateway whose reads can fail or be held, with what they found as
+/// they were asked.
+class _Renamed {
+  late final ProviderContainer container;
+  late final ProviderSubscription<HermesRoomView> sub;
+  var stored = 'Standup';
+  final fails = <String>{};
+  final _held = <String, Completer<void>>{};
+  final _all = <Completer<void>>[];
+  late bool _taken;
+  Completer<void>? _asked;
+
+  HermesRoomController get room =>
+      container.read(hermesRoomProvider('standup').notifier);
+
+  late final gateway = SocketGateway((method, params) async {
+    final room = {..._roomJson(), 'name': stored};
+    if (_held.remove(method) case final held?) await held.future;
+    if (fails.contains(method)) return _refused;
+    switch (method) {
+      case 'groups.state':
+        return {'room': room};
+      case 'groups.list':
+        return {
+          'rooms': [room],
+        };
+      case 'groups.rename':
+        await _asked?.future;
+        if (!_taken) return _refused;
+        stored = params['name'] as String;
+    }
+    return null;
+  });
+
+  static const _refused = {
+    'error': {'code': 5000, 'message': 'busy'},
+  };
+
+  /// The next [method] waits for this.
+  Completer<void> hold(String method) {
+    final held = Completer<void>();
+    _all.add(held);
+    return _held[method] = held;
+  }
+
+  void release() {
+    for (final held in _all) {
+      if (!held.isCompleted) held.complete();
+    }
+  }
+
+  Future<void> readAll() async {
+    container.invalidate(hermesRoomsProvider);
+    await container.read(hermesRoomsProvider.future);
+    await room.refresh();
+    await pumpEventQueue();
+  }
+
+  /// Without [settles], the reads after it can still be on their way.
+  Future<void> rename(
+    String name, {
+    required bool taken,
+    bool settles = true,
+    bool closes = false,
+  }) async {
+    _taken = taken;
+    final asked = _asked = closes ? Completer<void>() : null;
+    final renamed = room.rename(name).then((_) {}, onError: (Object _) {});
+    if (closes) {
+      await pumpEventQueue();
+      sub.close();
+      await pumpEventQueue();
+      asked!.complete();
+    }
+    if (settles) await renamed;
+    await pumpEventQueue();
+  }
+
+  void shows(String? inRoom, {required String inList}) {
+    if (inRoom != null) check(sub.read().room!.name).equals(inRoom);
+    check(
+      hermesRoomNamed(
+        container.read(hermesRoomsProvider).value!.single,
+        container.read(hermesRoomNamesProvider),
+      ).name,
+    ).equals(inList);
+  }
+}
 
 Map<String, Object?> _roomJson({int latest = 0, int epoch = 1}) => {
   'room_id': 'standup',
@@ -214,23 +196,6 @@ HermesRoomEvent _bounded(String discussion) => _event('room.activity', {
   'thread_id': discussion,
   'discussion_event_id': discussion,
 });
-
-/// The connection in use, which a test switches.
-final class _ActiveService extends Notifier<HermesBackendService?> {
-  _ActiveService(this.initial);
-
-  final HermesBackendService? initial;
-
-  @override
-  HermesBackendService? build() => initial;
-
-  void set(HermesBackendService? service) => state = service;
-}
-
-final _activeService =
-    NotifierProvider<_ActiveService, HermesBackendService?>(
-      () => _ActiveService(null),
-    );
 
 void main() {
   setUp(() => _seq = 0);
@@ -732,7 +697,7 @@ void main() {
     // frame, so the page was dropped; pages are smaller, and there are
     // enough of them for the whole window.
     test('reads a long log\'s whole window in small pages', () async {
-      final gateway = _Gateway((method, params) {
+      final gateway = SocketGateway((method, params) {
         if (method != 'groups.log') return null;
         final since = params['since_seq'] as int;
         final limit = params['limit'] as int;
@@ -751,7 +716,7 @@ void main() {
           'has_more': last < 3000,
         };
       });
-      final service = _service(gateway);
+      final service = socketHermes(gateway);
 
       final events = await service.roomEventsSince(
         'standup',
@@ -768,7 +733,7 @@ void main() {
     });
 
     test('reads a room: state, then its newest log pages', () async {
-      final gateway = _Gateway((method, params) {
+      final gateway = SocketGateway((method, params) {
         switch (method) {
           case 'groups.state':
             return {
@@ -798,7 +763,7 @@ void main() {
         }
         return null;
       });
-      final service = _service(gateway);
+      final service = socketHermes(gateway);
 
       final state = await service.roomState('standup');
       final events = await service.roomEventsSince(
@@ -824,7 +789,7 @@ void main() {
     });
 
     test('creates, renames, saves settings and disbands', () async {
-      final gateway = _Gateway((method, params) {
+      final gateway = SocketGateway((method, params) {
         if (method == 'groups.create') {
           return {
             'room': {
@@ -839,7 +804,7 @@ void main() {
         }
         return null;
       });
-      final service = _service(gateway);
+      final service = socketHermes(gateway);
       const bots = [
         HermesBot(name: 'research', title: 'Research'),
         HermesBot(name: 'scout', title: 'Scout'),
@@ -904,7 +869,7 @@ void main() {
     });
 
     test('sends with its own event id and a confirmed receipt', () async {
-      final gateway = _Gateway((method, params) {
+      final gateway = SocketGateway((method, params) {
         if (method != 'groups.send') return null;
         return {
           'event': {},
@@ -912,7 +877,7 @@ void main() {
           'accepted': true,
         };
       });
-      final service = _service(gateway);
+      final service = socketHermes(gateway);
       final send = HermesRoomSend(text: 'Hi @scout');
 
       await service.sendRoomMessage('standup', send);
@@ -929,10 +894,10 @@ void main() {
     });
 
     test('stops, continues, approves and retries exact work', () async {
-      final gateway = _Gateway(
+      final gateway = SocketGateway(
         (method, _) => method == 'groups.stop' ? {'cancelled': 2} : null,
       );
-      final service = _service(gateway);
+      final service = socketHermes(gateway);
       final approval = HermesRoomPendingAction.fromJson({
         'kind': 'approval',
         'member_id': 'research',
@@ -988,7 +953,7 @@ void main() {
     });
 
     test('names why Hermes refused', () async {
-      final gateway = _Gateway(
+      final gateway = SocketGateway(
         (_, _) => {
           'error': {
             'code': 4001,
@@ -1002,7 +967,7 @@ void main() {
           },
         },
       );
-      final service = _service(gateway);
+      final service = socketHermes(gateway);
 
       Object? refusal;
       try {
@@ -1027,7 +992,7 @@ void main() {
   // and inside a JSON-RPC reply. A page of the largest events, at the limit
   // the service asks for, must still fit one frame, or it is dropped.
   test('a log page of the largest events fits one socket frame', () async {
-    final gateway = _Gateway(
+    final gateway = SocketGateway(
       (method, params) => method == 'groups.log'
           ? {
               'events': <Object>[],
@@ -1037,7 +1002,7 @@ void main() {
             }
           : null,
     );
-    await _service(
+    await socketHermes(
       gateway,
     ).roomEventsSince('standup', sinceSeq: 0, latestSeq: 1);
     final limit = gateway.params('groups.log').first['limit'] as int;
@@ -1087,7 +1052,7 @@ void main() {
     test('reads only what is new, and again from a new epoch', () async {
       var latest = 2;
       var epoch = 1;
-      final gateway = _Gateway((method, params) {
+      final gateway = SocketGateway((method, params) {
         switch (method) {
           case 'groups.state':
             return {'room': _roomJson(latest: latest, epoch: epoch)};
@@ -1109,7 +1074,7 @@ void main() {
         }
         return null;
       });
-      final container = containerFor(_service(gateway));
+      final container = containerFor(socketHermes(gateway));
       final sub = container.listen(hermesRoomProvider('standup'), (_, _) {});
       addTearDown(sub.close);
       final room = container.read(hermesRoomProvider('standup').notifier);
@@ -1133,163 +1098,147 @@ void main() {
       check(sub.read().events.map((e) => e.seq).toList()).deepEquals([1]);
     });
 
-    test('resends under the same id until Hermes has the message', () async {
-      Object? answer(Map params) => {
-        'error': {'code': 5112, 'message': 'driver busy'},
-      };
-      var sendAnswer = answer;
-      final gateway = _Gateway((method, params) {
-        if (method == 'groups.send') return sendAnswer(params);
-        if (method == 'groups.state') return {'room': _roomJson()};
-        if (method == 'groups.log') {
-          return {'events': [], 'cursor': 0, 'has_more': false};
-        }
-        return null;
-      });
-      final container = containerFor(_service(gateway));
-      final sub = container.listen(hermesRoomProvider('standup'), (_, _) {});
-      addTearDown(sub.close);
-      final room = container.read(hermesRoomProvider('standup').notifier);
-
-      await check(room.send('Hello')).throws();
-      check(sub.read().unsentText).equals('Hello');
-      await check(room.send('Hello')).throws();
-      final ids = gateway.params('groups.send').map((p) => p['event_id']);
-      check(ids.toSet().length).equals(1);
-
-      sendAnswer = (_) => {
-        'error': {
-          'code': 4001,
-          'message': 'invalid_params',
-          'data': {'admitted': false},
-        },
-      };
-      await check(room.send('Hello')).throws();
-      check(sub.read().unsentText).isNull();
-
-      sendAnswer = (params) => {
-        'client_event_id': params['event_id'],
-        'accepted': true,
-      };
-      await room.send('Hello');
-      final all = gateway.params('groups.send').map((p) => p['event_id']);
-      check(all.toSet().length).equals(2);
-      check(sub.read().sending).isFalse();
-    });
-
-    test('an edit after an unclear answer takes the same id', () async {
-      final log = <Map<String, Object?>>[];
-      final ids = <String>[];
-      Object? answer(String method, Map params) {
+    test('a new name shows at once in the room and in the list, also over a '
+        'read, and a refusal takes back its own', () async {
+      var stored = 'Standup';
+      final asked = <(String, Completer<bool>)>[];
+      final gateway = SocketGateway((method, params) async {
         switch (method) {
           case 'groups.state':
-            return {'room': _roomJson(latest: log.length)};
-          case 'groups.log':
-            final since = params['since_seq'] as int;
             return {
-              'events': [
-                for (final event in log)
-                  if ((event['seq'] as int) > since) event,
-              ],
-              'cursor': log.length,
-              'has_more': false,
+              'room': {..._roomJson(), 'name': stored},
             };
-          case 'groups.send':
-            final id = params['event_id'] as String;
-            ids.add(id);
-            final logId = 'user:${sha256.convert(utf8.encode(id))}';
-            if (log.any((event) => event['event_id'] == logId)) {
+          case 'groups.list':
+            return {
+              'rooms': [
+                {..._roomJson(), 'name': stored},
+              ],
+            };
+          case 'groups.rename':
+            final taken = Completer<bool>();
+            asked.add((params['name'] as String, taken));
+            if (!await taken.future) {
               return {
-                'error': {
-                  'code': 4111,
-                  'message': 'event_id already exists with different content',
-                },
+                'error': {'code': 5000, 'message': 'busy'},
               };
             }
-            // Hermes posts the message, but its receipt is lost.
-            log.add({
-              'seq': log.length + 1,
-              'kind': 'message.user',
-              'event_id': logId,
-              'actor': {'kind': 'user', 'id': 'desktop'},
-              'payload': (params['payload'] as Map).cast<String, Object?>(),
-            });
-            return {
-              'error': {'code': 5112, 'message': 'driver busy'},
-            };
-        }
-        return null;
-      }
-
-      final gateway = _Gateway(answer);
-      final container = containerFor(_service(gateway));
-      final sub = container.listen(hermesRoomProvider('standup'), (_, _) {});
-      addTearDown(sub.close);
-      final room = container.read(hermesRoomProvider('standup').notifier);
-
-      await check(room.send('Helo')).throws();
-      await check(room.send('Hello')).throws();
-      // Hermes refused the edit: the first words were already posted.
-      check(ids.toSet().length).equals(1);
-      check(log.length).equals(1);
-
-      // The log shows the first words under the id. The edit was never
-      // posted, so it stays, and goes out as a message of its own.
-      await room.refresh();
-      check(sub.read().unsentText).equals('Hello');
-      await check(room.send('Hello')).throws();
-      check(ids.toSet().length).equals(2);
-      check(log.map((event) => (event['payload'] as Map)['text'])).deepEquals([
-        'Helo',
-        'Hello',
-      ]);
-    });
-
-    test('an unclear message keeps its id across a connection '
-        'switch', () async {
-      final gateway = _Gateway((method, params) {
-        if (method == 'groups.send') {
-          return {
-            'error': {'code': 5112, 'message': 'driver busy'},
-          };
-        }
-        if (method == 'groups.state') return {'room': _roomJson()};
-        if (method == 'groups.log') {
-          return {'events': [], 'cursor': 0, 'has_more': false};
+            stored = params['name'] as String;
         }
         return null;
       });
-      final service = _service(gateway);
-      final container = ProviderContainer(
-        overrides: [
-          _activeService.overrideWith(() => _ActiveService(service)),
-          hermesApiServiceProvider.overrideWith(
-            (ref) => ref.watch(_activeService),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
+      final container = containerFor(socketHermes(gateway));
       final sub = container.listen(hermesRoomProvider('standup'), (_, _) {});
       addTearDown(sub.close);
-      HermesRoomController room() =>
-          container.read(hermesRoomProvider('standup').notifier);
-      final active = container.read(_activeService.notifier);
+      final room = container.read(hermesRoomProvider('standup').notifier);
+      await room.refresh();
+      await container.read(hermesRoomsProvider.future);
+      List<String> names() => [
+        sub.read().room!.name,
+        for (final room in container.read(hermesRoomsProvider).requireValue)
+          hermesRoomNamed(room, container.read(hermesRoomNamesProvider)).name,
+      ];
 
-      await check(room().send('Hello')).throws();
-      active.set(null);
-      check(sub.read().unsentText).equals('Hello');
-      active.set(service);
-      check(sub.read().unsentText).equals('Hello');
-      await check(room().send('Hello')).throws();
-      final ids = gateway.params('groups.send').map((p) => p['event_id']);
-      check(ids.toSet().length).equals(1);
+      final first = room.rename('Weekly');
+      check(names()).deepEquals(['Weekly', 'Weekly']);
+      await room.refresh();
+      check(names()).deepEquals(['Weekly', 'Weekly']);
+      final second = check(
+        room.rename('Monthly'),
+      ).throws<HermesDesktopRpcException>();
+      check(names()).deepEquals(['Monthly', 'Monthly']);
+      await pumpEventQueue();
+      check(asked.map((one) => one.$1)).deepEquals(['Weekly']);
+      asked[0].$2.complete(true);
+      await pumpEventQueue();
+      check(names()).deepEquals(['Monthly', 'Monthly']);
+      asked[1].$2.complete(false);
+      await second;
+      check(names()).deepEquals(['Weekly', 'Weekly']);
+      await first;
+      await pumpEventQueue();
+
+      // Named back elsewhere since.
+      stored = 'Standup';
+      container.invalidate(hermesRoomsProvider);
+      await container.read(hermesRoomsProvider.future);
+      await room.refresh();
+      check(names()).deepEquals(['Standup', 'Standup']);
     });
+
+    for (final (what, steps) in <(String, Future<void> Function(_Renamed))>[
+      (
+        'a refused name gives back the last one Hermes took, though no read '
+            'came since',
+        (it) async {
+          it.fails.addAll(['groups.state', 'groups.list']);
+          await it.rename('Weekly', taken: true);
+          await it.rename('Monthly', taken: false);
+          it.shows('Weekly', inList: 'Weekly');
+        },
+      ),
+      (
+        'a read that began before Hermes took a name says nothing against it',
+        (it) async {
+          final before = it.hold('groups.state');
+          await it.rename('Weekly', taken: true, settles: false);
+          final after = it.hold('groups.state');
+          await it.rename('Monthly', taken: true, settles: false);
+          before.complete();
+          await pumpEventQueue();
+          it.shows('Monthly', inList: 'Monthly');
+          after.complete();
+        },
+      ),
+      (
+        'after a read that failed, the next one counts',
+        (it) async {
+          it.fails.add('groups.list');
+          await it.rename('Weekly', taken: true);
+          it.fails.clear();
+          it.stored = 'Standup';
+          await it.readAll();
+          it.shows('Standup', inList: 'Standup');
+        },
+      ),
+      (
+        'with the room closed before Hermes answers, the list alone counts',
+        (it) async {
+          await it.rename('Weekly', taken: true, closes: true);
+          it.stored = 'Standup';
+          it.container.invalidate(hermesRoomsProvider);
+          await it.container.read(hermesRoomsProvider.future);
+          it.shows(null, inList: 'Standup');
+        },
+      ),
+      (
+        'the room and the list agree on the newest read of either',
+        (it) async {
+          await it.rename('Weekly', taken: true);
+          it
+            ..stored = 'Standup'
+            ..fails.add('groups.list');
+          await it.room.refresh();
+          it.shows('Standup', inList: 'Standup');
+        },
+      ),
+    ]) {
+      test('a room renamed here: $what', () async {
+        final it = _Renamed();
+        final container = it.container = containerFor(socketHermes(it.gateway));
+        it.sub = container.listen(hermesRoomProvider('standup'), (_, _) {});
+        await it.readAll();
+        await steps(it);
+        it.release();
+        await pumpEventQueue();
+        it.sub.close();
+      });
+    }
 
     test('a save shows what Hermes saved, not a read from before', () async {
       var stored = <String, Object?>{'purpose': 'Old', 'notes': ''};
       Completer<void>? hold;
       var failState = false;
-      final gateway = _Gateway((method, params) {
+      final gateway = SocketGateway((method, params) {
         switch (method) {
           case 'groups.state':
             if (failState) {
@@ -1312,7 +1261,7 @@ void main() {
         }
         return null;
       });
-      final container = containerFor(_service(gateway));
+      final container = containerFor(socketHermes(gateway));
       final sub = container.listen(hermesRoomProvider('standup'), (_, _) {});
       addTearDown(sub.close);
       final room = container.read(hermesRoomProvider('standup').notifier);
@@ -1342,13 +1291,13 @@ void main() {
 
     test('a failed capabilities read is not a gateway without rooms', () async {
       var code = 5000;
-      final gateway = _Gateway((method, _) {
+      final gateway = SocketGateway((method, _) {
         if (method != 'groups.capabilities') return null;
         return {
           'error': {'code': code, 'message': 'busy'},
         };
       });
-      final container = containerFor(_service(gateway));
+      final container = containerFor(socketHermes(gateway));
       final sub = container.listen(
         hermesRoomCapabilitiesProvider,
         (_, _) {},
@@ -1410,8 +1359,8 @@ void main() {
             'error': {'code': 5000, 'message': 'busy'},
           };
           Object? now = failure;
-          final gateway = _Gateway((asked, _) => asked == method ? now : null);
-          final container = containerFor(_service(gateway));
+          final gateway = SocketGateway((asked, _) => asked == method ? now : null);
+          final container = containerFor(socketHermes(gateway));
           int asked() => gateway.params(method).length;
           bool none(Object? value) =>
               value == null || value is List && value.isEmpty;
@@ -1449,7 +1398,7 @@ void main() {
           check(container.read(provider).hasError).isTrue();
           check(none(shown())).isFalse();
           // They are not another connection's.
-          check(hermesStillRead(_service(_Gateway()), container.read(provider))).isNull();
+          check(hermesStillRead(socketHermes(SocketGateway()), container.read(provider))).isNull();
 
           now = {
             'error': {'code': -32601, 'message': 'unknown method: $method'},
@@ -1468,13 +1417,13 @@ void main() {
     }
 
     test('a room that left the gateway reads as gone', () async {
-      final gateway = _Gateway((method, _) {
+      final gateway = SocketGateway((method, _) {
         if (method == 'groups.list') return {'rooms': []};
         return {
           'error': {'code': 4001, 'message': 'permission_denied'},
         };
       });
-      final container = containerFor(_service(gateway));
+      final container = containerFor(socketHermes(gateway));
       final sub = container.listen(hermesRoomProvider('standup'), (_, _) {});
       addTearDown(sub.close);
 

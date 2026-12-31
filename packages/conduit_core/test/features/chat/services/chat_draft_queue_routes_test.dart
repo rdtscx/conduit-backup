@@ -52,8 +52,8 @@ import 'package:riverpod/misc.dart' show Override, ProviderListenable;
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
-/// The queue on every backend but a Hermes Desktop Gateway: offered behind
-/// any running answer, sent once it ends, committed when the send says,
+/// The queue in every chat but a Hermes Desktop Gateway session's own: offered
+/// behind any running answer, sent once it ends, committed when the send says,
 /// held after a failed answer, and gone with its account or its temporary
 /// chat. The send itself is the test's ([chatDraftQueueSendProvider]).
 void main() {
@@ -117,6 +117,18 @@ void main() {
           model: _directModel(),
           overrides: const <Override>[],
         ),
+        "a Hermes Desktop Gateway's agent in an Open WebUI chat": (
+          chat: chat('chat-o3'),
+          model: hermesSyntheticModel(),
+          overrides: const <Override>[],
+        ),
+        "a Hermes Desktop Gateway's agent in a temporary chat": (
+          chat: chat('local:t3'),
+          model: hermesSyntheticModel(),
+          overrides: <Override>[
+            temporaryChatEnabledProvider.overrideWith(_TemporaryOn.new),
+          ],
+        ),
       };
 
   for (final MapEntry(key: name, value: route) in routes.entries) {
@@ -126,11 +138,17 @@ void main() {
         route.chat,
         model: route.model,
         reviewer: name == 'reviewer mode',
+        desktop: name.contains('Desktop Gateway'),
         overrides: route.overrides,
       );
 
       check(q.read(chatDraftQueueOfferProvider)).isTrue();
-      check(q.read(composerBusyFactsProvider).queue).isTrue();
+      final facts = q.read(composerBusyFactsProvider);
+      check(facts.hermes).equals(ComposerBusyHermes.none);
+      final box = composerBusyActions(facts, typed: true);
+      check((box.queue, box.steer)).equals((true, false));
+      check(box.returnKey).equals(ComposerBusyReturn.queue);
+      check(q.read(composerRedirectOfferedProvider)).isFalse();
       check(q.queue.enqueue('And the shelves?')).isNotNull();
       check(q.sent).isEmpty();
 
@@ -162,7 +180,7 @@ void main() {
         .deepEquals([note]);
   });
 
-  test("a Hermes Desktop Gateway's chat keeps its own queue", () {
+  test("a Hermes Desktop Gateway's own chat keeps its own queue", () {
     final q = _Queue.start(
       routes["Hermes's API server"]!.chat,
       model: hermesSyntheticModel(),

@@ -5485,7 +5485,6 @@
   "hermesRoomRefreshFailed": "ルームを更新できませんでした。",
   "hermesRoomGone": "このルームは利用できなくなりました。",
   "hermesRoomNotRunning": "Hermes は現在このルームを実行していないため、メッセージを受け付けられません。",
-  "hermesRoomSendUnclear": "Hermes がメッセージを確認しませんでした。もう一度送信してください。二重に投稿されることはありません。",
   "hermesRoomStoppedCount": "{count, plural, =0{実行中のものはありませんでした} other{{count}件のタスクを停止しました}}",
   "@hermesRoomStoppedCount": {"placeholders": {"count": {"type": "int", "example": "2"}}},
   "hermesRoomRefused": "Hermes が拒否しました: {reason}",
@@ -5858,6 +5857,7 @@
   "noteReadOnlyNotice": "このノートは読み取り専用です。閲覧のみ可能で、変更はできません。",
   "chatChangeRefused": "サーバーが「{title}」の変更を受け付けなかったため、変更はサーバーに保存されていません。",
   "chatMoveRefused": "サーバーが「{title}」を移動しませんでした。チャットは元の場所に戻りました。",
+  "chatDeleteRefused": "サーバーが「{title}」を削除しませんでした。チャットは一覧に戻りました。",
   "chatGoneFromServer": "「{title}」はサーバーにもうないため、変更はサーバーに保存されませんでした。",
   "chatChangesRefused": "サーバーが複数のチャットの変更を受け付けませんでした。",
   "noteDeleteRefused": "「{title}」を削除できませんでした。ノートを削除できるのは、編集できる人だけです。",
@@ -7042,6 +7042,7 @@
     }
   },
   "hermesMcpActionFailed": "Hermes の MCP 操作に失敗しました。",
+  "hermesMcpNotReloaded": "保存しました。開いている Hermes チャットには、変更がまだ反映されていない可能性があります。",
   "hermesMcpKeepsValues": "Hermes は各値を {name} 用に保存します。",
   "@hermesMcpKeepsValues": {
     "placeholders": {

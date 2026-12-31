@@ -20,9 +20,10 @@ use gpui_kit::component::highlighter::{LanguageRegistry, SyntaxHighlighter};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, ElementId, Entity, FontWeight, HighlightStyle, Hsla, Image,
-    ImageFormat, RenderImage, Rgba, Role, SharedString, StyledText, SvgRenderer, Window, div, img,
-    px, relative,
+    AnyElement, App, BorderStyle, Bounds, ClipboardItem, Div, Edges, ElementId, Entity, FontWeight,
+    HighlightStyle, Hsla, Image, ImageFormat, ObjectFit, Pixels, RenderImage, Rgba, Role,
+    SharedString, StyledText, SvgRenderer, Window, canvas, div, img, px, quad, relative,
+    transparent_black,
 };
 
 use ratex_parser::macro_expander::{FnMacroHandler, MacroDefinition};
@@ -41,7 +42,7 @@ pub const CITE_SCHEME: &str = "conduit-cite:";
 pub fn text_view(state: &Entity<TextViewState>) -> TextView {
     TextView::new(state)
         .plugin(InlineMath::default())
-        .plugin(BlockMath)
+        .plugin(BlockMath::default())
         .plugin(CodeBlockPlugin::default())
         .plugin(CitationPlugin)
 }
@@ -100,6 +101,68 @@ pub fn placed(element: impl IntoElement, fill: Option<Fill>) -> AnyElement {
         .flex_none()
         .debug_selector(move || format!("fill-{:.2}", color.a))
         .child(element)
+        .into_any_element()
+}
+
+/// How wide [`framed`]'s frame is.
+const FRAME: Pixels = px(3.);
+
+/// Where a `line` inside the frame around `bounds` goes; none in one too small for it.
+fn inside_frame(bounds: Bounds<Pixels>, line: Pixels) -> Option<Bounds<Pixels>> {
+    let room = bounds.size.width.min(bounds.size.height);
+    (room >= (FRAME + line) * 2.).then(|| bounds.inset(FRAME))
+}
+
+/// `element` in `holder`, framed in its `fill`'s colour: a picture, or a card, covers
+/// what is behind it. It takes the same room with a frame as without.
+pub fn framed(
+    holder: Div,
+    element: impl IntoElement,
+    fill: Option<Fill>,
+    radius: Pixels,
+) -> AnyElement {
+    let Some(Fill { color, place }) = fill else {
+        return holder.child(element).into_any_element();
+    };
+    let at = Place::default();
+    let frame = canvas(|_, _, _| {}, {
+        let at = at.clone();
+        // Behind words a colour is easier to see than as a line.
+        let color = color.alpha((color.a * 2.).min(1.));
+        move |_, _, window, cx| {
+            let Some(bounds) = at.get() else {
+                return;
+            };
+            // Inside it a line of the page's colour, for a picture as dark, or as light,
+            // as the frame. There it alone tells the current match, the stronger colour.
+            let ground = cx.theme().background;
+            let line = if color.a > 0.5 { px(2.) } else { px(1.) };
+            let outer = (bounds, radius, FRAME, color);
+            let inner = inside_frame(bounds, line)
+                .map(|inner| (inner, (radius - FRAME).max(px(0.)), line, ground));
+            for (bounds, radius, width, color) in [Some(outer), inner].into_iter().flatten() {
+                window.paint_quad(quad(
+                    bounds,
+                    radius,
+                    transparent_black(),
+                    Edges::all(width),
+                    color,
+                    BorderStyle::Solid,
+                ));
+            }
+        }
+    });
+    holder
+        .relative()
+        .on_children_prepainted(move |bounds, _, _| {
+            at.set(bounds.first().copied());
+            if let Some(place) = &place {
+                place.set(at.get());
+            }
+        })
+        .debug_selector(move || format!("fill-{:.2}", color.a))
+        .child(element)
+        .child(frame.absolute().size_full())
         .into_any_element()
 }
 
@@ -330,7 +393,10 @@ struct DisplayMath {
 }
 
 /// `$$…$$`, through RaTeX.
-pub struct BlockMath;
+#[derive(Default)]
+pub struct BlockMath {
+    pub fill: Option<FillOf>,
+}
 
 impl MarkdownPlugin for BlockMath {
     fn is_block(&self) -> bool {
@@ -359,7 +425,7 @@ impl MarkdownPlugin for BlockMath {
     }
 
     fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let DisplayMath { latex, at } =
+        let DisplayMath { latex, at: start } =
             node.data::<DisplayMath>().cloned().unwrap_or(DisplayMath {
                 latex: String::new(),
                 at: 0,
@@ -367,21 +433,50 @@ impl MarkdownPlugin for BlockMath {
         let color = cx.theme().foreground;
         let size = cx.conduit().metrics.body * 1.3;
         let images = cx.svg_renderer();
-        let body = match render_math(&latex, size, window.scale_factor(), color, images) {
+        let fill = self.fill.as_ref().and_then(|fill| fill(node, cx));
+        let ground = fill.as_ref().map(|fill| fill.color);
+        let math = render_math(&latex, size, window.scale_factor(), color, images);
+        // Behind the formula as it is drawn: smaller if it is wider than the page. Takes no room.
+        let at = Place::default();
+        let drawn = math.as_ref().map(|(image, w, ..)| (image.size(0), px(*w)));
+        let behind = drawn.zip(ground).map(|((image, width), color)| {
+            let at = at.clone();
+            let paint = move |_, _, window: &mut Window, _: &mut App| {
+                if let Some(bounds) = at.get() {
+                    let drawn = ObjectFit::Contain.get_bounds(bounds, image);
+                    let formula = drawn.inset(px(MATH_PAD) * (drawn.size.width / width));
+                    window.paint_quad(gpui_kit::fill(formula, color).corner_radii(px(3.)));
+                }
+            };
+            canvas(|_, _, _| {}, paint).absolute().size_full()
+        });
+        let body = match math {
             Some((image, w, h, _)) => img(image).w(px(w)).h(px(h)).into_any_element(),
             None => div()
                 .font_family(mono_font())
+                .when_some(ground, |d, color| d.rounded(px(3.)).bg(color))
                 .child(SharedString::from(latex.clone()))
                 .into_any_element(),
         };
         div()
-            .id(ElementId::NamedInteger("math".into(), at as u64))
+            .when_some(fill, |d, Fill { color, place }| {
+                d.debug_selector(move || format!("fill-{:.2}", color.a))
+                    .on_children_prepainted(move |bounds, _, _| {
+                        at.set(bounds.last().copied());
+                        if let Some(place) = &place {
+                            place.set(at.get());
+                        }
+                    })
+            })
+            .id(ElementId::NamedInteger("math".into(), start as u64))
             .role(Role::Math)
             .aria_label(format!("math: {latex}"))
             .w_full()
+            .relative()
             .flex()
             .justify_center()
             .py(px(2.))
+            .children(behind)
             .child(body)
     }
 }
@@ -1382,5 +1477,24 @@ mod tests {
             assert!(cache.len() <= MATH_CACHE_MAX);
         }
         assert!(cache.contains_key(&(MATH_CACHE_MAX * 3 - 1)));
+    }
+
+    #[test]
+    fn the_line_inside_a_frame_is_left_out_where_it_has_no_room() {
+        use gpui_kit::{point, size};
+        for (width, height, line, inner) in [
+            (40., 20., 2., Some((34., 14.))),
+            (10., 10., 2., Some((4., 4.))),
+            (9., 40., 2., None),
+            (40., 9., 2., None),
+            (9., 9., 1., Some((3., 3.))),
+            (4., 4., 1., None),
+        ] {
+            let bounds = Bounds::new(point(px(5.), px(7.)), size(px(width), px(height)));
+            let inner = inner.map(|(width, height)| {
+                Bounds::new(point(px(8.), px(10.)), size(px(width), px(height)))
+            });
+            assert_eq!(inside_frame(bounds, px(line)), inner, "{width} x {height}");
+        }
     }
 }

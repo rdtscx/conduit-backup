@@ -676,73 +676,101 @@ void main() {
       }
     });
 
-    testWidgets('a banner that stays until it is pressed goes '
-        'once its chat is opened another way', (tester) async {
-      final container = ProviderContainer(
-        overrides: [
-          appSettingsProvider.overrideWithValue(settings),
-          activeViewProvider.overrideWith((ref) => ref.watch(_view)),
-          localNotificationServiceProvider.overrideWithValue(
-            _ShownNotifications(),
-          ),
-          primaryAccountProvider.overrideWithValue(
-            const PrimaryAccountRef(PrimaryAccountKind.openWebUi, 'acct-1'),
-          ),
-          hermesActiveConnectionIdProvider.overrideWithValue(null),
-        ],
-      );
-      addTearDown(container.dispose);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            navigatorKey: NavigationService.navigatorKey,
-            // A screen reader is on.
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(accessibleNavigation: true),
-              child: child!,
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets('on ${platform.name}, a banner goes once its chat or channel is '
+          'opened another way', (tester) async {
+        PlatformUiCapabilities.debugIOSMajorVersionOverride = 18;
+        PlatformUiCapabilities.debugNativeIOS26Override = false;
+        PlatformUiCapabilities.debugPlatformOverride = platform;
+        addTearDown(PlatformUiCapabilities.resetDebugOverrides);
+        PreferencesStore.debugOverride(
+          InMemoryKeyValueStore({PreferenceKeys.activeServerId: 'acct-1'}),
+        );
+        addTearDown(PreferencesStore.debugReset);
+        final container = ProviderContainer(
+          overrides: [
+            appSettingsProvider.overrideWithValue(settings),
+            activeViewProvider.overrideWith((ref) => ref.watch(_view)),
+            localNotificationServiceProvider.overrideWithValue(
+              _ShownNotifications(),
             ),
-            home: const Scaffold(body: SizedBox.expand()),
+            primaryAccountProvider.overrideWithValue(
+              const PrimaryAccountRef(PrimaryAccountKind.openWebUi, 'acct-1'),
+            ),
+            hermesActiveConnectionIdProvider.overrideWithValue(null),
+          ],
+        );
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              navigatorKey: NavigationService.navigatorKey,
+              // A screen reader is on.
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(accessibleNavigation: true),
+                child: child!,
+              ),
+              home: const Scaffold(body: SizedBox.expand()),
+            ),
           ),
-        ),
-      );
-      const open = ActiveView(chatId: 'c1');
-      final scope = const DirectNotificationScope().value;
-      AppNotification of(String chat) => AppNotification(
-        kind: NotificationKind.chatCompletion,
-        scope: scope,
-        title: 'Tides $chat',
-        body: 'At noon.',
-        sourceId: chat,
-        dedupKey: '$scope|$chat',
-      );
-      final router = container.read(notificationRouterProvider);
-      // The second waits behind the first.
-      for (final chat in ['c1', 'c2']) {
-        check(
-          await router.route(of(chat)),
-        ).equals(NotificationSurface.banner);
-      }
-      List<bool> shown() => [
-        for (final chat in ['c1', 'c2'])
-          find.textContaining('Tides $chat').evaluate().isNotEmpty,
-      ];
-      await tester.pump();
-      await tester.pump(const Duration(minutes: 1));
-      check(shown()).deepEquals([true, false]);
+        );
+        const direct = DirectNotificationScope();
+        const account = OpenWebUiNotificationScope('acct-1');
+        AppNotification of(NotificationKind kind, String scope, String id) =>
+            AppNotification(
+              kind: kind,
+              scope: scope,
+              title: 'Tides $id',
+              body: 'At noon.',
+              sourceId: id,
+              dedupKey: '$scope|$id',
+            );
+        final router = container.read(notificationRouterProvider);
+        // The later ones wait behind the first.
+        for (final notification in [
+          of(NotificationKind.chatCompletion, direct.value, 'chat'),
+          of(NotificationKind.channelMessage, account.value, 'channel'),
+          of(NotificationKind.chatCompletion, direct.value, 'other'),
+        ]) {
+          check(
+            await router.route(notification),
+          ).equals(NotificationSurface.banner);
+        }
+        List<String> shown() => [
+          for (final id in ['chat', 'channel', 'other'])
+            if (find.textContaining('Tides $id').evaluate().isNotEmpty) id,
+        ];
+        Future<void> look(ActiveView view) async {
+          container.read(_view.notifier).show(view);
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pump(const Duration(milliseconds: 500));
+        }
 
-      container.read(_view.notifier).show(open);
-      await tester.pump();
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump(const Duration(seconds: 1));
-      check(shown()).deepEquals([false, true]);
-      container.read(_view.notifier).show(const ActiveView());
-      await tester.pump(const Duration(seconds: 1));
-      check(shown()).deepEquals([false, true]);
-    });
+        await tester.pump();
+        // On Android it stays until it is pressed, on iOS for its time.
+        await tester.pump(switch (platform) {
+          TargetPlatform.android => const Duration(minutes: 1),
+          _ => const Duration(seconds: 1),
+        });
+        check(shown()).deepEquals(['chat']);
+        await look(const ActiveView(chatId: 'chat'));
+        check(shown()).deepEquals(['channel']);
+        await look(const ActiveView());
+        check(shown()).deepEquals(['channel']);
+        await look(
+          const ActiveView(channelId: 'channel', openWebUiAccountId: 'acct-1'),
+        );
+        check(shown()).deepEquals(['other']);
+        await look(const ActiveView(chatId: 'other'));
+        check(shown()).isEmpty();
+        await tester.pumpAndSettle();
+      });
+    }
 
     test('under the native chat page, a reply in another chat shows as a '
         'system notification, and one in its chat stays quiet', () async {
@@ -786,6 +814,35 @@ void main() {
     check(routed.single.kind).equals(NotificationKind.chatCompletion);
     check(routed.single.scope).equals('owui:acct-1');
     check(routed.single.dedupKey).equals('owui:acct-1|chat:chat-1:msg-1');
+  });
+
+  test('a reply that ends without text after an error is told as failed, and '
+      'one that has text as finished', () async {
+    final socket = _MockSocketService();
+    addTearDown(socket.disposeController);
+    final container = makeContainer(socket);
+    container.read(notificationSocketListenerProvider);
+
+    for (final (id, content, kind) in [
+      ('msg-1', '', NotificationKind.replyFailed),
+      ('msg-2', 'hello', NotificationKind.chatCompletion),
+    ]) {
+      routed.clear();
+      for (final data in [
+        {
+          'error': {'detail': 'The desk is closed.'},
+        },
+        {'done': true, 'content': content, 'title': 'Greeting'},
+      ]) {
+        socket.chat.single.handler({
+          'chat_id': 'chat-1',
+          'message_id': id,
+          'data': {'type': 'chat:completion', 'data': data},
+        }, null);
+      }
+      await Future<void>.delayed(Duration.zero);
+      check(routed.single.kind).equals(kind);
+    }
   });
 
   test('a finished reply in a chat with a local id is told under the id the '

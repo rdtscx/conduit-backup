@@ -420,6 +420,21 @@ NativeSheetDetailConfig buildHermesJobPage(
             ),
           ],
         ),
+      if (state.writable)
+        NativeSheetSectionConfig(
+          items: [
+            NativeSheetItemConfig(
+              id: hermesJobRowId('delete', key),
+              title: l10n.hermesJobDelete,
+              sfSymbol: 'trash',
+              destructive: true,
+              showsDisclosure: false,
+              disabled: !actions.edit,
+              confirmMessage: l10n.hermesJobDeleteMessage,
+            ),
+          ],
+        ),
+      // Its runs come late: last, where they move nothing.
       if (state.desktop)
         NativeSheetSectionConfig(
           title: l10n.hermesJobRunHistory,
@@ -446,20 +461,6 @@ NativeSheetDetailConfig buildHermesJobPage(
                   sfSymbol: 'bubble.left',
                   showsDisclosure: false,
                 ),
-          ],
-        ),
-      if (state.writable)
-        NativeSheetSectionConfig(
-          items: [
-            NativeSheetItemConfig(
-              id: hermesJobRowId('delete', key),
-              title: l10n.hermesJobDelete,
-              sfSymbol: 'trash',
-              destructive: true,
-              showsDisclosure: false,
-              disabled: !actions.edit,
-              confirmMessage: l10n.hermesJobDeleteMessage,
-            ),
           ],
         ),
     ],
@@ -1484,6 +1485,30 @@ class HermesJobSettingsPages extends SettingsPageModule {
     return succeeded;
   }
 
+  /// The rows show it at once, and wait for nothing.
+  Future<void> _setEnabled(
+    AppLocalizations l10n,
+    String jobId,
+    bool enabled,
+  ) async {
+    final visit = _connectionVisit;
+    _notice = null;
+    String? said;
+    try {
+      final last = await _ref
+          .read(hermesJobsProvider.notifier)
+          .setEnabled(jobId, enabled);
+      if (last) {
+        said = enabled ? l10n.hermesJobResumed : l10n.hermesJobPausedSuccess;
+      }
+    } catch (_) {
+      said = enabled ? l10n.hermesJobResumeFailed : l10n.hermesJobPauseFailed;
+    }
+    if (said == null || visit != _connectionVisit) return;
+    _notice = said;
+    await _applyShown();
+  }
+
   Future<void> _runNow(AppLocalizations l10n, String jobId) async {
     if (_busy.contains(jobId)) return;
     _runPending.add(jobId);
@@ -1634,17 +1659,8 @@ class HermesJobSettingsPages extends SettingsPageModule {
         } else {
           return true;
         }
-        await _mutate(
-          jobId,
-          () =>
-              _ref.read(hermesJobsProvider.notifier).setEnabled(jobId, enabled),
-          failureMessage: enabled
-              ? l10n.hermesJobResumeFailed
-              : l10n.hermesJobPauseFailed,
-          successMessage: enabled
-              ? l10n.hermesJobResumed
-              : l10n.hermesJobPausedSuccess,
-        );
+        // Not awaited: Settings hands over the next press once this is done.
+        unawaited(_setEnabled(l10n, jobId, enabled));
       case 'delete':
         final deleted = await _mutate(
           jobId,

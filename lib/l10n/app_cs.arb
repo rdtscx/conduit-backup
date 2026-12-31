@@ -5791,7 +5791,6 @@
   "hermesRoomRefreshFailed": "Místnost se nepodařilo obnovit.",
   "hermesRoomGone": "Tato místnost už není dostupná.",
   "hermesRoomNotRunning": "Hermes tuto místnost teď nespouští, takže nemůže přijímat zprávy.",
-  "hermesRoomSendUnclear": "Hermes zprávu nepotvrdil. Pošlete ji znovu; nebude zveřejněna dvakrát.",
   "hermesRoomStoppedCount": "{count, plural, =0{Nic neběželo} =1{Zastavena 1 úloha} few{Zastaveny {count} úlohy} many{Zastaveno {count} úlohy} other{Zastaveno {count} úloh}}",
   "@hermesRoomStoppedCount": {"placeholders": {"count": {"type": "int", "example": "2"}}},
   "hermesRoomRefused": "Hermes odmítl: {reason}",
@@ -6164,6 +6163,7 @@
   "noteReadOnlyNotice": "Tato poznámka je jen pro čtení. Můžete si ji přečíst, ale ne změnit.",
   "chatChangeRefused": "Server nepřijal změnu chatu „{title}“, proto tam není uložena.",
   "chatMoveRefused": "Server nepřesunul chat „{title}“. Je zase tam, kde byl.",
+  "chatDeleteRefused": "Server nesmazal chat „{title}“. Je zase mezi vašimi chaty.",
   "chatGoneFromServer": "Chat „{title}“ už na serveru není, proto se tam změna neuložila.",
   "chatChangesRefused": "Server nepřijal změny několika chatů.",
   "noteDeleteRefused": "Conduit nemohl smazat „{title}“. Poznámku mohou smazat jen lidé, kteří ji mohou upravovat.",
@@ -7348,6 +7348,7 @@
     }
   },
   "hermesMcpActionFailed": "Akce MCP v Hermes selhala.",
+  "hermesMcpNotReloaded": "Uloženo. Otevřené chaty Hermes změnu možná ještě nemají.",
   "hermesMcpKeepsValues": "Hermes si každou hodnotu uloží pro {name}.",
   "@hermesMcpKeepsValues": {
     "placeholders": {

@@ -1682,10 +1682,10 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     text: '@fern how many seed trays?',
     connection: 'run1:2',
   ),
-  'hermesRoomSendResult': const HermesRoomSendResult(sent: true),
-  'hermesRoomSendRefused': const HermesRoomSendResult(
-    refused: true,
-    detail: 'room is busy',
+  'hermesRoomUnsentRef': const HermesRoomUnsentRef(
+    roomId: 'room-1',
+    key: 'message:user:ab12',
+    connection: 'run1:2',
   ),
   'hermesRoomStopped': const HermesRoomStopped(stopped: 2),
   'hermesRoomContinue': const HermesRoomContinue(
@@ -1719,6 +1719,15 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     seq: 3,
     own: true,
     text: '@fern how many seed trays?',
+  ),
+  'hermesRoomItemUnsent': const HermesRoomItemDto(
+    kind: HermesRoomItemKind.message,
+    key: 'message:user:ab12',
+    seq: 3,
+    own: true,
+    text: '@fern how many seed trays?',
+    send: HermesRoomSendState.failed,
+    detail: 'room is busy',
   ),
   'hermesRoomItemNotice': const HermesRoomItemDto(
     kind: HermesRoomItemKind.notice,
@@ -1767,8 +1776,6 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     readFailed: true,
     running: true,
     working: true,
-    sending: true,
-    unsentText: 'Are the trays in?',
     routingModes: <HermesRoomRouting>[
       HermesRoomRouting.everyone,
       HermesRoomRouting.lead,
@@ -4752,6 +4759,12 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     chatId: 'chat-9a2e4d1b',
     messageId: 'msg-a1',
     withoutReasoningEffort: true,
+  ),
+  'turnStartedQueuedHere': const TurnStarted(
+    chatId: 'local:hermes_tides',
+    messageId: 'msg-a2',
+    model: 'hermes-agent',
+    queuedHere: true,
   ),
   'turnStartedCompared': const TurnStarted(
     chatId: 'chat-9a2e4d1b',

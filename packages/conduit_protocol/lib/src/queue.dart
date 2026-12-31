@@ -43,8 +43,10 @@ abstract class DraftSave with _$DraftSave {
 
     /// The id of the model that somebody picked for this new chat, by hand, by a
     /// handoff or a link; empty where nobody did, on whatever model it stands.
-    /// Null for one that came with the draft and is not offered now
-    /// ([DraftModelDto.state]): sent as an id, it is picked anew.
+    /// Without [text] and [items] it is picked now: the one listed under that id.
+    /// With them it only goes along: one the draft has under that id already stays
+    /// the one it was, also while another service lists the id. Null leaves the
+    /// draft's as it is, as for words for two models that met.
     String? model,
 
     /// The account that had the chats as it was written, of either server:
@@ -302,8 +304,8 @@ abstract class QueueState with _$QueueState {
     @Default(false) bool sendNowOffered,
 
     /// A message typed now would be queued rather than sent: an answer is
-    /// running in a chat that takes queued turns, on every backend but a
-    /// Hermes Desktop Gateway ([hermes]).
+    /// running in a chat that takes queued turns. That is every chat but a
+    /// Hermes session's own on a Desktop Gateway ([hermes]).
     @Default(false) bool offer,
 
     /// A reply is being written in the chat: one streaming, or a Hermes

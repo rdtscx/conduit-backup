@@ -97,7 +97,8 @@ extension _SettledAnswers on PushSync {
   /// push left owed; one the server does not have stays out.
   ///
   /// One that may not have ended at all ([uncertain], [kEndUnknownMetadataKey])
-  /// goes as the server holds it; one the server does not have stays out.
+  /// goes as the server holds it, and is owed nothing but a rating given here
+  /// ([_ratedHere]); one the server does not have stays out.
   ///
   /// Every other answer goes as the server holds it when the server holds it
   /// finished and this device does not ([_caughtUp]).
@@ -140,7 +141,7 @@ extension _SettledAnswers on PushSync {
       final unknown = PushSync._endUnknown(message);
       if (unknown
           ? copy?.payload['done'] == true
-          : !settled.contains(message.id)) {
+          : !settled.contains(message.id) || cutOffGivesWay(message, copy)) {
         messages.add(await _caughtUp(message, copy, rows.messages, stop.meanwhile));
       } else if (copy == null) {
         if (PushSync._isStoppedHere(message) || unknown) {
@@ -150,7 +151,7 @@ extension _SettledAnswers on PushSync {
         messages.add(message);
       } else if (unknown ||
           PushSync._isStoppedHere(message) && copy.payload['done'] != true) {
-        stop.unsent.add(message.id);
+        if (!unknown || _ratedHere(message, copy)) stop.unsent.add(message.id);
         messages.add(
           withDerivedChildren(answerAt(copy, message), rows.messages),
         );
@@ -197,11 +198,12 @@ extension _SettledAnswers on PushSync {
         messages.add(message);
       } else if (PushSync._endUnknown(message) &&
           copy.payload['done'] != true) {
-        stop.unsent.add(message.id);
+        if (_ratedHere(message, copy)) stop.unsent.add(message.id);
         messages.add(
           withDerivedChildren(answerAt(copy, message), rows.messages),
         );
-      } else if (ours.contains(message.id)) {
+      } else if (ours.contains(message.id) &&
+          !cutOffGivesWay(message, copy)) {
         final held = before[message.id];
         // Nothing but this stop came between.
         final asHeld =
@@ -279,7 +281,9 @@ Set<String> _answersKeptUnfinished(
 /// harm: over the server's [copies] they say nothing new. Between that read and
 /// the save the server may write the rest of one, and a save that names a
 /// finished answer replaces it. One it held unfinished it takes from no save,
-/// so naming it does something only when the server has finished it since.
+/// so naming it does something only when the server has finished it since. A Direct
+/// answer's copy without a word on its end is no such one: nobody but this device
+/// ends it.
 Set<String> _addingNothing(
   ChatRows rows,
   Set<String> ids,
@@ -288,7 +292,10 @@ Set<String> _addingNothing(
   for (final message in rows.messages)
     if (ids.contains(message.id))
       if (copies[message.id] case final copy?
-          when copy.payload['done'] == false || !_addsTo(message, copy))
+          when copy.payload['done'] == false ||
+              !_addsTo(message, copy) &&
+                  !(PushSync._isWrittenHere(message) &&
+                      copy.payload['done'] == null))
         message.id,
 };
 
@@ -346,6 +353,12 @@ bool _addsTo(MessageRowData message, MessageRowData copy) {
       _shownBeside.any((field) => !_holds(copy.payload[field], payload[field]));
 }
 
+/// Whether [message] has a rating that the server's [copy] of it lacks.
+bool _ratedHere(MessageRowData message, MessageRowData copy) =>
+    const ['annotation', 'feedbackId'].any(
+      (field) => !_holds(copy.payload[field], message.payload[field]),
+    );
+
 /// Whether the server's [stored] field has all of [ours]: of a list, each of
 /// its entries.
 bool _holds(Object? stored, Object? ours) {
@@ -397,7 +410,7 @@ MessageRowData _finishedOver(
   MessageRowData server, {
   bool serverFinished = true,
 }) {
-  if (storedAnswerHoldsMoreThan(
+  if (!isOwnRun(local, server) && storedAnswerHoldsMoreThan(
     server.content,
     _outputOf(server),
     local.content,

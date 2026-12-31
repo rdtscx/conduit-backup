@@ -3,6 +3,8 @@ import 'package:dio/dio.dart';
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
 import 'package:conduit_core/features/hermes/models/hermes_chat_input.dart';
 import 'package:conduit_core/features/hermes/models/hermes_run_event.dart';
+import 'package:conduit_core/features/hermes/services/hermes_pending_decision_store.dart'
+    show HermesPendingDesktopDecision;
 
 final class HermesResponseStream {
   const HermesResponseStream({
@@ -10,6 +12,7 @@ final class HermesResponseStream {
     this.sessionId,
     this.promptAccepted,
     this.promptUnsure,
+    this.transcriptCut,
     this.newestRowBefore,
   });
 
@@ -23,6 +26,10 @@ final class HermesResponseStream {
   /// Whether the prompt was sent, with no answer that says whether Hermes has
   /// it; never while it is accepted.
   final bool Function()? promptUnsure;
+
+  /// Whether the session's transcript was cut for the prompt, or may have been: what
+  /// comes after the cut is gone there, also where the prompt was refused then.
+  final bool Function()? transcriptCut;
 
   /// The newest row the session held as the turn went out, 0 for none. What it
   /// names is another turn's, also one that this device never read. Null where
@@ -167,6 +174,38 @@ abstract interface class HermesDesktopTurnService
     int? truncateBeforeRowId,
     int? truncateSeenThroughRowId,
   });
+}
+
+/// Why a turn is cancelled that the person stops, and not what ends around it, such
+/// as its account or its connection.
+const String kHermesTurnStopped = 'stopped';
+
+/// Why a turn is cancelled that ends here alone, as the app does: Hermes goes on
+/// with it, and is told nothing.
+const String kHermesTurnLeft = 'Left to Hermes';
+
+/// Whether [turn] was cancelled so, and not stopped.
+bool hermesTurnIsLeft(CancelToken? turn) =>
+    turn?.cancelError?.error == kHermesTurnLeft;
+
+/// The turns of a gateway's sessions, whoever asked for them.
+abstract interface class HermesSessionTurns {
+  /// Whether one runs in session [storedId], as last heard.
+  HermesDesktopTurnState turnStateFor(String storedId);
+
+  /// Stops the one that runs in session [storedId].
+  Future<void> interrupt(String storedId);
+}
+
+/// What a gateway's sessions wait for the person on, whoever asked there.
+abstract interface class HermesSessionPrompts implements HermesSessionTurns {
+  /// What session [storedId] waits on.
+  Future<List<HermesPendingDesktopDecision>> pendingDecisionsForSession(
+    String storedId,
+  );
+
+  /// Tells of a session that has something new to read, what it waits on included.
+  Stream<String> get transcriptChanges;
 }
 
 /// A Desktop Gateway a new session can be given the chat so far on: one

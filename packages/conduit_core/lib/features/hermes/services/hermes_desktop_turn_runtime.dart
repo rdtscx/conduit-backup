@@ -57,6 +57,7 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
     String? voiceContext,
     int? truncateBeforeRowId,
     int? truncateSeenThroughRowId,
+    HermesStartedTurn? follows,
   }) async {
     final storedId =
         sessionId ??
@@ -64,9 +65,11 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
     var binding = await _resume(storedId);
     final freshSession = _freshSessionIds.contains(storedId);
     // Not waited for: read too late, it only leaves the turn's end unsaid.
-    final newestRow = !_canonical || freshSession
-        ? Future.value(freshSession ? 0 : null)
-        : _newestRowId(storedId);
+    final Future<int?> newestRow = freshSession
+        ? Future.value(0)
+        : follows != null
+        ? Future.value(null)
+        : _newestRowId(storedId, input.toJson());
     final sessionState =
         _sessionTurnStates[binding.storedId] ??
         _sessionTurnStates[binding.runtimeId];
@@ -75,10 +78,12 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
             sessionState == HermesDesktopTurnState.unsupportedGateway)) {
       throw HermesGatewayTooOld();
     }
-    if (!_sessionProfiles.containsKey(binding.storedId)) {
-      await _applySessionOptions(binding, options, cancelToken: cancelToken);
+    if (follows == null) {
+      if (!_sessionProfiles.containsKey(binding.storedId)) {
+        await _applySessionOptions(binding, options, cancelToken: cancelToken);
+      }
+      _tellThinkingSetting(binding);
     }
-    await _followThinkingSetting(binding);
     final attached = await _attachInput(binding.runtimeId, input);
     var text = attached.text;
     final stagedPaths = attached.paths;
@@ -89,29 +94,33 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
     // A session authority admits a prompt once per submission id: a submit
     // sent again after a lost answer is the same prompt, not a second one.
     final canonical = _canonical;
-    final submissionId = canonical ? const Uuid().v4() : null;
+    final submissionId = follows != null
+        ? follows.turn.submissionId
+        : (canonical ? const Uuid().v4() : null);
     if (submissionId != null) _queues.own.add(submissionId);
     // The admission Hermes gave the prompt (canonical wire): its own events
     // carry it, so another prompt's turn on the session is told apart.
-    String? admissionId;
+    var admissionId = follows?.turn.id;
     final controller = StreamController<HermesRunEvent>();
     var terminal = false;
     final seenEventIds = <String>{};
     final seenEventOrder = Queue<String>();
     var activeRuntimeId = binding.runtimeId;
-    var promptAcknowledged = false;
+    var promptAcknowledged = follows != null;
     var promptUnsure = false;
+    var transcriptCut = false;
     HermesResponseStream response() => HermesResponseStream(
       events: controller.stream,
       sessionId: storedId,
       promptAccepted: () => promptAcknowledged,
       promptUnsure: () => promptUnsure && !promptAcknowledged,
+      transcriptCut: () => transcriptCut,
       newestRowBefore: newestRow,
     );
     // Set once the gateway shows this turn running. Until then an idle
     // `session.info` is left over from before the prompt (session setup, a
     // late MCP refresh) and must not end the turn before it starts.
-    var turnStarted = false;
+    var turnStarted = follows != null;
     // Set when Hermes admitted the prompt into the session owner's queue
     // instead of running it here: only the owner's message.start and
     // message.complete are relayed, so message.complete ends the turn.
@@ -127,8 +136,7 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
     // the new one for what came after [lastSeq], when the epoch is the same;
     // on a session authority its admission says whether it is over.
     var replayEpoch = _replayEpochOf(_rpc.readyPayload);
-    (String, String?)? seqDomain;
-    int? lastSeq;
+    var (seqDomain, lastSeq) = _knownPlace(activeRuntimeId);
     final seenSeqs = <int>{};
     final seenSeqOrder = Queue<int>();
     // Whether [event] is shown for the first time in its domain; notes it.
@@ -159,7 +167,8 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
     // refused or truncated one, or a dropped held event): however the turn
     // ends, its transcript is read again. A later replay cannot clear it,
     // since live events moved [lastSeq] past the gap.
-    var unrecoveredGap = false;
+    // Nor are another device's files told here.
+    var unrecoveredGap = follows != null && !follows.queuedHere;
     // The socket dropped again while a reconciliation ran: another follows.
     var droppedAgain = false;
     final eventsBeforePromptAcknowledgement = Queue<HermesDesktopEvent>();
@@ -182,9 +191,13 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
       _ownTurnEnded(submissionId, error);
       _eventBuffer.deactivate(activeRuntimeId);
       if (unrecoveredGap) _emitTranscriptChange(storedId);
-      if (authoritativeIdle && promptAcknowledged && hasAuthoritativeState()) {
+      // Over before it started: what Hermes said meanwhile counts.
+      final idle = _runs.endsIdle(answer);
+      if ((authoritativeIdle || idle) &&
+          promptAcknowledged &&
+          hasAuthoritativeState()) {
         _applyAuthoritativeRunning(
-          false,
+          _runs.hears(binding.runtimeId, false),
           storedId: binding.storedId,
           runtimeId: binding.runtimeId,
         );
@@ -248,6 +261,11 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
       if (event.type.startsWith('message.') ||
           (event.type == 'session.info' && payload['running'] == true)) {
         turnStarted = true;
+        // Its end alone tells of no start: another client can have cancelled it.
+        if (event.type.startsWith('message.') &&
+            event.type != 'message.complete') {
+          _runs.began(answer);
+        }
       }
       if (answer.take(event, value: value, add: controller.add)) return;
       if (_projectHermesTurnEvent(
@@ -286,7 +304,10 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
           // A classified failure's text is its error copy, not an answer,
           // unless Hermes marks it as the partial reply so far.
           final errorCopy = surface != null && !surface.partial;
-          if (answer.unheardThought(payload['reasoning']) case final thought?) {
+          // Not sent while it was written, as where the user's Hermes shows none.
+          // Then it isn't taken up at all: another server can store this answer.
+          final thought = answer.unheardThought(payload['reasoning']);
+          if (thought != null && showsThinkingIn(binding.storedId)) {
             controller.add(thought);
           }
           final whole = errorCopy ? null : answer.complete(content);
@@ -474,7 +495,7 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
       }
     }
 
-    _eventBuffer.activate(activeRuntimeId);
+    final before = _eventBuffer.activate(activeRuntimeId);
     subscription = _rpc.events.listen(handleEvent);
     void reconcileAfterDisconnect() {
       disconnectReconciliationRunning = true;
@@ -642,6 +663,8 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
       reconcileAfterDisconnect();
     });
     Future<void> interruptTurn() async {
+      // A followed one is ended by [HermesDesktopQueue.stopTurn] alone.
+      if (follows != null || hermesTurnIsLeft(cancelToken)) return;
       try {
         if (canonical) {
           await _canonicalInterrupt(binding, admissionId: admissionId);
@@ -700,6 +723,18 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
       admissionId = validateHermesOpaqueIdentifier(submitted['admission_id']);
     }
 
+    void accepted() {
+      final runs = turnStateFor(storedId) == HermesDesktopTurnState.running;
+      _runs.accepted(answer, activeRuntimeId, runs: runs);
+      if (hasAuthoritativeState()) {
+        _applyAuthoritativeRunning(
+          true,
+          storedId: binding.storedId,
+          runtimeId: binding.runtimeId,
+        );
+      }
+    }
+
     void replayEventsBeforeAcknowledgement() {
       for (final event in List<HermesDesktopEvent>.of(
         eventsBeforePromptAcknowledgement,
@@ -716,13 +751,25 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
       // by generation would stop whichever turn runs (another device's),
       // and the code after the submit cancels by admission instead.
       if (!canonical || promptAcknowledged) await interruptTurn();
-      if (!promptAcknowledged) {
+      if (!promptAcknowledged && !hermesTurnIsLeft(cancelToken)) {
         await _detachStaged(binding.runtimeId, stagedPaths);
       }
       finish();
     });
 
     controller.add(HermesResponseCreated(binding.runtimeId));
+    if (follows != null) {
+      for (final event in before) {
+        // Once it is over, they are of the turn after it.
+        if (terminal) {
+          _eventBuffer.add(event);
+        } else if (event.admissionId == admissionId) {
+          handleEvent(event);
+        }
+      }
+      if (follows.socket != _rpc.socketGeneration) reconcileAfterDisconnect();
+      return response();
+    }
     if (truncateBeforeRowId != null) {
       // The transcript is about to get shorter, and its rows new ids: the
       // last one read must not stand in for it.
@@ -787,6 +834,7 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
           finish();
           return response();
         }
+        transcriptCut = true;
         await _canonicalMutate(
           binding,
           'rewind',
@@ -794,6 +842,10 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
           pinned: fences,
         );
       } catch (error) {
+        transcriptCut =
+            transcriptCut &&
+            error is HermesDesktopRpcException &&
+            error.deliveryAmbiguous;
         DebugLogger.error(
           'rewind-failed',
           scope: 'hermes/desktop/ws',
@@ -863,13 +915,7 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
         return response();
       }
       promptAcknowledged = true;
-      if (hasAuthoritativeState()) {
-        _applyAuthoritativeRunning(
-          true,
-          storedId: binding.storedId,
-          runtimeId: binding.runtimeId,
-        );
-      }
+      accepted();
       replayEventsBeforeAcknowledgement();
     } catch (error) {
       DebugLogger.error(
@@ -916,13 +962,7 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
             finish(error: kHermesUnknownAdmission);
             _emitTranscriptChange(storedId);
           } else {
-            if (hasAuthoritativeState()) {
-              _applyAuthoritativeRunning(
-                true,
-                storedId: binding.storedId,
-                runtimeId: binding.runtimeId,
-              );
-            }
+            accepted();
             replayEventsBeforeAcknowledgement();
           }
           return response();
@@ -993,73 +1033,6 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
       );
     }
     return response();
-  }
-
-  /// The process a gateway's event numbers belong to, from its
-  /// `gateway.ready`; null on a gateway that keeps no replay.
-  String? _replayEpochOf(Map<String, dynamic> ready) =>
-      validateHermesOpaqueIdentifier(ready['replay_epoch']);
-
-  /// The events of session [runtimeId] after number [after], as the gateway
-  /// kept them (`session.events.since`), oldest first. Null when they cannot
-  /// be trusted to be all of them: the gateway lost some (`truncated`),
-  /// restarted since ([epoch] differs), or refused the request.
-  Future<List<HermesDesktopEvent>?> _replayMissedEvents({
-    required String runtimeId,
-    required String storedId,
-    required int after,
-    required String epoch,
-  }) async {
-    final Map<String, dynamic> result;
-    try {
-      result = _object(
-        await _rpc.request<Object?>(
-          'session.events.since',
-          params: {
-            'session_id': runtimeId,
-            'last_seen': after,
-            if (_canonical) ...{'last_sequence': after, 'replay_epoch': epoch},
-            ..._sessionScope(storedId),
-          },
-        ),
-      );
-    } catch (error) {
-      DebugLogger.warning(
-        'event-replay-refused',
-        scope: 'hermes/desktop',
-        data: {'errorType': error.runtimeType.toString()},
-      );
-      return null;
-    }
-    if (result['truncated'] != false ||
-        validateHermesOpaqueIdentifier(result['epoch']) != epoch ||
-        result['events'] is! List) {
-      return null;
-    }
-    final events = <HermesDesktopEvent>[];
-    for (final frame in (result['events'] as List).take(4096)) {
-      if (frame is! Map) return null;
-      final type = frame['type'];
-      final seq = frame['seq'];
-      if (type is! String || type.isEmpty || seq is! int) return null;
-      final payload = frame['payload'];
-      final generation = frame['execution_generation'];
-      events.add(
-        HermesDesktopEvent(
-          type: type,
-          payload: payload is Map
-              ? Map<String, dynamic>.from(payload)
-              : <String, dynamic>{},
-          sessionId: frame['session_id']?.toString() ?? runtimeId,
-          seq: seq,
-          replayEpoch: _canonical ? epoch : null,
-          executionGeneration: generation is int ? generation : null,
-          admissionId: validateHermesOpaqueIdentifier(frame['admission_id']),
-        ),
-      );
-    }
-    events.sort((a, b) => a.seq!.compareTo(b.seq!));
-    return events;
   }
 
   String? _eventIdentity(HermesDesktopEvent event) {
@@ -1904,40 +1877,39 @@ extension _HermesDesktopTurnRuntime on HermesDesktopApiService {
 
   Future<void> _runtimeResolveApprovalChoice(
     String runId, {
+    String? storedSessionId,
     required String approvalId,
     required String choice,
+    bool Function()? stillValid,
   }) async {
     if (!const {'once', 'session', 'always', 'deny'}.contains(choice)) {
       throw ArgumentError.value(choice, 'choice');
+    }
+    if (storedSessionId != null) {
+      runId = (await _resume(storedSessionId)).runtimeId;
     }
     await _ensureConnected();
     if (_canonical) {
       // A session authority asks approvals as events, by prompt id. One it
       // no longer lists was settled elsewhere, which closes the card too.
-      await _answerCanonicalPrompt(runId, approvalId, value: choice);
+      await _answerCanonicalPrompt(
+        runId,
+        approvalId,
+        value: choice,
+        stillValid: stillValid,
+      );
     } else {
       // [approvalId] is the server request's id; `expired` means another
       // surface or the deadline settled it first, which closes it too.
-      await _answerServerRequest(runId, approvalId, {'choice': choice});
+      await _answerServerRequest(runId, approvalId, {
+        'choice': choice,
+      }, stillValid: stillValid);
     }
     await HermesPendingDecisionStore.resolve(
       origin: _origin,
       connectionId: config.connectionId,
       runtimeId: runId,
       requestId: approvalId,
-    );
-  }
-
-  Future<void> _runtimeResolveApprovalChoiceForSession(
-    String storedSessionId, {
-    required String approvalId,
-    required String choice,
-  }) async {
-    final binding = await _resume(storedSessionId);
-    await _runtimeResolveApprovalChoice(
-      binding.runtimeId,
-      approvalId: approvalId,
-      choice: choice,
     );
   }
 

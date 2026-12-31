@@ -49,6 +49,7 @@ pub mod interface;
 pub mod librechat_memories;
 pub mod librechat_server;
 pub mod notifications;
+mod page_scroll;
 pub mod personalization;
 pub mod profile;
 mod server_lines;
@@ -657,6 +658,7 @@ pub struct SettingsView {
     /// How the page came: 1 pushed (a deep page, from the right), -1 back
     /// (from the left), 0 a category beside the last (a cross-fade).
     transition: i8,
+    scroll: page_scroll::PageScroll,
     focus: FocusHandle,
     /// The sidebar's search field: what it holds filters the categories.
     pub search: Entity<InputState>,
@@ -777,6 +779,7 @@ impl SettingsView {
             tab,
             switched: None,
             transition: 0,
+            scroll: Default::default(),
             focus,
             search,
             esc_key,
@@ -855,7 +858,9 @@ impl SettingsView {
     pub fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
         match self.tab.parent() {
             Some(parent) => {
+                let at = self.scroll.behind(parent);
                 self.show_tab(parent, cx);
+                self.scroll.handle.set_offset(at);
                 true
             }
             None => false,
@@ -887,6 +892,13 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn go_to(&mut self, tab: Tab) {
+        if tab != self.tab {
+            self.scroll.open(self.tab, tab);
+            self.tab = tab;
+        }
+    }
+
     /// Shows `tab`'s pane, fading it in over the one before. Every tab
     /// change comes through here, so a recording never outlives its pane.
     pub fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -916,7 +928,7 @@ impl SettingsView {
             } else {
                 0
             };
-            self.tab = tab;
+            self.go_to(tab);
             self.switched = Some(cx.background_executor().now());
             // The account's Interface settings, as the web or the phone
             // may have changed them since: read each time a pane showing
@@ -1084,7 +1096,7 @@ impl SettingsView {
 
     /// A saved Open WebUI server's sheet: its accounts and addresses.
     pub fn open_server(&mut self, server_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.tab = Tab::Accounts;
+        self.go_to(Tab::Accounts);
         cx.notify();
         // A LibreChat server is known by an account on it.
         if self.stores.accounts.read(cx).is_libre_chat(server_id) {
@@ -2320,7 +2332,7 @@ impl SettingsView {
                     privacy::name(&c.name, cx),
                 )
                 .meta(hermes::connection_summary_shown(&c, &l10n, cx));
-                if c.active {
+                if self.stores.hermes_admin.read(cx).is_marked(&c.id) {
                     row = row.note(l10n.hermes_active_connection());
                 }
                 let stores = self.stores.clone();
@@ -3053,7 +3065,7 @@ impl Render for SettingsView {
         // A pane that went away (signed out, Advanced turned off) gives the
         // window back to General.
         if !visible.contains(&self.tab) {
-            self.tab = Tab::FIRST;
+            self.go_to(Tab::FIRST);
         }
         let query = self.search.read(cx).value().to_string();
         let searching = !query.trim().is_empty();
@@ -3128,6 +3140,7 @@ impl Render for SettingsView {
         let mut frame = SettingsWindow::new(tabs, selected.id(), SETTINGS_SIDEBAR)
             .title(l10n.desktop_settings_title())
             .page_title(self.tab.label(&l10n))
+            .scroll(self.scroll.handle.clone())
             .search(search)
             .account(card)
             .empty(l10n.no_results())
@@ -4120,6 +4133,8 @@ mod language_tests {
 
 #[cfg(test)]
 mod redesign_tests {
+    mod page_scroll;
+
     use super::*;
     use crate::stores::rpc::fake::FakeDaemon;
     use gpui_kit::TestAppContext;
@@ -4416,7 +4431,10 @@ mod redesign_tests {
         let hermes: HermesConnections = serde_json::from_value(serde_json::json!({
             "enabled": true,
             "activeId": "h1",
-            "connections": [{"id": "h1", "name": "Harbour Hermes", "baseUrl": "https://hermes.example.test", "active": true}],
+            "connections": [
+                {"id": "h1", "name": "Harbour Hermes", "baseUrl": "https://hermes.example.test", "active": true},
+                {"id": "h2", "name": "Orchard Hermes", "baseUrl": "https://orchard.example.test"},
+            ],
         }))
         .expect("a synthetic list");
         daemon.returns::<methods::HermesConnectionsList>(hermes);
@@ -4437,8 +4455,9 @@ mod redesign_tests {
             .expect("a synthetic account"),
         ];
         stores.accounts.update(cx, |a, cx| a.adopt(accounts, cx));
+        let shown = stores.clone();
         let (view, vcx) = cx.add_window_view(move |window, cx| {
-            SettingsView::new(settings, stores, Tab::Desktop, window, cx)
+            SettingsView::new(settings, shown, Tab::Desktop, window, cx)
         });
         view.update(vcx, |v, cx| v.show_tab(Tab::Connections, cx));
         for _ in 0..3 {
@@ -4452,10 +4471,33 @@ mod redesign_tests {
             "connection-direct-d1",
             "connection-direct-d2",
             "connection-hermes-h1",
+            "connection-hermes-h2",
         ] {
             assert!(vcx.debug_bounds(row).is_some(), "{row} is not drawn");
         }
         assert!(vcx.debug_bounds("connection-direct-0").is_none());
+
+        // The Hermes connection in use says so, the one just picked at once.
+        let active = |vcx: &mut gpui_kit::VisualTestContext| {
+            vcx.update(|window, _| {
+                window.simulate_a11y_activation();
+                window.refresh();
+            });
+            vcx.run_until_parked();
+            let tree = vcx.update(|window, _| window.debug_a11y_tree_json());
+            let tree: serde_json::Value = serde_json::from_str(&tree.unwrap()).unwrap();
+            let note = vcx.update(|_, cx| cx.l10n().hermes_active_connection());
+            let nodes = tree["nodes"].as_object().unwrap().values();
+            let labels = nodes.filter_map(|n| n["aria"]["label"].as_str());
+            let marked = labels.filter(|l| l.ends_with(&format!(", {note}")));
+            marked
+                .map(|l| l.split(',').next().unwrap_or_default().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(active(vcx), ["Harbour Hermes"]);
+        let _switch = daemon.hold::<methods::HermesConnectionsActivate>();
+        vcx.update(|_, cx| crate::stores::hermes_admin::activate(&stores, "h2", cx));
+        assert_eq!(active(vcx), ["Orchard Hermes"]);
     }
 
     /// The account item opens the page of the account it shows: Profile

@@ -82,6 +82,7 @@ impl Transcript {
     }
 
     fn pin(&mut self, key: String, before: HashSet<String>, at_once: bool, cx: &mut Context<Self>) {
+        self.goes_elsewhere();
         self.let_go();
         // From far up, only the last page is gone through.
         let far =
@@ -102,6 +103,38 @@ impl Transcript {
         cx.notify();
     }
 
+    /// The question on top of the page, or on its way there.
+    pub(super) fn pinned_question(&self) -> Option<&String> {
+        self.turn_pin.as_ref().map(|pin| &pin.key)
+    }
+
+    /// As if question `id` had just been sent.
+    #[cfg(test)]
+    pub fn pin_question(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.pin_again(id.to_string(), cx);
+    }
+
+    /// The chat is shown again with its question `key` on top.
+    pub(super) fn pin_again(&mut self, key: String, cx: &mut Context<Self>) {
+        let ix = self.keys.iter().position(|is| *is == key).unwrap_or(0);
+        let before = self.questions(cx).into_iter().filter(|is| *is != key);
+        let before = before.collect();
+        self.list.set_follow_mode(FollowMode::Normal);
+        // Laid out from there, it is known where it stands.
+        self.list.scroll_to(gpui_kit::ListOffset {
+            item_ix: ix,
+            offset_in_item: px(0.),
+        });
+        self.turn_pin = Some(TurnPin {
+            key,
+            before,
+            at_once: true,
+            at: At::Awaited(0),
+            top: None,
+        });
+        cx.notify();
+    }
+
     /// The keys of the questions shown, in order.
     fn questions(&self, cx: &App) -> Vec<String> {
         let store = self.store.read(cx);
@@ -115,14 +148,21 @@ impl Transcript {
             .collect()
     }
 
-    fn page(&self) -> f32 {
+    pub(super) fn page(&self) -> f32 {
         f32::from(self.list.viewport_bounds().size.height)
+    }
+
+    /// Whether a message of the queue is on its way.
+    pub(super) fn queue_goes(&self, store: &ChatStore) -> bool {
+        self.queue_sends
+            || store.queue.phase == QueuePhase::Admitting
+            || store.queue.drafts.iter().any(|draft| draft.frozen)
     }
 
     /// The rows changed. The question goes by another id once it is stored; gone
     /// altogether, the page rests at the chat's end. One that comes out of the queue is
-    /// pinned.
-    pub(super) fn turn_pin_follows(&mut self, was_at_end: bool, cx: &mut Context<Self>) {
+    /// pinned. Says whether a new one is another device's.
+    pub(super) fn turn_pin_follows(&mut self, was_at_end: bool, cx: &mut Context<Self>) -> bool {
         let queue = &self.store.read(cx).queue;
         let frozen = |frozen: bool| {
             let drafts = queue
@@ -152,17 +192,24 @@ impl Transcript {
         }
         let known = std::mem::replace(&mut self.newest_question, newest.cloned());
         let new = newest.is_some_and(|key| key != "pending") && known.as_ref() != newest;
-        if !new || !self.queue_sends {
-            return;
+        // An answer deleted or a branch left can show an older question last.
+        let came = |known: &String| known != "pending" && questions.contains(known);
+        let came = new && known.as_ref().is_some_and(came);
+        // Hermes's own queue says it of the turn.
+        let began = (self.store.read(cx).live.as_ref()).is_some_and(|live| live.queued_here);
+        if !new || !(self.queue_sends || began) {
+            return came && self.turn_pin.is_none();
         }
         self.queue_sends = false;
+        if let Some(question) = newest {
+            self.along.asks(question.clone());
+        }
         let holds = (self.turn_pin.as_ref()).is_some_and(|pin| !matches!(pin.at, At::LetGo));
-        // An answer deleted or a branch left can show an older question last.
-        let came = known.is_some_and(|known| questions.contains(&known));
         if came && self.pins_queued && pins_queued(was_at_end, holds) {
             let (key, before) = questions.split_last().expect("the newest");
             self.pin(key.clone(), before.iter().cloned().collect(), false, cx);
         }
+        false
     }
 
     /// Something else moves the page now. The room stays while it is in view.
@@ -180,6 +227,11 @@ impl Transcript {
         (self.turn_pin.as_ref()).is_some_and(|pin| pin.at != At::LetGo)
     }
 
+    /// The question isn't laid out yet: nothing says that the page gets to it.
+    pub(super) fn awaits_question(&self) -> bool {
+        (self.turn_pin.as_ref()).is_some_and(|pin| matches!(pin.at, At::Awaited(_)))
+    }
+
     pub(super) fn turn_moves(&self) -> bool {
         (self.turn_pin.as_ref())
             .is_some_and(|pin| matches!(pin.at, At::Awaited(_) | At::Moving(..)))
@@ -192,7 +244,7 @@ impl Transcript {
     }
 
     /// The row of room comes or goes. Under all others, it moves none.
-    fn set_room(&mut self, on: bool) {
+    pub(super) fn set_room(&mut self, on: bool) {
         if std::mem::replace(&mut self.has_room, on) != on {
             let end = self.keys.len();
             self.list
@@ -202,7 +254,7 @@ impl Transcript {
 
     pub(super) fn drop_turn_pin(&mut self) {
         self.turn_pin = None;
-        self.set_room(false);
+        self.set_room(self.kept_room.is_some());
     }
 
     /// How far down in the chat the pinned question's row starts, as last laid out.
@@ -232,6 +284,8 @@ impl Transcript {
             (At::Awaited(tries), None) => {
                 *tries += 1;
                 if *tries > TRIES {
+                    // The end is the chat's, not that of a room kept under it.
+                    self.kept_room = None;
                     self.drop_turn_pin();
                     self.list.set_follow_mode(FollowMode::Tail);
                 } else {

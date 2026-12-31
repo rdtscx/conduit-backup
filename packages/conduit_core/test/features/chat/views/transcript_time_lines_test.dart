@@ -33,24 +33,25 @@ void main() {
   }
 
   // `time_lines.json` has the cases; the Mac runs them for a question on its
-  // way.
+  // way and for an answer that isn't stored yet.
   final file = File('test/fixtures/transcript/time_lines.json');
   final cases = (jsonDecode(file.readAsStringSync()) as Map)['cases'] as List;
   for (final shared in cases.cast<Map<String, dynamic>>()) {
     test(shared['name'], () {
+      final read = DateTime.tryParse(shared['now'] as String? ?? '') ?? now;
       final messages = [
         for (final m in (shared['messages'] as List).cast<Map>())
           ChatMessage(
             id: m['id'] as String,
             role: m['role'] as String,
             content: 'High water',
-            timestamp: DateTime.parse(m['at'] as String? ?? '$now'),
+            timestamp: DateTime.parse(m['at'] as String? ?? '$read'),
             timeUnknown: m['at'] == null,
             answerEndedAt: DateTime.tryParse(m['endedAt'] as String? ?? ''),
             serverWritten: m['serverWritten'] as String?,
           ),
       ];
-      final lines = transcriptTimeLines(messages, now: now);
+      final lines = transcriptTimeLines(messages, now: read);
       check(lines.keys).deepEquals((shared['expected'] as List).cast<String>());
       for (final message in messages) {
         if (lines[message.id] case final time?) {

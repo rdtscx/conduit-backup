@@ -59,6 +59,33 @@ typedef HermesFoundTurn = ({ChatMessage answer, bool whole});
 /// is sure to repeat, and takes from them what they say more of a tool.
 ({List<ChatMessage> messages, Map<HermesKeptTurn, HermesFoundTurn> found})
 joinHermesKeptTurns(List<ChatMessage> messages, List<HermesKeptTurn> turns) {
+  final goesOn = turns
+      .where((turn) => _runsStill(messages, turn))
+      .firstOrNull;
+  if (goesOn != null) {
+    final running = _running(goesOn);
+    final joined = joinHermesKeptTurns(messages, [
+      for (final turn in turns) identical(turn, goesOn) ? running : turn,
+    ]);
+    return (
+      messages: [
+        // It is the one that is written, not a step of it that is stored.
+        for (final message in joined.messages)
+          message.id != running.answer.id &&
+                  isRestoredHermesDesktopRunningMessage(message)
+              ? message.copyWith(
+                  isStreaming: false,
+                  metadata: {...?message.metadata}
+                    ..remove(kHermesRestoredDesktopRunningMetadataKey),
+                )
+              : message,
+      ],
+      found: {
+        for (final MapEntry(:key, :value) in joined.found.entries)
+          identical(key, running) ? goesOn : key: value,
+      },
+    );
+  }
   final found = <HermesKeptTurn, HermesFoundTurn>{};
   final taken = <int>{};
   final shown = <int, List<ChatMessage>>{};
@@ -232,6 +259,40 @@ bool _canBeAsked(ChatMessage message, HermesKeptTurn turn, int after) {
       hermesSameQuestion(message, question);
 }
 
+/// Whether [turn], which broke off here, is what the session of [messages] runs at:
+/// its question is the last one there, and has no answer to its end. A session can
+/// still count as running for a while after that one is stored.
+bool _runsStill(List<ChatMessage> messages, HermesKeptTurn turn) {
+  if (!_isUnheard(turn) ||
+      !isRestoredHermesDesktopRunningMessage(messages.lastOrNull)) {
+    return false;
+  }
+  final asked = _askedIn(messages, turn);
+  return asked.length == 1 &&
+      asked.single ==
+          messages.lastIndexWhere((message) => message.role == 'user') &&
+      _unheardEnd(messages, turn) == null;
+}
+
+/// [turn] as one that is being written, though not here.
+HermesKeptTurn _running(HermesKeptTurn turn) => HermesKeptTurn(
+  answer: turn.answer.copyWith(
+    error: null,
+    isStreaming: true,
+    metadata: {
+      ...?turn.answer.metadata,
+      kHermesRestoredDesktopRunningMetadataKey: true,
+    },
+  ),
+  finished: false,
+  rows: turn.rows,
+  question: turn.question,
+  after: turn.after,
+  askedSince: turn.askedSince,
+  sentAfter: turn.sentAfter,
+  at: turn.at,
+);
+
 /// Whether [turn] broke off here, without its end being heard.
 bool _isUnheard(HermesKeptTurn turn) =>
     turn.finished && (turn.answer.error?.turnMayHaveRun ?? false);
@@ -271,12 +332,55 @@ List<int>? _unheardEnd(List<ChatMessage> messages, HermesKeptTurn turn) {
     return known || !shown || _goesOnFrom(turn.answer, rows);
   }).toList();
   if (answers.length != 1) return null;
-  final last = answers.single.lastOrNull;
+  final ended = _hasEnd([for (final index in answers.single) messages[index]]);
+  return ended ? answers.single : null;
+}
+
+/// Where [messages], a session's transcript, have [question], which was asked
+/// [after] a row of it; -1 where they don't.
+int hermesQuestionAt(
+  List<ChatMessage> messages, {
+  required ChatMessage question,
+  required int after,
+}) => messages.indexWhere(
+  (message) =>
+      message.role == 'user' &&
+      (hermesChatMessageRowId(message) ?? 0) > after &&
+      hermesSameQuestion(message, question),
+);
+
+/// The rows of the answer to [question] that [messages], a session's transcript, has
+/// to its end. The question was asked [after] a row of it; another client may have
+/// asked the same before. Null while the answer isn't there, or not to its end.
+List<ChatMessage>? hermesAnswerHeard(
+  List<ChatMessage> messages, {
+  required ChatMessage question,
+  required int after,
+}) {
+  final asked = hermesQuestionAt(messages, question: question, after: after);
+  if (asked < 0) return null;
+  final rows = [
+    for (final message in messages.skip(asked + 1).takeWhile(
+      (message) => message.role != 'user',
+    ))
+      if (message.role == 'assistant' &&
+          hermesChatMessageRowId(message) != null)
+        message,
+  ];
+  return _hasEnd(rows) ? rows : null;
+}
+
+/// Whether [messages], a session's transcript, end in an answer's words, and in no
+/// question or tool that more would follow.
+bool hermesRowsEndInWords(List<ChatMessage> messages) =>
+    messages.lastOrNull?.role == 'assistant' && _hasEnd(messages);
+
+/// Whether [rows] end in words, and in no tool that more would follow.
+bool _hasEnd(List<ChatMessage> rows) {
+  final last = rows.lastOrNull;
   return last != null &&
-          messages[last].content.trim().isNotEmpty &&
-          !messages[last].statusHistory.any(_isTool)
-      ? answers.single
-      : null;
+      last.content.trim().isNotEmpty &&
+      !last.statusHistory.any(_isTool);
 }
 
 bool _sameRows(List<int> held, List<int>? end) =>
@@ -441,7 +545,7 @@ List<ChatMessage> _withKept(
             ? withHermesThoughts(answer.metadata, const [])
             : answer.metadata,
         ...?last.metadata,
-      },
+      }..remove(kHermesRestoredDesktopRunningMetadataKey),
       error: last.error ?? (failure ? answer.error : null),
     ),
   ];

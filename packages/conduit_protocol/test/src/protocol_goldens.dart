@@ -1403,7 +1403,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "model": "gpt-4o",
   "companionIds": [],
   "over": [],
-  "displayNames": {}
+  "displayNames": {},
+  "queuedHere": false
 }''',
 
   'turnDelta': r'''
@@ -4787,17 +4788,11 @@ const Map<String, String> protocolGoldens = <String, String>{
   "connection": "run1:2"
 }''',
 
-  'hermesRoomSendResult': r'''
+  'hermesRoomUnsentRef': r'''
 {
-  "sent": true,
-  "refused": false
-}''',
-
-  'hermesRoomSendRefused': r'''
-{
-  "sent": false,
-  "refused": true,
-  "detail": "room is busy"
+  "roomId": "room-1",
+  "key": "message:user:ab12",
+  "connection": "run1:2"
 }''',
 
   'hermesRoomStopped': r'''
@@ -4853,6 +4848,23 @@ const Map<String, String> protocolGoldens = <String, String>{
   "author": "",
   "text": "@fern how many seed trays?",
   "continued": false,
+  "names": [],
+  "messageCount": 0,
+  "actionable": false
+}''',
+
+  'hermesRoomItemUnsent': r'''
+{
+  "kind": "message",
+  "key": "message:user:ab12",
+  "seq": 3,
+  "own": true,
+  "scheduled": false,
+  "author": "",
+  "text": "@fern how many seed trays?",
+  "continued": false,
+  "send": "failed",
+  "detail": "room is busy",
   "names": [],
   "messageCount": 0,
   "actionable": false
@@ -4953,8 +4965,6 @@ const Map<String, String> protocolGoldens = <String, String>{
   "readFailed": true,
   "running": true,
   "working": true,
-  "sending": true,
-  "unsentText": "Are the trays in?",
   "routingModes": [
     "everyone",
     "lead"
@@ -5001,7 +5011,6 @@ const Map<String, String> protocolGoldens = <String, String>{
   "readFailed": false,
   "running": false,
   "working": false,
-  "sending": false,
   "routingModes": [],
   "items": [],
   "members": [],
@@ -12280,6 +12289,17 @@ const Map<String, String> protocolGoldens = <String, String>{
   "withoutReasoningEffort": true
 }''',
 
+  'turnStartedQueuedHere': r'''
+{
+  "chatId": "local:hermes_tides",
+  "messageId": "msg-a2",
+  "model": "hermes-agent",
+  "companionIds": [],
+  "over": [],
+  "displayNames": {},
+  "queuedHere": true
+}''',
+
   'turnStartedCompared': r'''
 {
   "chatId": "chat-9a2e4d1b",
@@ -12292,7 +12312,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "displayNames": {
     "msg-a1": "Fake",
     "msg-b1": "Fake B"
-  }
+  },
+  "queuedHere": false
 }''',
 
   'handoffRequest': r'''

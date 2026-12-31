@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:drift/drift.dart';
 
 import '../app_database.dart';
@@ -201,6 +202,168 @@ class SyncMetaDao extends DatabaseAccessor<AppDatabase>
     updateKind: UpdateKind.delete,
   );
 
+  /// Names a turn that a Hermes answers in a chat here, by that chat and its answer,
+  /// until its end is stored: what Hermes calls it. Only here: no message, export or
+  /// request is made of these rows.
+  static const String _openHermesPrefix = 'open_hermes_turn:';
+  static String _openHermesKey(String chatId, String answerId) =>
+      '$_openHermesPrefix$chatId/$answerId';
+
+  /// How many are kept, and for how long. Hermes can say nothing more of most by then.
+  static const int maxOpenHermesTurns = 100;
+  static const Duration openHermesTurnLife = Duration(days: 30);
+
+  Future<void> keepOpenHermesTurn(
+    String chatId,
+    String answerId,
+    Map<String, Object?> turn,
+  ) => transaction(() async {
+    await setValue(
+      _openHermesKey(chatId, answerId),
+      jsonEncode({
+        'chat': chatId,
+        'answer': answerId,
+        'turn': turn,
+        'at': clock.now().millisecondsSinceEpoch,
+      }),
+    );
+    final kept = await _openHermesRows()
+      ..sort((a, b) => b.at.compareTo(a.at));
+    for (final (index, row) in kept.indexed) {
+      if (index < maxOpenHermesTurns) continue;
+      await (delete(syncMeta)..where((t) => t.key.equals(row.key))).go();
+    }
+  });
+
+  static bool _isPast(int at) =>
+      clock.now().millisecondsSinceEpoch - at >
+      openHermesTurnLife.inMilliseconds;
+
+  /// Forgets what is kept of chat [chatId]'s turns with [connection].
+  Future<void> dropOpenHermesTurnsOf(
+    String chatId, {
+    required String connection,
+  }) async {
+    for (final kept in await openHermesTurns()) {
+      if (kept.chatId == chatId && kept.turn['connection'] == connection) {
+        await dropOpenHermesTurn(chatId, kept.answerId);
+      }
+    }
+  }
+
+  /// With [only], where that says yes to the turn that is kept by now.
+  Future<void> dropOpenHermesTurn(
+    String chatId,
+    String answerId, {
+    bool Function(Map<String, dynamic> turn)? only,
+  }) => transaction(() async {
+    for (final kept in await openHermesTurns()) {
+      if (kept.answerId == answerId &&
+          (only?.call(kept.turn) ?? true) &&
+          await _isChat(kept.chatId, chatId)) {
+        await (delete(syncMeta)..where(
+              (t) => t.key.equals(_openHermesKey(kept.chatId, answerId)),
+            ))
+            .go();
+      }
+    }
+  });
+
+  /// Whether [chatId] is the chat kept as [keptId], which can have got its server id
+  /// since.
+  Future<bool> _isChat(String keptId, String chatId) async =>
+      keptId == chatId || await getChatRemapTarget(keptId) == chatId;
+
+  Future<Map<String, dynamic>?> openHermesTurn(
+    String chatId,
+    String answerId,
+  ) async => [
+    for (final kept in await openHermesTurns())
+      if (kept.answerId == answerId && await _isChat(kept.chatId, chatId))
+        kept.turn,
+  ].firstOrNull;
+
+  /// What is kept of chat [chatId], by its answers.
+  Future<List<({String answerId, Map<String, dynamic> turn})>>
+  openHermesTurnsOf(String chatId) async => [
+    for (final kept in await openHermesTurns())
+      if (await _isChat(kept.chatId, chatId))
+        (answerId: kept.answerId, turn: kept.turn),
+  ];
+
+  Future<List<({String chatId, String answerId, Map<String, dynamic> turn})>>
+  openHermesTurns() async => [
+    for (final row in await _openHermesRows())
+      if (row.turn case final turn?)
+        (chatId: turn.chatId, answerId: turn.answerId, turn: turn.turn),
+  ];
+
+  /// The rows that stand, [turn] being null for one that says nothing to this version.
+  /// One that is past, or no record at all, goes. Desktop 0.3.8 didn't note when: such a
+  /// one is as old as its first reading here.
+  Future<
+    List<
+      ({
+        String key,
+        int at,
+        ({String chatId, String answerId, Map<String, dynamic> turn})? turn,
+      })
+    >
+  >
+  _openHermesRows() async {
+    final now = clock.now().millisecondsSinceEpoch;
+    Object? read(String value) {
+      try {
+        return jsonDecode(value);
+      } on FormatException {
+        return null;
+      }
+    }
+
+    final rows =
+        <
+          ({
+            String key,
+            int at,
+            ({String chatId, String answerId, Map<String, dynamic> turn})? turn,
+          })
+        >[];
+    for (final row
+        in await (select(
+          syncMeta,
+        )..where((t) => _keyFrom(t, _openHermesPrefix))).get()) {
+      final kept = read(row.value);
+      final noted = kept is Map<String, dynamic> ? kept['at'] : null;
+      // Not where it is written or dropped meanwhile.
+      Expression<bool> asRead($SyncMetaTable t) =>
+          t.key.equals(row.key) & t.value.equals(row.value);
+      if (kept is! Map<String, dynamic> || noted is int && _isPast(noted)) {
+        await (delete(syncMeta)..where(asRead)).go();
+        continue;
+      }
+      if (noted is! int) {
+        await (update(syncMeta)..where(asRead))
+            .write(
+              SyncMetaCompanion(value: Value(jsonEncode({...kept, 'at': now}))),
+            );
+      }
+      rows.add((
+        key: row.key,
+        at: noted is int ? noted : now,
+        turn: switch (kept) {
+          {
+            'chat': final String chatId,
+            'answer': final String answerId,
+            'turn': final Map<String, dynamic> turn,
+          } =>
+            (chatId: chatId, answerId: answerId, turn: turn),
+          _ => null,
+        },
+      ));
+    }
+    return rows;
+  }
+
   Future<String?> getNoteRemapTarget(String localId) {
     return getValue(noteRemapKey(localId));
   }
@@ -333,4 +496,19 @@ class SyncMetaDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> setNotesStillToRead(String? account, List<String> ids) =>
       setValue('notes_still_to_read:${account ?? ''}', jsonEncode(ids));
+}
+
+/// What a device's own database holds for a session of Hermes's own list.
+extension HermesSessionKept on AppDatabase {
+  /// Forgets it, as the session was deleted: what its chat holds unsent for the owner
+  /// [draftOwner], and the turns with [connection] whose ends weren't heard.
+  Future<void> forgetSession(
+    String draftOwner,
+    String sessionId,
+    String connection,
+  ) async {
+    final chatId = 'local:hermes_$sessionId';
+    await composerDraftsDao.forgetHermesChat(draftOwner, chatId);
+    await syncMetaDao.dropOpenHermesTurnsOf(chatId, connection: connection);
+  }
 }

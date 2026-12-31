@@ -1071,8 +1071,14 @@ void main() {
     test('but to its own for a saved chat, by the id it had before', () async {
       final chatId = await begunWith(_By.direct);
       final saved = (await turns.saveTemporary(chatId)).chatId;
-      check(await deletesAt(() => chats.delete(chatId)))
-          .deepEquals(['DELETE /api/v1/chats/$saved']);
+      check(
+        await deletesAt(() async {
+          await chats.delete(chatId);
+          await owui.chats.storedAs(
+            () => !owui.chats.stored.containsKey(saved),
+          );
+        }),
+      ).deepEquals(['DELETE /api/v1/chats/$saved']);
     });
   });
 
@@ -1370,8 +1376,47 @@ void main() {
         .deepEquals([(chatId, saved)]);
     check(turns.hasScope(saved)).isFalse();
     check(held()).length.equals(before + 1);
+    final released = Completer<void>();
+    files.onReleased = (_) => released.complete();
+    addTearDown(() => files.onReleased = null);
+    // Another test's delete may have completed it.
+    owui.chats.chatDeleteAsked = Completer<void>();
+    final answer = owui.chats.holdChatDeletes = Completer<void>();
     await chats.delete(saved);
+    await owui.chats.chatDeleteAsked.future;
+    await files.release(const []);
+    check(held(), because: 'the server may refuse').length.equals(before + 1);
+    answer.complete();
+    await released.future;
+    await files.release(const []);
     check(held()).length.equals(before);
+  });
+
+  test('a new chat waits for the list that has its model, and is not begun on '
+      'one that is offered no more', () async {
+    final before = asked();
+    for (final gone in ['sloe-model', 'hermes:agent:gone']) {
+      await check(
+        turns.send(SendTurn(model: gone, text: 'When is it low?')),
+      ).throws<RpcError>(
+        (it) => it
+          ..has((e) => e.code, 'code').equals(ConduitErrorCodes.notFound)
+          ..has((e) => e.args, 'args').deepEquals({'model': gone}),
+      );
+    }
+    check(asked()).deepEquals(before);
+
+    owui.models = const <String>['harbor-model', 'late-model'];
+    addTearDown(() {
+      owui.models = const <String>['harbor-model'];
+      runtime.container.invalidate(modelsProvider);
+    });
+    runtime.container.invalidate(modelsProvider);
+    final sent = await turns.send(
+      const SendTurn(model: 'late-model', text: 'When is it low?'),
+    );
+    await endOf(sent.assistantMessageId).future;
+    check(owui.chats.completions.last['model']).equals('late-model');
   });
 
   test('a comparison is offered the server\'s own models, and refused by the '

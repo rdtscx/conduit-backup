@@ -3642,7 +3642,6 @@
   "hermesRoomRefreshFailed": "无法刷新房间。",
   "hermesRoomGone": "此房间已不可用。",
   "hermesRoomNotRunning": "Hermes 目前没有运行此房间，因此无法接收消息。",
-  "hermesRoomSendUnclear": "Hermes 未确认这条消息。请再次发送；它不会被重复发布。",
   "hermesRoomStoppedCount": "{count, plural, =0{没有正在运行的任务} other{已停止 {count} 个任务}}",
   "@hermesRoomStoppedCount": {"placeholders": {"count": {"type": "int", "example": "2"}}},
   "hermesRoomRefused": "Hermes 拒绝了：{reason}",
@@ -4015,6 +4014,7 @@
   "noteReadOnlyNotice": "此笔记为只读。您可以阅读，但无法更改。",
   "chatChangeRefused": "服务器未接受对“{title}”的更改，因此更改未保存到服务器。",
   "chatMoveRefused": "服务器未移动“{title}”。对话已回到原来的位置。",
+  "chatDeleteRefused": "服务器未删除“{title}”。对话已回到你的对话列表。",
   "chatGoneFromServer": "“{title}”已不在服务器上，因此更改未保存到服务器。",
   "chatChangesRefused": "服务器未接受对多个对话的更改。",
   "noteDeleteRefused": "Conduit 无法删除“{title}”。只有可以编辑该笔记的人才能删除它。",
@@ -5199,6 +5199,7 @@
     }
   },
   "hermesMcpActionFailed": "Hermes MCP 操作失败。",
+  "hermesMcpNotReloaded": "已保存。已打开的 Hermes 聊天可能尚未应用此更改。",
   "hermesMcpKeepsValues": "Hermes 会为 {name} 保存每个值。",
   "@hermesMcpKeepsValues": {
     "placeholders": {

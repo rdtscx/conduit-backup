@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:collection/collection.dart';
 
+import 'package:conduit_core/features/hermes/providers/hermes_thoughts_shown.dart';
 import 'package:conduit_core/features/hermes/services/hermes_answer_text.dart'
     show kHermesThoughtsKey, answerWithThoughts;
 import 'package:conduit_core/features/artifacts/made_item_opening.dart';
@@ -13,6 +14,9 @@ import 'package:conduit_core/database/chat_database_repository.dart'
     show ChatStorageKind;
 import 'package:conduit_core/database/database_provider.dart'
     show appDatabaseProvider;
+import 'package:conduit_core/database/app_database.dart' show AppDatabase;
+import 'package:conduit_core/features/hermes/services/hermes_backend_service.dart'
+    show HermesBackendService;
 import 'package:conduit_core/database/local_conversation_loader.dart'
     show readStoredConversation;
 import 'package:conduit_core/features/chat/models/chat_context_attachment.dart';
@@ -32,6 +36,7 @@ import 'package:conduit_core/features/chat/composer/stored_composer_item.dart'
     show StoredComposerFile;
 import 'package:conduit_core/features/chat/composer/sent_messages.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
+import 'package:conduit_core/features/chat/providers/undecided_replies.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart'
     show currentUserProvider2;
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
@@ -137,11 +142,19 @@ import 'package:conduit_core/utils/conversation_citations.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit_core/features/librechat/providers/librechat_composer_providers.dart'
     show libreChatUploadedFilesProvider;
+import 'package:conduit_core/database/database_provider.dart'
+    show chatDatabaseRepositoryProvider;
+import 'package:conduit_core/features/librechat/providers/librechat_providers.dart'
+    show libreChatStreamClientProvider;
+import 'package:conduit_core/features/librechat/providers/librechat_sync_providers.dart'
+    show libreChatListPullsBegunProvider, libreChatSyncEngineProvider;
+import 'package:conduit_core/features/librechat/services/librechat_stream_client.dart'
+    show LibreChatStreamClient;
 import 'package:conduit_core/features/librechat/models/librechat_model.dart'
     show isLibreChatModel;
 import 'package:conduit_core/features/librechat/models/librechat_tools.dart';
 import 'package:conduit_core/features/librechat/models/librechat_transport.dart'
-    show kLibreChatTransport;
+    show kLibreChatTransport, kLibreChatUnfinishedReplyKey;
 import 'package:conduit_core/services/file_refusal.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:riverpod/misc.dart' show Override;
@@ -295,6 +308,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
     // stays open, its answer running on ([accountChangeEndsChat]).
     _accountWatches = <ProviderSubscription<Object?>>[
       _watchHeldAnswers(),
+      _container.listen<UndecidedReplies>(
+        undecidedRepliesProvider,
+        (_, replies) => replies.onFound = _replyFound,
+        fireImmediately: true,
+      ),
       _container.listen<Object?>(openWebUiAuthSessionEpochProvider, (
         previous,
         next,
@@ -340,9 +358,25 @@ final class TurnsService implements ChatTurns, AddressReplies {
         )
       else ...[
         ..._followKeptForms(),
+        ..._followHermesOnceThere(),
         _container.listen<Set<String>>(
           activeChatIdsProvider,
           (_, _) => _followElsewhere(),
+        ),
+        // A window that was open before the account had signed in again.
+        _container.listen<LibreChatStreamClient?>(
+          libreChatStreamClientProvider,
+          (before, now) {
+            if (before == null && now != null) {
+              _followLibreChat(_events.watchedScopes);
+            }
+          },
+        ),
+        // As the window comes to the front, or the network is back: another
+        // device can have had an open chat answered since.
+        _container.listen<int>(
+          libreChatListPullsBegunProvider,
+          (_, _) => _followLibreChat(_events.watchedScopes),
         ),
       ],
     ];
@@ -376,6 +410,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
   /// is told in, where one started since.
   final Set<String> _lookingElsewhere = <String>{};
   final Set<String> _startedMeanwhile = <String>{};
+
+  /// The LibreChat chats of those to look in once more: a look that began offline,
+  /// say, finds nothing.
+  final Set<String> _lookAgain = <String>{};
+  final Set<String> _lookAgainInHermes = <String>{};
+
   StreamSubscription<String>? _startsElsewhere;
 
   /// Messages `queue.remove` took out lately, by draft id ([TurnsQueue]).
@@ -1003,6 +1043,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
     bool wants(String event) =>
         subscription.events.isEmpty || subscription.events.contains(event);
     _followElsewhere();
+    final opened = subscription.scopes.toSet().difference(alreadySubscribed);
+    _followLibreChat(opened);
+    _followHermes(opened);
     for (final chatId in subscription.scopes) {
       // The app's open chat is followed from now on; a turn already running
       // there is taken now, its `turn.started` sent as it is taken.
@@ -1490,6 +1533,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
       asked: ask(request.chatId, turn: appAsked?.model),
       // A send that only names the chat goes on in it, should the app leave.
       mayLeave: !request.openChat,
+      startsChat: request.chatId == null && request.compareModels.isEmpty,
     );
     account.require('the model was read');
     // `@` users and channels and `$` skills, as the model's backend reads them.
@@ -2399,9 +2443,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
         refuseIfBusy: true,
         modelId: model.id,
         userMessageId: null,
-        // A Hermes session keeps the chat, and the core reports its edit
-        // only once the answer has ended: that one starts as it shows.
-        startsOnceTaken: hermesSessionOf(request.chatId) == null,
+        startsOnceTaken: true,
         start: (_) async {
           final pending = session.pending;
           final bool sent;
@@ -3076,14 +3118,16 @@ final class TurnsService implements ChatTurns, AddressReplies {
     }
   }
 
-  /// Once [turn]'s send has settled, or [_clientStopSettles] has passed:
-  /// a run that never lets go must not hold a stop, an account change or a
-  /// quit.
-  Future<void> _sendSettled(_Turn turn) async {
+  /// Once [turn]'s send has settled, or [within] has passed: a run that never
+  /// lets go must not hold a stop, an account change or a quit.
+  Future<void> _sendSettled(
+    _Turn turn, {
+    Duration within = _clientStopSettles,
+  }) async {
     final sending = turn.pending?.sending;
     if (sending == null) return;
     try {
-      await sending.timeout(_clientStopSettles);
+      await sending.timeout(within);
     } on TimeoutException {
       DebugLogger.warning(
         'turn-stop-unsettled',
@@ -3096,6 +3140,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
   }
 
   static const Duration _clientStopSettles = Duration(seconds: 5);
+
+  /// The same for answers that go on as the app quits: for all of them together.
+  static const Duration _leftAnswersSettle = Duration(seconds: 1);
 
   /// Stop on an answer the core still shows as generating with no turn of
   /// this daemon's behind it: one whose request never went out, which an
@@ -3511,10 +3558,31 @@ final class TurnsService implements ChatTurns, AddressReplies {
     for (final watch in _accountWatches) {
       watch.close();
     }
+    // Quitting is no Stop: Hermes goes on without us.
+    bool goesOn(_Turn turn) => turn.transport == kHermesTransport;
+    final left = <_Turn>{
+      for (final session in _sessions)
+        if (session.turn case final turn?
+            when !turn.finished &&
+                !turn.elsewhere &&
+                !session.root &&
+                goesOn(turn))
+          turn,
+    };
+    await leaveHermesAnswersRunning(_container, {
+      for (final turn in left) ...[turn.messageId, ...turn.companions.keys],
+    });
+    // They have ended here, and still say in their chats that they go on.
+    await Future.wait([
+      for (final turn in left) _sendSettled(turn, within: _leftAnswersSettle),
+    ]);
     for (final session in List<_ChatSession>.of(_sessions)) {
       // The app's own answer runs on without these services.
       if (session.turn case final turn?
-          when !turn.finished && !turn.elsewhere && !session.root) {
+          when !turn.finished &&
+              !turn.elsewhere &&
+              !session.root &&
+              !left.contains(turn)) {
         await _stopChat(turn.chatId, AccountScope.capture(_container));
       }
       _close(session);
@@ -3810,7 +3878,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
         (pending == null || pending.started.isCompleted)) {
       current =
           _followQueued(session, messages) ??
-          (session.root || session.followsElsewhere
+          (session.root ||
+                  session.followsElsewhere ||
+                  _followsHermesTurn(session, messages)
               ? _followAppTurn(session, messages)
               : null) ??
           current;
@@ -4143,6 +4213,8 @@ final class TurnsService implements ChatTurns, AddressReplies {
     session.cameToWait = null;
     turn.announced = true;
     _rememberAnswers(turn);
+    // Nothing stored here tells the windows so of a Hermes session.
+    if (pending.batch) _announce(chatId);
     _events.emit(
       ConduitEventSpecs.turnStarted,
       TurnStarted(
@@ -4832,6 +4904,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
             : (session.scope.conversation?.id ?? turn.chatId),
         answerId: failed ? null : turn.messageId,
         switches: switches,
+        // Its server may say so of one that another device stopped.
+        stopped:
+            turn.stopped ||
+            turn.metadata?[kLibreChatUnfinishedReplyKey] == true,
       );
     }
     // Only this turn's: a queued send installed meanwhile keeps its own,
@@ -5846,6 +5922,9 @@ final class TurnsService implements ChatTurns, AddressReplies {
       subscription.close();
     }
     session.subscriptions.clear();
+    if (turn != null && !session.root) {
+      leaveFollowedHermesAnswer(_container, turn.messageId);
+    }
     // A temporary chat's transcript lived in the scope; keep it for the next
     // turn and for `chats.get`. The app keeps its own open chat's.
     if (!session.root && !session.scope.isDisposed) {
@@ -6513,6 +6592,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
   // Telling the windows
   // ---------------------------------------------------------------------------
 
+  /// It is known what became of a reply in chat [chatId] that may have arrived. A
+  /// window that opens the chat now isn't told any more that this isn't known.
+  void _replyFound(String chatId) {
+    _sessionOf(chatId)?.ended = null;
+    _announce(chatId);
+  }
+
   void _announce(String chatId) {
     // Unscoped, so every window's sidebar reorders; the payload names the
     // chat, so only a window showing it refetches its transcript.
@@ -6529,6 +6615,7 @@ final class TurnsService implements ChatTurns, AddressReplies {
     String Function() chatId, {
     String? answerId,
     int? switches,
+    bool stopped = false,
   }) async {
     final asOf = switches ?? _container.read(accountSwitchCountProvider);
     bool over() =>
@@ -6575,7 +6662,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
           _announce(current());
           return;
         }
-        await _announceWhenSynced(current, answerId: answerId, switches: asOf);
+        await _announceWhenSynced(
+          current,
+          answerId: answerId,
+          switches: asOf,
+          stopped: stopped,
+        );
       }());
       return;
     }
@@ -6586,7 +6678,10 @@ final class TurnsService implements ChatTurns, AddressReplies {
       // A disposal under way waits only for what was out as it began.
       if (over()) return;
       // No answer to wait for (a failed turn's): one pull is all it gets.
-      if (answerId == null || await _hasAnswer(chatId(), answerId)) break;
+      if (answerId == null ||
+          await _hasAnswer(chatId(), answerId, stopped: stopped)) {
+        break;
+      }
     }
     if (!over()) _announce(chatId());
   }
@@ -6594,7 +6689,12 @@ final class TurnsService implements ChatTurns, AddressReplies {
   Future<void> _pull(String chatId) => _synced(() async {
     final database = _container.read(appDatabaseProvider);
     try {
-      await _container.read(syncEngineProvider.notifier).pullChatNow(chatId);
+      final libreChat = _container.read(libreChatSyncEngineProvider);
+      if (libreChat != null && await _isLibreChats(chatId)) {
+        await libreChat.pullChat(chatId);
+      } else {
+        await _container.read(syncEngineProvider.notifier).pullChatNow(chatId);
+      }
     } on Object catch (error) {
       // Its account was left meanwhile, and reads the chat again once it is back.
       if (database?.isClosing ?? false) return;
@@ -6607,7 +6707,13 @@ final class TurnsService implements ChatTurns, AddressReplies {
     _container.invalidate(loadConversationProvider(chatId));
   });
 
-  Future<bool> _hasAnswer(String chatId, String answerId) => _synced(() async {
+  /// Whether [answerId] is stored as it ended. LibreChat saves half of an answer
+  /// while it writes, and leaves a [stopped] one marked so.
+  Future<bool> _hasAnswer(
+    String chatId,
+    String answerId, {
+    required bool stopped,
+  }) => _synced(() async {
     try {
       // The copy the pull stored. Opening the chat would schedule a pull of
       // its own, which nothing waits for.
@@ -6615,7 +6721,11 @@ final class TurnsService implements ChatTurns, AddressReplies {
       // Nothing stored to look in: announce what there is.
       if (stored == null) return true;
       return stored.messages.any(
-        (message) => message.id == answerId && message.content.isNotEmpty,
+        (message) =>
+            message.id == answerId &&
+            message.content.isNotEmpty &&
+            (stopped ||
+                message.metadata?[kLibreChatUnfinishedReplyKey] != true),
       );
     } on Object {
       // Unreadable is not the same as missing, and retrying would not make

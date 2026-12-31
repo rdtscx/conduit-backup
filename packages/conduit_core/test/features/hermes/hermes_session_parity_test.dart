@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
+import 'package:conduit_core/features/hermes/models/hermes_bot.dart';
 import 'package:conduit_core/features/hermes/models/hermes_chat_input.dart';
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
 import 'package:conduit_core/features/hermes/models/hermes_run_event.dart';
@@ -37,6 +38,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../../support/on_fake_time.dart';
 
 part 'hermes_out_of_reach_cases.dart';
+part 'hermes_session_runs_cases.dart';
 
 final class _MockWebSocketChannel extends Mock implements WebSocketChannel {}
 
@@ -84,6 +86,9 @@ final class _Gateway {
   /// A [handler]'s answer that never comes.
   static const Object silent = Object();
 
+  /// The request it left without one last.
+  Object? unanswered;
+
   String? epoch;
   final sockets = <_Socket>[];
   final sent = <(String, Map<String, dynamic>)>[];
@@ -123,7 +128,10 @@ final class _Gateway {
       Map<String, Object?> answer;
       try {
         final result = handler?.call(method, params);
-        if (identical(result, silent)) return;
+        if (identical(result, silent)) {
+          unanswered = id;
+          return;
+        }
         answer = {'result': result ?? _answer(method, params)};
       } on String catch (refusal) {
         answer = {
@@ -157,6 +165,8 @@ final class _Gateway {
             'execution_generation': 2,
             'subscription_id': 'sub-1',
             'replay_epoch': ?epoch,
+            'last_sequence': _seq,
+            'pending': const <Object?>[],
           },
         },
         'prompt.submit' =>
@@ -325,7 +335,9 @@ void main() {
         if (method == 'prompt.submit') {
           scheduleMicrotask(() => scheduleMicrotask(acknowledged.complete));
         }
-        return null;
+        return method == 'config.get'
+            ? const {'value': 'medium', 'display': 'show'}
+            : null;
       };
       final response = await service.streamDesktopResponse(
         HermesChatInput.text('When do the boats leave?'),
@@ -434,18 +446,17 @@ void main() {
         if (params['key'] == 'show_reasoning') params,
     ];
 
-    test('is asked for only while the user has Hermes show it', () async {
+    test('is asked for by what the connection knows of the setting', () async {
       final gateway = _Gateway(authority: true);
       final service = _service(gateway);
       for (final (display, values) in [
-        (null, const <String>[]),
-        // Said once, as an earlier run of the app may have said otherwise.
-        ('hide', const ['off']),
-        ('hide', const ['off']),
-        ('show', const ['off', 'on']),
-        // Once is enough: `/reasoning hide` in the session stays.
-        ('show', const ['off', 'on']),
-        ('hide', const ['off', 'on', 'off']),
+        // Not known yet: as Hermes itself.
+        (null, const ['on']),
+        ('show', const ['on']),
+        ('hide', const ['on', 'off']),
+        // Once is enough: `/reasoning` in the session stays.
+        ('hide', const ['on', 'off']),
+        ('show', const ['on', 'off', 'on']),
       ]) {
         gateway.handler = (method, _) => method == 'config.get'
             ? {'value': 'medium', 'display': ?display}
@@ -454,6 +465,7 @@ void main() {
         check(because: '$display', [
           for (final params in asked(gateway)) params['value'],
         ]).deepEquals(values);
+        await gateway.drop();
       }
       // Hermes refuses a request with anything more in it.
       for (final params in asked(gateway)) {
@@ -466,71 +478,63 @@ void main() {
       }
     });
 
-    test('left unanswered, is asked for again beside each message, which waits '
-        'only once', () {
+    test('goes out right before the message, which waits for no answer, and '
+        'again beside the next one where none came', () {
       fakeAsync((async) {
+        var connected = false;
         final gateway = _Gateway(authority: true);
         final service = _service(gateway);
-        var display = 'show';
-        var silent = '';
-
-        /// Sends a message: which requests about its thinking went out before
-        /// it did, `!` where the message had to wait for one to time out.
         List<String> say() {
-          gateway.handler = (method, params) => switch (method) {
-            _ when method == silent && params['key'] != null => _Gateway.silent,
-            'config.get' => {'value': 'medium', 'display': display},
-            _ => null,
+          gateway.handler = (method, params) {
+            // The next one asks for the effort, which the message needs.
+            final reads = method == 'config.get' && !connected;
+            connected = connected || reads;
+            return reads || params['key'] == 'show_reasoning'
+                ? _Gateway.silent
+                : null;
           };
           final from = gateway.sent.length;
-          int prompts() => gateway.calls('prompt.submit').length;
-          final before = prompts();
-          unawaited(turn(service, gateway));
+          turn(service, gateway).ignore();
           async.elapse(const Duration(milliseconds: 100));
-          final waited = prompts() == before;
-          if (waited) async.elapse(const Duration(seconds: 5));
-          check(prompts()).equals(before + 1);
-          async.elapse(const Duration(seconds: 1));
-          final sent = gateway.sent.skip(from).toList();
-          final prompt = sent.indexWhere((it) => it.$1 == 'prompt.submit');
           return [
-            for (final (method, params) in sent.take(prompt))
-              if (method == 'config.get' && params.containsKey('session_id'))
-                'ask'
+            for (final (method, params) in gateway.sent.skip(from))
+              if (method == 'prompt.submit')
+                'message'
               else if (params['key'] == 'show_reasoning')
                 '${params['value']}',
-            if (waited) '!',
           ];
         }
 
-        check(say()).deepEquals(['ask', 'on']);
-        check(say()).deepEquals(['ask']);
-        // Turned off, and the session doesn't say that it heard so.
-        display = 'hide';
-        silent = 'config.set';
-        check(say()).deepEquals(['ask', 'off', '!']);
-        check(say()).deepEquals(['ask']);
-        // Not twice while one is still out.
-        check(say()).deepEquals([]);
+        check(say()).deepEquals(['on', 'message']);
+        check(say()).deepEquals(['message']);
         async.elapse(const Duration(seconds: 5));
-        // Turned on again since: what was told before is not said again.
-        display = 'show';
-        silent = '';
-        final before = asked(gateway).length;
-        check(say()).deepEquals(['ask']);
-        check([for (final it in asked(gateway).skip(before)) it['value']])
-            .deepEquals(['on']);
-        check(say()).deepEquals(['ask']);
-        check(asked(gateway)).length.equals(before + 1);
-        // Nor is a question without an answer the last one.
-        silent = 'config.get';
-        check(say()).deepEquals(['ask', '!']);
-        display = 'hide';
-        silent = '';
-        check(say()).deepEquals(['ask']);
-        check(asked(gateway).last['value']).equals('off');
-        check(say()).deepEquals(['ask']);
+        check(say()).deepEquals(['on', 'message']);
       });
+    });
+
+    test('goes by the setting also where Hermes did not tell it as the '
+        'connection opened: it is asked beside the next message', () async {
+      for (final authority in [false, true]) {
+        final gateway = _Gateway(authority: authority);
+        final service = _service(gateway);
+        var reads = 0;
+        check(service.showsThinkingIn('stored-1')).equals(true);
+        for (var message = 0; message < 2; message++) {
+          gateway.handler = (method, _) => method == 'config.get'
+              ? switch (++reads) {
+                  1 => throw 'busy',
+                  // The first message's own, for its effort.
+                  2 => {'value': 'medium'},
+                  _ => {'display': 'hide'},
+                }
+              : null;
+          await turn(service, gateway);
+          check(because: 'authority: $authority', reads).equals(3);
+          check(service.showsThinkingIn('stored-1')).equals(false);
+        }
+        check([for (final it in asked(gateway)) it['value']])
+            .deepEquals(authority ? ['on', 'off'] : []);
+      }
     });
 
     test('is asked for again of a gateway that started again', () async {
@@ -553,35 +557,6 @@ void main() {
       check(await say()).deepEquals(['on']);
     });
 
-    test('is one question for messages sent at once, and all wait for it', () {
-      fakeAsync((async) {
-        final gateway = _Gateway(authority: true);
-        final service = _service(gateway);
-        Iterable<Object> asks() => gateway
-            .calls('config.get')
-            .where((params) => params.containsKey('session_id'));
-        gateway.handler = (method, params) =>
-            method == 'config.get' && params.containsKey('session_id')
-            ? _Gateway.silent
-            : null;
-        for (var i = 0; i < 2; i++) {
-          service
-              .streamDesktopResponse(
-                HermesChatInput.text('Tide tables for Saturday?'),
-                sessionId: 'stored-1',
-                options: const HermesDesktopSessionOptions(),
-              )
-              .ignore();
-        }
-        async.elapse(const Duration(seconds: 4));
-        check(asks()).length.equals(1);
-        check(gateway.calls('prompt.submit')).isEmpty();
-        async.elapse(const Duration(seconds: 2));
-        check(asks()).length.equals(1);
-        check(gateway.calls('prompt.submit')).isNotEmpty();
-      });
-    });
-
     test('holds up no message when Hermes refuses', () async {
       final gateway = _Gateway(authority: true)
         ..handler = (method, params) => switch (method) {
@@ -595,6 +570,106 @@ void main() {
       check(events.whereType<HermesFinalOutput>().single.text)
           .equals('Low at six.');
     });
+  });
+
+  test('a thought that comes only with the end is taken up as the user has '
+      'Hermes show thinking, and stored ones stay in the rows', () async {
+    const said = {'role': 'assistant', 'content': 'Low at six.'};
+    for (final authority in [false, true]) {
+      for (final (display, shown) in [
+        ('show', true),
+        ('hide', false),
+        // It says nothing of it: as Hermes itself, which shows it.
+        (null, true),
+      ]) {
+        final gateway = _Gateway(authority: authority)
+          ..handler = (method, _) => method == 'config.get'
+              ? {'value': 'medium', 'display': ?display}
+              : null;
+        final rest = _Rest()
+          ..messages = [
+            {'id': 1, 'role': 'user', 'content': 'Tide tables for Saturday?'},
+            {'id': 2, ...said, 'reasoning': 'The moon.'},
+            {'id': 3, ...said, 'reasoning_content': 'The moon.'},
+          ];
+        final service = _service(gateway, rest);
+        final case_ = '$display, authority: $authority';
+        for (final rows in [
+          await service.getSessionMessages('stored-1'),
+          (await service.getSessionMessagesPage('stored-1')).messages,
+        ]) {
+          check(because: case_, rows).length.equals(3);
+          check(because: case_, [
+            for (final row in rows) ?row['reasoning'] ?? row['reasoning_content'],
+          ]).length.equals(2);
+        }
+        check(because: case_, service.showsThinkingIn('stored-1')).equals(shown);
+
+        final sent = await _send(service, gateway);
+        await sent.acknowledged;
+        gateway
+          ..send(gateway.numbered('message.start', {}))
+          ..send(gateway.numbered('message.delta', {'text': 'Low at six.'}))
+          ..send(
+            gateway.numbered('message.complete', {
+              'text': 'Low at six.',
+              'reasoning': 'The moon.',
+            }),
+          )
+          ..send(gateway.numbered('session.info', {'running': false}));
+        final events = await sent.events;
+        check(_text(events)).equals('Low at six.');
+        check(
+          because: case_,
+          events.whereType<HermesReasoningDelta>(),
+        ).length.equals(shown ? 1 : 0);
+      }
+    }
+  });
+
+  test('that is the setting of the profile a chat belongs to', () async {
+    final gateway = _Gateway()
+      ..handler = (method, params) => method == 'config.get'
+          ? {'display': params['profile'] == 'kelp' ? 'show' : 'hide'}
+          : null;
+    final service = _service(gateway);
+    await service.getSessionMessages('stored-1');
+    final bot = await service.openBotChat(
+      const HermesBot(name: 'kelp', title: 'Kelp', chatSessionId: 'bot-1'),
+    );
+    await pumpEventQueue();
+    check(service.showsThinkingIn(bot)).equals(true);
+    check(service.showsThinkingIn('stored-1')).equals(false);
+  });
+
+  test('the setting for that is read once for each connection, and nothing '
+      'waits for it', () async {
+    final gateway = _Gateway()
+      ..handler = (method, _) =>
+          method == 'config.get' ? _Gateway.silent : null;
+    final rest = _Rest()
+      ..messages = [
+        {'id': 1, 'role': 'user', 'content': 'Tide tables for Saturday?'},
+        {
+          'id': 2,
+          'role': 'assistant',
+          'content': 'Low at six.',
+          'reasoning': 'The moon.',
+        },
+      ];
+    final service = _service(gateway, rest);
+    fakeAsync((async) {
+      List<Map<String, dynamic>>? rows;
+      service.getSessionMessages('stored-1').then((it) => rows = it).ignore();
+      async.elapse(Duration.zero);
+      check(rows).isNotNull().last['reasoning'].equals('The moon.');
+    });
+    for (final asked in [1, 2]) {
+      await service.getSessionMessages('stored-1');
+      await service.getSessionMessagesPage('stored-1');
+      check(gateway.calls('config.get')).length.equals(asked);
+      await gateway.drop();
+    }
   });
 
   group('mixture of agents', () {
@@ -844,6 +919,8 @@ void main() {
     });
   });
 
+  _sessionRunsCases();
+
   group('a socket that drops mid-turn', () {
     /// Starts a turn, has it write "Tide " and drops the socket; the
     /// reconnect finds the turn over.
@@ -917,6 +994,29 @@ void main() {
       check(dropped.transcriptChanges).isEmpty();
     });
 
+    test('a session that another message runs in by then goes on running once '
+        'ours, whose start was missed, is over', () async {
+      final gateway = _Gateway(authority: true, epoch: 'ep-1');
+      final service = _service(gateway);
+      final sent = await _send(service, gateway);
+      await sent.acknowledged;
+      // As Hermes took ours, nothing ran.
+      gateway.send(gateway.numbered('session.info', {'running': false}));
+      await pumpEventQueue();
+      gateway
+        ..running = true
+        ..handler = (method, _) => switch (method) {
+          'prompt.receipt' => {'status': 'terminal'},
+          'session.events.since' => throw 'gone',
+          _ => null,
+        };
+      await gateway.drop();
+      await sent.events;
+      check(gateway.calls('prompt.receipt')).isNotEmpty();
+      check(service.turnStateFor('stored-1'))
+          .equals(HermesDesktopTurnState.running);
+    });
+
     /// Ordering: the socket drops after "Tide " while the turn runs on; the words
     /// of that time come before the ones the new socket brings. The end, which
     /// holds the whole answer, is not needed for them.
@@ -966,6 +1066,146 @@ void main() {
             .deepEquals([if (lost) 'stored-1']);
       }
     });
+
+    /// Ordering: the socket drops between the prompt's admission and the first
+    /// event of its turn; the turn runs on. The session's earlier events, up to
+    /// the place that Hermes told with the session, are not asked for.
+    for (final opened in ['session.resume', 'session.create']) {
+      test('a session authority is asked for a turn whose first words were '
+          'missed, after $opened', () async {
+        final gateway = _Gateway(authority: true, epoch: 'ep-1')
+          ..running = true;
+        for (final type in ['message.start', 'message.complete']) {
+          gateway.numbered(type, {'text': 'An earlier answer.'});
+        }
+        final service = _service(gateway);
+        final changes = <String>[];
+        service.transcriptChanges.listen(changes.add);
+        if (opened == 'session.create') {
+          gateway.handler = (method, _) => method == opened
+              ? gateway._answer('session.resume', {'session_id': 'stored-1'})
+              : null;
+          await service.createDesktopSession(
+            options: const HermesDesktopSessionOptions(),
+          );
+        }
+        final turn = await _send(service, gateway);
+        await turn.acknowledged;
+        check([
+          for (final (method, _) in gateway.sent)
+            if (method == 'session.resume' || method == 'session.create')
+              method,
+        ]).deepEquals([opened]);
+        gateway.handler = (method, params) {
+          if (method == 'prompt.receipt') {
+            gateway
+              ..send(gateway.numbered('message.delta', {'text': 'posted.'}))
+              ..send(gateway.numbered('session.info', {'running': false}));
+            return {'status': 'running'};
+          }
+          if (method != 'session.events.since') return null;
+          return {
+            'events': [
+              gateway.numbered('message.start', {}),
+              gateway.numbered('message.delta', {'text': 'Tide tables are '}),
+            ],
+            'latest_seq': 4,
+            'truncated': false,
+            'epoch': 'ep-1',
+            'replay_epoch': 'ep-1',
+          };
+        };
+        await gateway.drop();
+
+        check(_text(await turn.events)).equals('Tide tables are posted.');
+        final asked = gateway.calls('session.events.since').single;
+        check(asked['last_sequence']).equals(2);
+        check(asked['replay_epoch']).equals('ep-1');
+        check(changes).isEmpty();
+      });
+    }
+
+    /// Ordering: a first turn runs to its end on this socket, with a question that
+    /// was answered elsewhere; the socket drops between the second prompt's admission
+    /// and the first event of its turn. Hermes can tell the queue again after the
+    /// first turn, or not.
+    for (final listed in [true, false]) {
+      test('a second turn whose first words were missed gets nothing of the first, '
+          '${listed ? 'the queue told in between' : 'no word of the queue'}',
+          () async {
+        final gateway = _Gateway(authority: true, epoch: 'ep-1')
+          ..running = true;
+        final log = <Map<String, Object?>>[];
+        Map<String, Object?> frame(int turn, String type, [Map? payload]) {
+          final frame = {
+            ...gateway.numbered(type, {...?payload}),
+            'admission_id': 'adm-$turn',
+          };
+          log.add(frame);
+          return frame;
+        }
+
+        var turns = 0;
+        Object? answers(String method, Map params) => switch (method) {
+          'prompt.submit' => {'admission_id': 'adm-${++turns}'},
+          'prompt.receipt' => {'status': 'running'},
+          'session.events.since' => {
+            'events': [
+              for (final frame in log)
+                if ((frame['seq']! as int) > (params['last_sequence'] as int))
+                  frame,
+            ],
+            'latest_seq': log.length,
+            'truncated': false,
+            'epoch': 'ep-1',
+            'replay_epoch': 'ep-1',
+          },
+          _ => null,
+        };
+        final service = _service(gateway);
+        gateway.handler = answers;
+        final first = await _send(service, gateway);
+        await first.acknowledged;
+        for (final (type, payload) in [
+          ('message.start', null),
+          ('message.delta', {'text': 'Which pier?'}),
+          (
+            'clarify.request',
+            {
+              'prompt_id': 'old-question',
+              'execution_generation': 2,
+              'question': 'Which pier?',
+            },
+          ),
+          ('message.delta', {'text': ' North.'}),
+          ('message.complete', {'text': 'Which pier? North.'}),
+          (
+            'session.info',
+            {'running': false, if (listed) 'pending': <Object?>[]},
+          ),
+        ]) {
+          gateway.send(frame(1, type, payload));
+        }
+        check(_text(await first.events)).equals('Which pier? North.');
+        await pumpEventQueue();
+
+        gateway.handler = answers;
+        final second = await _send(service, gateway);
+        await second.acknowledged;
+        final before = log.length;
+        await gateway.drop();
+        frame(2, 'message.start');
+        frame(2, 'message.delta', {'text': 'Tide tables are posted.'});
+        frame(2, 'message.complete', {'text': 'Tide tables are posted.'});
+        frame(2, 'session.info', {'running': false});
+
+        final events = await second.events;
+        check(_text(events)).equals('Tide tables are posted.');
+        check(events.whereType<HermesDecisionRequested>()).isEmpty();
+        check(gateway.calls('session.events.since').single['last_sequence'])
+            .equals(before);
+      });
+    }
 
     /// Ordering: the socket drops after "Tide "; the replay of "tables
     /// are " is out when the new socket's live "posted.", completion and

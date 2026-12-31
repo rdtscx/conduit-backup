@@ -35,13 +35,20 @@
 //! * **Find in Chat** (⌘F) highlights the find bar's text in every loaded
 //!   row and scrolls to the current match ([`find`]).
 
+mod along;
 mod find;
 mod focus_moves;
+mod held_words;
 pub use find::find_fills;
+mod dock;
 mod reading;
+pub use dock::Dock;
+mod remembered;
 mod rest;
+mod shorter;
 mod turn_pin;
 pub use find::{FindMatch, FindPart, find_ranges};
+pub use remembered::Place;
 
 use std::collections::{HashMap, HashSet};
 
@@ -117,6 +124,9 @@ enum NewestAnswer {
     Done { key: String, suggestions: bool },
 }
 
+/// The room beside the chat's column where the page is no wider than that.
+pub(super) const ROW_MARGIN: f32 = 32.;
+
 pub struct Transcript {
     pub(super) store: Entity<ChatStore>,
     host: RowHost,
@@ -137,10 +147,11 @@ pub struct Transcript {
     /// The view is well above the chat's end, not following it: the
     /// scroll-to-bottom button shows.
     away_from_end: bool,
-    /// How much of the view's bottom the composer floating over it takes
-    /// (its height and the margin under it; 0 where nothing floats, as in
-    /// Quick Ask). The chat pane writes it as the composer is laid out.
-    composer_room: std::rc::Rc<std::cell::Cell<f32>>,
+    /// How much of the view's bottom what floats over it takes (its height
+    /// and the margin under it; 0 where nothing floats, as in Quick Ask).
+    /// The chat pane writes it as the composer is laid out.
+    dock: dock::Dock,
+    room: dock::Room,
     /// Easing toward the end (see the module doc), with its last frame.
     chase: Option<(Chase, std::time::Instant)>,
     /// The end moved since the list last laid out: its new place is known
@@ -150,10 +161,18 @@ pub struct Transcript {
     chase_quiet: u8,
     /// Where the view stays once an answer has ended ([`rest`]).
     rest: Option<rest::Rest>,
+    held: held_words::Shared,
+    /// Where the chat was left, until the page is there.
+    coming: Option<remembered::Coming>,
+    along: along::Along,
     /// The question at the top of the page, or on its way there.
     turn_pin: Option<turn_pin::TurnPin>,
     /// The list has a row of room under the last ([`turn_pin`]).
     has_room: bool,
+    /// That is for a page that would fall ([`shorter`]).
+    kept_room: Option<shorter::KeptRoom>,
+    /// How much the last answer said at the last sync.
+    said: usize,
     /// A message of the queue is on its way out.
     queue_sends: bool,
     /// Those of its messages that are on their way.
@@ -435,19 +454,25 @@ impl Transcript {
             bounds: Default::default(),
             at_top: false,
             away_from_end: false,
-            composer_room: Default::default(),
+            dock: Default::default(),
+            room: Default::default(),
             chase: None,
             chase_fresh: false,
             chase_quiet: 0,
             rest: None,
+            held: Default::default(),
+            coming: None,
             turn_pin: None,
             has_room: false,
+            kept_room: None,
+            said: 0,
             queue_sends: false,
             queue_frozen: Default::default(),
             newest_question: None,
             pins_queued: true,
             parked: false,
             newest: NewestAnswer::Other,
+            along: Default::default(),
             focus: cx.focus_handle(),
             last_focus: None,
             painted_fades: true,
@@ -587,13 +612,17 @@ impl Transcript {
     /// Where the chat pane writes the room the composer floating over the
     /// transcript's bottom takes ([`Self::composer_room`]).
     pub fn composer_room(&self) -> std::rc::Rc<std::cell::Cell<f32>> {
-        self.composer_room.clone()
+        self.dock.all.clone()
+    }
+
+    pub fn dock(&self) -> &dock::Dock {
+        &self.dock
     }
 
     /// Below the last row: the room under a chat's end, so it clears the
     /// fade, plus the composer floating there.
     fn bottom_inset(&self) -> f32 {
-        BOTTOM_INSET + self.composer_room.get()
+        BOTTOM_INSET + self.room.height
     }
 
     /// Leaves the edge fades to the window (see `painted_fades`).
@@ -626,6 +655,7 @@ impl Transcript {
         // its end keeps the end where it is anyway, and a pinned question goes
         // with the header.
         if !self.follows_end() && !self.holds_turn() {
+            self.taken_by_hand();
             self.list.scroll_by(px(delta));
             self.rests_here();
         }
@@ -643,16 +673,21 @@ impl Transcript {
 
     /// Follows the end again.
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
+        self.goes_elsewhere();
         self.let_go();
+        self.let_go_of_match();
+        self.kept_room = None;
         self.drop_turn_pin();
         self.list.set_follow_mode(FollowMode::Tail);
         self.list.scroll_to_end();
+        self.along.taken_to_end(&self.keys);
         cx.notify();
     }
 
     /// Stops following the end (and easing toward it) until the view is
     /// sent back to the end: for a caller that scrolls the list itself.
     pub fn stop_following(&mut self) {
+        self.goes_elsewhere();
         self.let_go();
         self.list.set_follow_mode(FollowMode::Normal);
     }
@@ -660,9 +695,13 @@ impl Transcript {
     /// Scrolls by `delta` (negative is up), pausing tail-following first so
     /// the list does not snap back.
     pub fn scroll_by(&mut self, delta: Pixels, cx: &mut Context<Self>) {
+        self.goes_elsewhere();
         self.let_go();
+        self.taken_by_hand();
+        self.let_go_of_match();
         self.list.pause_following_tail();
         self.list.scroll_by(delta);
+        self.scrolled_in_kept_room();
         cx.notify();
     }
 
@@ -697,6 +736,10 @@ impl Transcript {
 
     /// Applies the store's change to the list.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.changing_rows(|this| this.take_rows(cx));
+    }
+
+    fn take_rows(&mut self, cx: &mut Context<Self>) {
         self.follow_opening(cx);
         let store = self.store.read(cx);
         let keys: Vec<String> = store.rows().iter().map(|r| store.row_key(*r)).collect();
@@ -712,8 +755,25 @@ impl Transcript {
         let answer_moved =
             live_ix.is_some() && !sent && (keys != self.keys || revisions.0 != self.seen.0);
         let newest = newest_answer(store);
+        let copied = !self.keys.is_empty() && (keys != self.keys || revisions.0 != self.seen.0);
+        let mut followed_end = self.follows_end();
+        let said = std::mem::replace(&mut self.said, store.last_says());
+        let says_less = self.said < said;
         let was_at_end =
             self.follows_end() || self.parked || matches!(self.rest, Some(rest::Rest::At { .. }));
+        // Nobody here asked for it, and no answer is written: a newer copy of the chat.
+        let by_itself = !self.keys.is_empty()
+            && !store.is_streaming()
+            && !sent
+            && self.newest != NewestAnswer::Writing
+            && (keys != self.keys || revisions.0 != self.seen.0);
+        let queued = self.queue_goes(store);
+        let passes = (self.along).takes(
+            (&self.keys, &keys),
+            &self.newest,
+            (queued, self.follows_end()),
+            store,
+        );
         let top = self.time_lines.top(&self.list, &self.keys);
         if (keys != self.keys || store.is_streaming()) && self.rest.is_some() {
             self.parked |= matches!(self.rest, Some(rest::Rest::At { .. }));
@@ -733,6 +793,7 @@ impl Transcript {
             if old.is_empty() {
                 self.list.reset(keys.len());
                 self.has_room = false;
+                self.kept_room = None;
                 self.list.set_follow_mode(FollowMode::Tail);
             } else {
                 // Rows only added at the end: the answer arriving.
@@ -768,9 +829,16 @@ impl Transcript {
         self.time_lines
             .settle(top, &self.list, self.store.read(cx), cx);
         self.seen = revisions;
-        self.turn_pin_follows(was_at_end, cx);
+        let elsewhere = self.turn_pin_follows(was_at_end, cx);
         let was = std::mem::replace(&mut self.newest, newest);
         match (&was, &self.newest) {
+            // All of it is out, and the copy that ends it has less: the page rests here.
+            (NewestAnswer::Writing, NewestAnswer::Done { .. })
+                if says_less && self.chase.is_none() && followed_end =>
+            {
+                self.keep_place();
+                followed_end = false;
+            }
             (NewestAnswer::Writing, NewestAnswer::Done { .. }) => self.rest_soon(cx),
             (
                 NewestAnswer::Done {
@@ -786,14 +854,30 @@ impl Transcript {
         }
         if self.turn_pin.is_some() {
             // The answer grows below the question.
+        } else if passes && was_at_end {
+            // Another device asked, or goes on: that is written below the page, which would
+            // follow the chat's end again where nothing is below it yet.
+            self.let_go();
+            self.keep_place();
+        } else if elsewhere {
+            // Another device asked: it is answered below the page.
+            self.let_go();
+            self.list.pause_following_tail();
+        } else if by_itself {
+            self.stay_at_old_end();
         } else if (written || answer_moved) && !self.follows_answers(cx) {
             // Response Auto-Scroll off: the answer is written below the
             // view, which stays where it is (a send still went to the end).
             self.let_go();
             self.list.pause_following_tail();
         } else if grows {
+            self.at_real_end();
             self.ease_to_end(cx);
         }
+        if copied && !followed_end {
+            self.keep_room(cx);
+        }
+        self.comes_back(cx);
         self.find_rows_changed();
         cx.notify();
     }
@@ -811,7 +895,8 @@ impl Transcript {
     /// and ease after it (when following, and motion is welcome).
     fn ease_to_end(&mut self, cx: &mut Context<Self>) {
         let parked = std::mem::take(&mut self.parked);
-        if cx.reduce_motion() {
+        // The list's own following goes to the very end, under what docks there.
+        if cx.reduce_motion() && self.room.over <= 0.5 {
             if parked {
                 self.list.set_follow_mode(FollowMode::Tail);
             }
@@ -870,7 +955,7 @@ impl Transcript {
         let end = if self.keys.is_empty() {
             Some(0.)
         } else {
-            self.reachable_end()
+            self.followed_end()
         };
         let Some(mut end) = end else {
             // The last row awaits measuring (a streamed line just changed
@@ -882,7 +967,16 @@ impl Transcript {
         if self.rest.is_some() {
             end = (end - self.below_answer(cx)).max(0.);
         }
-        let next = chase.step(end, dt);
+        let still = cx.reduce_motion();
+        let next = if still {
+            chase.position = end;
+            end
+        } else {
+            chase.step(end, dt)
+        };
+        if (next - at).abs() > 0.01 {
+            self.list.scroll_by(px(next - at));
+        }
         self.chase_quiet = if !fresh && chase.settled(end) {
             self.chase_quiet.saturating_add(1)
         } else {
@@ -891,16 +985,18 @@ impl Transcript {
         // An answer's last words can still be on their way after its end.
         let more = self.store.read(cx).is_streaming()
             || matches!(self.rest, Some(rest::Rest::Awaited { laid_out: false }));
-        if (!more && self.chase_quiet >= 3) || cx.reduce_motion() {
+        let done = if still {
+            !more || self.room.over <= 0.5
+        } else {
+            !more && self.chase_quiet >= 3
+        };
+        if done {
             match self.rest {
                 Some(rest::Rest::Awaited { laid_out: true }) => self.settle_at_answers_end(cx),
                 // Following again, exactly at the end.
-                _ => self.list.scroll_to_end(),
+                _ => self.follow_from_end(),
             }
             return;
-        }
-        if (next - at).abs() > 0.01 {
-            self.list.scroll_by(px(next - at));
         }
         // The list re-engages following when it finds itself at the end;
         // the chase keeps it.
@@ -920,8 +1016,12 @@ impl Transcript {
         cx.defer(move |cx| {
             let _ = weak.update(cx, |t, cx| {
                 // The user took the wheel.
+                t.goes_elsewhere();
+                t.taken_by_hand();
                 t.let_go();
+                t.let_go_of_match();
                 t.scrolled_with_turn_pin();
+                t.scrolled_in_kept_room();
                 let away = t.is_away_from_end();
                 if away != t.away_from_end {
                     t.away_from_end = away;
@@ -941,7 +1041,7 @@ impl Transcript {
         if self.follows_end() {
             return false;
         }
-        self.reachable_end().is_some_and(|end| {
+        self.followed_end().is_some_and(|end| {
             let below = end - self.scroll_offset();
             turn_pin::shows_jump(self.away_from_end, self.turn_moves(), below)
         })
@@ -999,7 +1099,7 @@ impl Transcript {
         Some(
             div()
                 .absolute()
-                .bottom(px(SCROLL_BUTTON_INSET + self.composer_room.get()))
+                .bottom(px(SCROLL_BUTTON_INSET + self.dock.all.get()))
                 .left_0()
                 .right_0()
                 .flex()
@@ -1193,7 +1293,7 @@ impl Transcript {
             .w_full()
             .flex()
             .justify_center()
-            .px(px(32.))
+            .px(px(ROW_MARGIN))
             .pt(px(top))
             .pb(px(bottom))
             .child(
@@ -1641,6 +1741,7 @@ impl Transcript {
         let Some(ix) = self.keys.iter().position(|k| *k == key) else {
             return;
         };
+        self.goes_elsewhere();
         self.let_go();
         self.list.pause_following_tail();
         if self.list.bounds_for_item(ix).is_none() && ix < self.list.logical_scroll_top().item_ix {
@@ -1700,10 +1801,15 @@ impl Render for Transcript {
         self.prune(cx);
         self.refresh_find(cx);
         self.refresh_reading(cx);
+        self.step_dock();
+        // Before anything goes to the chat's end: that is above the room.
+        self.step_kept_room();
         self.step_chase(window, cx);
         self.step_turn_pin(window, cx);
         self.reveal_focused(window, cx);
         self.step_rest(window, cx);
+        self.step_coming(window, cx);
+        self.step_held_words(cx);
         let t = cx.conduit().clone();
         let l10n = cx.l10n().clone();
         let r = t.roles;
@@ -1749,6 +1855,7 @@ impl Render for Transcript {
         let scroll_button = self.scroll_button(window, cx);
         let bounds = self.bounds.clone();
         let rests = self.rest.is_some();
+        let (held, rows, inset) = (self.held.clone(), self.list.clone(), self.top_inset);
         div()
             .id("transcript")
             .role(Role::Log)
@@ -1785,10 +1892,10 @@ impl Render for Transcript {
                 } else {
                     0.
                 },
-                self.composer_room.clone(),
+                self.dock.all.clone(),
                 list(
                     self.list.clone(),
-                    cx.processor(|this, ix, _, cx| this.render_row(ix, cx)),
+                    cx.processor(|this, ix, _, cx| this.held_row(ix, cx)),
                 )
                 .size_full()
                 .pt(px(self.top_inset))
@@ -1821,7 +1928,7 @@ impl Render for Transcript {
                 // 36 above it, solid for its lower 40 % (the composer's
                 // glass then reads over the page, not over text).
                 .child({
-                    let (height, solid) = match self.composer_room.get() {
+                    let (height, solid) = match self.dock.all.get() - self.dock.notices.get() {
                         room if room > 0. => (room + COMPOSER_FADE, 0.4),
                         _ => (TOP_FADE, 0.),
                     };
@@ -1850,6 +1957,7 @@ impl Render for Transcript {
                             window.request_animation_frame();
                         }
                         bounds.set(b);
+                        Self::laid_out(&held, &rows, inset);
                     },
                     |_, _, _, _| {},
                 )
@@ -1866,13 +1974,18 @@ impl Render for Transcript {
 
 #[cfg(test)]
 mod tests {
+    mod along;
     mod ask_again;
+    mod asked_place;
     mod auto_scroll;
+    mod dock;
     mod end;
     mod follow;
+    mod held;
     mod opening;
     mod pictures;
     mod ran_out;
+    mod shorter;
     mod time_lines;
     mod turn_pin;
     use std::rc::Rc;
@@ -1907,6 +2020,7 @@ mod tests {
     fn started(id: &str) -> Event {
         Event::TurnStarted(conduit_protocol::TurnStarted {
             display_names: Default::default(),
+            queued_here: false,
             over: vec![],
             companion_ids: vec![],
             chat_id: "c1".into(),
@@ -1975,6 +2089,38 @@ mod tests {
             composer: None,
         };
         let transcript = cx.new(|cx| Transcript::new(store.clone(), host, cx));
+        (store, transcript, cx.add_empty_window(), daemon)
+    }
+
+    /// [`open_with`], with what the window hears of the chat before that is read, as in the
+    /// app: the page is there first, then the turn that runs in it is told again.
+    fn open_hearing<'a>(
+        chat: ChatResult,
+        events: &[Event],
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<ChatStore>,
+        Entity<Transcript>,
+        &'a mut VisualTestContext,
+        FakeDaemon,
+    ) {
+        // Its settings; the chat itself is opened below.
+        let (_, _, _, daemon) = open_with(vec![], cx);
+        daemon.returns::<methods::ChatsGet>(chat);
+        let rpc = daemon.rpc();
+        let subscribe: Subscribe = Rc::new(|_, _| {});
+        let store = cx.new(|cx| ChatStore::new(rpc, subscribe, "c1".into(), cx));
+        let host = RowHost {
+            store: store.downgrade(),
+            pane: RowSink::None,
+            server_id: None,
+            composer: None,
+        };
+        let transcript = cx.new(|cx| Transcript::new(store.clone(), host, cx));
+        for event in events {
+            store.update(cx, |s, cx| s.on_event(event, cx));
+        }
+        cx.run_until_parked();
         (store, transcript, cx.add_empty_window(), daemon)
     }
 
@@ -3103,6 +3249,25 @@ mod tests {
         store.update(cx, |s, cx| s.on_event(&blocks_event(id, blocks), cx));
     }
 
+    /// The next question is asked here, and `a2` is written, six paragraphs so far.
+    fn asks_next(store: &Entity<ChatStore>, daemon: &FakeDaemon, cx: &mut VisualTestContext) {
+        daemon.returns::<methods::TurnsSend>(conduit_protocol::SendTurnAccepted {
+            chat_id: "c1".into(),
+            user_message_id: "u2".into(),
+            assistant_message_id: "a2".into(),
+        });
+        store.update(cx, |s, cx| {
+            let ask = "And the sun?";
+            let turn =
+                crate::stores::chat::TurnOptions::default().into_turn(ask.into(), None, false);
+            s.send(turn, crate::stores::chat::PendingMessage::new(ask), cx)
+                .detach();
+        });
+        cx.run_until_parked();
+        store.update(cx, |s, cx| s.on_event(&started("a2"), cx));
+        stream_answer(store, "a2", 6, cx);
+    }
+
     /// The text [`stream`] sends for `lines` paragraphs.
     fn streamed_text(lines: usize) -> String {
         (1..=lines)
@@ -3379,14 +3544,10 @@ mod tests {
         let list = transcript.read_with(cx, |t, _| t.list_state().clone());
         stop_at_a_tall_answers_end(&store, &transcript, &daemon, &question, cx);
 
-        daemon.returns::<methods::ChatsGet>(chat_result(vec![
-            question,
-            answer("a1", 12, SUGGESTIONS),
-            message("u2", "user", "And the sun?"),
-            answer("a2", 6, &[]),
-        ]));
-        store.update(cx, |s, cx| s.fetch(cx));
+        asks_next(&store, &daemon, cx);
         cx.run_until_parked();
+        // The page glides after an answer that is written.
+        quick_ask_frames(&transcript, cx);
         quick_ask_frames(&transcript, cx);
         let top = f32::from(list.viewport_bounds().top());
         let bottom = top + QUICK_ASK_VIEWPORT - BOTTOM_INSET;
@@ -3569,14 +3730,10 @@ mod tests {
         let list = transcript.read_with(cx, |t, _| t.list_state().clone());
         hold_short_answer(&store, &transcript, &daemon, cx);
 
-        daemon.returns::<methods::ChatsGet>(chat_result(vec![
-            question,
-            answer("a1", 1, SUGGESTIONS),
-            message("u2", "user", "And the sun?"),
-            answer("a2", 6, &[]),
-        ]));
-        store.update(cx, |s, cx| s.fetch(cx));
+        asks_next(&store, &daemon, cx);
         cx.run_until_parked();
+        // The page glides after an answer that is written.
+        quick_ask_frames(&transcript, cx);
         quick_ask_frames(&transcript, cx);
         let top = f32::from(list.viewport_bounds().top());
         let bottom = top + QUICK_ASK_VIEWPORT - BOTTOM_INSET;
@@ -3736,14 +3893,10 @@ mod tests {
         }
         assert!(held, "the view never came to rest");
 
-        daemon.returns::<methods::ChatsGet>(chat_result(vec![
-            question,
-            answer("a1", 1, SUGGESTIONS),
-            message("u2", "user", "And the sun?"),
-            answer("a2", 6, &[]),
-        ]));
-        store.update(cx, |s, cx| s.fetch(cx));
+        asks_next(&store, &daemon, cx);
         cx.run_until_parked();
+        // The page glides after an answer that is written.
+        quick_ask_frames(&transcript, cx);
         quick_ask_frames(&transcript, cx);
         let top = f32::from(list.viewport_bounds().top());
         let bottom = top + QUICK_ASK_VIEWPORT - BOTTOM_INSET;
@@ -3947,13 +4100,7 @@ mod tests {
         let (start, _) = painted(&list, 1).expect("the answer is on screen");
         assert!(start >= top - 0.5, "start {start}, top {top}");
 
-        daemon.returns::<methods::ChatsGet>(chat_result(vec![
-            question.clone(),
-            done,
-            message("u2", "user", "And how far is the sun?"),
-            answer("a2", 8, &[]),
-        ]));
-        store.update(cx, |s, cx| s.fetch(cx));
+        asks_next(&store, &daemon, cx);
         cx.run_until_parked();
         quick_ask_frames(&transcript, cx);
         quick_ask_frames(&transcript, cx);
@@ -4059,6 +4206,7 @@ mod tests {
             s.on_event(
                 &Event::TurnStarted(conduit_protocol::TurnStarted {
                     display_names: Default::default(),
+                    queued_here: false,
                     over: vec![],
                     companion_ids: vec!["a1".into(), "b1".into()],
                     chat_id: "c1".into(),

@@ -7579,7 +7579,6 @@
   "hermesRoomRefreshFailed": "Nie można odświeżyć pokoju.",
   "hermesRoomGone": "Ten pokój nie jest już dostępny.",
   "hermesRoomNotRunning": "Hermes nie obsługuje teraz tego pokoju, więc nie może przyjmować wiadomości.",
-  "hermesRoomSendUnclear": "Hermes nie potwierdził wiadomości. Wyślij ją ponownie; nie zostanie opublikowana dwa razy.",
   "hermesRoomStoppedCount": "{count, plural, =0{Nic nie było uruchomione} =1{Zatrzymano 1 zadanie} few{Zatrzymano {count} zadania} many{Zatrzymano {count} zadań} other{Zatrzymano {count} zadania}}",
   "@hermesRoomStoppedCount": {
     "placeholders": {
@@ -7843,6 +7842,13 @@
   "chatMoveRefused": "Serwer nie przeniósł czatu „{title}”. Czat jest znów tam, gdzie był.",
   "@chatMoveRefused": {
     "description": "Notice when the server refused to move a chat to another folder: it is where it was, in a folder or in none.",
+    "placeholders": {
+      "title": {"type": "String"}
+    }
+  },
+  "chatDeleteRefused": "Serwer nie usunął czatu „{title}”. Czat jest znów wśród Twoich czatów.",
+  "@chatDeleteRefused": {
+    "description": "Notice when the server refused to delete a chat that was already taken off the list: it is in the list again. The refusal stays, so it doesn't say to try again. {title} may be cut.",
     "placeholders": {
       "title": {"type": "String"}
     }
@@ -9978,6 +9984,7 @@
     }
   },
   "hermesMcpActionFailed": "Działanie MCP w Hermes nie powiodło się.",
+  "hermesMcpNotReloaded": "Zapisano. Otwarte czaty Hermes mogą jeszcze nie mieć tej zmiany.",
   "hermesMcpKeepsValues": "Hermes przechowuje każdą wartość dla {name}.",
   "@hermesMcpKeepsValues": {
     "description": "Footer of the values a catalog MCP server {name} asks for.",

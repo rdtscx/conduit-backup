@@ -29,6 +29,149 @@ extension _AnswersElsewhere on TurnsService {
     }
   }
 
+  /// The LibreChat chats among [chatIds], which a window has just opened, whose
+  /// answer their server is still writing: this service was started again in the
+  /// middle of it, say.
+  void _followLibreChat(Iterable<String> chatIds) {
+    if (_followsAppChat || _disposed) return;
+    if (_container.read(libreChatStreamClientProvider) == null) return;
+    for (final chatId in chatIds) {
+      if (!_events.watches(chatId) || isRunning(chatId)) continue;
+      if (_lookingElsewhere.contains(chatId)) {
+        _lookAgain.add(chatId);
+      } else {
+        unawaited(_followIn(chatId, look: _lookInLibreChat));
+      }
+    }
+  }
+
+  /// Whether the LibreChat account in charge has [chatId] stored.
+  Future<bool> _isLibreChats(String chatId) async =>
+      await _container
+          .read(chatDatabaseRepositoryProvider)
+          .libreChatLocation
+          ?.database
+          .chatsDao
+          .getChat(chatId) !=
+      null;
+
+  Future<void> _lookInLibreChat(String chatId) async {
+    do {
+      _lookAgain.remove(chatId);
+      await _lookOnceInLibreChat(chatId);
+    } while (_lookAgain.contains(chatId) &&
+        !_disposed &&
+        _events.watches(chatId) &&
+        !isRunning(chatId));
+  }
+
+  Future<void> _lookOnceInLibreChat(String chatId) async {
+    // Another account can be in charge after each wait: the chat is not its.
+    final account = AccountScope.capture(_container);
+    bool over() => _disposed || !account.isCurrent || isRunning(chatId);
+    // A window listens to more than chats, and to other backends'.
+    if (!await _isLibreChats(chatId) || over()) return;
+    // Read before the wait for the server, while the account is in charge.
+    final reading = loadConversationOnce(_container, chatId)..ignore();
+    final found = await lookAtLibreChatReply(_container, chatId, reading);
+    if (over()) return;
+    final chat = await reading;
+    if (!isLibreChatConversation(chat) || over()) return;
+    switch (found) {
+      case LibreChatReplyLook.nothing:
+        return;
+      case LibreChatReplyLook.readAgain:
+        _container.invalidate(loadConversationProvider(chatId));
+        _announce(chatId);
+        return;
+      case LibreChatReplyLook.writing:
+    }
+    final session = await _sessionFor(chatId, account: account, follow: false);
+    try {
+      if (TurnsService._busy(session) || !_events.watches(chatId)) return;
+      final before = session.turn;
+      session.followsElsewhere = true;
+      await followLibreChatReplyIn(session.scope.container, chat);
+      final followed = !identical(session.turn, before);
+      if (followed) _lookAgain.remove(chatId);
+      if (session.scope.isDisposed || !account.isCurrent) return;
+      if (!TurnsService._busy(session)) session.followsElsewhere = false;
+      // It ended before it could be followed.
+      if (!followed) {
+        _container.invalidate(loadConversationProvider(chatId));
+        _announce(chatId);
+      }
+    } finally {
+      _release(session);
+    }
+  }
+
+  /// The chats among [chatIds], which a window shows, with an answer that Hermes may
+  /// still be writing for this device: the app was ended in the middle of it.
+  void _followHermes(Iterable<String> chatIds) {
+    if (_followsAppChat || _disposed) return;
+    if (_container.read(hermesApiServiceProvider) == null) return;
+    for (final chatId in chatIds) {
+      if (!_events.watches(chatId) || isRunning(chatId)) continue;
+      if (_lookingElsewhere.contains(chatId)) {
+        // What looks now may have asked too early, or look for another's answer.
+        _lookAgainInHermes.add(chatId);
+      } else {
+        unawaited(_followIn(chatId, look: _lookInHermes));
+      }
+    }
+  }
+
+  /// Looks again once there is a client, or an account's storage: a window can be
+  /// open before.
+  List<ProviderSubscription<Object?>> _followHermesOnceThere() => [
+    _container.listen<HermesBackendService?>(hermesApiServiceProvider, (_, now) {
+      if (now != null) _followHermes(_events.watchedScopes);
+    }),
+    _container.listen<AppDatabase?>(appDatabaseProvider, (_, now) {
+      if (now != null) _followHermes(_events.watchedScopes);
+    }),
+  ];
+
+  Future<void> _lookInHermes(String chatId) async {
+    final account = AccountScope.capture(_container);
+    if (!await hermesTurnIsKeptIn(_container, chatId) ||
+        _disposed ||
+        !account.isCurrent ||
+        isRunning(chatId)) {
+      return;
+    }
+    final session = await _sessionFor(chatId, account: account, follow: false);
+    try {
+      if (TurnsService._busy(session) || !_events.watches(chatId)) return;
+      session.followsElsewhere = true;
+      await hermesAnswersShownIn(session.scope.container);
+      if (session.scope.isDisposed || !account.isCurrent) return;
+      _project(session);
+      if (!TurnsService._busy(session)) session.followsElsewhere = false;
+    } finally {
+      _release(session);
+    }
+  }
+
+  /// Whether [session]'s chat shows an answer that Hermes began by itself: to a
+  /// message that waited in its queue, or another device's. The windows read the chat
+  /// for its question.
+  bool _followsHermesTurn(_ChatSession session, List<ChatMessage> messages) {
+    final chatId = session.chatId;
+    final answer = messages.lastOrNull;
+    if (chatId == null ||
+        answer == null ||
+        !answer.isStreaming ||
+        !_events.watches(chatId) ||
+        !_container.read(followedHermesAnswersProvider).containsKey(answer.id)) {
+      return false;
+    }
+    session.followsElsewhere = true;
+    _announce(chatId);
+    return true;
+  }
+
   void _endedElsewhere(_ChatSession session, _Turn turn) {
     session.followsElsewhere = false;
     if (_startedMeanwhile.remove(turn.chatId)) {
@@ -39,12 +182,15 @@ extension _AnswersElsewhere on TurnsService {
   /// Follows an answer of this account's that the server's copy of [chatId] ends
   /// with and has as not done, where no turn runs here: whatever says that one
   /// may be there leads here.
-  Future<void> _followIn(String chatId) async {
+  Future<void> _followIn(
+    String chatId, {
+    Future<void> Function(String chatId)? look,
+  }) async {
     if (!_lookingElsewhere.add(chatId)) return;
     try {
       do {
         _startedMeanwhile.remove(chatId);
-        await _lookIn(chatId);
+        await (look ?? _lookIn)(chatId);
       } while (!_disposed &&
           !isRunning(chatId) &&
           _startedMeanwhile.contains(chatId));
@@ -60,6 +206,7 @@ extension _AnswersElsewhere on TurnsService {
       );
     } finally {
       _lookingElsewhere.remove(chatId);
+      if (_lookAgainInHermes.remove(chatId)) _followHermes([chatId]);
     }
   }
 

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:checks/checks.dart';
 import 'package:conduit_core/database/mappers/chat_blob_mapper.dart';
 import 'package:conduit_core/sync/chat_merger.dart';
@@ -219,7 +221,7 @@ void main() {
     });
   });
 
-  group('an answer finished here, over an empty unfinished copy', () {
+  group('an answer finished here', () {
     // An answer this device stopped with its text, while the server holds the
     // copy it saved as the answer's task started: unfinished, with no text.
     final local = rowsFor(
@@ -279,18 +281,163 @@ void main() {
       check(answer(result).payload['done']).equals(true);
     });
 
-    test('an unfinished copy with text replaces it', () {
-      final result = pull({'content': 'The top one, or', 'done': false});
+    Map<String, dynamic> blocks(String text) => {
+      'output': [
+        {
+          'type': 'message',
+          'content': [
+            {'type': 'output_text', 'text': text},
+          ],
+        },
+      ],
+    };
 
-      check(answer(result).content).equals('The top one, or');
-      check(answer(result).payload['done']).equals(false);
-    });
+    // The words of one can be in its blocks alone, or it is a picture.
+    const picture = {
+      'files': [
+        {'type': 'image', 'url': '/api/v1/files/shelf/content'},
+      ],
+    };
+    const failed = {
+      'error': {'content': 'The model is busy.'},
+    };
+    const sources = {
+      'sources': [
+        {
+          'source': {'name': 'Shelf list'},
+        },
+      ],
+    };
+    for (final (what, holds, copy, kept)
+        in <(String, Map<String, dynamic>, Map<String, dynamic>, bool)>[
+          ('blocks', blocks('The top one'), {'done': true}, true),
+          ('blocks', blocks('The top one'), {'done': false}, true),
+          ('a picture', picture, {'done': true}, true),
+          ('a picture', picture, {'done': false}, true),
+          ('an error', failed, {'done': true}, true),
+          ('an error', failed, {'done': false}, true),
+          ('sources', sources, {'done': true}, true),
+          (
+            'an error of an end that is only guessed',
+            {
+              ...failed,
+              'metadata': {'endUnknown': true},
+            },
+            {'done': true},
+            false,
+          ),
+          ('blocks with nothing in them', blocks(''), {'done': true}, false),
+          (
+            'less in its blocks',
+            blocks('The top'),
+            {'done': false, 'more': blocks('The top one, or')},
+            false,
+          ),
+        ]) {
+      test('that is only $what ${kept ? 'is kept over' : 'gives way to'} a copy '
+          '${copy['done'] == true ? '' : 'not '}finished, without a text', () {
+        ChatRows rows(Map<String, dynamic> answer, int at) => rowsFor(
+          chatId: 'c',
+          messages: {
+            'q': {'role': 'user', 'content': 'Which shelf?'},
+            'a': {
+              'parentId': 'q',
+              'role': 'assistant',
+              'content': '',
+              ...answer,
+            },
+          },
+          currentId: 'a',
+          updatedAt: at,
+        );
+        final result = mergeChat(
+          server: rows(copy, 300),
+          local: rows({'done': true, 'more': holds}, 200),
+          base: 200,
+          chatEnvelopeDirty: false,
+          dirtyMessageIds: const {},
+        );
+        final MessageRowData(:payload) = answer(result);
+        final from = kept ? holds : copy['more'] as Map<String, dynamic>?;
+        check(payload['done']).equals(kept || copy['done'] == true);
+        check(jsonEncode(payload['output'])).equals(jsonEncode(from?['output']));
+        for (final part in ['files', 'error', 'sources']) {
+          check(jsonEncode(payload[part])).equals(jsonEncode(from?[part]));
+        }
+      });
+    }
 
-    test('a finished copy replaces it', () {
-      final result = pull({'content': 'The middle one', 'done': true});
-
-      check(answer(result).content).equals('The middle one');
-    });
+    // An unfinished copy only says how far the server was: it counts where it
+    // holds more. A finished one is the answer, as a filter or somebody left
+    // it, but for one without anything, which is what a server is left with
+    // that could not save the answer.
+    for (final (what, copy, taken) in <(String, Map<String, dynamic>, bool)>[
+      ('unfinished, longer', {'content': 'The top one, or', 'done': false}, true),
+      ('unfinished, its first half', {'content': 'The top', 'done': false}, false),
+      ('unfinished, as long', {'content': 'The top one', 'done': false}, false),
+      (
+        'unfinished, its first half in blocks',
+        {'content': '', 'done': false, 'more': blocks('The top')},
+        false,
+      ),
+      // An old chat's, whose answers say nothing of it.
+      ('shorter, not said to be unfinished', {'content': 'The top'}, true),
+      ('finished', {'content': 'The middle one', 'done': true}, true),
+      ('finished, its first half', {'content': 'The top', 'done': true}, true),
+      ('finished, empty', {'content': '', 'done': true}, false),
+      (
+        'finished, emptied by a filter or an edit',
+        {
+          'content': '',
+          'done': true,
+          'more': {'originalContent': 'The top one'},
+        },
+        true,
+      ),
+      (
+        'finished, its blocks emptied',
+        {'content': '', 'done': true, 'more': blocks('')},
+        true,
+      ),
+      (
+        'finished, a file without words',
+        {
+          'content': '',
+          'done': true,
+          'more': {
+            'files': [
+              {'type': 'image', 'url': '/api/v1/files/shelf/content'},
+            ],
+          },
+        },
+        true,
+      ),
+      (
+        'finished, with an error',
+        {
+          'content': '',
+          'done': true,
+          'more': {
+            'error': {'content': 'No such shelf.'},
+          },
+        },
+        true,
+      ),
+    ]) {
+      for (final edited in [false, true]) {
+        test('${taken ? 'gives way to' : 'is kept over'} a copy: $what'
+            '${edited ? ', in a chat changed here' : ''}', () {
+          final kept = answer(pull(copy, envelopeDirty: edited));
+          if (taken) {
+            check(kept.content).equals(copy['content'] as String);
+            check(kept.payload['done']).equals(copy['done']);
+          } else {
+            check(kept.content).equals('The top one');
+            check(kept.payload['done']).equals(true);
+          }
+        });
+      }
+    }
 
     for (final (what, more, taken) in [
       ('empty', const <String, dynamic>{}, false),
@@ -349,6 +496,7 @@ void main() {
                 'content': '',
                 'done': true,
                 'more': {
+                  'error': {'content': 'This model is not yours to ask.'},
                   'metadata': {'completionRefused': true},
                 },
               },

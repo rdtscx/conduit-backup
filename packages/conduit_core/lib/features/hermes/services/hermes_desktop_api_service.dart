@@ -82,6 +82,7 @@ part 'hermes_desktop_live_runtime.dart';
 part 'hermes_desktop_queue.dart';
 part 'hermes_desktop_raw_rest.dart';
 part 'hermes_desktop_rooms.dart';
+part 'hermes_desktop_session_runs.dart';
 part 'hermes_desktop_session_titles.dart';
 part 'hermes_desktop_session_tools.dart';
 part 'hermes_desktop_todos.dart';
@@ -641,9 +642,8 @@ bool hermesTranscriptHasNewPrompt(Set<String> baseline, Set<String> current) =>
     current.difference(baseline).isNotEmpty;
 
 /// Hermes Dashboard REST + Desktop Gateway implementation.
-///
 final class HermesDesktopApiService
-    implements HermesBackendService, HermesSessionHistoryService {
+    implements HermesSessionHistoryService, HermesSessionPrompts {
   HermesDesktopApiService({
     required this.config,
     Dio? dio,
@@ -818,6 +818,7 @@ final class HermesDesktopApiService
   final _turnStates = StreamController<HermesDesktopTurnState>.broadcast();
   final _sessionTurnStateChanges = StreamController<String>.broadcast();
   final Map<String, HermesDesktopTurnState> _sessionTurnStates = {};
+  final _runs = _SessionRuns();
   final _transcriptChanges = StreamController<String>.broadcast();
   final _unheardEnds = <String>{};
 
@@ -938,6 +939,7 @@ final class HermesDesktopApiService
           ..onCancel = subscription.cancel;
       });
 
+  @override
   HermesDesktopTurnState turnStateFor(String storedId) {
     if (!_authoritativeRunning) {
       return HermesDesktopTurnState.unsupportedGateway;
@@ -949,6 +951,7 @@ final class HermesDesktopApiService
         HermesDesktopTurnState.idle;
   }
 
+  @override
   Stream<String> get transcriptChanges => _transcriptChanges.stream;
 
   /// Asks the open chat of [storedId] to read its transcript again.
@@ -1090,6 +1093,7 @@ final class HermesDesktopApiService
   @override
   Future<List<Map<String, dynamic>>> getCurrentSessionMessages(String id) =>
       _runtimeGetSessionMessages(id, current: true);
+  @override
   Future<List<HermesPendingDesktopDecision>> pendingDecisionsForSession(
     String storedId,
   ) => _runtimePendingDecisionsForSession(storedId);
@@ -1417,6 +1421,7 @@ final class HermesDesktopApiService
     truncateBeforeRowId: truncateBeforeRowId,
     truncateSeenThroughRowId: truncateSeenThroughRowId,
   );
+  @override
   Future<void> interrupt(String storedId) => _runtimeInterrupt(storedId);
   Future<bool> steer(String storedId, String text) =>
       _runtimeSteer(storedId, text);
@@ -1440,21 +1445,16 @@ final class HermesDesktopApiService
   );
   Future<void> resolveApprovalChoice(
     String runtimeId, {
+    String? storedSessionId,
     required String approvalId,
     required String choice,
+    bool Function()? stillValid,
   }) => _runtimeResolveApprovalChoice(
     runtimeId,
+    storedSessionId: storedSessionId,
     approvalId: approvalId,
     choice: choice,
-  );
-  Future<void> resolveApprovalChoiceForSession(
-    String storedSessionId, {
-    required String approvalId,
-    required String choice,
-  }) => _runtimeResolveApprovalChoiceForSession(
-    storedSessionId,
-    approvalId: approvalId,
-    choice: choice,
+    stillValid: stillValid,
   );
   Future<void> respondToDecision({
     required String runtimeId,
@@ -1504,12 +1504,13 @@ final class HermesDesktopApiService
     unawaited(_sessionTurnStateChanges.close());
     unawaited(_transcriptChanges.close());
     unawaited(_todoChanges.close());
+    unawaited(_thinking.changes.close());
     unawaited(_workingDirectoryChanges.close());
     unawaited(_sessionTitleChanges.close());
     unawaited(_backgroundWorkHints.close());
     unawaited(_sideTaskChanges.close());
     unawaited(_queueDisconnects?.cancel());
-    unawaited(_queueChanges.close());
+    _queues.close(_queueChanges);
     unawaited(_desktopContractChanges.close());
     _eventBuffer.clear();
     _bindings.clear();

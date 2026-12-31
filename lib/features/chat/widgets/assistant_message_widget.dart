@@ -68,6 +68,7 @@ import 'spoken_sentence.dart';
 import 'package:conduit/l10n/app_localizations.dart';
 
 import 'enhanced_attachment.dart';
+import 'held_line.dart' show PressedSpot;
 
 import 'package:conduit/shared/widgets/chat_action_button.dart';
 
@@ -121,6 +122,7 @@ import '../providers/assistant_response_builder_provider.dart';
 
 import 'package:conduit_core/features/chat/views/answer_links.dart';
 import 'package:conduit_core/features/chat/views/chat_turn_render_state.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_thoughts_shown.dart';
 import 'package:conduit_core/features/hermes/services/hermes_answer_text.dart'
     show kHermesThoughtsKey, answerWithThoughts;
 import 'package:conduit_core/features/chat/views/transcript_actions.dart';
@@ -130,6 +132,7 @@ import 'package:conduit_core/services/worker_manager.dart';
 
 import 'made_artifacts.dart';
 import 'made_items.dart';
+import 'paced_answer_text.dart';
 import 'shown_terminal_files.dart';
 import 'streaming_status_widget.dart';
 
@@ -480,6 +483,7 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
     final messageChanged = !sameAnswer;
 
     if (messageChanged) {
+      comesOnScreen(another: true);
       _lastStreamingContent = null;
       _displayedContent = '';
       _displayedContentListenable.value = '';
@@ -590,6 +594,7 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
 
     return answerWithThoughts(
       stripAssistantContentPlaceholders(raw0),
+      shown: ref.read(activeHermesThoughtsShownProvider),
       chatId: ref.read(activeConversationProvider)?.id,
       model: version?.model ?? widget.message.model,
       metadata: version == null ? widget.message.metadata : null,
@@ -756,7 +761,8 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
         )
       : (widget.message as ChatMessage).mergedResponse;
 
-  void _setActiveVersionIndex(int nextIndex) {
+  void _setActiveVersionIndex(int nextIndex, {required bool pressedBelow}) {
+    AnswerVersionNotification(context, below: pressedBelow).dispatch(context);
     final raw = _resolvedMessageContent(null, nextIndex);
     _copiedTimer?.cancel();
     setState(() {
@@ -1019,7 +1025,7 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
         output,
         streaming: _uiTreatsAsStreaming,
       ),
-      answerId: widget.message.id,
+      answerId: firstShownId(ref, widget.message.id),
       text: (text, piece) => _buildEnhancedMarkdownContent(
         text,
         piece: piece,
@@ -1438,6 +1444,10 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      activeHermesThoughtsShownProvider,
+      (_, _) => _queueDisplayedContentRefresh(),
+    );
     final logoRevision = ref.watch(modelLogoCatalogRevisionProvider);
     if (_cachedAvatarLogoRevision != logoRevision) {
       _buildCachedAvatar();
@@ -1517,11 +1527,16 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
           // Every saved answer of a multi-model turn stays reachable, whether
           // or not Advanced is on: only comparison setup depends on it.
           if (_comparisonGroup case final group? when group.isComparison) ...[
-            ChatComparisonTabs(
-              group: group,
-              activeMessageId: _activeAnswerId,
-              onSelected: (answer) =>
-                  _setActiveVersionIndex(answer.versionIndex ?? -1),
+            PressedSpot(
+              below: false,
+              child: ChatComparisonTabs(
+                group: group,
+                activeMessageId: _activeAnswerId,
+                onSelected: (answer) => _setActiveVersionIndex(
+                  answer.versionIndex ?? -1,
+                  pressedBelow: false,
+                ),
+              ),
             ),
             const SizedBox(height: Spacing.sm),
           ],
@@ -1916,19 +1931,29 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
     final bodyTreatsAsStreaming = _uiTreatsAsStreaming;
 
     Widget buildDefault(BuildContext context) {
-      final markdown = StreamingMarkdownWidget(
-        content: processedContent,
+      final scopeId =
+          '${_markdownStateScopeId()}${piece > 0 ? '|$piece' : ''}';
+      final markdown = PacedAnswerText(
+        answerId: _messageId,
+        scopeId: scopeId,
+        text: processedContent,
         isStreaming: bodyTreatsAsStreaming,
-        // Tokens should appear on the frame they arrive. The surrounding body
-        // already owns the single first-content reveal; re-fading every suffix
-        // makes streaming trail the model.
-        enableStreamingTextFade: false,
-        askConduitComposerTargetId: chatComposerTextInsertionTargetId,
-        stateScopeId: '${_markdownStateScopeId()}${piece > 0 ? '|$piece' : ''}',
-        onTapLink: _markdownLinkTapCallback,
+        awaitsFollowUps:
+            widget.showFollowUps && !widget.readOnly && _resolveActiveFollowUps().isEmpty,
         keeper: answerKeeper,
-        sources: activeSources,
-        imageBuilderOverride: _markdownImageBuilder,
+        builder: (text, {required isStreaming, required fades}) =>
+            StreamingMarkdownWidget(
+          content: text,
+          isStreaming: isStreaming,
+          enableStreamingTextFade: fades,
+          askConduitComposerTargetId: chatComposerTextInsertionTargetId,
+          stateScopeId: scopeId,
+          answerId: _messageId,
+          onTapLink: _markdownLinkTapCallback,
+          keeper: answerKeeper,
+          sources: activeSources,
+          imageBuilderOverride: _markdownImageBuilder,
+        ),
       );
       return VisualizationMessageScope(
         output: output,
@@ -2329,7 +2354,7 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
     ];
     final pagerIndices = _pagerIndices();
     final versionPager = pagerIndices.length > 1
-        ? _buildVersionPager(pagerIndices)
+        ? PressedSpot(below: true, child: _buildVersionPager(pagerIndices))
         : null;
     // While an alternative is previewed (a regeneration through the pager, or
     // another model's response of a comparison through its tabs), continuing
@@ -3027,7 +3052,10 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
               : Icons.chevron_left,
           label: l10n.previousLabel,
           onTap: current > 0
-              ? () => _setActiveVersionIndex(indices[current - 1])
+              ? () => _setActiveVersionIndex(
+                  indices[current - 1],
+                  pressedBelow: true,
+                )
               : null,
         ),
         Text(
@@ -3043,7 +3071,10 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
               : Icons.chevron_right,
           label: l10n.nextLabel,
           onTap: current < indices.length - 1
-              ? () => _setActiveVersionIndex(indices[current + 1])
+              ? () => _setActiveVersionIndex(
+                  indices[current + 1],
+                  pressedBelow: true,
+                )
               : null,
         ),
       ],

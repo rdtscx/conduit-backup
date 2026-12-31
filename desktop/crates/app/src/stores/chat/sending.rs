@@ -9,11 +9,15 @@ use std::rc::Rc;
 use conduit_protocol::{ChatMessageDto, SendTurn, SendTurnAccepted, methods};
 use gpui_kit::{AsyncApp, Context, Task, WeakEntity};
 
-use super::{ChatAction, ChatStore, EarlierMessages, PendingMessage};
+use super::{ChatAction, ChatStore, EarlierMessages, PendingMessage, Row};
 use crate::stores::files::FileRef;
 use crate::stores::held_pictures;
 use crate::stores::rpc::Rpc;
 use conduit_daemon::RpcError;
+
+/// A message that isn't stored yet: when it began, the messages before it, and whether
+/// the server has earlier ones.
+pub type Unstored<'a> = (i64, &'a [ChatMessageDto], bool);
 
 /// The sends of a chat.
 #[derive(Default)]
@@ -148,11 +152,27 @@ impl ChatStore {
         &messages[..cut]
     }
 
-    /// When the question on its way was sent, the messages before it, and
-    /// whether the server has earlier ones.
-    pub fn on_its_way(&self) -> Option<(i64, &[ChatMessageDto], bool)> {
+    /// The question on its way.
+    pub fn on_its_way(&self) -> Option<Unstored<'_>> {
         let sent = self.pending_shown()?.sent_ms;
         Some((sent, self.before_pending(), self.remote_has_older))
+    }
+
+    /// The stored copy of the answer being written, where there is one: of this very answer,
+    /// not of the one it takes the place of.
+    pub fn stored_live(&self) -> Option<&ChatMessageDto> {
+        let live = self.live.as_ref()?;
+        let stored = self.messages().iter().find(|m| m.id == live.message_id)?;
+        let is_old = live.stale.as_ref().is_some_and(|old| old.is(stored));
+        (live.continued.is_some() || !is_old).then_some(stored)
+    }
+
+    /// The answer being written in another one's place, after that one.
+    pub fn written_anew(&self) -> Option<(&ChatMessageDto, Unstored<'_>)> {
+        let live = self.live.as_ref()?;
+        let at = self.replaced_at(live)?;
+        let (before, old) = (&self.messages()[..at], &self.messages()[at]);
+        Some((old, (live.began_ms, before, self.remote_has_older)))
     }
 
     /// `page` is about to join the stored messages from above: what in it is
@@ -196,6 +216,11 @@ impl ChatStore {
             .map_or(messages.len(), |last| last + 1)
     }
 
+    /// A message sent from here has not been answered for yet.
+    pub fn send_is_out(&self) -> bool {
+        self.awaiting
+    }
+
     /// `turns.send` or `turns.edit` came back: the waiting row gives way to
     /// the turn's overlay (or to nothing, if it was refused). A Stop
     /// pressed while it was on its way goes out now.
@@ -204,6 +229,72 @@ impl ChatStore {
         if std::mem::take(&mut self.stop_requested) && accepted {
             self.stop(cx);
         }
+    }
+
+    /// The answer being written, or on its way, was asked for in this window.
+    pub fn asked_here(&self) -> bool {
+        self.awaiting
+            || self.live.as_ref().is_some_and(|live| {
+                live.asked_here
+                    || live.awaiting_id
+                    || self.asked.contains(&live.message_id)
+                    || self.retried_at.contains_key(&live.message_id)
+            })
+    }
+
+    /// The row of the answer being written, or on its way.
+    pub fn answer_written(&self) -> Option<String> {
+        if !self.is_streaming() {
+            return None;
+        }
+        let writes = |row: &Row| match row {
+            Row::Stored(at) => self.messages()[*at].streaming,
+            Row::Live | Row::Waiting | Row::Pending => true,
+        };
+        let row = self.rows().iter().rev().copied().find(writes);
+        row.or(self.rows().last().copied())
+            .map(|row| self.row_key(row))
+    }
+
+    /// The message a row shows, once it has an id.
+    pub fn message_of(&self, row: Row) -> Option<String> {
+        match row {
+            Row::Pending => self.pending_shown()?.message_id.clone(),
+            Row::Waiting => None,
+            row => Some(self.message_key(row)),
+        }
+    }
+
+    /// Opened, and not read yet: an answer that is already told shows with the chat it is
+    /// in, not alone at the page's top. One asked for here shows at once, and what shows
+    /// stays.
+    pub(super) fn is_unread(&self) -> bool {
+        let asked = self.pending.is_some() || self.awaiting;
+        self.loading && self.detail.is_none() && !asked && self.rows.is_empty()
+    }
+
+    /// How much the last answer says, as it is shown.
+    pub fn last_says(&self) -> usize {
+        let stored = || self.messages().last().map_or(0, |last| last.content.len());
+        self.live
+            .as_ref()
+            .map_or_else(stored, |live| live.text.len())
+    }
+
+    /// An answer is being written, or the daemon says so of the chat: a turn runs in it, or
+    /// its server lists it as answering.
+    pub fn is_busy(&self) -> bool {
+        self.is_streaming() || (self.detail.as_ref()).is_some_and(|d| d.summary.answering)
+    }
+
+    /// The chat's last row is an answer with something in it, which isn't being written.
+    pub fn is_answered(&self) -> bool {
+        let Some(Row::Stored(at)) = self.rows().last() else {
+            return false;
+        };
+        let last = &self.messages()[*at];
+        let says = !last.content.trim().is_empty() || !last.blocks.is_empty();
+        last.role == "assistant" && !last.streaming && (says || last.error_code.is_some())
     }
 
     /// Sends a message in this chat. The message shows at once; the task

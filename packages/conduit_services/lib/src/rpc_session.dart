@@ -70,6 +70,7 @@ import 'profile_service.dart';
 import 'release_notes_rpc_service.dart';
 
 part 'rpc_session_core_services.dart';
+part 'rpc_session_hermes_rooms.dart';
 part 'rpc_session_hermes_sessions.dart';
 
 /// One connected renderer window.
@@ -206,29 +207,7 @@ class RpcSession {
 
   Future<void> _close() async {
     _events.detach(sessionId);
-    // The chats it showed are no longer on screen.
-    for (final view in _shownViews) {
-      _chats?.setShown(sessionId, ShownChat(view: view));
-    }
-    // If that was the last window, nobody is left to answer: questions
-    // still waiting take their conservative default now rather than hang
-    // the turn that asked them.
-    _uiRequests?.onWindowsChanged();
-    _handoff?.onWindowsChanged();
-    _channels?.forgetWindow(sessionId);
-    // The Hermes chats it watched are no longer shown here.
-    _hermesCards?.forgetWindow(sessionId);
-    // And the rooms it showed or listed.
-    _hermesRooms?.forgetWindow(sessionId);
-    // Its Apple engine runs nothing more; its commands are not answered.
-    _apple?.forgetWindow(sessionId);
-    // The Settings pages it had open are on no screen.
-    _settingsPages?.forgetWindow(sessionId);
-    _data?.forgetWindow(this);
-    // The import it read, passwords and all, goes with it.
-    _admin?.forgetWindow(sessionId);
-    // What its open pages still wanted to save is not sent.
-    _mcpApps?.forgetWindow(sessionId);
+    _forgetWindow();
     // What this window was recording is kept for its next launch.
     await _recordings?.closeOwnedBy(sessionId);
     await _peer.close();
@@ -273,7 +252,7 @@ class RpcSession {
             debugMessage: '${namespace.name}.* is not offered by this host',
           );
         }
-        return withTailscaleRefusals(() => handler(params));
+        return _answer(spec.name, () => handler(params));
       },
       // The window is told only the error's text; the trace stays here.
       onUnexpected: (error, stack) => DebugLogger.error(
@@ -1783,65 +1762,7 @@ class RpcSession {
       (r) => _need(_hermesCards).answer(r),
     );
 
-    // hermes.bots.*, hermes.rooms.*: Bot Mode and Group Chats.
-    _on(ConduitMethodSpecs.hermesBotsList, (_) => _need(_hermesRooms).bots());
-    _on(
-      ConduitMethodSpecs.hermesBotsAvatar,
-      (r) => _need(_hermesRooms).avatar(r.name, connection: r.connection),
-    );
-    _on(
-      ConduitMethodSpecs.hermesBotsOpen,
-      (r) =>
-          _need(_hermesRooms)
-              .openBot(r.name, _requireHermes(), connection: r.connection),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsList,
-      (_) => _need(_hermesRooms).rooms(sessionId),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsCreate,
-      (r) => _need(_hermesRooms).create(r),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsWatch,
-      (r) =>
-          _need(_hermesRooms)
-              .watch(sessionId, r.roomId, connection: r.connection),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsUnwatch,
-      (r) => _need(_hermesRooms).unwatch(sessionId, r.roomId),
-    );
-    _on(ConduitMethodSpecs.hermesRoomsUnlist, (_) {
-      _need(_hermesRooms).unlist(sessionId);
-      return const OkResult(ok: true);
-    });
-    _on(ConduitMethodSpecs.hermesRoomsSend, (r) => _need(_hermesRooms).send(r));
-    _on(
-      ConduitMethodSpecs.hermesRoomsStop,
-      (r) => _need(_hermesRooms).stop(r.roomId, connection: r.connection),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsContinue,
-      (r) => _need(_hermesRooms).continueDiscussion(r),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsAnswer,
-      (r) => _need(_hermesRooms).answer(r),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsRename,
-      (r) => _need(_hermesRooms).rename(r),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsSaveContext,
-      (r) => _need(_hermesRooms).saveContext(r),
-    );
-    _on(
-      ConduitMethodSpecs.hermesRoomsDisband,
-      (r) => _need(_hermesRooms).disband(r.roomId, connection: r.connection),
-    );
+    _registerHermesRooms();
 
     // voice.*.
     _on(ConduitMethodSpecs.voiceSettings, (_) => _requireVoice().settings());

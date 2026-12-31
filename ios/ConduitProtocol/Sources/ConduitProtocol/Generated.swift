@@ -13749,6 +13749,8 @@ public enum ChatRefusalKind: Codable, Hashable, Sendable {
   case changed
   /// Its move: it is in the folder it was in.
   case moved
+  /// Its delete: it is back.
+  case deleted
   /// Any change: the server no longer has it.
   case gone
   /// A value this build does not know, from a newer core, kept as it came.
@@ -13758,6 +13760,7 @@ public enum ChatRefusalKind: Codable, Hashable, Sendable {
     switch rawValue {
     case "changed": self = .changed
     case "moved": self = .moved
+    case "deleted": self = .deleted
     case "gone": self = .gone
     default: self = .unknown(rawValue)
     }
@@ -13768,6 +13771,7 @@ public enum ChatRefusalKind: Codable, Hashable, Sendable {
     switch self {
     case .changed: return "changed"
     case .moved: return "moved"
+    case .deleted: return "deleted"
     case .gone: return "gone"
     case .unknown(let raw): return raw
     }
@@ -18113,11 +18117,13 @@ public struct ComposerOptions: Codable, Equatable, Sendable {
   public var notes: Bool
   /// `@` lists the server's users and channels besides the models.
   public var mentions: Bool
-  /// The selected model is Hermes on a Desktop Gateway: a message typed
-  /// while it answers goes to the running turn (`turns.steer`).
+  /// The selected model is Hermes on a Desktop Gateway, in a new chat or a
+  /// Hermes session's own: a message typed while it answers goes to the
+  /// running turn (`turns.steer`). In an Open WebUI chat it is queued.
   public var steer: Bool
   /// The gateway can also redirect a running turn (`turns.steer` with
-  /// `redirect`): a Desktop Gateway of contract 4 or later.
+  /// `redirect`): where [steer] is, on a Desktop Gateway of contract 4 or
+  /// later.
   public var redirect: Bool
   /// `@` completes the gateway's paths and references
   /// (`hermes.completePath`) instead of naming a model.
@@ -29214,46 +29220,43 @@ public struct HermesRoomMessage: Codable, Equatable, Sendable {
   }
 }
 
-/// Reply to `hermes.rooms.send`.
-///
-/// Sent: Hermes has the words (the field clears). Otherwise the words stay
-/// in the field: refused before Hermes posted anything (with Hermes's
-/// [detail] when it gave one), or unclear -- Hermes may have them, and
-/// sending again posts them at most once (the room's view keeps
-/// [HermesRoomView.unsentText] until its log settles it).
-public struct HermesRoomSendResult: Codable, Equatable, Sendable {
-  public var sent: Bool
-  public var refused: Bool
-  public var detail: String?
+/// Params for `hermes.rooms.sendAgain` and `hermes.rooms.dropUnsent`.
+public struct HermesRoomUnsentRef: Codable, Equatable, Sendable {
+  public var roomId: String
+  /// The message's row ([HermesRoomItemDto.key]).
+  public var key: String
+  /// The Hermes connection this was asked under (`HermesChanged.connection`):
+  /// refused (`sessionExpired`) once another connection is in use.
+  public var connection: String?
 
   public init(
-    sent: Bool = false,
-    refused: Bool = false,
-    detail: String? = nil
+    roomId: String,
+    key: String,
+    connection: String? = nil
   ) {
-    self.sent = sent
-    self.refused = refused
-    self.detail = detail
+    self.roomId = roomId
+    self.key = key
+    self.connection = connection
   }
 
   private enum CodingKeys: String, CodingKey {
-    case sent
-    case refused
-    case detail
+    case roomId
+    case key
+    case connection
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.sent = try container.decodeIfPresent(Bool.self, forKey: .sent) ?? false
-    self.refused = try container.decodeIfPresent(Bool.self, forKey: .refused) ?? false
-    self.detail = try container.decodeIfPresent(String.self, forKey: .detail)
+    self.roomId = try container.decode(String.self, forKey: .roomId)
+    self.key = try container.decode(String.self, forKey: .key)
+    self.connection = try container.decodeIfPresent(String.self, forKey: .connection)
   }
 
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encode(self.sent, forKey: .sent)
-    try container.encode(self.refused, forKey: .refused)
-    try container.encodeIfPresent(self.detail, forKey: .detail)
+    try container.encode(self.roomId, forKey: .roomId)
+    try container.encode(self.key, forKey: .key)
+    try container.encodeIfPresent(self.connection, forKey: .connection)
   }
 }
 
@@ -29420,6 +29423,43 @@ public enum HermesRoomItemKind: Codable, Hashable, Sendable {
   }
 }
 
+/// What became of a message written here that Hermes doesn't have.
+public enum HermesRoomSendState: Codable, Hashable, Sendable {
+  /// On its way.
+  case sending
+  /// Not sent: it waits for `hermes.rooms.sendAgain` or
+  /// `hermes.rooms.dropUnsent`.
+  case failed
+  /// A value this build does not know, from a newer core, kept as it came.
+  case unknown(String)
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "sending": self = .sending
+    case "failed": self = .failed
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  /// The value as it goes on the wire.
+  public var rawValue: String {
+    switch self {
+    case .sending: return "sending"
+    case .failed: return "failed"
+    case .unknown(let raw): return raw
+    }
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
 /// What a notice line says.
 public enum HermesRoomNoticeKind: Codable, Hashable, Sendable {
   case turnFailed
@@ -29548,10 +29588,13 @@ public struct HermesRoomItemDto: Codable, Equatable, Sendable {
   /// `message`: the same author wrote the row before (no name or face).
   public var continued: Bool
   public var createdAtMs: Int?
+  /// `message`: null once Hermes has it.
+  public var send: HermesRoomSendState?
   /// `notice`.
   public var notice: HermesRoomNoticeKind?
-  /// `notice`: the bot it is about, by name; and Hermes's reason.
+  /// `notice`: the bot it is about, by name.
   public var memberName: String?
+  /// Hermes's reason for a `notice`, or for a `message` that isn't sent.
   public var detail: String?
   /// `route`.
   public var route: HermesRoomRouteKind?
@@ -29574,6 +29617,7 @@ public struct HermesRoomItemDto: Codable, Equatable, Sendable {
     text: String = "",
     continued: Bool = false,
     createdAtMs: Int? = nil,
+    send: HermesRoomSendState? = nil,
     notice: HermesRoomNoticeKind? = nil,
     memberName: String? = nil,
     detail: String? = nil,
@@ -29594,6 +29638,7 @@ public struct HermesRoomItemDto: Codable, Equatable, Sendable {
     self.text = text
     self.continued = continued
     self.createdAtMs = createdAtMs
+    self.send = send
     self.notice = notice
     self.memberName = memberName
     self.detail = detail
@@ -29616,6 +29661,7 @@ public struct HermesRoomItemDto: Codable, Equatable, Sendable {
     case text
     case continued
     case createdAtMs
+    case send
     case notice
     case memberName
     case detail
@@ -29639,6 +29685,7 @@ public struct HermesRoomItemDto: Codable, Equatable, Sendable {
     self.text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
     self.continued = try container.decodeIfPresent(Bool.self, forKey: .continued) ?? false
     self.createdAtMs = try container.decodeIfPresent(Int.self, forKey: .createdAtMs)
+    self.send = try container.decodeIfPresent(HermesRoomSendState.self, forKey: .send)
     self.notice = try container.decodeIfPresent(HermesRoomNoticeKind.self, forKey: .notice)
     self.memberName = try container.decodeIfPresent(String.self, forKey: .memberName)
     self.detail = try container.decodeIfPresent(String.self, forKey: .detail)
@@ -29662,6 +29709,7 @@ public struct HermesRoomItemDto: Codable, Equatable, Sendable {
     try container.encode(self.text, forKey: .text)
     try container.encode(self.continued, forKey: .continued)
     try container.encodeIfPresent(self.createdAtMs, forKey: .createdAtMs)
+    try container.encodeIfPresent(self.send, forKey: .send)
     try container.encodeIfPresent(self.notice, forKey: .notice)
     try container.encodeIfPresent(self.memberName, forKey: .memberName)
     try container.encodeIfPresent(self.detail, forKey: .detail)
@@ -29860,10 +29908,6 @@ public struct HermesRoomView: Codable, Equatable, Sendable {
   public var running: Bool
   /// Its bots are at work: Stop applies.
   public var working: Bool
-  public var sending: Bool
-  /// Words Hermes may or may not have; sending them again posts them at
-  /// most once.
-  public var unsentText: String?
   /// Who-answers modes Hermes offers (none: Hermes cannot choose).
   public var routingModes: [HermesRoomRouting]
   public var items: [HermesRoomItemDto]
@@ -29881,8 +29925,6 @@ public struct HermesRoomView: Codable, Equatable, Sendable {
     readFailed: Bool = false,
     running: Bool = false,
     working: Bool = false,
-    sending: Bool = false,
-    unsentText: String? = nil,
     routingModes: [HermesRoomRouting] = [],
     items: [HermesRoomItemDto] = [],
     members: [HermesRoomMemberStatusDto] = [],
@@ -29897,8 +29939,6 @@ public struct HermesRoomView: Codable, Equatable, Sendable {
     self.readFailed = readFailed
     self.running = running
     self.working = working
-    self.sending = sending
-    self.unsentText = unsentText
     self.routingModes = routingModes
     self.items = items
     self.members = members
@@ -29915,8 +29955,6 @@ public struct HermesRoomView: Codable, Equatable, Sendable {
     case readFailed
     case running
     case working
-    case sending
-    case unsentText
     case routingModes
     case items
     case members
@@ -29934,8 +29972,6 @@ public struct HermesRoomView: Codable, Equatable, Sendable {
     self.readFailed = try container.decodeIfPresent(Bool.self, forKey: .readFailed) ?? false
     self.running = try container.decodeIfPresent(Bool.self, forKey: .running) ?? false
     self.working = try container.decodeIfPresent(Bool.self, forKey: .working) ?? false
-    self.sending = try container.decodeIfPresent(Bool.self, forKey: .sending) ?? false
-    self.unsentText = try container.decodeIfPresent(String.self, forKey: .unsentText)
     self.routingModes = try container.decodeIfPresent([HermesRoomRouting].self, forKey: .routingModes) ?? []
     self.items = try container.decodeIfPresent([HermesRoomItemDto].self, forKey: .items) ?? []
     self.members = try container.decodeIfPresent([HermesRoomMemberStatusDto].self, forKey: .members) ?? []
@@ -29953,8 +29989,6 @@ public struct HermesRoomView: Codable, Equatable, Sendable {
     try container.encode(self.readFailed, forKey: .readFailed)
     try container.encode(self.running, forKey: .running)
     try container.encode(self.working, forKey: .working)
-    try container.encode(self.sending, forKey: .sending)
-    try container.encodeIfPresent(self.unsentText, forKey: .unsentText)
     try container.encode(self.routingModes, forKey: .routingModes)
     try container.encode(self.items, forKey: .items)
     try container.encode(self.members, forKey: .members)
@@ -39341,8 +39375,10 @@ public struct DraftSave: Codable, Equatable, Sendable {
   public var items: [DraftItemDto]?
   /// The id of the model that somebody picked for this new chat, by hand, by a
   /// handoff or a link; empty where nobody did, on whatever model it stands.
-  /// Null for one that came with the draft and is not offered now
-  /// ([DraftModelDto.state]): sent as an id, it is picked anew.
+  /// Without [text] and [items] it is picked now: the one listed under that id.
+  /// With them it only goes along: one the draft has under that id already stays
+  /// the one it was, also while another service lists the id. Null leaves the
+  /// draft's as it is, as for words for two models that met.
   public var model: String?
   /// The account that had the chats as it was written, of either server:
   /// refused (`auth.sessionExpired`) once another one has them.
@@ -39978,8 +40014,8 @@ public struct QueueState: Codable, Equatable, Sendable {
   /// batch with nothing to stop: `queue.retry` is the way then.
   public var sendNowOffered: Bool
   /// A message typed now would be queued rather than sent: an answer is
-  /// running in a chat that takes queued turns, on every backend but a
-  /// Hermes Desktop Gateway ([hermes]).
+  /// running in a chat that takes queued turns. That is every chat but a
+  /// Hermes session's own on a Desktop Gateway ([hermes]).
   public var offer: Bool
   /// A reply is being written in the chat: one streaming, or a Hermes
   /// Desktop turn the gateway runs (a recovered one too). With [stop],
@@ -48585,6 +48621,9 @@ public struct TurnStarted: Codable, Equatable, Sendable {
   /// The name each of its answers shows, by id, as
   /// `AnswerPresentationDto.displayName`: once stored, it is the same.
   public var displayNames: [String: String]
+  /// A message queued here (Hermes's Send Next), whose turn Hermes began by itself:
+  /// a page shows it as one that is sent. False for another device's.
+  public var queuedHere: Bool
 
   public init(
     chatId: String,
@@ -48592,7 +48631,8 @@ public struct TurnStarted: Codable, Equatable, Sendable {
     model: String,
     companionIds: [String] = [],
     over: [String] = [],
-    displayNames: [String: String] = [:]
+    displayNames: [String: String] = [:],
+    queuedHere: Bool = false
   ) {
     self.chatId = chatId
     self.messageId = messageId
@@ -48600,6 +48640,7 @@ public struct TurnStarted: Codable, Equatable, Sendable {
     self.companionIds = companionIds
     self.over = over
     self.displayNames = displayNames
+    self.queuedHere = queuedHere
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -48609,6 +48650,7 @@ public struct TurnStarted: Codable, Equatable, Sendable {
     case companionIds
     case over
     case displayNames
+    case queuedHere
   }
 
   public init(from decoder: Decoder) throws {
@@ -48619,6 +48661,7 @@ public struct TurnStarted: Codable, Equatable, Sendable {
     self.companionIds = try container.decodeIfPresent([String].self, forKey: .companionIds) ?? []
     self.over = try container.decodeIfPresent([String].self, forKey: .over) ?? []
     self.displayNames = try container.decodeIfPresent([String: String].self, forKey: .displayNames) ?? [:]
+    self.queuedHere = try container.decodeIfPresent(Bool.self, forKey: .queuedHere) ?? false
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -48629,6 +48672,7 @@ public struct TurnStarted: Codable, Equatable, Sendable {
     try container.encode(self.companionIds, forKey: .companionIds)
     try container.encode(self.over, forKey: .over)
     try container.encode(self.displayNames, forKey: .displayNames)
+    try container.encode(self.queuedHere, forKey: .queuedHere)
   }
 }
 
@@ -57935,13 +57979,33 @@ public enum Methods {
     public typealias Result = ConduitProtocol.OkResult
   }
 
-  /// Posts a message in a room.
+  /// Posts a message in a room: answered once it stands there
+  /// ([HermesRoomItemDto.send]), before Hermes has it.
   ///
-  /// `hermes.rooms.send`: HermesRoomMessage -> HermesRoomSendResult.
+  /// `hermes.rooms.send`: HermesRoomMessage -> OkResult.
   public enum HermesRoomsSend: ConduitMethod {
     public static let name = "hermes.rooms.send"
     public typealias Params = ConduitProtocol.HermesRoomMessage
-    public typealias Result = ConduitProtocol.HermesRoomSendResult
+    public typealias Result = ConduitProtocol.OkResult
+  }
+
+  /// Sends a message that wasn't sent once more, at the room's end. Hermes
+  /// posts it once, though it had it already.
+  ///
+  /// `hermes.rooms.sendAgain`: HermesRoomUnsentRef -> OkResult.
+  public enum HermesRoomsSendAgain: ConduitMethod {
+    public static let name = "hermes.rooms.sendAgain"
+    public typealias Params = ConduitProtocol.HermesRoomUnsentRef
+    public typealias Result = ConduitProtocol.OkResult
+  }
+
+  /// Lets go of a message that wasn't sent.
+  ///
+  /// `hermes.rooms.dropUnsent`: HermesRoomUnsentRef -> OkResult.
+  public enum HermesRoomsDropUnsent: ConduitMethod {
+    public static let name = "hermes.rooms.dropUnsent"
+    public typealias Params = ConduitProtocol.HermesRoomUnsentRef
+    public typealias Result = ConduitProtocol.OkResult
   }
 
   /// Stops the room's work.
@@ -58939,7 +59003,9 @@ public let methodSpecs: [MethodSpec] = [
   MethodSpec(name: "hermes.rooms.watch", params: "HermesRoomRef", result: "HermesRoomView"),
   MethodSpec(name: "hermes.rooms.unwatch", params: "HermesRoomRef", result: "OkResult"),
   MethodSpec(name: "hermes.rooms.unlist", params: nil, result: "OkResult"),
-  MethodSpec(name: "hermes.rooms.send", params: "HermesRoomMessage", result: "HermesRoomSendResult"),
+  MethodSpec(name: "hermes.rooms.send", params: "HermesRoomMessage", result: "OkResult"),
+  MethodSpec(name: "hermes.rooms.sendAgain", params: "HermesRoomUnsentRef", result: "OkResult"),
+  MethodSpec(name: "hermes.rooms.dropUnsent", params: "HermesRoomUnsentRef", result: "OkResult"),
   MethodSpec(name: "hermes.rooms.stop", params: "HermesRoomRef", result: "HermesRoomStopped"),
   MethodSpec(name: "hermes.rooms.continue", params: "HermesRoomContinue", result: "OkResult"),
   MethodSpec(name: "hermes.rooms.answer", params: "HermesRoomAnswer", result: "OkResult"),
@@ -60217,8 +60283,8 @@ public enum Conformance {
     "HermesRoomMessage",
     "HermesRoomRef",
     "HermesRoomRename",
-    "HermesRoomSendResult",
     "HermesRoomStopped",
+    "HermesRoomUnsentRef",
     "HermesRoomView",
     "HermesRooms",
     "HermesSessionDto",
@@ -61121,8 +61187,8 @@ public enum Conformance {
     case "HermesRoomMessage": return try json.roundTrip(HermesRoomMessage.self)
     case "HermesRoomRef": return try json.roundTrip(HermesRoomRef.self)
     case "HermesRoomRename": return try json.roundTrip(HermesRoomRename.self)
-    case "HermesRoomSendResult": return try json.roundTrip(HermesRoomSendResult.self)
     case "HermesRoomStopped": return try json.roundTrip(HermesRoomStopped.self)
+    case "HermesRoomUnsentRef": return try json.roundTrip(HermesRoomUnsentRef.self)
     case "HermesRoomView": return try json.roundTrip(HermesRoomView.self)
     case "HermesRooms": return try json.roundTrip(HermesRooms.self)
     case "HermesSessionDto": return try json.roundTrip(HermesSessionDto.self)
@@ -62032,15 +62098,15 @@ let wireEntries: [UInt64] = [
   0x1ae4356d6e5d, // dto HermesRoomContinue
   0x506fca42bba0, // dto HermesRoomCreate
   0xf5cc6d0b95f7, // dto HermesRoomDto
-  0x8c63ea61e317, // dto HermesRoomItemDto
+  0x40f55ac960ca, // dto HermesRoomItemDto
   0x549de5019d92, // dto HermesRoomMemberDto
   0xc8e865ac2e77, // dto HermesRoomMemberStatusDto
   0xed9898bbce85, // dto HermesRoomMessage
   0xce127845362a, // dto HermesRoomRef
   0xe0bb909f8c8f, // dto HermesRoomRename
-  0x860de7609902, // dto HermesRoomSendResult
   0x0d1ad8850859, // dto HermesRoomStopped
-  0x68fca178fd5b, // dto HermesRoomView
+  0xf4ea6648dfa7, // dto HermesRoomUnsentRef
+  0xb1733fb075e3, // dto HermesRoomView
   0x58dddf87a30e, // dto HermesRooms
   0x80b2502516e1, // dto HermesSessionDto
   0x7a13e1d2801e, // dto HermesSessionRef
@@ -62385,7 +62451,7 @@ let wireEntries: [UInt64] = [
   0x844025287f40, // dto TurnFailed
   0x5f146770049f, // dto TurnFeedback
   0xb1e2f0b69620, // dto TurnFinished
-  0xc20aba6eb1e3, // dto TurnStarted
+  0xad73742c4077, // dto TurnStarted
   0x9d7cca53db1e, // dto TwoStepChallenge
   0x66e65b3e4c8d, // dto TwoStepCode
   0x95436e0b0e2c, // dto TwoStepResetToken
@@ -62529,7 +62595,7 @@ let wireEntries: [UInt64] = [
   0x9e46906c0e97, // enum ChatElicitationFormat
   0xe3f26cfcf37c, // enum ChatExportFormat
   0x09dc6a41be91, // enum ChatPromptKind
-  0xfba2106c512d, // enum ChatRefusalKind
+  0x5352c41e535c, // enum ChatRefusalKind
   0x8141bb0fc8d0, // enum ChatSettingError
   0x06251c8a3824, // enum ChatSettingKind
   0xa9817153a761, // enum ChatSettingMode
@@ -62560,6 +62626,7 @@ let wireEntries: [UInt64] = [
   0xa4075a116c56, // enum HermesRoomNoticeKind
   0x93a901c3e008, // enum HermesRoomRouteKind
   0x61ee8ec8067d, // enum HermesRoomRouting
+  0xa2f1e29a4acf, // enum HermesRoomSendState
   0x8bb580ecacac, // enum HermesSearchTitlesOnly
   0x5dc8a3e75355, // enum HermesSettingOutcome
   0x6cc1d754a01e, // enum HermesSettingReason
@@ -62972,10 +63039,12 @@ let wireEntries: [UInt64] = [
   0x622b10b6e163, // method hermes.rooms.continue
   0x1c5d584e9fb1, // method hermes.rooms.create
   0x5afb8096d0e5, // method hermes.rooms.disband
+  0x2ddc3f37c77c, // method hermes.rooms.dropUnsent
   0xf1e6650e70c0, // method hermes.rooms.list
   0xdafa634fc8ce, // method hermes.rooms.rename
   0xa318ef50b722, // method hermes.rooms.saveContext
-  0xdd4e592d7a92, // method hermes.rooms.send
+  0xf39f0a830e0c, // method hermes.rooms.send
+  0xf61e28659288, // method hermes.rooms.sendAgain
   0x383fa84f7ae0, // method hermes.rooms.stop
   0x70388c4209ca, // method hermes.rooms.unlist
   0x8bf4e0923e76, // method hermes.rooms.unwatch
@@ -63657,10 +63726,12 @@ let wireEntries: [UInt64] = [
   0x50fc5d2f2457, // name ConduitMethods.hermesRoomsContinue
   0x5cf92638b009, // name ConduitMethods.hermesRoomsCreate
   0x9e5a1bf7fdc1, // name ConduitMethods.hermesRoomsDisband
+  0xec6a5270c86d, // name ConduitMethods.hermesRoomsDropUnsent
   0xa5a82a2816bf, // name ConduitMethods.hermesRoomsList
   0x529d67b9ed24, // name ConduitMethods.hermesRoomsRename
   0xeaeb56bed1be, // name ConduitMethods.hermesRoomsSaveContext
   0x193615bd8b32, // name ConduitMethods.hermesRoomsSend
+  0x530544bec548, // name ConduitMethods.hermesRoomsSendAgain
   0x9b04c604d23b, // name ConduitMethods.hermesRoomsStop
   0x849058d1eca2, // name ConduitMethods.hermesRoomsUnlist
   0x0f54b6453d19, // name ConduitMethods.hermesRoomsUnwatch

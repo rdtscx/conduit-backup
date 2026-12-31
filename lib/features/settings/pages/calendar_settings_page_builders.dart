@@ -335,6 +335,7 @@ buildCalendarEventPage(
   final page = NativeSheetDetailConfig(
     id: pageId,
     title: l10n.calendarEventDetailTitle,
+    announcement: error,
     sections: [
       if (error != null)
         NativeSheetSectionConfig(items: [_warning('$pageId-error', error)]),
@@ -425,8 +426,7 @@ buildCalendarEventPage(
               sfSymbol: 'envelope.open',
               kind: NativeSheetItemKind.segment,
               value: answered ? answer.name : '',
-              pending: state.responding ? true : null,
-              disabled: busy,
+              disabled: !state.canReply,
               options: [
                 for (final status in calendarRsvpChoices)
                   NativeSheetOptionConfig(
@@ -461,7 +461,6 @@ buildCalendarEventPage(
               sfSymbol: 'trash',
               destructive: true,
               showsDisclosure: false,
-              pending: state.deleting ? true : null,
               disabled: busy,
               confirmMessage: shown.isRecurring
                   ? l10n.calendarEventDeleteSeriesConfirm(title)
@@ -622,6 +621,7 @@ buildCalendarEditorPage(AppLocalizations l10n, CalendarEditorState state) {
     discardPrompt: nativeDiscardPrompt(l10n),
     busy: state.saving,
     edited: state.dirty,
+    announcement: state.error,
     sections: [
       if (state.error != null || shownIssues.isNotEmpty)
         NativeSheetSectionConfig(
@@ -875,13 +875,11 @@ NativeSheetDetailConfig buildCalendarPeoplePage(
 class CalendarCalendarsState {
   const CalendarCalendarsState({
     this.data,
-    this.busy = false,
     this.error,
     this.failure,
   });
 
   final CalendarAgendaData? data;
-  final bool busy;
   final String? error;
 
   /// Why the agenda, and with it the calendars, could not be read.
@@ -946,6 +944,7 @@ buildCalendarCalendarsPage(
     page: NativeSheetDetailConfig(
       id: pageId,
       title: l10n.calendarCalendarsTitle,
+      announcement: state.error,
       sections: [
         if (state.error case final error?)
           NativeSheetSectionConfig(items: [_warning('$pageId-error', error)]),
@@ -961,7 +960,6 @@ buildCalendarCalendarsPage(
                 access,
                 filterable: filterable,
                 shown: visible.contains(calendar.id),
-                busy: state.busy,
               ),
           ],
         ),
@@ -972,7 +970,6 @@ buildCalendarCalendarsPage(
               title: l10n.calendarNewCalendar,
               sfSymbol: 'plus.circle',
               accent: true,
-              disabled: state.busy,
             ),
           ],
         ),
@@ -990,7 +987,6 @@ NativeSheetItemConfig _calendarRow(
   CalendarAccess? access, {
   required bool filterable,
   required bool shown,
-  required bool busy,
 }) {
   final badges = _badges(l10n, calendar, access);
   // Only the account's own calendars can be its default; another owner's
@@ -1013,7 +1009,6 @@ NativeSheetItemConfig _calendarRow(
     checked: filterable && shown,
     // The last calendar shown stays shown: tapping it does nothing (see
     // the module), while its menu, Make Default, stays reachable.
-    disabled: busy,
     rowActions: [
       if (canMakeDefault)
         NativeSheetRowAction(
@@ -1062,6 +1057,7 @@ NativeSheetDetailConfig buildCalendarNewPage(
     discardPrompt: nativeDiscardPrompt(l10n),
     busy: state.creating,
     edited: state.dirty,
+    announcement: state.error,
     items: [
       if (state.error case final error?) _warning('$pageId-error', error),
       if (state.nameMissing && state.name.trim().isEmpty)
