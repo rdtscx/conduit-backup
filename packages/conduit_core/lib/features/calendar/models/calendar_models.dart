@@ -300,11 +300,90 @@ class CalendarEventModel extends CalendarAgendaItem {
 
   bool get isRecurring => (rrule ?? '').trim().isNotEmpty;
 
+  /// Whether the server would store the same for [other]: two events that somebody
+  /// made alike are like each other, too.
+  bool isLike(CalendarEventModel other) =>
+      calendarId == other.calendarId &&
+      userId == other.userId &&
+      title == other.title &&
+      startAtNs == other.startAtNs &&
+      endAtNs == other.endAtNs &&
+      allDay == other.allDay &&
+      (rrule ?? '') == (other.rrule ?? '');
+
+  /// This event, or this occurrence of it, by [id].
+  CalendarEventModel named(String id) => CalendarEventModel(
+    id: id,
+    calendarId: calendarId,
+    userId: userId,
+    title: title,
+    startAtNs: startAtNs,
+    description: description,
+    endAtNs: endAtNs,
+    allDay: allDay,
+    rrule: rrule,
+    color: color,
+    location: location,
+    data: data,
+    meta: meta,
+    isCancelled: isCancelled,
+    attendees: attendees,
+    createdAtNs: createdAtNs,
+    updatedAtNs: updatedAtNs,
+    instanceId: instanceId?.replaceFirst(this.id, id),
+    organizerName: organizerName,
+  );
+
   CalendarAttendee? attendeeFor(String userId) {
     for (final attendee in attendees) {
       if (attendee.userId == userId) return attendee;
     }
     return null;
+  }
+
+  /// As [update] leaves it. An occurrence of a [series] keeps its times: where the
+  /// series goes is the server's to say, also once its repeat was taken away here.
+  CalendarEventModel changedBy(
+    CalendarEventUpdate update, {
+    required bool series,
+  }) {
+    final fields = update.fields;
+    T now<T>(String key, T kept) =>
+        fields.containsKey(key) ? fields[key] as T : kept;
+    final moves = !series;
+    return CalendarEventModel(
+      id: id,
+      calendarId: now('calendar_id', calendarId),
+      userId: userId,
+      title: now('title', title),
+      startAtNs: moves ? now('start_at', startAtNs) : startAtNs,
+      description: now('description', description),
+      endAtNs: moves ? now('end_at', endAtNs) : endAtNs,
+      allDay: moves ? now('all_day', allDay) : allDay,
+      rrule: now('rrule', rrule),
+      color: color,
+      location: now('location', location),
+      data: data,
+      meta: meta,
+      isCancelled: isCancelled,
+      attendees: switch (fields['attendees']) {
+        final List<dynamic> people => [
+          for (final Map<dynamic, dynamic> person in people)
+            attendeeFor('${person['user_id']}') ??
+                CalendarAttendee(
+                  id: '',
+                  eventId: id,
+                  userId: '${person['user_id']}',
+                  status: CalendarRsvp.pending.wire,
+                ),
+        ],
+        _ => attendees,
+      },
+      createdAtNs: createdAtNs,
+      updatedAtNs: updatedAtNs,
+      instanceId: instanceId,
+      organizerName: organizerName,
+    );
   }
 
   static CalendarEventModel? tryFromJson(Map<String, dynamic> json) {
@@ -501,6 +580,36 @@ class CalendarEventForm {
   /// `{user_id, meta?}` rows. The server starts every one as pending: an
   /// organizer cannot set anyone's answer, so no status is ever sent.
   final List<Map<String, dynamic>>? attendees;
+
+  /// The event the server makes of this for [userId], by [id]. Of a series, the day
+  /// it starts on.
+  CalendarEventModel asEvent(String id, {required String userId}) =>
+      CalendarEventModel(
+        id: id,
+        calendarId: calendarId,
+        userId: userId,
+        title: title,
+        startAtNs: startAtNs,
+        description: description,
+        endAtNs: endAtNs,
+        allDay: allDay,
+        rrule: rrule,
+        color: color,
+        location: location,
+        data: data,
+        meta: meta,
+        attendees: [
+          for (final person in attendees ?? const <Map<String, dynamic>>[])
+            CalendarAttendee(
+              id: '',
+              eventId: id,
+              userId: '${person['user_id']}',
+              status: CalendarRsvp.pending.wire,
+              meta: person['meta'] as Map<String, dynamic>?,
+            ),
+        ],
+        instanceId: rrule == null ? null : '${id}_$startAtNs',
+      );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'calendar_id': calendarId,

@@ -11,7 +11,9 @@ import 'package:conduit_core/features/chat/composer/sent_messages.dart';
 import 'package:conduit_core/features/chat/services/chat_message_actions.dart';
 import 'package:conduit_core/features/chat/services/historical_message_regeneration.dart'
     show regenerateHistoricalMessageById;
+import 'package:conduit_core/features/hermes/controllers/hermes_busy_turn_controller.dart';
 import 'package:conduit_core/features/hermes/models/hermes_capabilities.dart';
+import 'package:conduit_core/features/hermes/models/hermes_chat_input.dart';
 import 'package:conduit_core/features/hermes/models/hermes_config.dart';
 import 'package:conduit_core/features/hermes/models/hermes_model.dart';
 import 'package:conduit_core/features/hermes/models/hermes_run_event.dart';
@@ -19,12 +21,15 @@ import 'package:conduit_core/features/hermes/providers/hermes_gone_drafts.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/features/hermes/services/hermes_api_service.dart';
 import 'package:conduit_core/features/hermes/services/hermes_backend_service.dart';
+import 'package:conduit_core/features/hermes/services/hermes_copied_history_store.dart';
 import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart';
 import 'package:conduit_core/features/hermes/services/hermes_desktop_transport.dart';
+import 'package:conduit_core/features/hermes/services/hermes_local_document_trust_store.dart';
 import 'package:conduit_core/features/hermes/services/hermes_message_mapper.dart'
     show hermesMessagesToChatMessages;
 import 'package:conduit_core/features/hermes/services/hermes_run_transport.dart'
     show kHermesResponsesMode;
+import 'package:conduit_core/features/hermes/services/hermes_session_open.dart';
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
 import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/models/conversation.dart';
@@ -45,427 +50,12 @@ import 'package:test/test.dart';
 
 import 'support/edit_gateway.dart';
 
-/// Hermes's gateway as it is while a turn runs: it takes no cut then, and one that is
-/// stopped runs until [unwinds], which stores what was said of it.
-class _Hermes {
-  _Hermes({required bool authority})
-    : gateway = EditGateway(authority: authority),
-      stored = StoredTranscript([
-        {'id': 11, 'role': 'user', 'content': 'Snacks?'},
-        {'id': 12, 'role': 'assistant', 'content': 'Rolls.'},
-        {'id': 13, 'role': 'user', 'content': 'Drinks?'},
-        {'id': 14, 'role': 'assistant', 'content': 'Lemonade.'},
-      ]) {
-    gateway.handler = _answer;
-  }
-
-  final EditGateway gateway;
-  final StoredTranscript stored;
-  bool running = false;
-  bool refusesCuts = false;
-
-  /// Refuses a prompt, after its cut where that is an edit of its own.
-  bool refusesPrompts = false;
-
-  /// The request that its socket is cut at, before it is heard.
-  String? leavesAt;
-  bool historyStays = true;
-  void Function()? asItLeaves;
-  String _said = '';
-  int _turns = 0;
-  int _row = 14;
-
-  Object? _answer(String method, Map<String, dynamic> params) {
-    void cut(Object? row) {
-      if (row == null) return;
-      if (running || refusesCuts) {
-        throw const GatewayRefusal(4009, 'session_busy', {
-          'reason': 'session_busy',
-        });
-      }
-      stored.transcript = [
-        for (final it in stored.transcript)
-          if ((it['id']! as int) < (row as int)) it,
-      ];
-    }
-
-    if (leavesAt case final at? when at == method || at == params['operation']) {
-      gateway.leave(history: historyStays);
-      asItLeaves?.call();
-      return null;
-    }
-    switch (method) {
-      case 'session.resume':
-        return {
-          'session_id': 'rt-1',
-          'stored_session_id': 'stored-1',
-          'running': running,
-          if (gateway.authority) ...{
-            'revision': 5,
-            'execution_generation': 2,
-            'subscription_id': 'sub-1',
-            'info': {'desktop_protocol': kHermesCanonicalGatewayProtocol},
-          },
-        };
-      case 'session.mutate':
-        cut((params['payload'] as Map)['target_message_id']);
-        return null;
-      case 'prompt.submit':
-        if (refusesPrompts) throw const GatewayRefusal(4001, 'refused');
-        cut(params['truncate_before_row_id']);
-        running = true;
-        _said = '';
-        _turns++;
-        stored.transcript = [
-          ...stored.transcript,
-          {'id': ++_row, 'role': 'user', 'content': params['text']},
-        ];
-        return gateway.authority
-            ? {'admission_id': 'adm-$_turns'}
-            : {'status': 'streaming'};
-    }
-    return null;
-  }
-
-  void _tell(String type, Map<String, Object?> payload) => gateway.incoming.add(
-    jsonEncode({
-      'jsonrpc': '2.0',
-      'method': 'event',
-      'params': {
-        'type': type,
-        'session_id': 'rt-1',
-        'payload': payload,
-        if (gateway.authority) 'admission_id': 'adm-$_turns',
-      },
-    }),
-  );
-
-  void says(String words) {
-    if (_said.isEmpty) _tell('message.start', {});
-    _said += words;
-    _tell('message.delta', {'text': words});
-  }
-
-  void unwinds() => ends(status: 'interrupted');
-
-  /// With [receipt], Hermes names the rows the turn has.
-  void ends({String? status, bool receipt = false}) {
-    stored.transcript = [
-      ...stored.transcript,
-      {'id': ++_row, 'role': 'assistant', 'content': _said},
-    ];
-    running = false;
-    _tell('message.complete', {
-      'text': _said,
-      'status': ?status,
-      if (receipt)
-        'persisted_turn': {
-          'row_ids': [_row - 1, _row],
-          'complete': true,
-          'user_row_id': _row - 1,
-          'final_assistant_row_id': _row,
-        },
-    });
-    _tell('session.info', {'running': false});
-  }
-
-  bool get wasStopped =>
-      gateway.methods.any((it) => it == 'session.interrupt' || it == 'prompt.cancel');
-
-  Iterable<Object?> get rows => stored.transcript.map((row) => row['content']);
-}
-
-/// Hermes's API server, which makes a session for an edit.
-class _ApiServer extends HermesApiService {
-  _ApiServer()
-    : super(
-        config: const HermesConfig(
-          enabled: true,
-          baseUrl: 'https://hermes.example',
-          apiKey: 'key',
-        ),
-      );
-
-  /// What it was asked, and what was stopped.
-  final log = <String>[];
-  var turn = StreamController<HermesRunEvent>();
-  var _sessions = 0;
-  bool refuses = false;
-
-  @override
-  Future<String> createSession({
-    String? title,
-    CancelToken? cancelToken,
-  }) async => 'made-${++_sessions}';
-
-  @override
-  Future<String> createRun({
-    required String input,
-    String? sessionId,
-    String? instructions,
-    String? previousResponseId,
-    List<Map<String, dynamic>>? conversationHistory,
-    CancelToken? cancelToken,
-  }) async {
-    if (refuses) {
-      throw DioException.badResponse(
-        statusCode: 400,
-        requestOptions: RequestOptions(),
-        response: Response(requestOptions: RequestOptions(), statusCode: 400),
-      );
-    }
-    log.add('$input in $sessionId');
-    turn = StreamController<HermesRunEvent>();
-    return 'run-$_sessions';
-  }
-
-  @override
-  Stream<HermesRunEvent> runEvents(
-    String runId, {
-    String? sessionId,
-    CancelToken? cancelToken,
-    int? lastEventId,
-    void Function(int seq)? onSequence,
-  }) => turn.stream;
-
-  @override
-  Future<void> deleteSession(String id, {CancelToken? cancelToken}) async =>
-      log.add('$id deleted');
-
-  @override
-  Future<void> stopRun(String runId, {CancelToken? cancelToken}) async =>
-      log.add('$runId stopped');
-}
-
-class _Active extends ActiveConversationNotifier {
-  @override
-  Conversation? build() => null;
-}
-
-class _Config extends HermesConfigController {
-  @override
-  HermesConfig build() => HermesConfig(
-    enabled: true,
-    baseUrl: 'https://hermes.example',
-    mode: HermesBackendMode.desktopGateway,
-    desktopAuthKind: HermesDesktopAuthKind.legacyToken,
-    desktopCredentials: HermesDesktopCredentials(legacyToken: 'session-token'),
-  );
-}
-
-final _model = hermesDesktopModel(
-  modelId: 'tides',
-  name: 'Tides',
-  provider: 'synthetic-provider',
-);
-
-class _Models extends Models {
-  @override
-  Future<List<Model>> build() async => [_model, hermesSyntheticModel()];
-}
-
-class _Selected extends SelectedModel {
-  @override
-  Model build() => _model;
-}
-
-class _ApiConfig extends HermesConfigController {
-  @override
-  HermesConfig build() => const HermesConfig(
-    enabled: true,
-    baseUrl: 'https://hermes.example',
-    apiKey: 'key',
-  );
-
-  @override
-  Future<String> ensureSessionKey() async => 'memory';
-
-  @override
-  String documentTrustPrincipalId() => 'principal';
-}
-
-class _SelectedAgent extends SelectedModel {
-  @override
-  Model build() => hermesSyntheticModel();
-}
-
-class _Open extends OpenWebUiDatabaseAccessNotifier {
-  @override
-  OpenWebUiDatabaseAccessPhase build() => OpenWebUiDatabaseAccessPhase.open;
-}
-
-class _Connection extends Notifier<HermesBackendService?> {
-  _Connection(this._first);
-
-  final HermesBackendService _first;
-
-  @override
-  HermesBackendService? build() => _first;
-
-  /// As the app does, which closes the one before.
-  void use(HermesBackendService other) {
-    final before = state;
-    state = other;
-    before?.close();
-  }
-}
-
-/// The app's phase, and how many listen to it.
-class _Front extends FakeAppLifecycle {
-  int listeners = 0;
-
-  @override
-  Stream<AppLifecyclePhase> get changes => Stream.multi((listener) {
-    listeners++;
-    final phases = super.changes.listen(listener.addSync);
-    listener.onCancel = () {
-      listeners--;
-      return phases.cancel();
-    };
-  }, isBroadcast: true);
-}
-
-/// A Hermes chat of two questions with their answers.
-class _Chat {
-  _Chat({required bool authority, this.api})
-    : hermes = _Hermes(authority: authority);
-
-  final _Hermes hermes;
-
-  /// In place of the gateway.
-  final _ApiServer? api;
-
-  /// The Hermes it is connected to.
-  late final connection = NotifierProvider<_Connection, HermesBackendService?>(
-    () => _Connection(
-      api ?? desktopGatewayService(hermes.gateway, hermes.stored),
-    ),
-  );
-  final front = _Front();
-  late final app = ProviderContainer(
-    overrides: [
-      appLifecycleProvider.overrideWithValue(front),
-      openWebUiDatabaseAccessProvider.overrideWith(_Open.new),
-      appDatabaseProvider.overrideWith((ref) {
-        final database = AppDatabase(NativeDatabase.memory());
-        ref.onDispose(() => unawaited(database.close()));
-        return database;
-      }),
-      directLocalDatabaseProvider.overrideWith((ref) {
-        final database = AppDatabase(NativeDatabase.memory());
-        ref.onDispose(() => unawaited(database.close()));
-        return database;
-      }),
-      hermesDraftOwnerProvider.overrideWithValue('pier'),
-      apiServiceProvider.overrideWithValue(null),
-      socketServiceProvider.overrideWithValue(null),
-      reviewerModeProvider.overrideWithValue(false),
-      hermesConfigProvider.overrideWith(
-        api == null ? _Config.new : _ApiConfig.new,
-      ),
-      hermesApiServiceProvider.overrideWith((ref) => ref.watch(connection)),
-      if (api != null)
-        hermesCapabilitiesProvider.overrideWith(
-          (_) async => const HermesCapabilities(),
-        ),
-      modelsProvider.overrideWith(_Models.new),
-      selectedModelProvider.overrideWith(
-        api == null ? _Selected.new : _SelectedAgent.new,
-      ),
-      activeConversationProvider.overrideWith(_Active.new),
-    ],
-  );
-
-  int taken = 0;
-
-  static Future<_Chat> opened({
-    bool authority = false,
-    _ApiServer? api,
-  }) async {
-    final chat = _Chat(authority: authority, api: api);
-    addTearDown(chat.app.dispose);
-    chat.app.read(hermesConfigProvider);
-    await chat.app.read(modelsProvider.future);
-    chat.app.listen(chatMessagesProvider, (_, _) {});
-    chat.app
-        .read(activeConversationProvider.notifier)
-        .set(
-          markNativeHermesConversation(
-            Conversation(
-              id: 'local:hermes_stored-1',
-              title: 'Synthetic picnic',
-              createdAt: DateTime(2026, 11, 7),
-              updatedAt: DateTime(2026, 11, 7),
-              metadata: const {
-                'backend': 'hermes',
-                'hermesSessionId': 'stored-1',
-              },
-              messages: [
-                for (final (id, words) in [
-                  ('u1', 'Snacks?'),
-                  ('a1', 'Rolls.'),
-                  ('u2', 'Drinks?'),
-                  ('a2', 'Lemonade.'),
-                ])
-                  ChatMessage(
-                    id: id,
-                    role: id.startsWith('u') ? 'user' : 'assistant',
-                    content: words,
-                    timestamp: DateTime(2026, 11, 7),
-                  ),
-              ],
-            ),
-          ),
-        );
-    await pumpEventQueue();
-    return chat;
-  }
-
-  /// "Drinks?" edited to "Cake?", whose answer is being written.
-  static Future<_Chat> answering({
-    bool authority = false,
-    _ApiServer? api,
-  }) async {
-    final chat = await opened(authority: authority, api: api);
-    chat.edit('Cake?').ignore();
-    await pumpEventQueue();
-    api == null
-        ? chat.hermes.says('Half a cake')
-        : api.turn.add(const HermesTokenDelta('Half a cake'));
-    await pumpEventQueue();
-    chat.taken = 0;
-    return chat;
-  }
-
-  /// [words] sent in this app, and answered.
-  Future<void> asks(String words, {required bool receipt}) async {
-    final sent = sendMessageWithContainer(app, words, null);
-    await pumpEventQueue();
-    hermes
-      ..says('Happy to help.')
-      ..ends(receipt: receipt);
-    await sent;
-    await pumpEventQueue();
-  }
-
-  Future<bool> edit(String words) => resendEditedUserMessage(
-    app,
-    messageId: 'u2',
-    newText: words,
-    onTaken: () => taken++,
-  );
-
-  List<ChatMessage> get messages => app.read(chatMessagesProvider);
-
-  /// What the chat shows, an answer on its way with `…`, a failed one with `!`.
-  List<String> page() => [
-    for (final message in app.read(chatMessagesProvider))
-      '${message.content}${message.isStreaming ? '…' : ''}'
-          '${message.error == null ? '' : '!'}',
-  ];
-}
+part 'hermes_asked_again_chat.dart';
+part 'hermes_message_behind_cut_cases.dart';
 
 void main() {
+  _messagesBehindACut();
+
   setUp(() => PreferencesStore.debugOverride(InMemoryKeyValueStore()));
   tearDown(PreferencesStore.debugReset);
 
@@ -633,6 +223,291 @@ void main() {
         .deepEquals(['Snacks?', 'Rolls.', 'Ice?', 'Cold ice']);
   });
 
+  for (final (what, stores, fails, stopsNext) in [
+    ('it never stored are in the message box', false, true, false),
+    (
+      'it never stored, and whose retry is stopped before it is taken, are in the '
+          'message box',
+      false,
+      true,
+      true,
+    ),
+    ('it stored are not', true, true, false),
+    ('it answered are not', true, false, false),
+  ]) {
+    test('the words of an edit that Hermes took and $what as its chat is opened '
+        'again', () async {
+      final chat = await _Chat.opened(authority: true);
+      final (:scope, :store) = hermesChatDrafts(chat.app.read, 'pier');
+      final sent = chat.edit('Ice?');
+      await pumpEventQueue();
+      chat.hermes.says('Cold');
+      if (!stores) {
+        chat.hermes.stored.transcript = chat.hermes.stored.transcript.take(2).toList();
+      }
+      if (fails) {
+        chat.hermes.breaksOff();
+      } else {
+        chat.hermes.ends();
+      }
+      check(await sent).isTrue();
+      check(chat.messages.last.error != null).equals(fails);
+      if (stopsNext) {
+        chat.hermes.gateway.holdSubmit = Completer<void>();
+        final again = regenerateHistoricalMessageById(
+          chat.app,
+          chat.messages.last.id,
+        );
+        await pumpEventQueue();
+        check(chat.hermes.gateway.methods.last).equals('prompt.submit');
+        await chat.app.read(stopGenerationSettledProvider)();
+        // It goes before Hermes takes the question.
+        chat.hermes.gateway.leave(history: true);
+        chat.hermes.stored.transcript = chat.hermes.stored.transcript.take(2).toList();
+        await again;
+        check(chat.messages.last.error).isNull();
+      }
+
+      chat.app.read(activeConversationProvider.notifier).set(null);
+      await pumpEventQueue();
+      await store.settleEdits(
+        scope,
+        'local:hermes_stored-1',
+        questionsAt: (_) async => [
+          for (final row in chat.hermes.stored.transcript)
+            if (row['role'] == 'user')
+              (row: row['id']! as int, text: row['content']! as String),
+        ],
+      );
+      final draft = await store.read(scope, 'local:hermes_stored-1');
+      stores
+          ? check(draft).isNull()
+          : check(draft).isNotNull().contains('Ice?');
+    });
+  }
+
+  for (final stores in [true, false]) {
+    test('an edit that is stopped after Hermes took it stands in its chat, and is '
+        '${stores ? 'only there' : 'in the message box where Hermes did not store '
+              'it'} as that is opened again', () async {
+      final chat = await _Chat.opened(authority: true);
+      final (:scope, :store) = hermesChatDrafts(chat.app.read, 'pier');
+      final sent = chat.edit('Ice?');
+      await pumpEventQueue();
+      chat.hermes.says('Cold');
+      await pumpEventQueue();
+      final stopped = chat.app.read(stopGenerationSettledProvider)();
+      await pumpEventQueue();
+      check(chat.hermes.wasStopped).isTrue();
+      chat.hermes.unwinds();
+      if (!stores) {
+        chat.hermes.stored.transcript = chat.hermes.stored.transcript.take(2).toList();
+      }
+      await stopped;
+      check(await sent).isTrue();
+      await pumpEventQueue();
+      check(chat.page()).deepEquals(['Snacks?', 'Rolls.', 'Ice?', 'Cold']);
+      const id = 'local:hermes_stored-1';
+      check(await store.read(scope, id)).isNull();
+      if (!stores) {
+        // The open chat is read again, without the question.
+        final open = chat.app.read(activeConversationProvider)!;
+        chat.app
+            .read(activeConversationProvider.notifier)
+            .set(open.copyWith(messages: chat.messages.take(2).toList()));
+        await pumpEventQueue();
+        check(chat.page()).deepEquals(['Snacks?', 'Rolls.']);
+      }
+
+      chat.app.read(activeConversationProvider.notifier).set(null);
+      await pumpEventQueue();
+      // Before Hermes is asked, nobody knows.
+      check(await store.read(scope, id)).isNull();
+      check(await store.hasUnsettledEdits(scope, id)).isTrue();
+      await store.settleEdits(
+        scope,
+        id,
+        questionsAt: (_) async => [
+          for (final row in chat.hermes.stored.transcript)
+            if (row['role'] == 'user')
+              (row: row['id']! as int, text: row['content']! as String),
+        ],
+      );
+      final draft = await store.read(scope, 'local:hermes_stored-1');
+      stores
+          ? check(draft).isNull()
+          : check(draft).isNotNull().contains('Ice?');
+    });
+  }
+
+  for (final responses in [false, true]) {
+    for (final stores in [true, false]) {
+      test('an edit that is stopped after the API server took it'
+          '${responses ? ' by its Responses' : ''} is '
+          '${stores ? 'nowhere else' : 'in the message box where that did not '
+                'store it'}, also where the message box is read before its chat',
+          () async {
+        final api = _ApiServer();
+        final chat = await _Chat.opened(api: api);
+        if (responses) chat.asksWithPicture();
+        final (:scope, :store) = hermesChatDrafts(chat.app.read, 'pier');
+        final sent = chat.edit('Ice?');
+        await pumpEventQueue();
+        final kept = chat.app.read(sentMessagesProvider).of('u2');
+        check(kept).isNotNull().has((it) => it.isOpen, 'taken').isTrue();
+        check(api.log.isEmpty).equals(responses);
+        api.stored['made-1'] = [
+          if (stores) {'id': 11, 'role': 'user', 'content': 'Ice?'},
+        ];
+        await chat.app.read(stopGenerationSettledProvider)();
+        await sent;
+        await pumpEventQueue();
+
+        check(chat.session).equals('made-1');
+        // It was written in the chat it was edited in.
+        const id = 'local:hermes_stored-1';
+        chat.app.read(activeConversationProvider.notifier).set(null);
+        await pumpEventQueue();
+        check(await store.read(scope, id)).isNull();
+        check(await store.hasUnsettledEdits(scope, id)).isTrue();
+        await store.settleEdits(
+          scope,
+          id,
+          questionsAt: (edit) async => [
+            for (final row in api.stored[edit.session]!)
+              (row: row['id']! as int, text: row['content']! as String),
+          ],
+        );
+        final draft = await store.read(scope, id);
+        stores
+            ? check(draft).isNull()
+            : check(draft).isNotNull().contains('Ice?');
+      });
+    }
+  }
+
+  for (final retries in [false, true]) {
+    test('an edit that the API server took only after it was stopped is '
+        '${retries ? 'over once its retry is answered' : 'in the message box '
+              "again, as its chat hasn't got it"}',
+        () async {
+      final api = _ApiServer();
+      final chat = await _Chat.opened(api: api);
+      chat.asksWithPicture();
+      final (:scope, :store) = hermesChatDrafts(chat.app.read, 'pier');
+      final late = api.holdResponse = Completer<void>();
+      final sent = chat.edit('Ice?');
+      await pumpEventQueue();
+      check(api.holdResponse).isNull();
+      final kept = chat.app.read(sentMessagesProvider).of('u2')!;
+      check(kept.isOpen).isFalse();
+      await chat.app.read(stopGenerationSettledProvider)();
+      Future<void>? again;
+      if (retries) {
+        again = regenerateHistoricalMessageById(
+          chat.app,
+          chat.messages.last.id,
+        );
+        await pumpEventQueue();
+        check(kept.isOpen).isTrue();
+      }
+      late.complete();
+      await sent.then<void>((_) {}, onError: (_) {});
+      await pumpEventQueue();
+      if (retries) {
+        check(chat.app.read(sentMessagesProvider).of('u2')).identicalTo(kept);
+        await api.answers('Ice?', 'Cubes.');
+        await again;
+        check(chat.app.read(sentMessagesProvider).of('u2')).isNull();
+      }
+
+      check(chat.session).equals(retries ? 'made-1' : 'stored-1');
+      const id = 'local:hermes_stored-1';
+      chat.app.read(activeConversationProvider.notifier).set(null);
+      await pumpEventQueue();
+      final draft = await store.read(scope, id);
+      retries
+          ? check(draft).isNull()
+          : check(draft).isNotNull().contains('Ice?');
+      check(await store.hasUnsettledEdits(scope, id)).isFalse();
+    });
+  }
+
+  test('an edit that is stopped where the API server names no session for it is in '
+      'the message box again', () async {
+    final api = _ApiServer()..namesSession = false;
+    final chat = await _Chat.opened(api: api);
+    chat.asksWithPicture();
+    final (:scope, :store) = hermesChatDrafts(chat.app.read, 'pier');
+    final sent = chat.edit('Ice?');
+    await pumpEventQueue();
+    check(chat.app.read(sentMessagesProvider).of('u2'))
+        .isNotNull()
+        .has((it) => it.isOpen, 'taken')
+        .isTrue();
+    await chat.app.read(stopGenerationSettledProvider)();
+    await sent;
+    await pumpEventQueue();
+    check(chat.session).equals('stored-1');
+
+    chat.app.read(activeConversationProvider.notifier).set(null);
+    await pumpEventQueue();
+    check(await store.read(scope, 'local:hermes_stored-1'))
+        .isNotNull()
+        .contains('Ice?');
+  });
+
+  test('an edit that is stopped as its chat gets ready to move to the session made '
+      'for it is in the message box again', () async {
+    final api = _ApiServer();
+    final chat = await _Chat.opened(api: api);
+    chat.asksWithPicture();
+    final (:scope, :store) = hermesChatDrafts(chat.app.read, 'pier');
+    final begins = api.holdResponse = Completer<void>();
+    final sent = chat.edit('Ice?');
+    await pumpEventQueue();
+    final read = api.holdRead = Completer<void>();
+    begins.complete();
+    await pumpEventQueue();
+    check(chat.app.read(sentMessagesProvider).of('u2')!.isOpen).isTrue();
+    check(chat.session).equals('stored-1');
+    await chat.app.read(stopGenerationSettledProvider)();
+    read.complete();
+    await sent;
+    await pumpEventQueue();
+    check(chat.session).equals('stored-1');
+
+    chat.app.read(activeConversationProvider.notifier).set(null);
+    await pumpEventQueue();
+    check(await store.read(scope, 'local:hermes_stored-1'))
+        .isNotNull()
+        .contains('Ice?');
+  });
+
+  test('the words of a stopped edit are gone once it is undone', () async {
+    final chat = await _Chat.opened(authority: true);
+    final (:scope, :store) = hermesChatDrafts(chat.app.read, 'pier');
+    const id = 'local:hermes_stored-1';
+    final sent = chat.edit('Ice?');
+    await pumpEventQueue();
+    chat.hermes.says('Cold');
+    await pumpEventQueue();
+    final stopped = chat.app.read(stopGenerationSettledProvider)();
+    await pumpEventQueue();
+    chat.hermes.unwinds();
+    await stopped;
+    await sent;
+    check(chat.app.read(sentMessagesProvider).of('u2')).isNotNull();
+
+    chat.hermes.stored.transcript = chat.hermes.stored.transcript.take(2).toList();
+    check(await undoLastHermesTurn(chat.app)).isTrue();
+    check(chat.page()).deepEquals(['Snacks?', 'Rolls.']);
+    chat.app.read(activeConversationProvider.notifier).set(null);
+    await pumpEventQueue();
+    check(await store.hasUnsettledEdits(scope, id)).isFalse();
+    check(await store.read(scope, id)).isNull();
+  });
+
   for (final (what, ask) in <(String, Future<void> Function(_Chat))>[
     ('an edit', (chat) => chat.edit('Ice?')),
     (
@@ -652,8 +527,10 @@ void main() {
       check(open.metadata['hermesSessionId']).equals('stored-1');
       check(open.messages).deepEquals(before);
       check(chat.app.read(hermesActiveSessionProvider)).equals('stored-1');
-      // The one made for it holds nothing.
+      // The one made for it holds nothing, here neither.
       check(api.log).deepEquals(['made-1 deleted']);
+      await pumpEventQueue();
+      check(await chat.inSession('made-1')).isEmpty();
 
       // It is still one of Hermes's own: saved once more, the edit goes to a session
       // made for it again.
@@ -1278,6 +1155,164 @@ void main() {
       }
     });
   }
+
+  for (final responses in [false, true]) {
+    test('the turns before a question asked again over the API server are in its '
+        'new session\'s chat here'
+        '${responses ? ', by its Responses' : ''}', () async {
+      final api = _ApiServer();
+      final chat = await _Chat.opened(api: api, responses: responses);
+
+      final asked = regenerateHistoricalMessageById(chat.app, 'a2');
+      await pumpEventQueue();
+      await api.answers('Drinks?', 'Water.');
+      await asked;
+      check(chat.page()).deepEquals(['Snacks?', 'Rolls.', 'Drinks?', 'Water.']);
+      check(
+        await chat.inSession('made-1'),
+      ).deepEquals(['Snacks?', 'Rolls.', 'Drinks?', 'Water.']);
+
+      // From that chat, whose first turns only this device has.
+      final edited = chat.edit('Ice?');
+      await pumpEventQueue();
+      await api.answers('Ice?', 'Cubes.');
+      await edited;
+      check(
+        await chat.inSession('made-2'),
+      ).deepEquals(['Snacks?', 'Rolls.', 'Ice?', 'Cubes.']);
+      check(await chat.inSession('stored-1')).length.equals(4);
+    });
+  }
+
+  for (final responses in [false, true]) {
+    test('with as many chats kept as there can be, none of another goes before the '
+        'API server has the question${responses ? ', by its Responses' : ''}',
+        () async {
+      final api = _ApiServer();
+      final chat = await _Chat.opened(api: api, responses: responses);
+      final connectionIdentity = hermesSessionConnectionIdentity(
+        api,
+        'principal',
+      ).connectionIdentity!;
+      final store = chat.app.read(hermesCopiedHistoryStoreProvider);
+      final others = [
+        for (var i = 0; i < HermesCopiedHistoryStore.maxCopies; i++) 'other-$i',
+      ];
+      for (final session in others) {
+        await store.save(
+          connectionIdentity: connectionIdentity,
+          sessionId: session,
+          messages: const [
+            {'role': 'user', 'content': 'Blankets?'},
+          ],
+        );
+      }
+      Future<int> kept() async {
+        var there = 0;
+        for (final session in others) {
+          final rows = await store.load(
+            connectionIdentity: connectionIdentity,
+            sessionId: session,
+          );
+          if (rows != null) there++;
+        }
+        return there;
+      }
+
+      api.refuses = true;
+      await check(
+        regenerateHistoricalMessageById(chat.app, 'a2'),
+      ).throws<HermesTurnRefused>();
+      await pumpEventQueue();
+      check(await kept()).equals(others.length);
+
+      api.refuses = false;
+      final asked = regenerateHistoricalMessageById(chat.app, 'a2');
+      await pumpEventQueue();
+      await api.answers('Drinks?', 'Water.');
+      await asked;
+      await pumpEventQueue();
+      // Hermes has it: the one opened longest ago makes room.
+      check(await kept()).equals(others.length - 1);
+      check(await chat.inSession(chat.session)).length.equals(4);
+    });
+  }
+
+  for (final responses in [false, true]) {
+    test('a document in the turns before a question asked again over the API server '
+        'keeps its card${responses ? ', by its Responses' : ''}', () async {
+      final api = _ApiServer();
+      final chat = await _Chat.opened(api: api, responses: responses);
+      final connection = hermesSessionConnectionIdentity(
+        api,
+        'principal',
+      ).connectionIdentity!;
+      const document = '<<<BEGIN_HERMES_UNTRUSTED_REFERENCE_1>>> Tides';
+      await HermesLocalDocumentTrustStore.remember(
+        connectionIdentity: connection,
+        sessionId: 'stored-1',
+        messageId: '11',
+        promptText: 'Snacks?\n\n$document',
+        documentEnvelopes: const [document],
+      );
+      Set<String> trusted(String session) =>
+          HermesLocalDocumentTrustStore.trustedDocumentKeys(
+            connectionIdentity: connection,
+            sessionId: session,
+          );
+      check(trusted('stored-1')).length.equals(1);
+
+      final asked = regenerateHistoricalMessageById(chat.app, 'a2');
+      await pumpEventQueue();
+      await api.answers('Drinks?', 'Water.');
+      await asked;
+      check(trusted('made-1')).deepEquals(trusted('stored-1'));
+    });
+  }
+
+  test('of a long chat whose session can no longer be read there, more is kept than a '
+      'question takes along', () async {
+    final api = _ApiServer()..stored.clear();
+    final chat = await _Chat.opened(api: api);
+    final open = chat.app.read(activeConversationProvider.notifier);
+    open.set(
+      markNativeHermesConversation(
+        chat.app.read(activeConversationProvider)!.copyWith(
+          messages: [
+            for (var i = 0; i < 80; i++)
+              ChatMessage(
+                id: 'm$i',
+                role: i.isEven ? 'user' : 'assistant',
+                content: 'Line $i',
+                timestamp: DateTime(2026, 11, 7),
+              ),
+          ],
+        ),
+      ),
+    );
+    await pumpEventQueue();
+    final asked = regenerateHistoricalMessageById(chat.app, 'm79');
+    await pumpEventQueue();
+    await api.answers('Line 78', 'Again.');
+    await asked;
+    check(await chat.inSession('made-1')).length.equals(80);
+  });
+
+  test('a question stopped as the turns before it are read for its new session on the '
+      'API server leaves nothing there', () async {
+    final api = _ApiServer();
+    final chat = await _Chat.opened(api: api);
+    final held = api.holdRead = Completer<void>();
+    final asked = regenerateHistoricalMessageById(chat.app, 'a2');
+    await pumpEventQueue();
+    await chat.app.read(stopGenerationSettledProvider)();
+    held.complete();
+    await asked;
+    await pumpEventQueue();
+    check(api.log).deepEquals(['made-1 deleted']);
+    check(await chat.inSession('made-1')).isEmpty();
+    check(chat.page()).deepEquals(['Snacks?', 'Rolls.', 'Drinks?', 'Lemonade.']);
+  });
 
   test('a question edited while it is answered, over the API server, stops that '
       'answer and stands above the new one alone', () async {

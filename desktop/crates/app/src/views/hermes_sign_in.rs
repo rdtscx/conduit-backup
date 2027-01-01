@@ -106,6 +106,7 @@ fn dashboard_ended(outcome: DashboardOutcome, cx: &App) -> Result<(), Refused> {
         DashboardOutcome::Cancelled => None,
         DashboardOutcome::TimedOut => Some(l.desktop_hermes_dashboard_timed_out()),
         DashboardOutcome::ServersUnread => Some(l.desktop_embed_servers_unread()),
+        DashboardOutcome::Blocked(host) => Some(l.desktop_sign_in_page_blocked(&host)),
         DashboardOutcome::Failed(e) => {
             log::info!("hermes dashboard: {e}");
             Some(l.desktop_hermes_dashboard_failed())
@@ -307,7 +308,7 @@ pub fn signed_in_again(stores: &Stores, cx: &mut App) {
         a.refresh_connections(cx);
         cx.emit(HermesAdminEvent::SignedIn);
     });
-    stores.look_at_hermes(cx);
+    stores.read_hermes_again(cx);
     stores
         .hermes_rooms
         .update(cx, |h, cx| h.read_failed_room_again(cx));

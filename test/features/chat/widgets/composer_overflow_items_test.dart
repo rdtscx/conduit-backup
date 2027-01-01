@@ -10,6 +10,8 @@ import 'package:conduit/features/chat/widgets/composer_overflow_menu.dart';
 import 'package:conduit/features/chat/widgets/modern_chat_input.dart';
 import 'package:conduit/platform/conduit_platform_apis.g.dart';
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
+import 'package:conduit_core/features/direct_connections/direct_connections.dart';
+import 'package:conduit_core/features/direct_connections/providers/direct_mcp_providers.dart';
 import 'package:conduit_core/features/hermes/models/hermes_model.dart';
 import 'package:conduit_core/features/integrations/providers/personal_connections_providers.dart';
 import 'package:conduit_core/features/terminal/models/terminal_models.dart';
@@ -766,6 +768,65 @@ void main() {
     expect(container.read(selectedFilterIdsProvider), isEmpty);
   });
 
+  testWidgets('an MCP server that cannot be reached says so in both menus, '
+      'and can be switched off', (tester) async {
+    const tool = Tool(
+      id: 'local_mcp:lantern',
+      name: 'Lantern',
+      meta: {'source': 'local_mcp', 'unreachable': true},
+    );
+    final row = buildIosKeyboardAttachmentActions(
+      l10n: l10n,
+      attachmentAvailability: const ComposerOverflowAttachmentAvailability(),
+      hermesMode: false,
+      directMode: true,
+      webSearchAvailable: false,
+      webSearchEnabled: false,
+      imageGenerationAvailable: false,
+      imageGenerationEnabled: false,
+      availableTools: const [tool],
+      selectedToolIds: [tool.id],
+      availableFilters: const [],
+      selectedFilterIds: const [],
+      toolSettingsAvailable: false,
+      compareModelsAvailable: false,
+    ).single;
+    expect(
+      (row.label, row.subtitle, row.selected, row.enabled),
+      ('Lantern', "The server couldn't be reached.", true, true),
+    );
+
+    final registry = DirectModelRegistry();
+    final model = registry.replaceProfileModels(
+      DirectConnectionProfile.applePrivateCloudCompute(),
+      [DirectRemoteModel(id: kApplePccRemoteModelId)],
+    ).single;
+    final container = ProviderContainer(
+      overrides: [
+        directModelRegistryProvider.overrideWithValue(registry),
+        selectedModelProvider.overrideWithValue(model),
+        directMcpToolsProvider.overrideWith((ref) => const [tool]),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(selectedToolIdsProvider.notifier).set([tool.id]);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          localizationsDelegates: conduitLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: ComposerAttachmentKeyboard()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text("The server couldn't be reached."), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Lantern'));
+    expect(container.read(selectedToolIdsProvider), isEmpty);
+  });
+
   testWidgets('local MCP and provider features are mutually exclusive', (
     tester,
   ) async {
@@ -803,8 +864,8 @@ void main() {
     expect(container.read(selectedToolIdsProvider), isEmpty);
   });
 
-  test('a chat whose folder fixes its machine offers no other terminal, and '
-      'says why', () {
+  test('a chat held to a machine, by its folder or its agent, offers no other '
+      'terminal, and says why', () {
     TerminalServerInfo machine(String id, String name) => TerminalServerInfo(
       kind: TerminalServerKind.system,
       selectionId: id,
@@ -812,7 +873,7 @@ void main() {
       baseUrl: Uri.parse('https://owui.example/api/v1/machines/$id'),
       name: name,
     );
-    List<ComposerOverflowItem> rows(FolderMachine folder) =>
+    List<ComposerOverflowItem> rows(ChatMachine? held) =>
         buildComposerOverflowConnectionItems(
           l10n: l10n,
           connections: ComposerPersonalConnections(
@@ -821,48 +882,37 @@ void main() {
               machine('buildbox', 'Build box'),
               machine('sparebox', 'Spare box'),
             ],
-            selectedTerminalId: folder.selectionId,
-            folderMachine: folder,
+            selectedTerminalId: held == null ? 'buildbox' : held.selectionId,
+            machine: held,
           ),
           selectedToolIds: const [],
         );
-    final why = l10n.folderMachineOnly('Build box');
+    for (final (ofAgent, why) in [
+      (false, l10n.folderMachineOnly('Build box')),
+      (true, l10n.agentMachineOnly('Build box')),
+    ]) {
+      final held = rows(
+        ChatMachine(
+          selectionId: 'buildbox',
+          name: 'Build box',
+          ofAgent: ofAgent,
+        ),
+      );
+      expect([for (final row in held) row.enabled], [false, false]);
+      expect([for (final row in held) row.selected], [true, false]);
+      expect([for (final row in held) row.subtitle == why], [true, false]);
 
-    final fixed = rows(
-      const FolderMachine(
-        machineId: 'buildbox',
-        selectionId: 'buildbox',
-        name: 'Build box',
-        fixed: true,
-      ),
-    );
-    expect([for (final row in fixed) row.enabled], [false, false]);
-    expect([for (final row in fixed) row.selected], [true, false]);
-    expect([for (final row in fixed) row.subtitle == why], [true, false]);
+      // One the account cannot use: every row says so.
+      final unusable = rows(
+        ChatMachine(selectionId: null, name: 'Build box', ofAgent: ofAgent),
+      );
+      expect([for (final row in unusable) row.enabled], [false, false]);
+      expect([for (final row in unusable) row.subtitle], [why, why]);
+    }
 
-    // One the account cannot use: the chat runs on none, which every row says.
-    final unusable = rows(
-      const FolderMachine(
-        machineId: 'buildbox',
-        selectionId: null,
-        name: 'Build box',
-        fixed: true,
-      ),
-    );
-    expect([for (final row in unusable) row.enabled], [false, false]);
-    expect([for (final row in unusable) row.subtitle], [why, why]);
-
-    // A machine made per chat is only suggested.
-    final suggested = rows(
-      const FolderMachine(
-        machineId: 'template:kiln',
-        selectionId: 'buildbox',
-        name: 'Build box',
-        fixed: false,
-      ),
-    );
-    expect([for (final row in suggested) row.enabled], [true, true]);
-    expect([for (final row in suggested) row.subtitle == why], [false, false]);
+    final free = rows(null);
+    expect([for (final row in free) row.enabled], [true, true]);
+    expect([for (final row in free) row.selected], [true, false]);
   });
 
   group('native personal connections', _nativePersonalConnectionTests);

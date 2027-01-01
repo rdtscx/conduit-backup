@@ -18,6 +18,7 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
         pinConversation,
         OpenWebUiAccountChangedException,
         renameLibreChatConversation,
+        sendQuestionsPutBack,
         renameOpenWebUiConversation,
         chatActionAvailability,
         chatMenuAvailability,
@@ -54,6 +55,7 @@ import 'package:conduit_core/features/librechat/services/librechat_errors.dart'
     show LibreChatApiException, LibreChatSessionExpiredException;
 import 'package:conduit_core/features/librechat/services/librechat_sync_engine.dart'
     show LibreChatSyncEngine;
+import 'package:conduit_core/services/server_said.dart';
 import 'package:conduit_core/services/shown_answers.dart';
 import 'package:conduit_core/models/chat_title.dart';
 import 'package:conduit_core/services/connectivity_service.dart'
@@ -180,6 +182,7 @@ export 'answer_presentations.dart' show answerModelNameOf;
 import 'folder_summaries.dart';
 import 'librechat_copy_error.dart';
 import 'openwebui_answers.dart';
+import 'server_said_args.dart';
 export 'folder_summaries.dart';
 import 'block_parser_worker.dart';
 import 'chat_pictures.dart';
@@ -197,6 +200,7 @@ import 'shared_link_chats.dart';
 import 'speech_service.dart' show ReadAloudAnswer;
 import 'stored_chat.dart';
 import 'temporary_chats.dart';
+import 'tool_line.dart';
 import 'hermes_service.dart';
 
 part 'chats_service_all_reads.dart';
@@ -361,6 +365,7 @@ final class ChatsService {
       _announceSync();
       _announceConnectivity();
       _announceRemaps();
+      _announceToolLines();
     }
   }
 
@@ -432,8 +437,22 @@ final class ChatsService {
   void dispose() {
     unawaited(_connectivity?.cancel());
     unawaited(_remaps?.cancel());
+    _toolLines?.close();
     if (_ownsBlockParser) _blockParser.close();
   }
+
+  ProviderSubscription<Object?>? _toolLines;
+
+  /// Whether a chat was read with a line about a tool since the windows were last
+  /// told to read theirs again.
+  bool _readToolLine = false;
+
+  void _announceToolLines() =>
+      _toolLines = whenToolLinesChange(_container, () {
+        if (!_readToolLine) return;
+        _readToolLine = false;
+        _events?.emit(ConduitEventSpecs.chatsChanged, const ChatsChanged());
+      });
 
   StreamSubscription<RemapEvent>? _remaps;
 
@@ -870,7 +889,12 @@ final class ChatsService {
   /// not an error worth a banner.
   Future<ChatDetail?> get(String id) async {
     final account = captureAccount();
-    final chat = await _get(id);
+    bool isWritten() => turns?.isRunning(id) ?? false;
+    final was = isWritten();
+    var chat = await _get(id);
+    // Its answer ended meanwhile: this can have it as before that, and nothing tells
+    // the window of it once more.
+    if (was && !isWritten()) chat = await _get(id);
     final pictures = this.pictures;
     if (chat == null || pictures == null) return chat;
     final messages = await pictures.named(
@@ -1144,7 +1168,13 @@ final class ChatsService {
     final outbox = await _queued?.forChat(id);
     var abilities = await _abilities(conversation, temporary: appTemporary);
     final parsedMessages = await _messages(
-      conversation.messages,
+      mutations.withAnswerServerWrites(
+        _container,
+        id,
+        mutations.withFollowedLibreChatQuestion(
+            turns?.scopeOf(id), id, conversation.messages),
+        ownerId: conversation.userId,
+      ),
       chatId: id,
       readOnly: opened.readOnly,
       answering: opened.answering,
@@ -1365,54 +1395,6 @@ final class ChatsService {
           temporary ||
           (id != null && (_temporary.contains(id) || isTemporaryChat(id))),
     );
-  }
-
-  /// What a failed run says. The server refusing because its settings
-  /// changed (code execution off, another engine) reads them again, so the
-  /// offer follows.
-  RpcError _runCodeError(DioException error) {
-    final status = error.response?.statusCode;
-    // A proxy in front of the server gave up waiting: the code may still
-    // run there, so this is no refusal.
-    if (status == 502 || status == 503 || status == 504) {
-      return RpcError(
-        code: ConduitErrorCodes.connectionFailed,
-        args: <String, String>{'status': '$status', 'outcome': 'unknown'},
-        debugMessage: error.message,
-      );
-    }
-    if (status == 400 || status == 403) {
-      unawaited(
-        _container
-            .read(backendConfigProvider.notifier)
-            .refresh()
-            .catchError((Object _) {}),
-      );
-    }
-    if (status != null) {
-      return RpcError(
-        code: status == 401
-            ? ConduitErrorCodes.sessionExpired
-            : ConduitErrorCodes.serverError,
-        args: <String, String>{'status': '$status'},
-        debugMessage: error.message,
-      );
-    }
-    return switch (error.type) {
-      // A request held back for another sign-in never went out.
-      DioExceptionType.cancel => const RpcError(
-        code: ConduitErrorCodes.sessionExpired,
-        args: <String, String>{'reason': 'account'},
-        debugMessage: 'the sign-in changed before the code was sent',
-      ),
-      // No answer came back. A connection reset after the code went out
-      // reads as a connection error too, so it may have run.
-      _ => RpcError(
-        code: ConduitErrorCodes.connectionFailed,
-        args: const <String, String>{'outcome': 'unknown'},
-        debugMessage: error.message,
-      ),
-    };
   }
 
   /// The core's chat search ([searchChats]), as the phone's sidebar runs
@@ -2221,7 +2203,7 @@ final class ChatsService {
       ChatBranchFailure.forkUnsupported => ConduitErrorCodes.unsupported,
       ChatBranchFailure.forkFailed => ConduitErrorCodes.serverError,
     },
-    args: <String, String>{'reason': error.reason.name},
+    args: <String, String>{'reason': error.reason.name, ...saidArgs(error.said)},
     debugMessage: 'the branch operation was refused: ${error.reason.name}',
   );
 
@@ -3108,6 +3090,7 @@ final class ChatsService {
       } on Object catch (error) {
         throw RpcError(
           code: failedOrNotReachedCode(error),
+          args: saidArgs(serverSaid(error)),
           debugMessage: 'the link could not be made: $error',
         );
       }
@@ -3143,7 +3126,7 @@ final class ChatsService {
         if (request.audience != null) {
           throw RpcError(
             code: failedOrNotReachedCode(error),
-            args: unconfirmedAccess(error),
+            args: {...unconfirmedAccess(error), ...saidArgs(serverSaid(error))},
             debugMessage: 'who may open the chat could not be changed: $error',
           );
         }
@@ -3252,6 +3235,7 @@ final class ChatsService {
     } on Object catch (error) {
       throw RpcError(
         code: failedOrNotReachedCode(error),
+        args: saidArgs(serverSaid(error)),
         debugMessage: 'the link could not be deleted: $error',
       );
     }
@@ -3470,7 +3454,7 @@ final class ChatsService {
       now: DateTime.now(),
       followsUnloadedRows: olderUnloaded,
     );
-    return <ChatMessageDto>[
+    final read = <ChatMessageDto>[
       for (var i = 0; i < messages.length; i++)
         _message(
           messages[i],
@@ -3498,6 +3482,8 @@ final class ChatsService {
           ],
         ),
     ];
+    _readToolLine |= read.any((message) => nameTools(message.blocks));
+    return read;
   }
 
   Map<String, Model>? _lookup(List<Model> catalog) => chatModelLookup(

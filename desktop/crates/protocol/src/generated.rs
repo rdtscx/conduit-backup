@@ -3740,6 +3740,14 @@ pub enum StatusPhrase {
     HermesToolFailed,
     #[serde(rename = "processing")]
     Processing,
+    /// The answer went without `MessageStatusDto.tool`, which the user is not
+    /// signed in to. The description is the server's own line for it.
+    #[serde(rename = "toolLeftOut")]
+    ToolLeftOut,
+    /// The same once the user has signed in to `MessageStatusDto.tool`, in an answer
+    /// told as `toolLeftOut` before.
+    #[serde(rename = "sentWithoutTool")]
+    SentWithoutTool,
     /// A value this build does not know, from a newer daemon. It decodes
     /// only: it encodes as `"unknown"`, which the daemon refuses.
     #[serde(other, rename = "unknown")]
@@ -3752,11 +3760,12 @@ pub enum StatusPhrase {
 pub struct MessageStatusDto {
     /// What the line reads, worded as Open WebUI's client words it.
     pub description: String,
-    /// When `description` is core's own wording rather than Open WebUI's:
-    /// which, for the window to word in its own language.
+    /// When `description` is core's own wording rather than Open WebUI's, or
+    /// core has better words than the server's: which, for the window to word in
+    /// its own language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phrase: Option<StatusPhrase>,
-    /// The tool `hermesToolFailed` names.
+    /// The tool `hermesToolFailed`, `toolLeftOut` or `sentWithoutTool` names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
     /// How many sources `sourcesRetrieved` found.
@@ -5008,6 +5017,25 @@ pub struct ChannelMessages {
     /// than the channel's page. Null when it could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ChannelMessageDto>,
+    /// With the newest page: what was written here and wasn't sent, in the
+    /// order written. Nothing of it goes out by itself. `channels.post` with the
+    /// same words, files and place sends one once more, and asks the server for
+    /// it first; `channels.dropUnsent` lets go of it. One the server turns out to
+    /// have is told as removed.
+    #[serde(default)]
+    pub unsent: Vec<ChannelUnsentDto>,
+}
+
+/// A message that wasn't sent, kept on the device until it is or is let go of.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelUnsentDto {
+    /// As it is shown. Its id is this device's.
+    pub message: ChannelMessageDto,
+    /// The server's time of the newest message there was as it was written: it
+    /// stands behind that. 0 where there was none, and null where none was known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_ms: Option<i64>,
 }
 
 /// Params for `channels.post`.
@@ -5968,6 +5996,10 @@ pub struct ChatChangeRefused {
     pub refusal: ChatRefusalKind,
     /// The chat's title. Empty when it has none.
     pub title: String,
+    /// The chat, where its own settings weren't taken. Null where they were, as
+    /// its pin, archive, folder or name was refused alone, or its delete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_of: Option<String>,
 }
 
 /// What a chat's More menu offers for its own settings (Open WebUI only).
@@ -7155,9 +7187,10 @@ pub struct QueuedCompletionDto {
     #[serde(default)]
     pub parent_gone: bool,
     /// Why it waits, when that is its server being set to always use
-    /// Tailscale while Tailscale can't reach it, or a list of saved servers
-    /// that could not be read: the refusal's `reason` (`off`, `needsLogin`,
-    /// `notInBuild`, `noRoute`, `savedServersUnread`, …), as an `RpcError` of
+    /// Tailscale while Tailscale can't reach it, its device turning this one
+    /// away on the tailnet, or a list of saved servers that could not be read:
+    /// the refusal's `reason` (`off`, `needsLogin`, `notInBuild`, `noRoute`,
+    /// `notAllowed`, `savedServersUnread`, …), as an `RpcError` of
     /// `net.tailscaleNotConnected` names it. A screen then says that instead
     /// of waiting for the server to be reachable. Null otherwise, and while
     /// the refusal is still pending (the node starting).
@@ -8038,9 +8071,10 @@ pub struct ComposerOptions {
     /// a Hermes or a LibreChat one, and for a chat that is open already.
     #[serde(default)]
     pub chat_in_folder: bool,
-    /// The machine the chat's folder holds every chat in it to (Open WebUI
-    /// 0.13.5), which its turns run on whatever the account selects: the
-    /// Terminal section offers no other. Null when the folder fixes none.
+    /// The machine the chat's turns run on whatever the account selects, so the
+    /// Terminal section offers no other: a coding agent's own, or the one that the
+    /// chat's folder holds every chat in it to (Open WebUI 0.13.5). Null where a
+    /// terminal can be chosen, as in a new chat in which an agent was only picked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_terminal: Option<FolderTerminal>,
 }
@@ -8152,17 +8186,21 @@ pub struct ComparisonFeaturesDto {
     pub images: Vec<String>,
 }
 
-/// A folder's machine, which every chat in the folder runs on.
+/// The one machine a chat's turns run on: the one its folder fixes, or its coding
+/// agent's own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderTerminal {
     /// The terminal (as `terminal.select` names it) the chat runs on; null
-    /// when the account cannot use the folder's machine, so its turns run on
-    /// none.
+    /// when the account cannot use the machine, so its turns run on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// The machine's name, else its id.
     pub name: String,
+    /// It is the coding agent's own, whatever the folder fixes: say that the agent
+    /// runs there, and not that the folder allows no other.
+    #[serde(default)]
+    pub of_agent: bool,
 }
 
 /// A knowledge base, as the `#` menu lists it.
@@ -10069,6 +10107,18 @@ pub struct FolderUpdate {
     pub knowledge: Option<Vec<FolderKnowledgeItem>>,
 }
 
+/// Payload of `folders.changeRefused`: a change of a folder that the server
+/// refused after it was answered as saved. The folder is as the server has it
+/// again, and `change` is what was asked for, kept nowhere else: a window says
+/// so and offers it again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderChangeRefused {
+    /// The folder's name.
+    pub name: String,
+    pub change: FolderUpdate,
+}
+
 /// Reply to `folders.draftModel`: what a new chat in the folder starts on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -10577,6 +10627,40 @@ pub struct HermesSessions {
     /// with Show.
     #[serde(default)]
     pub hidden_scheduled_runs: i64,
+    /// The conversations that are not pinned, by project, in the order to show
+    /// them in. Any in no group here stand above them: nobody knows yet where they
+    /// belong. Null: the list is not grouped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<HermesProjectGroupDto>>,
+    /// Group by Project (`AppSettings.hermesGroupByProject`) can be offered: the
+    /// connection is a Desktop Gateway.
+    #[serde(default)]
+    pub can_group_by_project: bool,
+    /// It is on, and this gateway is too old to say which project a chat is in.
+    #[serde(default)]
+    pub projects_too_old: bool,
+}
+
+/// One project's conversations in the Hermes list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HermesProjectGroupDto {
+    /// Hermes's id, by which a window keeps the group closed. Null for the
+    /// conversations in no project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Its name; empty for the conversations in none, which the window names.
+    #[serde(default)]
+    pub name: String,
+    /// `#rrggbb`, where somebody chose one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// One of its conversations is unread.
+    #[serde(default)]
+    pub unread: bool,
+    /// Its conversations, newest first (`HermesSessionDto.id`).
+    #[serde(default)]
+    pub session_ids: Vec<String>,
 }
 
 /// Params naming a Hermes session, job, or anything else by id.
@@ -13072,6 +13156,9 @@ pub struct HermesSideTaskStart {
     /// `btw` or `background`.
     pub kind: String,
     pub text: String,
+    /// The command as it stood in the message box (`/bg Which tide?`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
 }
 
 /// Params for `hermes.work.dismiss`: one of `chatId`'s side tasks.
@@ -13407,6 +13494,10 @@ pub struct HermesCompact {
     /// What the summary should keep in view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
+    /// The command as it stood in the message box. Null for a compaction asked for
+    /// elsewhere, whose `focus` is none of the chat's draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
 }
 
 /// How a compaction ended.
@@ -15274,6 +15365,10 @@ pub struct ModelList {
     /// whose agent has the same id. A message there asks whether to switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_name: Option<String>,
+    /// The account's own models couldn't be read, and no other service offers
+    /// one: trying again may help, choosing can't.
+    #[serde(default)]
+    pub account_unread: bool,
     /// The picker's first list, as mobile's: the pinned models, or with
     /// none pinned the first few, the default and the selected one.
     #[serde(default)]
@@ -15377,8 +15472,8 @@ pub struct ModelSection {
     pub ids: Vec<String>,
 }
 
-/// Params for `models.refresh`, for a picker that opens and for Sync Now. Its
-/// answer waits for no list: `models.changed` tells what the reading brought.
+/// Params for `models.refresh`, for a picker that opens, for Sync Now and for a
+/// message without a model. `models.changed` tells what the reading brought.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshModels {
@@ -15386,6 +15481,10 @@ pub struct RefreshModels {
     /// a minute old, as for a picker that opens.
     #[serde(default)]
     pub asked: bool,
+    /// Answered once the lists are read and the default is worked out, or can't
+    /// be, five seconds later at most; otherwise at once.
+    #[serde(default)]
+    pub wait: bool,
 }
 
 /// Params for `models.setPinned`.
@@ -15735,13 +15834,16 @@ pub struct NotePageDto {
 }
 
 /// Params for `notes.get` and `notes.discardDraft`: the note, and the page (by
-/// default the main page). `accountId`: as in `NoteRef`.
+/// default the main page). `accountId`: as in `NoteRef`. With `newest` `notes.get`
+/// asks the server before it takes the note stored here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteOpen {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_id: Option<String>,
+    #[serde(default)]
+    pub newest: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
 }
@@ -17333,7 +17435,7 @@ pub struct ReleaseNotesState {
     /// update with notes, or the banner was not dismissed yet.
     #[serde(default)]
     pub banner: bool,
-    /// What the banner or the Release Notes sheet shows, oldest first.
+    /// What the banner or the Release Notes sheet shows, newest first.
     #[serde(default)]
     pub notes: Vec<ReleaseNoteDto>,
 }
@@ -17597,6 +17699,9 @@ pub enum ServerAddressProblemCode {
     /// to its address.
     #[serde(rename = "tailscaleAlwaysNoRoute")]
     TailscaleAlwaysNoRoute,
+    /// The server's device turned this one away on the tailnet.
+    #[serde(rename = "tailscaleNotAllowed")]
+    TailscaleNotAllowed,
     /// Not tried: a list of saved servers could not be read.
     #[serde(rename = "savedServersUnread")]
     SavedServersUnread,
@@ -18004,7 +18109,8 @@ pub struct ServerAddressEditResult {
 }
 
 /// Payload of `servers.changed`: a saved server's name or addresses
-/// changed, or which of them is in use. Fetch `servers.addresses.list`.
+/// changed, or which of them is in use (fetch `servers.addresses.list`), or
+/// whether the core can reach it (`servers.status`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ServersChanged {
@@ -18277,6 +18383,9 @@ pub struct AppSettingsDto {
     /// the other Hermes chats (a pinned one always is).
     #[serde(default = "default_app_settings_dto_hermes_show_scheduled_sessions")]
     pub hermes_show_scheduled_sessions: bool,
+    /// The Hermes chats stand under their projects (`HermesSessions.projects`).
+    #[serde(default)]
+    pub hermes_group_by_project: bool,
     /// Every message action, by id, in the order Settings lists them
     /// (core's catalog: `copy`, `tts`, `regenerate`, ...). Not a setting.
     #[serde(default)]
@@ -18319,6 +18428,7 @@ impl Default for AppSettingsDto {
             direct_voice_provider: None,
             hermes_show_scheduled_sessions: default_app_settings_dto_hermes_show_scheduled_sessions(
             ),
+            hermes_group_by_project: Default::default(),
             message_actions: Default::default(),
             default_inline_message_actions: Default::default(),
         }
@@ -18430,6 +18540,8 @@ pub struct AppSettingsPatch {
     pub direct_voice_provider: Option<DirectVoiceProviderDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hermes_show_scheduled_sessions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hermes_group_by_project: Option<bool>,
     /// `AppSettingsDto` field names to set back to null.
     #[serde(default)]
     pub clear: Vec<String>,
@@ -22625,7 +22737,8 @@ pub enum ErrorCode {
     /// tailnet address while inbuilt Tailscale is on) and the node is not
     /// ready, or has no route to a server set to Always, so the request was not
     /// sent. `args.reason` says why: starting, needsLogin, error, off,
-    /// notInBuild or noRoute; or savedServersUnread, when a list of saved
+    /// notInBuild or noRoute; notAllowed, when the server's device turned this
+    /// one away on the tailnet; or savedServersUnread, when a list of saved
     /// servers that may hold a server set to Always could not be read.
     ///
     /// `net.tailscaleNotConnected`
@@ -27417,6 +27530,18 @@ pub mod methods {
         type Result = super::ChannelMessageDto;
     }
 
+    /// Lets go of a message of `channels.messages`' `unsent`.
+    ///
+    /// `channels.dropUnsent`: ChannelMessageRef -> OkResult.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct ChannelsDropUnsent;
+
+    impl RpcMethod for ChannelsDropUnsent {
+        const NAME: &'static str = "channels.dropUnsent";
+        type Params = super::ChannelMessageRef;
+        type Result = super::OkResult;
+    }
+
     /// `channels.editMessage`: ChannelMessageEdit -> ChannelMessageDto.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct ChannelsEditMessage;
@@ -31452,6 +31577,11 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("ChannelMessageDto"),
     },
     MethodSpec {
+        name: "channels.dropUnsent",
+        params: Some("ChannelMessageRef"),
+        result: Some("OkResult"),
+    },
+    MethodSpec {
         name: "channels.editMessage",
         params: Some("ChannelMessageEdit"),
         result: Some("ChannelMessageDto"),
@@ -32394,6 +32524,8 @@ pub mod events {
     pub const CHATS_CHANGED: &str = "chats.changed";
     /// The server refused a change of a chat. Payload `ChatChangeRefused`.
     pub const CHATS_CHANGE_REFUSED: &str = "chats.changeRefused";
+    /// The server refused a change of a folder. Payload `FolderChangeRefused`.
+    pub const FOLDERS_CHANGE_REFUSED: &str = "folders.changeRefused";
     /// The app's own interface opened another chat, or a new one (`OpenChat`);
     /// unscoped. Only a host inside the phone's app sends it. It ends the
     /// previous open chat's `turn.*` events from that host.
@@ -32402,8 +32534,8 @@ pub mod events {
     /// added, switched to, signed in to or removed, from any window. Payload
     /// `AccountsChanged`.
     pub const ACCOUNTS_CHANGED: &str = "accounts.changed";
-    /// A saved server's name or addresses changed, or which address is in
-    /// use. Payload `ServersChanged`.
+    /// A saved server's name or addresses changed, which address is in use, or
+    /// whether the core can reach it. Payload `ServersChanged`.
     pub const SERVERS_CHANGED: &str = "servers.changed";
     pub const NOTES_CHANGED: &str = "notes.changed";
     pub const CHANNELS_MESSAGE: &str = "channels.message";
@@ -32604,6 +32736,11 @@ pub const EVENTS: &[EventSpec] = &[
     EventSpec {
         name: "chats.changeRefused",
         payload: Some("ChatChangeRefused"),
+        scoped: false,
+    },
+    EventSpec {
+        name: "folders.changeRefused",
+        payload: Some("FolderChangeRefused"),
         scoped: false,
     },
     EventSpec {
@@ -32894,6 +33031,10 @@ pub enum Event {
     ///
     /// `chats.changeRefused`.
     ChatsChangeRefused(ChatChangeRefused),
+    /// The server refused a change of a folder. Payload `FolderChangeRefused`.
+    ///
+    /// `folders.changeRefused`.
+    FoldersChangeRefused(FolderChangeRefused),
     /// The app's own interface opened another chat, or a new one (`OpenChat`);
     /// unscoped. Only a host inside the phone's app sends it. It ends the
     /// previous open chat's `turn.*` events from that host.
@@ -32906,8 +33047,8 @@ pub enum Event {
     ///
     /// `accounts.changed`.
     AccountsChanged(AccountsChanged),
-    /// A saved server's name or addresses changed, or which address is in
-    /// use. Payload `ServersChanged`.
+    /// A saved server's name or addresses changed, which address is in use, or
+    /// whether the core can reach it. Payload `ServersChanged`.
     ///
     /// `servers.changed`.
     ServersChanged(ServersChanged),
@@ -33186,6 +33327,9 @@ impl Event {
             events::CHATS_CHANGE_REFUSED => {
                 Self::ChatsChangeRefused(serde_json::from_value(payload)?)
             }
+            events::FOLDERS_CHANGE_REFUSED => {
+                Self::FoldersChangeRefused(serde_json::from_value(payload)?)
+            }
             events::CHATS_OPEN_CHANGED => Self::ChatsOpenChanged(serde_json::from_value(payload)?),
             events::ACCOUNTS_CHANGED => Self::AccountsChanged(serde_json::from_value(payload)?),
             events::SERVERS_CHANGED => Self::ServersChanged(serde_json::from_value(payload)?),
@@ -33275,6 +33419,7 @@ impl Event {
             Self::TurnFinished(_) => events::TURN_FINISHED,
             Self::ChatsChanged(_) => events::CHATS_CHANGED,
             Self::ChatsChangeRefused(_) => events::CHATS_CHANGE_REFUSED,
+            Self::FoldersChangeRefused(_) => events::FOLDERS_CHANGE_REFUSED,
             Self::ChatsOpenChanged(_) => events::CHATS_OPEN_CHANGED,
             Self::AccountsChanged(_) => events::ACCOUNTS_CHANGED,
             Self::ServersChanged(_) => events::SERVERS_CHANGED,
@@ -33341,6 +33486,7 @@ impl Event {
             Self::TurnFinished(payload) => serde_json::to_value(payload),
             Self::ChatsChanged(payload) => serde_json::to_value(payload),
             Self::ChatsChangeRefused(payload) => serde_json::to_value(payload),
+            Self::FoldersChangeRefused(payload) => serde_json::to_value(payload),
             Self::ChatsOpenChanged(payload) => serde_json::to_value(payload),
             Self::AccountsChanged(payload) => serde_json::to_value(payload),
             Self::ServersChanged(payload) => serde_json::to_value(payload),
@@ -33604,6 +33750,7 @@ pub mod conformance {
         "ChannelSummary",
         "ChannelTyping",
         "ChannelTypingUsers",
+        "ChannelUnsentDto",
         "ChannelUser",
         "ChatAbilities",
         "ChatChangeRefused",
@@ -33730,6 +33877,7 @@ pub mod conformance {
         "FileLinkRef",
         "FileLinkTarget",
         "FolderAutomationDto",
+        "FolderChangeRefused",
         "FolderContents",
         "FolderCreated",
         "FolderDraftModel",
@@ -33841,6 +33989,7 @@ pub mod conformance {
         "HermesProcessKill",
         "HermesProcessRef",
         "HermesProfiles",
+        "HermesProjectGroupDto",
         "HermesProviderPlanDto",
         "HermesQueueResult",
         "HermesQueuedTurnDto",
@@ -34523,6 +34672,7 @@ pub mod conformance {
             "ChannelSummary" => roundtrip::<super::ChannelSummary>(json),
             "ChannelTyping" => roundtrip::<super::ChannelTyping>(json),
             "ChannelTypingUsers" => roundtrip::<super::ChannelTypingUsers>(json),
+            "ChannelUnsentDto" => roundtrip::<super::ChannelUnsentDto>(json),
             "ChannelUser" => roundtrip::<super::ChannelUser>(json),
             "ChatAbilities" => roundtrip::<super::ChatAbilities>(json),
             "ChatChangeRefused" => roundtrip::<super::ChatChangeRefused>(json),
@@ -34649,6 +34799,7 @@ pub mod conformance {
             "FileLinkRef" => roundtrip::<super::FileLinkRef>(json),
             "FileLinkTarget" => roundtrip::<super::FileLinkTarget>(json),
             "FolderAutomationDto" => roundtrip::<super::FolderAutomationDto>(json),
+            "FolderChangeRefused" => roundtrip::<super::FolderChangeRefused>(json),
             "FolderContents" => roundtrip::<super::FolderContents>(json),
             "FolderCreated" => roundtrip::<super::FolderCreated>(json),
             "FolderDraftModel" => roundtrip::<super::FolderDraftModel>(json),
@@ -34764,6 +34915,7 @@ pub mod conformance {
             "HermesProcessKill" => roundtrip::<super::HermesProcessKill>(json),
             "HermesProcessRef" => roundtrip::<super::HermesProcessRef>(json),
             "HermesProfiles" => roundtrip::<super::HermesProfiles>(json),
+            "HermesProjectGroupDto" => roundtrip::<super::HermesProjectGroupDto>(json),
             "HermesProviderPlanDto" => roundtrip::<super::HermesProviderPlanDto>(json),
             "HermesQueueResult" => roundtrip::<super::HermesQueueResult>(json),
             "HermesQueuedTurnDto" => roundtrip::<super::HermesQueuedTurnDto>(json),
@@ -35340,8 +35492,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x486ad13619ca, // dto ApiKeyValue
     0xf41f2ea12733, // dto AppPreferences
     0x485ab71f134b, // dto AppPreferencesPatch
-    0x00c271929c60, // dto AppSettingsDto
-    0x8170f15aa0d9, // dto AppSettingsPatch
+    0xd6ec304b7988, // dto AppSettingsDto
+    0xa017d915a07c, // dto AppSettingsPatch
     0xf74809891234, // dto AppleCommand
     0x76b21f34c943, // dto AppleEngineStatus
     0x53b9a323467e, // dto AppleGeneration
@@ -35437,7 +35589,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x6888bc1a25b4, // dto ChannelMessageDto
     0x6ec1b9e03883, // dto ChannelMessageEdit
     0xd84f636ce5ee, // dto ChannelMessageRef
-    0xe231b69473c8, // dto ChannelMessages
+    0x8b7ac78098ee, // dto ChannelMessages
     0x7ba84b742c65, // dto ChannelMessagesChanged
     0x05a82657761b, // dto ChannelMessagesQuery
     0x20e0853491ec, // dto ChannelMute
@@ -35451,9 +35603,10 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x1d780a833473, // dto ChannelSummary
     0xab22fc01d0c4, // dto ChannelTyping
     0xc8864559b582, // dto ChannelTypingUsers
+    0xc13380fd65bc, // dto ChannelUnsentDto
     0x8219208b22be, // dto ChannelUser
     0x243ba0b41570, // dto ChatAbilities
-    0x2ee814e793ca, // dto ChatChangeRefused
+    0x751d3f83ff63, // dto ChatChangeRefused
     0x99fdf8c7f301, // dto ChatCompacted
     0xea0d36c628ae, // dto ChatCurrent
     0xc04c4715e8de, // dto ChatDataSummary
@@ -35577,6 +35730,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x736ecee38cb0, // dto FileLinkRef
     0x637e5c29f80c, // dto FileLinkTarget
     0x347a147c5b36, // dto FolderAutomationDto
+    0x3d6ec48380ff, // dto FolderChangeRefused
     0x4e5b21ccc10c, // dto FolderContents
     0xf8f1a2799393, // dto FolderCreated
     0x7236f9272cc0, // dto FolderDraftModel
@@ -35589,7 +35743,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x8cb1f28bb27b, // dto FolderSettings
     0x105354c0ec86, // dto FolderSummary
     0x8acf7a519949, // dto FolderTagCountDto
-    0x8df501de5742, // dto FolderTerminal
+    0xb469a183286f, // dto FolderTerminal
     0x66d8252ec0d6, // dto FolderUpdate
     0x465a7f0cbd88, // dto ForkChat
     0x97f67676516f, // dto GeneratedTitle
@@ -35621,7 +35775,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x5fbfd4741a38, // dto HermesCheckpointsQuery
     0xcf69904b7599, // dto HermesClarifyAnswer
     0xf1d9953860b8, // dto HermesCommandDto
-    0xd15b674368ec, // dto HermesCompact
+    0x2400ec379ec2, // dto HermesCompact
     0xa742ce0dd02b, // dto HermesCompactResultDto
     0x1f41ff58507c, // dto HermesCompleteRequest
     0x004dceb26e22, // dto HermesCompletionDto
@@ -35688,6 +35842,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x21a81f657dfd, // dto HermesProcessKill
     0xebab55fa6f7c, // dto HermesProcessRef
     0x0f8aba4dc58a, // dto HermesProfiles
+    0x5268d7ef5e65, // dto HermesProjectGroupDto
     0xd92deb9658df, // dto HermesProviderPlanDto
     0xbe122f9cfb5f, // dto HermesQueueResult
     0x0b200e788230, // dto HermesQueuedTurnDto
@@ -35718,7 +35873,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xf74930ac564a, // dto HermesSessionSearchHitDto
     0x54e49436bf73, // dto HermesSessionSearchResults
     0xc8c9af6f7b29, // dto HermesSessionUpdate
-    0xd79599d8c0aa, // dto HermesSessions
+    0x5771c4f89a89, // dto HermesSessions
     0x9037816f95c8, // dto HermesSettingChange
     0xf505769c3ea7, // dto HermesSettingDto
     0xc94168c21e84, // dto HermesSettingSet
@@ -35728,7 +35883,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x16df770505e8, // dto HermesSettingsEdit
     0x64354808cd8d, // dto HermesSideTaskDto
     0x4dcf2148e5a9, // dto HermesSideTaskRef
-    0xf24ac119be39, // dto HermesSideTaskStart
+    0x4aec7b0b86ef, // dto HermesSideTaskStart
     0xde9306a25447, // dto HermesSignInRequest
     0xbf3e730f95b5, // dto HermesSkillDto
     0xce2ed7597959, // dto HermesStatus
@@ -35835,7 +35990,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xaa6b02eb6b77, // dto ModelControlList
     0x83baa1ad5411, // dto ModelControlOptionDto
     0x112b733f99fb, // dto ModelControlsQuery
-    0xf57515986c85, // dto ModelList
+    0xc95bda277bc2, // dto ModelList
     0x8e46d4b33e78, // dto ModelListQuery
     0x375f552aa9db, // dto ModelOptionsDto
     0x069e880c2533, // dto ModelOptionsQuery
@@ -35854,7 +36009,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x9c6e3bc238e4, // dto NoteDetail
     0xf411f8b057d0, // dto NoteFile
     0x2da4772929c8, // dto NoteList
-    0xa626f3d0f16a, // dto NoteOpen
+    0x4b5c8ba30674, // dto NoteOpen
     0x63507e5d4803, // dto NotePageDto
     0x8289b9fcb4a9, // dto NotePin
     0x3b4558ffda3a, // dto NoteQuery
@@ -35923,7 +36078,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x77a0d4a9c73c, // dto RecordingStarted
     0x0440612bc335, // dto RecordingTarget
     0x576750058bb8, // dto RecordingTranscribe
-    0x15b55aa3d42c, // dto RefreshModels
+    0x430d73deee75, // dto RefreshModels
     0x090d4b83494e, // dto RegenerateTurn
     0xfdef94f13920, // dto ReleaseNoteBullet
     0x9dee014747c9, // dto ReleaseNoteDto
@@ -36268,7 +36423,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x027c505b0b19, // enum ServerAddressChangeOutcome
     0x429edb4e4a1f, // enum ServerAddressCheckOutcome
     0x04ce5f581eea, // enum ServerAddressConfirmation
-    0x11fdfb5cd1d5, // enum ServerAddressProblemCode
+    0xbfab9e33081b, // enum ServerAddressProblemCode
     0x70925fd4cc34, // enum ServerReachability
     0xbebd540032cc, // enum ServerWrittenKind
     0xf014df815a68, // enum SettingsKeyboard
@@ -36283,7 +36438,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x5d0d2e31c709, // enum SpeechPlayerState
     0x16ac4a37b6d9, // enum SpeechReportKind
     0x6228b8f8629b, // enum SpeechStatus
-    0xc77ca7a6fdd3, // enum StatusPhrase
+    0x6162f5c9f8e7, // enum StatusPhrase
     0x1cf32c08e7af, // enum SubAgentOutcome
     0xf259e274e111, // enum TerminalFileOp
     0x5776ee96e3cc, // enum TerminalPortsOpen
@@ -36319,6 +36474,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xd926688f3e64, // event chats.changed
     0x7a0fadc64fd1, // event chats.openChanged
     0x6e1e7bdec5b0, // event composer.insertText
+    0x92455c32e48d, // event folders.changeRefused
     0x0dc0e4fc6fb5, // event handoff.requested
     0x261ab9281c62, // event handoff.settled
     0x59fa7804018a, // event hermes.changed
@@ -36455,6 +36611,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xc10817ae2dd0, // method channels.appAction
     0x65b11a213306, // method channels.delete
     0xd921204a5e02, // method channels.deleteMessage
+    0xf24e71fee71b, // method channels.dropUnsent
     0xb709368cf2d0, // method channels.editMessage
     0x0e3902dc18ea, // method channels.focus
     0x610c974e4416, // method channels.leave
@@ -36969,6 +37126,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xa7e9e3ea013f, // name ConduitEvents.chatsChanged
     0x2bf3166d134c, // name ConduitEvents.chatsOpenChanged
     0x8e42de22ce81, // name ConduitEvents.composerInsertText
+    0xb6157350dc0e, // name ConduitEvents.foldersChangeRefused
     0x1513f62cb8f8, // name ConduitEvents.handoffRequested
     0x759b77dc0a38, // name ConduitEvents.handoffSettled
     0x3dc5f4a49ea8, // name ConduitEvents.hermesChanged
@@ -37125,6 +37283,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x852b1601bb6d, // name ConduitMethods.channelsAppAction
     0x57e3322df0c4, // name ConduitMethods.channelsDelete
     0xef84b77f8451, // name ConduitMethods.channelsDeleteMessage
+    0xaeb8cb04b36b, // name ConduitMethods.channelsDropUnsent
     0x55ba16530d32, // name ConduitMethods.channelsEditMessage
     0xaad2aa477573, // name ConduitMethods.channelsFocus
     0x6956978abcd8, // name ConduitMethods.channelsLeave

@@ -13,7 +13,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use conduit_components::ActiveConduitTheme as _;
-use conduit_components::announce::{Priority, Says as _, live_text};
 use conduit_components::assets::{IconName, icon};
 use conduit_components::views::focus::{ControlExt as _, Ring};
 use conduit_components::views::kit::{Button, IconButton, Switch, field_fill, field_fill_hover};
@@ -30,6 +29,7 @@ use gpui_kit::{
 };
 
 use super::format;
+use super::saved_behind::Filled;
 use crate::actions::SettingsChoice;
 use crate::l10n::{ActiveL10n as _, L10n};
 use crate::shell::date_picker::{PickerMode, PickerSpec, pick};
@@ -70,12 +70,16 @@ pub enum Boundary {
 pub struct EventEditor {
     stores: Stores,
     focus: FocusHandle,
+    /// The agenda's item it was opened for; None for a new event.
+    key: Option<String>,
     pub editor: Option<CalendarEditor>,
     pub fields: Option<CalendarEventFields>,
     /// What stops a save, as the daemon last said.
     pub issues: Vec<String>,
     /// Save was pressed: every issue shows.
     pub attempted: bool,
+    /// Counts the Saves refused for an issue: each is heard and comes into view.
+    refusals: u64,
     pub changed: bool,
     pub saving: bool,
     pub failure: Option<String>,
@@ -92,6 +96,10 @@ pub struct EventEditor {
     pub adding_people: bool,
     search: Option<Task<()>>,
     check: Option<Task<()>>,
+    /// The daemon has said what stops a save of the fields as they are.
+    checked: bool,
+    /// Save was pressed before that.
+    save_once_checked: bool,
     /// A start the user picked that the daemon has not settled yet.
     pending_start: Option<CalendarWallTime>,
     _subscriptions: Vec<Subscription>,
@@ -105,6 +113,37 @@ impl EventEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut this = Self::empty(stores, window, cx);
+        this.load(key, day, window, cx);
+        this
+    }
+
+    /// As it was filled in when its change was refused, which `said` tells.
+    pub(super) fn filled_in(
+        stores: Stores,
+        filled: Filled,
+        said: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::empty(stores, window, cx);
+        this.key = filled.key;
+        let stored = filled.editor.fields.clone();
+        let typed = CalendarEditor {
+            fields: filled.fields,
+            ..filled.editor
+        };
+        this.pending_start = filled.start;
+        this.adopt(typed, window, cx);
+        if let Some(editor) = &mut this.editor {
+            editor.fields = stored;
+        }
+        this.attempted = true;
+        this.failure = Some(said);
+        this
+    }
+
+    fn empty(stores: Stores, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let l = cx.l10n().clone();
         let title = forms::input(l.calendar_field_title(), false, window, cx);
         let location = forms::input(l.calendar_field_location(), false, window, cx);
@@ -152,13 +191,15 @@ impl EventEditor {
         ];
         // The event is saved for the account it opened under, never the next.
         subscriptions.push(sheet::close_with_account(&stores, cx));
-        let mut this = Self {
+        Self {
             stores,
             focus: cx.focus_handle(),
+            key: None,
             editor: None,
             fields: None,
             issues: vec![],
             attempted: false,
+            refusals: 0,
             changed: false,
             saving: false,
             failure: None,
@@ -172,11 +213,11 @@ impl EventEditor {
             adding_people: false,
             search: None,
             check: None,
+            checked: false,
+            save_once_checked: false,
             pending_start: None,
             _subscriptions: subscriptions,
-        };
-        this.load(key, day, window, cx);
-        this
+        }
     }
 
     fn rpc(&self, cx: &App) -> crate::stores::rpc::Rpc {
@@ -190,6 +231,7 @@ impl EventEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.key.clone_from(&key);
         let call = self
             .rpc(cx)
             .call::<methods::CalendarEditor>(&CalendarEditorOpen { key, day });
@@ -280,20 +322,33 @@ impl EventEditor {
                 fields,
                 moved_start: moved_start.clone(),
             });
+        self.checked = false;
         self.check = Some(
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let result = call.await;
                 let _ = this.update(cx, |s, cx| {
                     match result {
-                        Ok(state) => s.take_state(state, moved_start.is_some()),
+                        Ok(state) => {
+                            s.take_state(state, moved_start.is_some());
+                            s.checked = true;
+                        }
                         Err(e) => {
                             log::warn!("calendar.checkDraft: {e}");
                             // A start the daemon could not settle is not
-                            // saved behind the one the Start row shows.
-                            if moved_start.is_some() && s.pending_start == moved_start {
+                            // saved behind the one the Start row shows. With Save
+                            // pressed it goes along: the daemon settles it then.
+                            if moved_start.is_some()
+                                && s.pending_start == moved_start
+                                && !s.save_once_checked
+                            {
                                 s.pending_start = None;
                             }
                         }
+                    }
+                    s.check = None;
+                    let open = sheet::current::<Self>(cx).is_some_and(|e| e == cx.entity());
+                    if std::mem::take(&mut s.save_once_checked) && open {
+                        s.send(cx);
                     }
                     cx.notify();
                 });
@@ -492,13 +547,33 @@ impl EventEditor {
 
     // ── Save ───────────────────────────────────────────────────────────
 
-    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn save(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
+        // A change closes the form, and says what stops it before that.
+        if self.editor.as_ref().is_some_and(|e| !e.is_new) && self.check.is_some() {
+            self.save_once_checked = true;
+            return;
+        }
+        self.send(cx);
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        crate::views::sheet::asked(cx);
         let (Some(editor), Some(fields)) = (self.editor.as_ref(), self.fields.clone()) else {
             return;
         };
+        if !editor.is_new && self.checked && self.issues.is_empty() {
+            let filled = Filled {
+                key: self.key.clone(),
+                editor: editor.clone(),
+                fields,
+                start: self.pending_start.clone(),
+            };
+            sheet::dismiss(cx);
+            return super::saved_behind::send(&self.stores, filled, cx);
+        }
         self.saving = true;
         self.failure = None;
         cx.notify();
@@ -511,7 +586,6 @@ impl EventEditor {
                 // A start move not settled yet still counts.
                 moved_start: self.pending_start.clone(),
             });
-        let _ = window;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = call.await;
             let _ = this.update(cx, |s, cx| {
@@ -533,6 +607,7 @@ impl EventEditor {
                     }
                     Ok(state) => {
                         s.attempted = true;
+                        s.refusals += 1;
                         s.issues = state.issues;
                     }
                     Err(e) => {
@@ -710,20 +785,11 @@ impl EventEditor {
                 );
                 let mut row = forms::form_row(label, control, cx);
                 if self.issue("endBeforeStart") {
+                    let said = l.calendar_end_before_start();
                     row = row.child(
-                        div()
-                            .id("calendar-editor-end-error")
-                            .role(Role::Alert)
+                        forms::part_error("calendar-editor-end-error", said, self.refusals, cx)
                             .px(px(12.))
-                            .pb(px(8.))
-                            .text_size(px(cx.conduit().metrics.small))
-                            .text_color(cx.conduit().roles.danger)
-                            .says(SharedString::from(l.calendar_end_before_start()))
-                            .child(live_text(
-                                "live",
-                                Some(l.calendar_end_before_start().into()),
-                                Priority::High,
-                            )),
+                            .pb(px(8.)),
                     );
                 }
                 rows.push(row.into_any_element());
@@ -964,6 +1030,8 @@ impl SheetBody for EventEditor {
         if self.saving {
             return;
         }
+        // A Save that still waits for the check is taken back with it.
+        self.save_once_checked = false;
         if !self.has_edits() {
             sheet::dismiss(cx);
             return;
@@ -1042,11 +1110,16 @@ impl Render for EventEditor {
             body.push(
                 forms::form_group(
                     vec![
-                        forms::field(
+                        forms::field_answered(
                             l.calendar_field_title(),
                             &self.title,
                             None,
-                            show("titleRequired").then(|| l.calendar_title_required().into()),
+                            forms::Answer {
+                                error: show("titleRequired")
+                                    .then(|| l.calendar_title_required().into()),
+                                attempt: self.refusals,
+                            },
+                            false,
                             window,
                             cx,
                         )
@@ -1095,7 +1168,7 @@ impl Render for EventEditor {
                 .collect();
             let mut calendar_group = div().flex().flex_col().gap(px(6.));
             if calendars.is_empty() {
-                calendar_group = calendar_group.child(forms::form_error(
+                calendar_group = calendar_group.child(forms::form_error_standing(
                     "calendar-editor-no-calendar",
                     l.calendar_no_writable_calendar(),
                     cx,
@@ -1126,19 +1199,15 @@ impl Render for EventEditor {
                     cx,
                 ));
                 if show("calendarRequired") {
+                    let said = l.calendar_calendar_required();
                     calendar_group = calendar_group.child(
-                        div()
-                            .id("calendar-editor-calendar-error")
-                            .role(Role::Alert)
-                            .px(px(12.))
-                            .text_size(px(t.metrics.small))
-                            .text_color(r.danger)
-                            .says(SharedString::from(l.calendar_calendar_required()))
-                            .child(live_text(
-                                "live",
-                                Some(l.calendar_calendar_required().into()),
-                                Priority::High,
-                            )),
+                        forms::part_error(
+                            "calendar-editor-calendar-error",
+                            said,
+                            self.refusals,
+                            cx,
+                        )
+                        .px(px(12.)),
                     );
                 }
             }
@@ -1226,6 +1295,8 @@ mod tests {
     use crate::shell::date_picker::{AutoPick, WallClock};
     use crate::stores::rpc::fake::FakeDaemon;
     use crate::views::sheet::bench::bench;
+
+    mod refused;
 
     fn wall(day: i64, hour: i64, minute: i64) -> CalendarWallTime {
         CalendarWallTime {

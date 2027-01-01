@@ -85,7 +85,7 @@ final class WindowPorts {
   /// there is one.
   final NoteRefusalsPort noteRefusals = NoteRefusalsPort();
 
-  /// Changes of chats a server refused; attached with the event bus.
+  /// Changes of chats and folders a server refused; attached with the event bus.
   final ChatRefusalsPort chatRefusals = ChatRefusalsPort();
 
   /// A voice call's microphone and realtime audio: the window, through the
@@ -157,9 +157,17 @@ final class WindowPorts {
       hostNoteDeleteRefusedProvider.overrideWithValue(noteRefusals.refused),
       hostChatChangeRefusedProvider.overrideWith(
         (ref) =>
-            (refusal, title) => chatRefusals.refused(
+            (refusal, settingsOf, title) => chatRefusals.refused(
               refusal,
+              settingsOf,
               title,
+              owner: ref.read(chatRefusalOwnerProvider),
+            ),
+      ),
+      hostFolderChangeRefusedProvider.overrideWith(
+        (ref) =>
+            (refusal) => chatRefusals.folderRefused(
+              refusal,
               owner: ref.read(chatRefusalOwnerProvider),
             ),
       ),

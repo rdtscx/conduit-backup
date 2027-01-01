@@ -121,9 +121,13 @@ extension _ChatsServiceMessage on ChatsService {
         _ => null,
       },
       files: chatFileDtos(message.files),
-      blocks: MessageBlocks.opened(
-        parsedMessage?.blocks ?? const <MessageBlockDto>[],
-        opening,
+      blocks: withToolLines(
+        _container,
+        message.id,
+        MessageBlocks.opened(
+          parsedMessage?.blocks ?? const <MessageBlockDto>[],
+          opening,
+        ),
       ),
       artifacts: parsedMessage?.artifacts ?? const <ArtifactDto>[],
       parentId: message.metadata?['parentId']?.toString(),

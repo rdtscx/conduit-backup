@@ -14,6 +14,9 @@ pub(super) struct ConflictCopy {
     /// `newest` as the note opened, or as the line was last dismissed: the line
     /// is about fills after it.
     told: Option<i64>,
+    /// It was filled with the very text shown: the page is being written in, and
+    /// shows the other one, the note's, once it rests.
+    pub(super) holds_shown: bool,
 }
 
 impl ConflictCopy {
@@ -23,6 +26,19 @@ impl ConflictCopy {
         self.fill = detail.conflict_copy_fill;
         self.newest = detail.conflict_fills;
         self.told = self.told.or(self.newest);
+        self.holds_shown = false;
+    }
+
+    /// The text shown stays for now, though `detail` may have another: `apart`. A copy
+    /// filled with it is told of once that other text shows.
+    pub(super) fn named_while_written(&mut self, detail: &NoteDetail, apart: bool) {
+        // Deleted again, it holds nothing.
+        let holds = apart && detail.conflict_copy_fill > self.fill.max(self.told);
+        if self.is_news() && !holds {
+            self.named(detail);
+        } else {
+            self.holds_shown = holds;
+        }
     }
 
     /// The user knows of the copy, or left the note.
@@ -31,6 +47,10 @@ impl ConflictCopy {
     }
 
     pub(super) fn shown(&self) -> bool {
+        self.is_news() && !self.holds_shown
+    }
+
+    fn is_news(&self) -> bool {
         self.fill
             .zip(self.told)
             .is_some_and(|(fill, told)| fill > told)

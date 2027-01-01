@@ -978,7 +978,12 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     conflictFills: 5,
     unsentDraft: true,
   ),
-  'noteOpen': const NoteOpen(id: 'n2', pageId: 'p2', accountId: 'account-1'),
+  'noteOpen': const NoteOpen(
+    id: 'n2',
+    pageId: 'p2',
+    newest: true,
+    accountId: 'account-1',
+  ),
   'notePage': const NotePageDto(id: 'p2', title: 'Beds'),
   'noteRecordingDto': const NoteRecordingDto(
     id: 'r1',
@@ -1455,6 +1460,33 @@ final Map<String, Object> protocolFixtures = <String, Object>{
       HermesSessionDto(id: 's3', chatId: 'local:hermes_s3', archived: true),
     ],
     hiddenScheduledRuns: 4,
+  ),
+  'hermesSessionsByProject': const HermesSessions(
+    sessions: <HermesSessionDto>[
+      HermesSessionDto(id: 's7', chatId: 'local:hermes_s7', unread: true),
+      HermesSessionDto(id: 's8', chatId: 'local:hermes_s8'),
+      HermesSessionDto(id: 's9', chatId: 'local:hermes_s9'),
+    ],
+    projects: <HermesProjectGroupDto>[
+      HermesProjectGroupDto(
+        id: 'p_0f3a',
+        name: 'Harbour site',
+        color: '#3b82f6',
+        unread: true,
+        sessionIds: <String>['s7'],
+      ),
+      HermesProjectGroupDto(sessionIds: <String>['s8']),
+    ],
+    canGroupByProject: true,
+  ),
+  'hermesProjectGroup': const HermesProjectGroupDto(
+    id: '/srv/orchard',
+    name: 'orchard',
+    sessionIds: <String>['s1', 's2'],
+  ),
+  'hermesSessionsGatewayTooOld': const HermesSessions(
+    canGroupByProject: true,
+    projectsTooOld: true,
   ),
   'hermesMarkedAllRead': const HermesMarkedAllRead(
     sessions: HermesSessions(
@@ -2897,8 +2929,13 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'syncState': const SyncState(running: true, progress: 0.4, online: false),
   'chatsChanged': const ChatsChanged(chatId: 'chat-7c1f0b2a'),
   'chatChangeRefused': const ChatChangeRefused(
-    refusal: ChatRefusalKind.moved,
+    refusal: ChatRefusalKind.changed,
     title: 'Tide tables',
+    settingsOf: 'chat-7c1f0b2a',
+  ),
+  'folderChangeRefused': const FolderChangeRefused(
+    name: 'Work',
+    change: FolderUpdate(id: 'folder-1', systemPrompt: 'Keep answers short.'),
   ),
   'openChat': const OpenChat(chatId: 'chat-7c1f0b2a'),
   'openChatNew': const OpenChat(),
@@ -3019,6 +3056,20 @@ final Map<String, Object> protocolFixtures = <String, Object>{
         details: <ChatSourceDto>[
           ChatSourceDto(label: 'Tide basics', snippet: 'Twice a day.'),
         ],
+      ),
+      MessageStatusDto(
+        description: "Failed to connect to MCP server 'ferry'",
+        action: 'tool_connection',
+        phrase: StatusPhrase.toolLeftOut,
+        tool: 'Ferry desk',
+        done: true,
+      ),
+      MessageStatusDto(
+        description: "Failed to connect to MCP server 'lamp'",
+        action: 'tool_connection',
+        phrase: StatusPhrase.sentWithoutTool,
+        tool: 'Lamp room',
+        done: true,
       ),
     ],
   ),
@@ -4389,7 +4440,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     defaultId: 'fake-model',
   ),
   'modelSection': const ModelSection(label: 'Agents', ids: <String>['agent-1']),
-  'refreshModels': const RefreshModels(asked: true),
+  'refreshModels': const RefreshModels(asked: true, wait: true),
   'setModelPinned': const SetModelPinned(
     id: 'fake-model',
     pinned: true,
@@ -5110,6 +5161,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     chatId: 'local:hermes_s-4f2a',
     kind: 'btw',
     text: 'Which day had the museum?',
+    typed: '/btw Which day had the museum?',
   ),
   'hermesSideTaskRef': const HermesSideTaskRef(
     chatId: 'local:hermes_s-4f2a',
@@ -5240,6 +5292,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'hermesCompact': const HermesCompact(
     chatId: 'local:hermes_s-4f2a',
     focus: 'the pier schedule',
+    typed: '/compress the pier schedule',
   ),
   'hermesCompactResult': const HermesCompactResultDto(
     outcome: HermesCompactOutcome.compacted,

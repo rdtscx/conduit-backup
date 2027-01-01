@@ -28,6 +28,7 @@ import '../settings_controller.dart';
 import '../settings_page_module.dart';
 import '../settings_pages.dart';
 import 'workspace_access_settings_pages.dart';
+import 'workspace_item_delete.dart';
 import 'workspace_page_ids.dart';
 import 'workspace_settings_pages.dart' show workspaceSectionCapabilities;
 
@@ -526,16 +527,13 @@ class WorkspaceSkillSettingsPages extends SettingsPageModule {
           await _applyEditor(l10n, editor, withPages: false);
         }
       case 'id' when value is String && editor.isCreate && !editor.busy:
-        final wasError = editor.idError;
-        final wasDirty = editor.dirty;
         editor
           ..id = value
           ..idTyped = true
           ..idError = false
           ..dirty = true;
-        if (wasError || !wasDirty) {
-          await _applyEditor(l10n, editor, withPages: false);
-        }
+        // Drawn anew: the page can show the id its name made.
+        await _applyEditor(l10n, editor, withPages: false);
       case 'description'
           when value is String && !editor.readOnly && !editor.busy:
         final wasDirty = editor.dirty;
@@ -874,11 +872,23 @@ class WorkspaceSkillSettingsPages extends SettingsPageModule {
   ) async {
     final summary = editor.summary;
     if (summary == null || editor.readOnly) return;
-    final ok = await _operate(l10n, editor, () => _notifier.delete(summary.id));
-    if (!ok) return;
+    if (editor.busy) return;
+    if (!_current(editor)) {
+      return _sessionEnded(l10n, editor, notSaved: true);
+    }
+    final session = editor.session!;
+    final deletion = _notifier.delete(summary.id);
     _editors.remove(editor.key);
     _access.forget(editor.key);
-    await _surface.closeDetail('$workspaceSkillPagePrefix${editor.key}');
+    await closeDeletedItem(
+      _surface,
+      l10n,
+      pageId: '$workspaceSkillPagePrefix${editor.key}',
+      name: summary.name,
+      id: summary.id,
+      deletion: deletion,
+      stillIn: () => session.isCurrent(_ref),
+    );
   }
 
   /// Fills a new skill from a Markdown file picked over Settings.

@@ -1457,6 +1457,10 @@ class RpcSession {
       (q) => _requireChannels().messages(q),
     );
     _on(ConduitMethodSpecs.channelsPost, (p) => _requireChannels().post(p));
+    _on(ConduitMethodSpecs.channelsDropUnsent, (p) async {
+      await _requireChannels().dropUnsent(p);
+      return ok;
+    });
     _on(
       ConduitMethodSpecs.channelsEditMessage,
       (e) => _requireChannels().editMessage(e),
@@ -2043,6 +2047,7 @@ class RpcSession {
         note: await _requireNotes().get(
           open.id,
           pageId: open.pageId,
+          newest: open.newest,
           from: open.accountId,
         ),
       ),

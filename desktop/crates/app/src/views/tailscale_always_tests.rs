@@ -112,6 +112,8 @@ fn a_queued_answer_waiting_for_an_always_server_says_why() {
     assert_eq!(message, l10n.tailscale_always_not_in_build());
     let (_, message) = queued_words(Q::of(&waiting(false, "noRoute")), &l10n, Way::Again);
     assert_eq!(message, l10n.tailscale_always_no_route());
+    let (_, message) = queued_words(Q::of(&waiting(false, "notAllowed")), &l10n, Way::Again);
+    assert_eq!(message, l10n.tailscale_not_allowed());
     let failed = conduit_protocol::QueuedCompletionDto {
         failed: true,
         ..waiting(false, "off")
@@ -157,7 +159,13 @@ fn a_hermes_answer_held_back_says_why(cx: &mut TestAppContext) {
     .unwrap();
     store.update(cx, |s, cx| {
         s.on_request(request.clone(), cx);
-        s.answer_hermes("s", vec![], Some("synthetic-value".into()), cx);
+        s.answer_hermes(
+            "s",
+            vec![],
+            Some("synthetic-value".into()),
+            Default::default(),
+            cx,
+        );
     });
     cx.run_until_parked();
     let l10n = crate::l10n::L10n::new("en");
@@ -217,6 +225,7 @@ fn the_core_shared_queued_card_cases() {
                 "none" => String::new(),
                 "tailscaleNotInBuild" => l10n.tailscale_always_not_in_build(),
                 "tailscaleNoRoute" => l10n.tailscale_always_no_route(),
+                "tailscaleNotAllowed" => l10n.tailscale_not_allowed(),
                 "tailscaleNotConnected" => l10n.tailscale_always_not_connected(),
                 "savedServersUnread" => l10n.saved_servers_unread(),
                 "settingsUnread" => l10n.settings_unread(),

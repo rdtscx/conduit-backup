@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,11 +9,11 @@ import 'package:conduit_core/features/calendar/calendar_draft.dart';
 import 'package:conduit_core/features/calendar/calendar_event_actions.dart';
 import 'package:conduit_core/features/calendar/models/calendar_models.dart';
 import 'package:conduit_core/features/calendar/providers/calendar_providers.dart';
-import 'package:conduit_core/ports/ui_request_port.dart';
-import 'package:conduit_core/providers/host_ports.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../shared/services/navigation_service.dart';
 import '../../../shared/theme/theme_extensions.dart';
+import '../../../shared/utils/ui_utils.dart';
 import '../../../shared/widgets/closes_for_chat.dart';
 import '../../../shared/widgets/conduit_components.dart';
 import '../../../shared/widgets/themed_dialogs.dart';
@@ -55,18 +57,27 @@ class _CalendarEventSheetState extends ConsumerState<CalendarEventSheet>
     with HoldsOpen {
   CalendarEventDetail _detail = CalendarEventDetail.skipped;
   CalendarEventModel? _fresh;
+
+  /// Counts the reads of the event: an older one's answer that comes late says
+  /// nothing any more.
+  int _reads = 0;
+
+  /// The event as the agenda has it: with a change that was refused since, as it
+  /// was before.
+  late CalendarEventModel _listed = widget.event;
   final _replies = CalendarReplies();
   bool _fetchingForEdit = false;
+  bool _changing = false;
   String? _error;
 
   CalendarAgenda get _notifier => ref.read(calendarAgendaProvider.notifier);
-  CalendarEventModel get _event => _fresh ?? widget.event;
+  CalendarEventModel get _event => _fresh ?? _listed;
 
   @override
   bool get holdsOpen => _state.busy;
 
   CalendarEventState get _state => CalendarEventState(
-    event: widget.event,
+    event: _listed,
     fresh: _fresh,
     detail: _detail,
     data: _notifier.agendaOf(widget.owner),
@@ -77,35 +88,65 @@ class _CalendarEventSheetState extends ConsumerState<CalendarEventSheet>
   @override
   void initState() {
     super.initState();
+    _changing = _notifier.isChanging(widget.event.id);
     if (_state.shouldFetch) {
       _detail = CalendarEventDetail.loading;
       _loadDetail();
     }
   }
 
+  /// Read while a change of it was on its way, the event is read again after: it
+  /// can have been refused.
+  void _followChange() {
+    final changing = _notifier.isChanging(widget.event.id);
+    if (_changing && !changing && _notifier.isUnmade(widget.event.id)) {
+      // A form or a question over it closes first.
+      if (ModalRoute.of(context)?.isCurrent ?? false) {
+        Navigator.of(context).pop();
+      } else {
+        setState(() => _detail = CalendarEventDetail.gone);
+      }
+    } else if (_changing && !changing) {
+      _listed = _notifier.afterChange(_listed, owner: widget.owner);
+      // What was read before can be what was refused.
+      _fresh = null;
+      if (_state.shouldFetch) unawaited(_loadDetail());
+    }
+    _changing = changing;
+  }
+
   /// Refreshes from the event's own record. A refusal keeps only what the agenda
   /// already authorized and turns editing off; the agenda is refreshed so what
   /// the account can see is up to date.
   Future<void> _loadDetail() async {
+    final read = ++_reads;
     try {
       final fetched = await _notifier.fetchEvent(
         _event.id,
         owner: widget.owner,
       );
-      if (!mounted) return;
+      if (!mounted || read != _reads) return;
       setState(() {
         _fresh = fetched;
         _detail = CalendarEventDetail.fresh;
       });
     } on DioException catch (error) {
-      if (!mounted) return;
+      if (!mounted || read != _reads) return;
       final status = error.response?.statusCode;
-      setState(() => _detail = CalendarEventDetail.failure(status));
+      // What was read before can be what was refused.
+      setState(() {
+        _fresh = null;
+        _detail = CalendarEventDetail.failure(status);
+      });
       if (_detail.refreshAgenda) _notifier.refresh(owner: widget.owner);
     } catch (_) {
       // The account changed or the calendar became unavailable: nothing here
       // may be shown as fresh, and the actions refuse on their own.
-      if (mounted) setState(() => _detail = CalendarEventDetail.failed);
+      if (!mounted || read != _reads) return;
+      setState(() {
+        _fresh = null;
+        _detail = CalendarEventDetail.failed;
+      });
     }
   }
 
@@ -114,10 +155,28 @@ class _CalendarEventSheetState extends ConsumerState<CalendarEventSheet>
     if (!state.canReply) return;
     final l10n = AppLocalizations.of(context)!;
     setState(() => _error = null);
-    final refused = await _replies.follow(
-      _notifier.respond(state.shown, status, owner: widget.owner),
-    );
-    if (!mounted) return;
+    final (calendar, owner) = (_notifier, widget.owner);
+    final reply = calendar.respond(state.shown, status, owner: owner);
+    final answer = calendar.answersTo(state.shown.id);
+    bool isMeant() =>
+        calendar.isCurrentOwner(owner) &&
+        calendar.answersTo(state.shown.id) == answer;
+    // A sheet that closes is still there, and no longer read.
+    final route = ModalRoute.of(context);
+    final refused = await _replies.follow(reply);
+    if (!mounted || route?.isActive == false) {
+      if (refused == null || !isMeant()) return;
+      _tellOverTheApp(
+        calendarRefusedText(
+          l10n,
+          l10n.calendarRsvpRefused,
+          state.shown,
+          refused,
+        ),
+        isMeant,
+      );
+      return;
+    }
     setState(() {
       if (refused != null) {
         _error = calendarErrorText(
@@ -136,37 +195,44 @@ class _CalendarEventSheetState extends ConsumerState<CalendarEventSheet>
       _fetchingForEdit = true;
       _error = null;
     });
+    final read = ++_reads;
     CalendarEventModel stored;
     try {
       // The stored event, never an occurrence: an occurrence's start is not the
       // series' start, and a series is edited as a whole.
       stored = await _notifier.fetchEvent(_event.id, owner: widget.owner);
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _fetchingForEdit = false;
-          _error = calendarErrorText(
-            l10n,
-            error,
-            fallback: l10n.calendarEventLoadFailed,
-          );
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _fetchingForEdit = false;
+        if (read != _reads) return;
+        _error = calendarErrorText(
+          l10n,
+          error,
+          fallback: l10n.calendarEventLoadFailed,
+        );
+      });
+      if (read != _reads) return _edit();
       return;
     }
     if (!mounted) return;
     setState(() {
       _fetchingForEdit = false;
+      if (read != _reads) return;
       _fresh = stored;
       _detail = CalendarEventDetail.fresh;
     });
+    // Read again since, the form is to have what is there now.
+    if (read != _reads) return _edit();
     if (!_state.canEdit) return;
     final saved = await showCalendarEventEditor(
       context,
       owner: widget.owner,
       event: stored,
     );
-    if (saved == true && mounted) Navigator.of(context).pop();
+    if (mounted && (saved == true || _notifier.isUnmade(_event.id))) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _delete() async {
@@ -185,9 +251,13 @@ class _CalendarEventSheetState extends ConsumerState<CalendarEventSheet>
           : l10n.calendarEventDelete,
       isDestructive: true,
     );
+    if (mounted && _notifier.isUnmade(_event.id)) {
+      // Nothing is left to delete, nor then to bring back.
+      if (confirmed) _notifier.letGo(_event.id);
+      return Navigator.of(context).pop();
+    }
     if (!confirmed || !mounted || _state.busy || !_state.canEdit) return;
     final (calendar, owner) = (_notifier, widget.owner);
-    final notices = ref.read(uiRequestPortProvider);
     // Gone from the agenda at once, and this sheet with it.
     final deleted = calendar.deleteEvent(_event, owner: owner);
     Navigator.of(context).pop();
@@ -195,16 +265,29 @@ class _CalendarEventSheetState extends ConsumerState<CalendarEventSheet>
       await deleted;
     } catch (error) {
       if (!calendar.isCurrentOwner(owner)) return;
-      notices.notify(
-        UiNoticeLevel.error,
+      _tellOverTheApp(
         calendarErrorText(
           l10n,
           error,
           fallback: l10n.calendarEventDeleteFailed,
         ),
-        whileMeant: () => calendar.isCurrentOwner(owner),
+        () => calendar.isCurrentOwner(owner),
       );
     }
+  }
+
+  /// Says why something was refused once this sheet has gone.
+  static void _tellOverTheApp(String message, bool Function() whileMeant) {
+    final context = NavigationService.context;
+    if (context == null || !context.mounted) return;
+    UiUtils.showMessage(
+      context,
+      message,
+      isError: true,
+      duration: const Duration(seconds: 4),
+      foreignWords: true,
+      whileMeant: whileMeant,
+    );
   }
 
   @override
@@ -212,7 +295,8 @@ class _CalendarEventSheetState extends ConsumerState<CalendarEventSheet>
     final l10n = AppLocalizations.of(context)!;
     final theme = context.conduitTheme;
     final zone = ref.watch(calendarZoneProvider);
-    ref.watch(calendarAgendaProvider);
+    final agenda = ref.watch(calendarAgendaProvider);
+    ref.listen(calendarAgendaProvider, (_, _) => _followChange());
     final state = _state;
     final calendar = state.calendar;
     final shown = state.shown;
@@ -277,6 +361,14 @@ class _CalendarEventSheetState extends ConsumerState<CalendarEventSheet>
             key: const Key('calendar-event-gone'),
             style: theme.bodySmall?.copyWith(color: theme.error),
           )
+        : state.unsure
+        ? agenda.isLoading || loading
+              ? null
+              : Text(
+                  l10n.calendarLoadFailed,
+                  key: const Key('calendar-event-unsure'),
+                  style: theme.bodySmall?.copyWith(color: theme.textSecondary),
+                )
         : !canEdit && !loading
         ? Text(
             invited

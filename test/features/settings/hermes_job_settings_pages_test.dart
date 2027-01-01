@@ -190,6 +190,22 @@ final class _Jobs extends HermesJobsController {
     return fresh;
   }
 
+  /// Holds the answer to a delete, when set.
+  Completer<void>? deleting;
+
+  @override
+  Future<void> delete(String id) async {
+    final before = jobs;
+    publish([...jobs]..removeWhere((job) => job.id == id));
+    try {
+      await deleting?.future;
+    } catch (_) {
+      publish(before);
+      rethrow;
+    }
+  }
+
+  @override
   void publish(List<HermesJob> next) {
     jobs = next;
     state = AsyncData(next);
@@ -1008,6 +1024,24 @@ void main() {
     rig.leave();
   });
 
+  testWidgets('a job deleted on its page leaves it at once, and is said by '
+      'name when that is refused', (tester) async {
+    final jobs = _Jobs([_job()])..deleting = Completer<void>();
+    final rig = await _pump(tester, jobs);
+    await rig.open(hermesJobPageId('job-1'));
+    await rig.change('hermes-job.delete:job-1');
+    check(
+      rig.container.read(settingsPagesProvider).closeRequests.keys,
+    ).contains(hermesJobPageId('job-1'));
+    check(rig.row(hermesJobsPageId, hermesJobPageId('job-1'))).isNull();
+
+    jobs.deleting!.completeError(Exception('refused'));
+    await rig.frames();
+    check(rig.listRow).isNotNull();
+    check(rig.notice).equals(_l10n.deleteRefused(_job().displayName));
+    rig.leave();
+  });
+
   testWidgets("a job's page says its schedule and next run on the device's "
       'clock', (tester) async {
     tester.platformDispatcher.alwaysUse24HourFormatTestValue = true;
@@ -1066,12 +1100,17 @@ void main() {
 
       await rig.change(field('save'));
       check(jobs.created).isEmpty();
-      check(rig.row(editor, field('name'))!.subtitle)
-          .equals(_l10n.requiredFieldHelper);
-
+      List<String> refused() => [
+        for (final row in rig.rows(editor))
+          if (row.id.endsWith('-error') && row.destructive) row.title,
+      ];
+      check(refused()).deepEquals(List.filled(3, _l10n.requiredFieldHelper));
       await rig.change(field('name'), 'Evening review');
       await rig.change(field('prompt'), 'List what changed today');
+      await rig.change(field('schedule'), 'whenever');
+      check(refused()).deepEquals([_l10n.hermesJobScheduleInvalid]);
       await rig.change(field('schedule'), '0 18 * * *');
+      check(refused()).isEmpty();
       await rig.open('$hermesJobDeliveryPagePrefix$key');
       await rig.change(hermesJobRowId('deliver', key, 'telegram'), true);
       check(rig.page(editor).edited).isTrue();

@@ -7,6 +7,7 @@ import 'package:conduit_core/features/tailscale/services/tailscale_route_refused
 import 'package:conduit_core/services/chat_completion_transport.dart'
     show
         kTailscaleNoRouteMessage,
+        kTailscaleNotAllowedMessage,
         kSavedServersUnreadMessage,
         kTailscaleNotConnectedMessage,
         kTailscaleNotInBuildMessage;
@@ -112,6 +113,19 @@ void main() {
         .equals(SignInFailure.unreachable);
     check(classifySignInFailure('DioException [connection timeout]: timeout'))
         .equals(SignInFailure.timedOut);
+    // As the app's client words it, with no word of the socket's.
+    for (final (type, failure) in [
+      (DioExceptionType.connectionError, SignInFailure.unreachable),
+      (DioExceptionType.connectionTimeout, SignInFailure.timedOut),
+      (DioExceptionType.badResponse, SignInFailure.failed),
+    ]) {
+      final error = DioException(
+        requestOptions: RequestOptions(path: '/api/v1/auths/signin'),
+        type: type,
+        error: 'ApiError(type: network)',
+      );
+      check(because: '$error', classifySignInFailure('$error')).equals(failure);
+    }
   });
 
   test('a sign-out unfinished on the device reads as that, worded or as '
@@ -161,6 +175,8 @@ void main() {
         .equals(SignInFailure.tailscaleAlwaysNotInBuild);
     check(classifySignInFailure('Exception: $kTailscaleNoRouteMessage'))
         .equals(SignInFailure.tailscaleAlwaysNoRoute);
+    check(classifySignInFailure('Exception: $kTailscaleNotAllowedMessage'))
+        .equals(SignInFailure.tailscaleNotAllowed);
     check(classifySignInFailure('Exception: $kSavedServersUnreadMessage'))
         .equals(SignInFailure.savedServersUnread);
     // A tailnet address set to Automatic: a server out of reach, as before.

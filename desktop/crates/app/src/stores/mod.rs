@@ -59,6 +59,7 @@ pub mod hermes_tasks;
 pub mod hermes_work;
 pub mod interface;
 pub mod layout;
+pub mod leaving;
 pub(crate) mod list_retry;
 pub mod location;
 pub mod media;
@@ -162,6 +163,7 @@ pub const SESSION_EVENTS: &[&str] = &[
     events::HERMES_CHANGED,
     events::CAPABILITIES_CHANGED,
     events::AUTH_CHANGED,
+    events::SERVERS_CHANGED,
 ];
 
 impl Stores {
@@ -396,10 +398,13 @@ impl Stores {
         })
         .detach();
         // The models too, behind the lists shown (`models.changed`).
-        let read = rpc.call::<methods::ModelsRefresh>(&RefreshModels { asked: true });
+        let read = rpc.call::<methods::ModelsRefresh>(&RefreshModels {
+            asked: true,
+            wait: false,
+        });
         cx.background_spawn(read).detach();
         // Of what had failed, somebody waits for these reads.
-        self.look_at_hermes(cx);
+        self.read_hermes_again(cx);
     }
 
     /// The network came back, or the machine woke: every list whose last
@@ -425,12 +430,26 @@ impl Stores {
     /// conversations if they were read a while ago. Nothing else tells that
     /// the gateway is back.
     pub fn look_at_hermes(&self, cx: &mut App) {
+        self.read_hermes(false, cx);
+    }
+
+    /// [`Self::look_at_hermes`] as somebody asks for it (Try Again, Sync Now, signed in).
+    pub fn read_hermes_again(&self, cx: &mut App) {
+        self.read_hermes(true, cx);
+    }
+
+    /// Where the sign-in has ended, the message and its button stay through a read that
+    /// nobody `asked` for: they are what helps, and the read is only a try.
+    fn read_hermes(&self, asked: bool, cx: &mut App) {
         self.areas.update(cx, |a, cx| {
-            a.read_failed_hermes_again(true, cx);
+            let ended = a.hermes_signed_out && a.failed.contains(&Area::Hermes);
+            a.read_failed_hermes_again(asked || !ended, cx);
             a.read_old_hermes_again(cx);
         });
-        self.hermes_rooms
-            .update(cx, |h, cx| h.read_failed_lists_again(true, cx));
+        self.hermes_rooms.update(cx, |h, cx| {
+            let ended = h.signed_out();
+            h.read_failed_lists_again(asked || !ended, cx)
+        });
         self.hermes_admin
             .update(cx, |h, cx| h.read_failed_jobs_again(cx));
     }
@@ -440,7 +459,7 @@ impl Stores {
     pub fn try_area_again(&self, area: Area, hint: AreaHint, cx: &mut App) {
         match (area, hint) {
             // The conversations' message speaks for the bots and rooms.
-            (Area::Hermes, AreaHint::Failed | AreaHint::SignedOut) => self.look_at_hermes(cx),
+            (Area::Hermes, AreaHint::Failed | AreaHint::SignedOut) => self.read_hermes_again(cx),
             (Area::Hermes, AreaHint::BotsFailed | AreaHint::RoomsFailed) => self
                 .hermes_rooms
                 .update(cx, |h, cx| h.read_failed_lists_again(true, cx)),
@@ -505,6 +524,10 @@ impl Stores {
                 s.refresh_capabilities(cx);
                 s.refresh_server(cx);
             }),
+            // Which can be that the core found the server gone, or back.
+            Event::ServersChanged(_) => {
+                self.session.update(cx, |s, cx| s.refresh_server(cx));
+            }
             _ => {}
         }
     }
@@ -585,6 +608,41 @@ pub(crate) mod event_tests {
             stores.session.read_with(cx, |s, cx| s.backend(cx)),
             Some(Backend::Direct)
         );
+    }
+
+    /// The core found the account's server gone, or back: said and taken back with its
+    /// word, not at the next look the window takes by itself.
+    #[gpui_kit::test]
+    fn the_cores_word_on_the_server_is_the_windows(cx: &mut TestAppContext) {
+        use crate::stores::session::tests::server;
+        use conduit_protocol::{ServerReachability, ServersChanged};
+
+        assert!(SESSION_EVENTS.contains(&events::SERVERS_CHANGED));
+        let daemon = FakeDaemon::new();
+        let (stores, _scratch) = over_network(&daemon, cx);
+        stores.accounts.update(cx, |a, cx| {
+            a.adopt(list(vec![account("a", "Avery", true, true)]), cx)
+        });
+        for (how, gone) in [
+            (ServerReachability::Reachable, false),
+            (ServerReachability::Unreachable, true),
+            (ServerReachability::Reachable, false),
+        ] {
+            daemon.returns::<methods::ServersStatus>(server(how));
+            let told = Event::ServersChanged(ServersChanged {
+                server_id: Some("a".into()),
+            });
+            cx.update(|cx| stores.on_event(&told, cx));
+            cx.run_until_parked();
+            let session = &stores.session;
+            assert!(session.read_with(cx, |s, _| s.server.is_some()), "{how:?}");
+            assert_eq!(
+                session.read_with(cx, |s, cx| s.server_unreachable(cx)),
+                gone,
+                "{how:?}"
+            );
+        }
+        assert_eq!(daemon.calls::<methods::ServersStatus>().len(), 3);
     }
 
     /// Sync Now has the chats pulled, which the daemon holds back for a plain

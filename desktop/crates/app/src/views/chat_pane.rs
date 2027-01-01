@@ -57,7 +57,7 @@ use crate::stores::composer::{
     is_hermes_agent_id,
 };
 use crate::stores::connection::ConnectionEvent;
-use crate::stores::hermes_admin::follow::unless_left;
+use crate::stores::hermes_admin::{Opened, follow::unless_left};
 use crate::stores::layout::LayoutStore;
 use crate::stores::navigation::{NavigationStore, Selection};
 use crate::stores::router::RouterEvent;
@@ -885,6 +885,19 @@ impl ChatPane {
             .update(cx, |t, cx| t.show(level, text, cx));
     }
 
+    /// The Hermes connection in use, as this chat asks something of it.
+    fn opened(&self, cx: &App) -> Opened {
+        self.stores.hermes_admin.read(cx).opened()
+    }
+
+    /// [`Self::toast`] of what was asked of a Hermes chat while `opened` was in use: not
+    /// under the next one, and only once a switch on its way has ended.
+    fn toast_of_hermes(&self, opened: &Opened, level: NoticeLevel, text: String, cx: &mut App) {
+        let toasts = self.stores.toasts.clone();
+        let say = move |cx: &mut App| toasts.update(cx, |t, cx| t.show(level, text, cx));
+        unless_left(&self.stores, opened, say, cx);
+    }
+
     /// Chat › Show Branches…, and the version list's Show All Branches…:
     /// the open chat's branches, as a sheet.
     pub fn show_branches(
@@ -1452,6 +1465,10 @@ impl ChatPane {
             .update(cx, |n, cx| n.open(chat_id, cx));
     }
 
+    pub fn toasts(&self) -> Entity<crate::stores::toasts::ToastStore> {
+        self.stores.toasts.clone()
+    }
+
     /// Branch in New Chat made `chat_id`: it opens, and says so.
     pub fn open_forked(&mut self, chat_id: String, cx: &mut Context<Self>) {
         self.stores
@@ -1626,6 +1643,7 @@ impl ChatPane {
             // chat stays loaded for when it comes back.
             Selection::Area(_) => {
                 self.leave_chat(cx);
+                self.composer.update(cx, |c, cx| c.leave(cx));
                 return;
             }
             Selection::New { temporary } => {
@@ -1665,7 +1683,7 @@ impl ChatPane {
                 self.composer.update(cx, |c, cx| {
                     c.new_chat = true;
                     c.temporary = temporary;
-                    (c.streaming, c.waits) = (false, false);
+                    (c.streaming, c.waits, c.told) = (false, false, false);
                     c.queue_offer = false;
                     c.message_pair = false;
                     cx.notify();
@@ -2131,16 +2149,16 @@ impl ChatPane {
                         .chat_list
                         .update(cx, |c, _| c.note_answered(&id));
                 }
-                let waits = store.read(cx).answer_waits();
+                let (waits, told) = store.read_with(cx, |s, _| (s.answer_waits(), s.told_of()));
                 let offer = store.read(cx).queue_offered();
                 let pair = store.read(cx).can_branch() && store.read(cx).abilities().branch;
                 let started = this.composer.update(cx, |c, cx| {
                     let started = streaming && !c.streaming;
-                    if (c.streaming, c.waits) != (streaming, waits)
+                    if (c.streaming, c.waits, c.told) != (streaming, waits, told)
                         || c.queue_offer != offer
                         || c.message_pair != pair
                     {
-                        (c.streaming, c.waits) = (streaming, waits);
+                        (c.streaming, c.waits, c.told) = (streaming, waits, told);
                         c.queue_offer = offer;
                         c.message_pair = pair;
                         cx.notify();
@@ -2282,7 +2300,7 @@ impl ChatPane {
         self.composer.update(cx, |c, cx| {
             c.new_chat = false;
             c.temporary = false;
-            (c.streaming, c.waits) = (false, false);
+            (c.streaming, c.waits, c.told) = (false, false, false);
             c.message_pair = false;
             cx.notify();
         });
@@ -2829,8 +2847,9 @@ impl ChatPane {
                     return false;
                 };
                 let hermes = chat.store.read(cx).hermes.clone();
-                let task = hermes.update(cx, |h, cx| h.ask(&action, &arg, cx));
+                let task = hermes.update(cx, |h, cx| h.ask(&action, &arg, Some(text), cx));
                 let words = self.went_out(text.to_string(), used, cx);
+                let opened = self.opened(cx);
                 cx.spawn_in(window, async move |this, cx| {
                     let result = task.await;
                     if result.is_err() {
@@ -2842,9 +2861,9 @@ impl ChatPane {
                         }
                         Err(e) => {
                             log::warn!("hermes.work.ask: {e}");
-                            if this.come_home(words, window, cx) {
+                            if this.refused_come_home(words, &e, window, cx) {
                                 let message = cx.l10n().desktop_action_failed();
-                                this.toast(NoticeLevel::Warning, message, cx);
+                                this.toast_of_hermes(&opened, NoticeLevel::Warning, message, cx);
                             }
                         }
                     });
@@ -2921,8 +2940,9 @@ impl ChatPane {
             .call::<methods::HermesContextCompact>(&conduit_protocol::HermesCompact {
                 chat_id,
                 focus: (!focus.is_empty()).then_some(focus),
+                typed: words.as_ref().map(|words| words.text().to_string()),
             });
-        let opened = self.stores.hermes_admin.read(cx).opened();
+        let opened = self.opened(cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = call.await;
             if result.is_err() {
@@ -2930,10 +2950,14 @@ impl ChatPane {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 let l10n = cx.l10n().clone();
+                let mut words = words;
                 let (lines, warn) = match result {
                     Ok(r) => crate::views::hermes_context_sheet::outcome_words(&r, &l10n),
                     Err(e) => {
                         log::warn!("hermes.context.compact: {e}");
+                        if let Some(words) = &mut words {
+                            words.used = std::mem::take(&mut words.used).refused_by(&e);
+                        }
                         (vec![l10n.hermes_context_compact_failed()], true)
                     }
                 };
@@ -2949,11 +2973,7 @@ impl ChatPane {
                 } else {
                     NoticeLevel::Info
                 };
-                let toasts = this.stores.toasts.clone();
-                let say = move |cx: &mut App| {
-                    toasts.update(cx, |t, cx| t.show(level, lines.join(" "), cx))
-                };
-                unless_left(&this.stores, &opened, say, cx);
+                this.toast_of_hermes(&opened, level, lines.join(" "), cx);
             });
         })
         .detach();
@@ -3036,6 +3056,7 @@ impl ChatPane {
             .store
             .update(cx, |s, cx| s.steer(text.clone(), mentions, mode, cx));
         let words = self.went_out(text, used, cx);
+        let opened = self.opened(cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             if result.is_err() {
@@ -3043,18 +3064,20 @@ impl ChatPane {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 let l10n = cx.l10n().clone();
+                let mut words = words;
                 let failure = match result {
                     Ok(r) if r.accepted => None,
                     Ok(r) if r.uncertain => Some(l10n.hermes_steer_uncertain()),
                     Ok(_) => Some(l10n.desktop_action_failed()),
                     Err(e) => {
                         log::warn!("turns.steer: {e}");
+                        words.used = words.used.refused_by(&e);
                         Some(l10n.desktop_action_failed())
                     }
                 };
                 if let Some(message) = failure {
                     if this.come_home(words, window, cx) {
-                        this.toast(NoticeLevel::Warning, message, cx);
+                        this.toast_of_hermes(&opened, NoticeLevel::Warning, message, cx);
                     }
                 } else {
                     (this.composer).update(cx, |c, cx| c.message_taken(&words.used, cx));
@@ -3603,7 +3626,7 @@ impl ChatPane {
     fn stop_turn(&mut self, cx: &mut Context<Self>) {
         if let Some(store) = self.shown_store(cx) {
             store.update(cx, |s, cx| {
-                if s.is_streaming() && !s.answer_waits() {
+                if s.stoppable() {
                     s.stop(cx)
                 }
             });
@@ -4185,9 +4208,13 @@ impl ChatPane {
             return;
         };
         self.toast(NoticeLevel::Info, l10n.desktop_compact_running(), cx);
+        let asked = self.stores.accounts.read(cx).scope_key();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                if this.stores.accounts.read(cx).is_another(&asked) {
+                    return;
+                }
                 let l10n = cx.l10n().clone();
                 let (level, words) = match result {
                     Ok(r) if r.compacted => (NoticeLevel::Success, l10n.hermes_context_compacted()),
@@ -4202,7 +4229,9 @@ impl ChatPane {
                     }
                     Err(e) => {
                         log::warn!("chats.compact: {e}");
-                        (NoticeLevel::Warning, l10n.hermes_context_compact_failed())
+                        let failed = l10n.hermes_context_compact_failed();
+                        let words = crate::views::words::failed_or_not_reached(&e, failed, &l10n);
+                        (NoticeLevel::Warning, words)
                     }
                 };
                 this.toast(level, words, cx);
@@ -4812,18 +4841,7 @@ impl ChatPane {
                     let id = task.id.clone();
                     let pane = cx.entity().downgrade();
                     std::rc::Rc::new(move |_, cx| {
-                        let done = hermes.update(cx, |h, cx| h.dismiss(&id, cx));
-                        let pane = pane.clone();
-                        cx.spawn(async move |cx: &mut gpui_kit::AsyncApp| {
-                            if let Err(e) = done.await {
-                                log::warn!("hermes.work.dismiss: {e}");
-                                let _ = pane.update(cx, |p, cx| {
-                                    let message = cx.l10n().desktop_action_failed();
-                                    p.toast(NoticeLevel::Warning, message, cx);
-                                });
-                            }
-                        })
-                        .detach();
+                        let _ = pane.update(cx, |p, cx| p.dismiss_side_task(&hermes, &id, cx));
                     })
                 };
                 crate::views::chat::hermes_work::side_task_card(task, i, dismiss, &l10n, &t)
@@ -6441,6 +6459,7 @@ mod tests {
         mod docked_over;
         mod draft_read;
         mod greeting;
+        mod hermes_connection;
         mod hermes_sign_in;
         mod keyboard;
         mod live_escape;
@@ -6667,7 +6686,7 @@ mod tests {
                 p.composer_store.update(cx, |c, cx| c.reconnected(cx))
             });
             vcx.run_until_parked();
-            let failed = vcx.update(|_, cx| cx.l10n().unable_to_load_models());
+            let failed = vcx.update(|_, cx| cx.l10n().voice_call_models_unread());
             let toasts: Vec<String> = stores.toasts.read_with(vcx, |t, _| {
                 t.toasts.iter().map(|t| t.message.clone()).collect()
             });
@@ -7996,6 +8015,7 @@ mod tests {
         mod files;
         mod first_message;
         mod folder_models;
+        mod held_message;
         mod settings;
         mod shared_replies;
         mod stop_after_send;
@@ -9219,7 +9239,7 @@ mod tests {
             // And the servers' lists, where the daemon finds them old.
             assert_eq!(
                 daemon.calls::<methods::ModelsRefresh>(),
-                [serde_json::json!({"asked": false})]
+                [serde_json::json!({"asked": false, "wait": false})]
             );
         }
 
@@ -9296,7 +9316,9 @@ mod tests {
             });
             for n in 0..12 {
                 hermes
-                    .update(vcx, |h, cx| h.ask("btw", &format!("Question {n}"), cx))
+                    .update(vcx, |h, cx| {
+                        h.ask("btw", &format!("Question {n}"), None, cx)
+                    })
                     .detach();
             }
             vcx.run_until_parked();

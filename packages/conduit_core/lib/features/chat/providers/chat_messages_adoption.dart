@@ -157,25 +157,40 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
     };
   }
 
-  /// Keeps the open [chat]'s settings as they are stored: a sync can change
-  /// them alone. A save here stores first and then shows, so whatever this
+  /// Keeps the open [chat]'s settings, and the terminal it was put on, as they are
+  /// stored: a sync can change them alone. A save here stores first and then shows, so whatever this
   /// tells late is followed by the newer ones.
   StreamSubscription<Object?> _watchStoredSettings(
     Conversation chat,
     AppDatabase db,
     OpenWebUiCompletionOwner owner,
-  ) => watchStoredChatParams(db, chat.id).listen(
+  ) => watchStoredChatSettings(db, chat.id).listen(
     (stored) {
       final active = _ref.read(activeConversationProvider);
       if (stored == null ||
           !isSameStoredConversation(active, chat) ||
           activeOpenWebUiChatIdForMutation(_ref, owner) == null ||
-          const DeepCollectionEquality().equals(active!.chatParams, stored)) {
+          active!.metadata[kChatMachineMetadataKey] == stored.terminal &&
+              const DeepCollectionEquality().equals(
+                active.chatParams,
+                stored.params,
+              )) {
         return;
       }
       _ref
           .read(activeConversationProvider.notifier)
-          .set(active.copyWith(chatParams: stored));
+          .set(
+            active.copyWith(
+              chatParams: stored.params,
+              metadata: {
+                ...active.metadata,
+                kChatMachineMetadataKey: ?stored.terminal,
+              }..removeWhere(
+                (key, _) =>
+                    key == kChatMachineMetadataKey && stored.terminal == null,
+              ),
+            ),
+          );
     },
     onError: (Object error, StackTrace stackTrace) => DebugLogger.error(
       'settings-watch-failed',
@@ -1205,5 +1220,36 @@ extension _ChatMessagesAdoption on ChatMessagesNotifier {
       trailingUser: trailingUser,
       assistant: assistant,
     );
+  }
+}
+
+/// The open chat after Open WebUI said that one of its prompts was settled before.
+extension ChatSettledPrompts on ChatMessagesNotifier {
+  /// Reads the chat again; whether [pending] waits no more in it.
+  Future<bool> readAfterSettledPrompt(
+    OpenWebUiPendingToolPrompt pending,
+  ) async {
+    final chatId = _ref.read(activeConversationProvider)?.id;
+    if (chatId == null) return false;
+    final api = _ref.read(apiServiceProvider);
+    final session = _ref.read(openWebUiAuthSessionEpochProvider);
+    try {
+      final pulled = await _ref
+          .read(syncEngineProvider.notifier)
+          .pullChatNow(chatId);
+      if (pulled == null ||
+          _disposed ||
+          !identical(_ref.read(apiServiceProvider), api) ||
+          !identical(_ref.read(openWebUiAuthSessionEpochProvider), session) ||
+          _ref.read(activeConversationProvider)?.id != chatId) {
+        return false;
+      }
+      _adoptServerMessages(pulled.messages, source: 'settled prompt');
+    } catch (_) {
+      return false;
+    }
+    final row = _messages.where((m) => m.id == pending.messageId).toList();
+    return findPendingOpenWebUiToolPrompt(row)?.prompt.identity !=
+        pending.prompt.identity;
   }
 }

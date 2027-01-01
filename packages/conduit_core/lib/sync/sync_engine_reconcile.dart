@@ -31,11 +31,11 @@ extension _Reconcile on SyncEngine {
         ).scopedId,
       ),
       // What the server says to one session is nothing to the next.
-      onChangeLost: (title) {
+      onChangeLost: (chatId, title) {
         if (ref.mounted &&
             identical(ref.read(appDatabaseProvider), db) &&
             identical(ref.read(openWebUiAuthSessionEpochProvider), session)) {
-          _tellRefused(ref, ChatRefusal.gone, title);
+          _tellRefused(ref, ChatRefusal.gone, chatId, title);
         }
       },
     );
@@ -45,18 +45,26 @@ extension _Reconcile on SyncEngine {
   /// drain of a cycle is over by then.
   Future<ReconcileResult?> _reconcileNotes(
     Ref ref,
-    ReconcileReason reason,
-  ) async {
-    final result = await _buildNoteReconcile(ref)?.run(reason);
+    ReconcileReason reason, {
+    String? foundGone,
+  }) async {
+    final result = await _buildNoteReconcile(
+      ref,
+    )?.run(reason, foundGone: foundGone);
     if (result != null && result.purged > 0) _drainOutbox().ignore();
     return result;
   }
 
-  void _tellRefused(Ref ref, ChatRefusal refusal, String title) {
+  void _tellRefused(
+    Ref ref,
+    ChatRefusal refusal,
+    String? settingsOf,
+    String title,
+  ) {
     // An open folder's page reads no change of the database.
     ref.read(conversationsProvider.notifier).refreshFolderConversations();
     _showOpenChatAsStored(ref).ignore();
-    ref.read(hostChatChangeRefusedProvider)(refusal, title);
+    ref.read(hostChatChangeRefusedProvider)(refusal, settingsOf, title);
   }
 
   /// The list follows the database, the open chat doesn't: what was put back
@@ -89,10 +97,14 @@ extension _Reconcile on SyncEngine {
         );
   }
 
-  Future<void> _letGoneNotesGo(Ref ref) async {
+  Future<void> _letGoneNotesGo(Ref ref, String? found) async {
     if (!_refreshBoundDependencies() || _inert) return;
     try {
-      await _reconcileNotes(ref, ReconcileReason.manualRefresh);
+      await _reconcileNotes(
+        ref,
+        ReconcileReason.manualRefresh,
+        foundGone: found,
+      );
     } catch (error, stackTrace) {
       DebugLogger.error(
         'gone-notes-failed',

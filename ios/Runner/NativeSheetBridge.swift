@@ -195,7 +195,7 @@ private struct NativeSheetItem {
     let passwordRole: String?
     /// What else the row can do: a long press lists them, and a swipe offers
     /// them where the page is not reordering. Each is sent as its own id.
-    let rowActions: [NativeSheetRowAction]
+    var rowActions: [NativeSheetRowAction]
     /// The colour the row's symbol is drawn in, in place of the page's tint.
     let symbolColor: UIColor?
 
@@ -333,8 +333,10 @@ private struct NativeSheetRowAction {
             "id": id,
             "title": label,
             "destructive": destructive,
+            "accent": !destructive,
             "showsDisclosure": false,
         ]
+        payload["sfSymbol"] = sfSymbol
         payload["confirmMessage"] = confirmMessage
         return NativeSheetItem(payload)
     }
@@ -878,15 +880,17 @@ private struct NativeSheetDetail {
     /// The row that says the announcement, shown over the page's lower edge.
     private(set) var notice: NativeSheetItem?
 
-    /// Has the notice as the page's first row, where it can be scrolled.
+    /// Has the notice as the page's first row, where it can be scrolled, and what it
+    /// offers as the rows below it.
     mutating func putNoticeInRows() {
-        guard let notice else { return }
+        guard var notice else { return }
+        let actions = notice.rowActions.compactMap(\.asItem)
+        notice.rowActions = []
+        let rows = [notice] + actions
         if sections.isEmpty {
-            items.insert(notice, at: 0)
+            items.insert(contentsOf: rows, at: 0)
         } else {
-            sections.insert(
-                NativeSheetSection(title: nil, footer: nil, items: [notice]), at: 0
-            )
+            sections.insert(NativeSheetSection(title: nil, footer: nil, items: rows), at: 0)
         }
         self.notice = nil
     }
@@ -1551,6 +1555,12 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
             binaryMessenger: messenger
         )
         channel.setMethodCallHandler { [weak self] call, result in
+            if call.method == "openDetail", let id = call.arguments as? String {
+                DispatchQueue.main.async {
+                    result(self?.openDetail(id) ?? false)
+                }
+                return
+            }
             guard call.method == "updateProfile" else {
                 result(FlutterMethodNotImplemented)
                 return
@@ -1564,6 +1574,17 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
             }
         }
         profileChannel = channel
+    }
+
+    /// Opens page `id` of the open Settings sheet over the one it shows, as the
+    /// row that leads there would.
+    private func openDetail(_ id: String) -> Bool {
+        guard activeSheetMode == .profileMenu,
+              activeNavigationController != nil,
+              detailPayloads[id] != nil
+        else { return false }
+        presentDetail(id: id)
+        return true
     }
 
     /// Hands the open Settings sheet the account profile Flutter just read,
@@ -6621,6 +6642,17 @@ private extension UIView {
     }
 }
 
+/// Stands for a [NativeSheetNoticeCard] below the last row, where VoiceOver finds it.
+private final class NativeSheetNoticeRoom: UIView {
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate else { return false }
+        onActivate()
+        return true
+    }
+}
+
 private final class NativeDetailTableViewController: UITableViewController, NativeSheetLeaveGuarding {
     private var detail: NativeSheetDetail
     private let canNavigate: (NativeSheetItem) -> Bool
@@ -6632,6 +6664,8 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
     private let onReorder: (String, [String]) -> Void
     private let onConfirmAction: (String) -> Void
     private let onClose: () -> Void
+    /// While the page takes in what Dart sent and draws it.
+    private var redrawing = false
     private var pendingTextValues: [String: String] = [:]
     private var committedTextValues: [String: String] = [:]
     /// Choices made in tiles and menu rows, and on a result sheet in a list of
@@ -6680,7 +6714,7 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
     /// The room below the rows for the card, for its height so far: it stays once
     /// the card has gone, or a list at its end would move. VoiceOver finds the
     /// words here, below the last row.
-    private let noticeRoom = UIView()
+    private let noticeRoom = NativeSheetNoticeRoom()
     /// What the page last said aloud. As it opens that is nothing: a reason it
     /// still has from its last visit is read out once it describes itself.
     private var announced: String?
@@ -6692,13 +6726,26 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
 
     private func showNotice() {
         let notice = detail.notice
+        let action = notice?.rowActions.first
+        let act: (() -> Void)? = action.map { action in
+            { [weak self] in
+                guard let self, !self.detail.busy else { return }
+                NativeSheetHaptics.selection()
+                self.performRowAction(action)
+            }
+        }
         noticeCard.show(
-            notice?.title, isProblem: notice?.sfSymbol == "exclamationmark.triangle"
+            notice?.title, isProblem: notice?.sfSymbol == "exclamationmark.triangle",
+            action: action?.label, onAction: act
         )
         noticeCard.isAccessibilityElement = false
         noticeCard.accessibilityElementsHidden = true
         noticeRoom.isAccessibilityElement = notice != nil
-        noticeRoom.accessibilityLabel = notice?.title
+        noticeRoom.accessibilityLabel = [notice?.title, action?.label]
+            .compactMap { $0 }.joined(separator: ". ")
+        noticeRoom.accessibilityTraits = action == nil ? .none : .button
+        noticeRoom.accessibilityUserInputLabels = action.map { [$0.label] }
+        noticeRoom.onActivate = act
         guard isViewLoaded else { return }
         if noticeCard.superview == nil { tableView.addSubview(noticeCard) }
         placeNotice()
@@ -6726,12 +6773,15 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
                 // Added rather than drawn anew: a field keeps its keyboard.
                 self.tableView.performBatchUpdates {
                     let groups = self.tableSections.count
+                    let rows = 1 + (self.detail.notice?.rowActions.count ?? 0)
                     self.tallNotice = self.detail.notice?.title
                     self.detail.putNoticeInRows()
                     if self.tableSections.count > groups {
                         self.tableView.insertSections([0], with: .none)
                     } else {
-                        self.tableView.insertRows(at: [[0, 0]], with: .none)
+                        self.tableView.insertRows(
+                            at: (0..<rows).map { [0, $0] }, with: .none
+                        )
                     }
                 }
                 self.showNotice()
@@ -6753,7 +6803,60 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
         tableView.tableFooterView = noticeRoom
     }
 
+    /// The groups without the refusal of a text that was changed since.
     private var tableSections: [NativeSheetSection] {
+        let stale = Set(detail.allItems.filter { holdsNewText($0) }.map { Self.refusalId($0.id) })
+        guard !stale.isEmpty else { return describedSections }
+        return describedSections.map { section in
+            guard section.items.contains(where: { stale.contains($0.id) }) else { return section }
+            var shown = section
+            shown.items.removeAll { stale.contains($0.id) }
+            return shown
+        }
+    }
+
+    /// The row that says why a field's text is refused (`nativeSheetRefusalId`).
+    private static func refusalId(_ fieldId: String) -> String { "\(fieldId)-error" }
+
+    /// Whether a field holds a text the page has not judged yet. Blank, it is
+    /// what a required one was refused for.
+    private func holdsNewText(_ item: NativeSheetItem) -> Bool {
+        guard Self.textKinds.contains(item.kind),
+              let text = pendingTextValues[item.id] ?? committedTextValues[item.id]
+        else { return false }
+        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func refusalPath(of item: NativeSheetItem) -> IndexPath? {
+        let id = Self.refusalId(item.id)
+        for (section, group) in tableSections.enumerated() {
+            if let row = group.items.firstIndex(where: { $0.id == id }) {
+                return IndexPath(row: row, section: section)
+            }
+        }
+        return nil
+    }
+
+    /// Takes a refusal's row away, or puts it back. The row alone: a page drawn
+    /// anew would take the keyboard from the field typed in.
+    private func moveRefusal(from before: IndexPath?, to now: IndexPath?, rowsBefore: [Int]) {
+        guard (before == nil) != (now == nil), let path = before ?? now else { return }
+        // A field whose editing ends as the page is drawn anew tells its text too.
+        guard !redrawing,
+              tableView.numberOfSections == rowsBefore.count,
+              tableView.numberOfRows(inSection: path.section) == rowsBefore[path.section]
+        else {
+            DispatchQueue.main.async { [weak self] in self?.tableView.reloadData() }
+            return
+        }
+        if before != nil {
+            tableView.deleteRows(at: [path], with: .fade)
+        } else {
+            tableView.insertRows(at: [path], with: .fade)
+        }
+    }
+
+    private var describedSections: [NativeSheetSection] {
         if !detail.sections.isEmpty {
             return detail.sections
         }
@@ -7249,6 +7352,8 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
 
     func applyUpdatedDetail(_ newDetail: NativeSheetDetail) {
         let previousSectionCount = tableSections.count
+        redrawing = true
+        defer { redrawing = false }
         let previousCalendar = detail.calendar
         // Its owner had it edited and says it no longer is: what was
         // changed on it has been saved.
@@ -7994,11 +8099,13 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
             return
         }
 
+        let (refusalBefore, rowsBefore) = (refusalPath(of: item), tableSections.map(\.items.count))
         if value == baselineTextValue(for: item) {
             pendingTextValues.removeValue(forKey: item.id)
         } else {
             pendingTextValues[item.id] = value
         }
+        moveRefusal(from: refusalBefore, to: refusalPath(of: item), rowsBefore: rowsBefore)
         refreshNavigationAction()
     }
 

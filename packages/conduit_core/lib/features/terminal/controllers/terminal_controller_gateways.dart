@@ -53,7 +53,6 @@ abstract interface class TerminalBrowserGateway {
   void setCurrentPath(String path, {bool chosen});
   abstract TerminalList<TerminalFileEntry> files;
   abstract TerminalList<TerminalListeningPort> ports;
-  void requestRefresh();
   WebSocketChannel openChannel(
     Uri uri, {
     required TerminalServerKind kind,
@@ -162,8 +161,11 @@ final class RiverpodTerminalControllerGateway
       _read(terminalConnectionStateProvider);
 
   @override
-  Future<void> selectServer(TerminalServerInfo server) =>
-      _read(terminalSelectionControllerProvider).select(server);
+  Future<void> selectServer(TerminalServerInfo server) async {
+    // Asked for while a page is being drawn, too, when no provider may change.
+    await null;
+    await _read(terminalSelectionControllerProvider).select(server);
+  }
 
   @override
   bool get currentPathChosen =>
@@ -187,10 +189,6 @@ final class RiverpodTerminalControllerGateway
   @override
   set ports(TerminalList<TerminalListeningPort> ports) =>
       _read(terminalListeningPortsProvider.notifier).set(ports);
-
-  @override
-  void requestRefresh() =>
-      _read(terminalSelectionControllerProvider).requestTerminalRefresh();
 
   @override
   WebSocketChannel openChannel(

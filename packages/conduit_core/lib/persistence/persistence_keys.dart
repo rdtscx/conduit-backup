@@ -16,6 +16,9 @@ final class PreferenceKeys {
   static const String hermesShowScheduledSessions =
       'hermes_show_scheduled_sessions_v1';
 
+  /// Device-wide: whether the Hermes chats stand under their projects.
+  static const String hermesGroupByProject = 'hermes_group_by_project_v1';
+
   static const String darkMode = 'dark_mode';
   static const String slidingSidebarEnabled = 'sliding_sidebar_enabled';
   static const String defaultModel = 'default_model';
@@ -26,6 +29,8 @@ final class PreferenceKeys {
       'openrouter_image_generation_model_v1';
   static const String voiceLocaleId = 'voice_locale_id';
   static const String voiceHoldToTalk = 'voice_hold_to_talk';
+  static const String assistantCallEndsAfterAnswer =
+      'assistant_call_ends_after_answer';
   static const String voiceAutoSendFinal = 'voice_auto_send_final';
   static const String readFinishedAnswers = 'read_finished_answers_v1';
   static const String voiceBargeInEnabled = 'voice_barge_in_enabled';
@@ -124,6 +129,11 @@ final class PreferenceKeys {
   static const String lastSeenReleaseVersion = 'last_seen_release_version_v1';
   static const String releaseNotesExistingInstallAtBootstrap =
       'release_notes_existing_install_at_bootstrap_v1';
+
+  /// Written by 4.5.0 and later, at the first start: whether an older version
+  /// was in use without recording itself was looked at, and is not again.
+  static const String releaseNotesUnrecordedUseChecked =
+      'release_notes_unrecorded_use_checked_v1';
   static const String releaseNotesBannerPreviousVersion =
       'release_notes_banner_previous_version_v1';
   static const String serverVersionWarningDismissed =
@@ -264,6 +274,9 @@ final class PreferenceKeys {
   /// Hermes chats hidden (or, on the API server, archived) from Conduit,
   /// which no Hermes session list returns.
   static const String hermesSetAsideSessions = 'hermes_set_aside_sessions_v1';
+
+  /// Which project each listed Hermes chat is in, by connection.
+  static const String hermesProjectPlaces = 'hermes_project_places_v1';
 
   /// Keyed by origin, not by saved connection: the WebView cookie store is
   /// process-global, so two connections on one origin share dashboard cookies.

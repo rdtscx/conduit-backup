@@ -1193,6 +1193,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   ],
   "showImageGenerationModel": false,
   "selectedId": "gpt-4o",
+  "accountUnread": false,
   "featuredIds": [],
   "moreSections": [],
   "canPin": false,
@@ -2794,6 +2795,7 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "id": "n2",
   "pageId": "p2",
+  "newest": true,
   "accountId": "account-1"
 }''',
 
@@ -2976,6 +2978,44 @@ const Map<String, String> protocolGoldens = <String, String>{
     "createdAtMs": 0,
     "reactions": [],
     "mine": false,
+    "senderKey": "",
+    "senderKind": "user",
+    "display": "",
+    "files": []
+  },
+  "unsent": [
+    {
+      "message": {
+        "id": "sending-1",
+        "channelId": "c1",
+        "content": "Later then",
+        "parentId": "m1",
+        "pinned": false,
+        "replyCount": 0,
+        "createdAtMs": 3,
+        "reactions": [],
+        "mine": true,
+        "senderKey": "",
+        "senderKind": "user",
+        "display": "",
+        "files": []
+      },
+      "afterMs": 1
+    }
+  ]
+}''',
+
+  'channelUnsent': r'''
+{
+  "message": {
+    "id": "sending-1",
+    "channelId": "c1",
+    "content": "Later then",
+    "pinned": false,
+    "replyCount": 0,
+    "createdAtMs": 3,
+    "reactions": [],
+    "mine": true,
     "senderKey": "",
     "senderKind": "user",
     "display": "",
@@ -4335,7 +4375,87 @@ const Map<String, String> protocolGoldens = <String, String>{
     }
   ],
   "archivedFailed": false,
-  "hiddenScheduledRuns": 4
+  "hiddenScheduledRuns": 4,
+  "canGroupByProject": false,
+  "projectsTooOld": false
+}''',
+
+  'hermesSessionsByProject': r'''
+{
+  "sessions": [
+    {
+      "id": "s7",
+      "chatId": "local:hermes_s7",
+      "title": "",
+      "pinned": false,
+      "archived": false,
+      "hidden": false,
+      "running": false,
+      "unread": true
+    },
+    {
+      "id": "s8",
+      "chatId": "local:hermes_s8",
+      "title": "",
+      "pinned": false,
+      "archived": false,
+      "hidden": false,
+      "running": false
+    },
+    {
+      "id": "s9",
+      "chatId": "local:hermes_s9",
+      "title": "",
+      "pinned": false,
+      "archived": false,
+      "hidden": false,
+      "running": false
+    }
+  ],
+  "archived": [],
+  "archivedFailed": false,
+  "hiddenScheduledRuns": 0,
+  "projects": [
+    {
+      "id": "p_0f3a",
+      "name": "Harbour site",
+      "color": "#3b82f6",
+      "unread": true,
+      "sessionIds": [
+        "s7"
+      ]
+    },
+    {
+      "name": "",
+      "unread": false,
+      "sessionIds": [
+        "s8"
+      ]
+    }
+  ],
+  "canGroupByProject": true,
+  "projectsTooOld": false
+}''',
+
+  'hermesProjectGroup': r'''
+{
+  "id": "/srv/orchard",
+  "name": "orchard",
+  "unread": false,
+  "sessionIds": [
+    "s1",
+    "s2"
+  ]
+}''',
+
+  'hermesSessionsGatewayTooOld': r'''
+{
+  "sessions": [],
+  "archived": [],
+  "archivedFailed": false,
+  "hiddenScheduledRuns": 0,
+  "canGroupByProject": true,
+  "projectsTooOld": true
 }''',
 
   'hermesMarkedAllRead': r'''
@@ -4365,7 +4485,9 @@ const Map<String, String> protocolGoldens = <String, String>{
     ],
     "archived": [],
     "archivedFailed": false,
-    "hiddenScheduledRuns": 0
+    "hiddenScheduledRuns": 0,
+    "canGroupByProject": false,
+    "projectsTooOld": false
   },
   "notMarked": 1
 }''',
@@ -4386,7 +4508,9 @@ const Map<String, String> protocolGoldens = <String, String>{
   ],
   "archived": [],
   "archivedFailed": true,
-  "hiddenScheduledRuns": 0
+  "hiddenScheduledRuns": 0,
+  "canGroupByProject": false,
+  "projectsTooOld": false
 }''',
 
   'hermesHiddenSession': r'''
@@ -7660,8 +7784,18 @@ const Map<String, String> protocolGoldens = <String, String>{
 
   'chatChangeRefused': r'''
 {
-  "refusal": "moved",
-  "title": "Tide tables"
+  "refusal": "changed",
+  "title": "Tide tables",
+  "settingsOf": "chat-7c1f0b2a"
+}''',
+
+  'folderChangeRefused': r'''
+{
+  "name": "Work",
+  "change": {
+    "id": "folder-1",
+    "systemPrompt": "Keep answers short."
+  }
 }''',
 
   'openChat': r'''
@@ -7881,6 +8015,26 @@ const Map<String, String> protocolGoldens = <String, String>{
           "snippet": "Twice a day."
         }
       ]
+    },
+    {
+      "description": "Failed to connect to MCP server 'ferry'",
+      "phrase": "toolLeftOut",
+      "tool": "Ferry desk",
+      "action": "tool_connection",
+      "done": true,
+      "queries": [],
+      "links": [],
+      "details": []
+    },
+    {
+      "description": "Failed to connect to MCP server 'lamp'",
+      "phrase": "sentWithoutTool",
+      "tool": "Lamp room",
+      "action": "tool_connection",
+      "done": true,
+      "queries": [],
+      "links": [],
+      "details": []
     }
   ]
 }''',
@@ -9523,6 +9677,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "profileId": "dc-lantern"
   },
   "hermesShowScheduledSessions": false,
+  "hermesGroupByProject": false,
   "messageActions": [
     "copy",
     "tts",
@@ -11239,6 +11394,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "showImageGenerationModel": false,
   "selectedId": "fake-model",
   "selectedName": "Garage agent",
+  "accountUnread": false,
   "featuredIds": [
     "fake-model"
   ],
@@ -11267,7 +11423,8 @@ const Map<String, String> protocolGoldens = <String, String>{
 
   'refreshModels': r'''
 {
-  "asked": true
+  "asked": true,
+  "wait": true
 }''',
 
   'setModelPinned': r'''
@@ -12840,7 +12997,8 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "chatId": "local:hermes_s-4f2a",
   "kind": "btw",
-  "text": "Which day had the museum?"
+  "text": "Which day had the museum?",
+  "typed": "/btw Which day had the museum?"
 }''',
 
   'hermesSideTaskRef': r'''
@@ -13074,7 +13232,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   'hermesCompact': r'''
 {
   "chatId": "local:hermes_s-4f2a",
-  "focus": "the pier schedule"
+  "focus": "the pier schedule",
+  "typed": "/compress the pier schedule"
 }''',
 
   'hermesCompactResult': r'''
@@ -14824,6 +14983,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   ],
   "showImageGenerationModel": false,
   "selectedId": "agent:buildbox:codex:gpt-5.1",
+  "accountUnread": false,
   "featuredIds": [],
   "moreSections": [],
   "canPin": false,
@@ -15058,7 +15218,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "chatInFolder": false,
   "folderTerminal": {
     "id": "buildbox",
-    "name": "Build box"
+    "name": "Build box",
+    "ofAgent": false
   }
 }''',
 
@@ -15097,14 +15258,16 @@ const Map<String, String> protocolGoldens = <String, String>{
   "ownEffortControl": false,
   "chatInFolder": false,
   "folderTerminal": {
-    "name": "Kiln box"
+    "name": "Kiln box",
+    "ofAgent": false
   }
 }''',
 
   'folderTerminal': r'''
 {
   "id": "buildbox",
-  "name": "Build box"
+  "name": "Build box",
+  "ofAgent": false
 }''',
 
   'automationSummaryAgent': r'''

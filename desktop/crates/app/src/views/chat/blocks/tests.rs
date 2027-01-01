@@ -1,3 +1,5 @@
+use conduit_protocol::{MessageStatusDto, StatusPhrase};
+
 use super::*;
 use crate::stores::chat::empty_block;
 use crate::views::words::apple_error_text;
@@ -120,6 +122,9 @@ fn the_core_shared_error_wording_cases() {
                     Some("tailscaleAlwaysNoRoute"),
                     l10n.tailscale_always_no_route(),
                 ),
+                "tailscaleNotAllowed" => {
+                    (Some("tailscaleNotAllowed"), l10n.tailscale_not_allowed())
+                }
                 "savedServersUnread" => (Some("savedServersUnread"), l10n.saved_servers_unread()),
                 // Read back by its English sentence, so that is held here too.
                 "fileRefused" => [
@@ -611,6 +616,18 @@ fn core_words_read_in_every_language() {
     // No phrase, or one without what it needs, keeps the server's words.
     let no_query = status(StatusPhrase::KnowledgeSearch, None, None);
     assert_eq!(status_text(&no_query, &L10n::new("de")), "server words");
+    let tool = MessageStatusDto {
+        tool: Some("Ferry desk".into()),
+        ..status(StatusPhrase::ToolLeftOut, None, None)
+    };
+    let without = L10n::new("de").tool_sign_in_message_sent_without("Ferry desk");
+    assert_eq!(status_text(&tool, &L10n::new("de")), without);
+    let signed_in = MessageStatusDto {
+        phrase: Some(StatusPhrase::SentWithoutTool),
+        ..tool
+    };
+    let without = L10n::new("de").tool_message_sent_without("Ferry desk");
+    assert_eq!(status_text(&signed_in, &L10n::new("de")), without);
     let bare = MessageStatusDto {
         phrase: None,
         description: "Searched the web".into(),

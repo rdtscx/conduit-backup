@@ -614,13 +614,11 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
               return;
             }
             final generation = ++_dbMessagesGeneration;
+            final owner = openWebUiOwner;
             unawaited(
-              _onDbMessagesChanged(
-                conversation,
-                db,
-                rows,
-                generation,
-                openWebUiOwner,
+              outsideTransaction(
+                () =>
+                    _onDbMessagesChanged(conversation, db, rows, generation, owner),
               ),
             );
           },
@@ -1345,6 +1343,7 @@ class ChatMessagesNotifier extends Notifier<List<ChatMessage>> {
       cancelToken: cancelToken,
       cancellationSettled: recoverySettled.future,
       onCancelled: () {
+        if (hermesTurnIsLeft(cancelToken)) return;
         final messages = state;
         _settleColdHermesCheckpoint(owner, checkpoint, store: !ask.isStored);
         final stored = stopped = _stopStoredHermesTurn(

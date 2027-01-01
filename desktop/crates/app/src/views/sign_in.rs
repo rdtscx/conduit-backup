@@ -40,8 +40,8 @@ use crate::shell::sso::{SsoOutcome, run_sso};
 use crate::stores::Stores;
 use crate::stores::accounts::AccountChange;
 use crate::views::forms::{
-    self, field, field_hinted, form_buttons, form_error, form_group, form_note, group_footer,
-    host_of,
+    self, field, field_hinted, form_buttons, form_error, form_group, form_note, form_note_answered,
+    group_footer, host_of,
 };
 use crate::views::two_step::TwoStepView;
 use crate::views::{privacy, words};
@@ -263,6 +263,7 @@ impl SignInView {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::views::sheet::asked(cx);
         if self.busy {
             return;
         }
@@ -400,6 +401,7 @@ impl SignInView {
     /// through the server's own page first ([`sso_path`]); a server without
     /// one gets the window that reads its session.
     pub fn start_sso(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::views::sheet::asked(cx);
         if self.busy {
             return;
         }
@@ -520,16 +522,21 @@ impl SignInView {
                             s.note = Some(l10n.desktop_sso_cancelled());
                             cx.notify();
                         }
-                        WebSignInOutcome::ServersUnread => {
+                        failed => {
                             s.busy = false;
                             s.sso = false;
-                            s.error = Some(l10n.desktop_embed_servers_unread());
-                            cx.notify();
-                        }
-                        WebSignInOutcome::TimedOut | WebSignInOutcome::Failed(_) => {
-                            s.busy = false;
-                            s.sso = false;
-                            s.error = Some(l10n.desktop_web_sign_in_not_finished());
+                            s.error = Some(match failed {
+                                WebSignInOutcome::ServersUnread => {
+                                    l10n.desktop_embed_servers_unread()
+                                }
+                                WebSignInOutcome::NotLoaded => {
+                                    l10n.desktop_sign_in_page_not_loaded()
+                                }
+                                WebSignInOutcome::Blocked(host) => {
+                                    l10n.desktop_sign_in_page_blocked(&host)
+                                }
+                                _ => l10n.desktop_web_sign_in_not_finished(),
+                            });
                             cx.notify();
                         }
                     }
@@ -832,7 +839,9 @@ impl SignInView {
             .when_some(error.filter(|e| *e != subtitle), |d, e| {
                 d.child(form_error("sign-in-error", e, cx))
             })
-            .when_some(self.note.clone(), |d, n| d.child(form_note(n, false, cx)))
+            .when_some(self.note.clone(), |d, n| {
+                d.child(form_note_answered(n, false, 0, cx))
+            })
             // Why the last session ended, until the next sign-in begins.
             .when_some(session_notice(&self.stores, cx), |d, n| {
                 d.child(form_note(n, false, cx))
@@ -1262,6 +1271,39 @@ mod scope_tests {
             assert_eq!(v.error.as_deref(), Some(words.as_str()))
         });
     }
+    /// The window is closed by then: the form says so and takes another try.
+    #[gpui_kit::test]
+    fn a_sign_in_whose_page_did_not_come_ends_with_a_sentence(cx: &mut TestAppContext) {
+        let daemon = FakeDaemon::new();
+        let temp = crate::temp_dir_for_test();
+        let stores = cx.update(|cx| {
+            crate::views::test_globals(cx);
+            Stores::for_test(daemon.rpc(), temp.path(), cx)
+        });
+        let (view, cx) =
+            cx.add_window_view(|window, cx| SignInView::new(stores.clone(), window, cx));
+        use crate::shell::sso::NoPage;
+        let l10n = cx.update(|_, cx| cx.l10n().clone());
+        for (why, said) in [
+            (NoPage::NotLoaded, l10n.desktop_sign_in_page_not_loaded()),
+            (
+                NoPage::Blocked("127.0.0.1:9091".into()),
+                l10n.desktop_sign_in_page_blocked("127.0.0.1:9091"),
+            ),
+        ] {
+            view.update_in(cx, |s, window, cx| {
+                (s.busy, s.sso) = (true, true);
+                let ended = WebSignInOutcome::from(why);
+                s.follow_web_sign_in(gpui_kit::Task::ready(ended), None, window, cx)
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |s, _| {
+                assert_eq!(s.error, Some(said));
+                assert!(!s.busy && !s.sso);
+            });
+        }
+    }
+
     /// The way to the other saved accounts, not while one is being added.
     #[gpui_kit::test]
     fn the_page_offers_the_other_saved_accounts(cx: &mut TestAppContext) {

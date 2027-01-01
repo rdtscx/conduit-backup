@@ -127,6 +127,16 @@ final class _Surface extends SettingsSurface {
 
   String? answer;
   final asked = <String>[];
+  final said = <String>[];
+
+  @override
+  Future<void> say(
+    AppLocalizations l10n,
+    String message, {
+    bool isError = false,
+    bool foreignWords = false,
+    bool Function()? whileMeant,
+  }) async => said.add(message);
 
   /// Runs once, as the next page is drawn, then is cleared.
   void Function()? onNextApply;
@@ -465,6 +475,18 @@ void main() {
       check(form.id).equals('moon_phase');
       check(form.content).equals(workspaceToolBoilerplate);
       check(rig.closed).deepEquals([_newTool]);
+    });
+
+    testWidgets('a typed id is drawn over the one made from the name', (
+      tester,
+    ) async {
+      final rig = await pump(tester);
+      for (final (page, row) in [(_newTool, _toolRow), (_newSkill, _skillRow)]) {
+        await rig.open(page);
+        await rig.change(row('name'), 'Moon Phase');
+        await rig.change(row('id'), 'phase');
+        check(rig.row(page, row('id'))!.value).equals('phase');
+      }
     });
 
     testWidgets('saves nothing with no source', (tester) async {
@@ -1366,9 +1388,7 @@ void main() {
     });
 
     testWidgets('a delete the server did not confirm, as another account '
-        'signed in, says it was not saved', (tester) async {
-      // Through the app's own provider: a session change it raises means a
-      // change taken, and an unconfirmed one must not read as one.
+        'signed in, is not told to that one', (tester) async {
       final server = _Server(false);
       api.dio.httpClientAdapter = server;
       final rig = await pump(tester, serverSkills: true);
@@ -1380,9 +1400,9 @@ void main() {
 
       check(server.writes)
           .deepEquals(['DELETE /api/v1/skills/id/skill-1/delete']);
-      await rig.open(_skill1);
-      check(rig.page(_skill1).announcement)
-          .equals(_l10n.workspaceEditorAccountChanged);
+      check(rig.closed).deepEquals([_skill1]);
+      final surface = rig.container.read(settingsSurfaceProvider) as _Surface;
+      check(surface.said).isEmpty();
     });
 
     testWidgets('a duplicate refused after another account signed in makes '

@@ -26,6 +26,7 @@ use crate::stores::Stores;
 use crate::stores::chat_list::ChatsDeleted;
 use crate::stores::hermes_admin::{Opened, follow::tell};
 use crate::stores::navigation::{AreaItem, hermes_chat_id};
+use crate::stores::toasts::Whose;
 use gpui_kit::component::native_menu::NativeMenu;
 
 /// One command on a Hermes session.
@@ -259,12 +260,17 @@ pub fn mark_read(stores: &Stores, id: &str, cx: &mut App) {
 }
 
 /// Pins, archives, hides or marks a session, or undoes one of them. A mark
-/// counts here once the gateway kept it: a refused one leaves the session
-/// as it was.
+/// counts here at once; the gateway refusing it leaves the session as it was.
 fn set_flags(stores: &Stores, update: HermesSessionUpdate, cx: &mut App) {
     let hid = update.hidden == Some(true);
     let unhid = update.hidden == Some(false);
     let marked = update.unread.map(|unread| (update.id.clone(), unread));
+    let mark = marked.as_ref().map(|(id, unread)| {
+        stores.areas.update(cx, |a, cx| {
+            cx.notify();
+            a.ask_hermes_mark(id, *unread)
+        })
+    });
     let call = stores
         .connection
         .read(cx)
@@ -276,8 +282,8 @@ fn set_flags(stores: &Stores, update: HermesSessionUpdate, cx: &mut App) {
         cx.update(|cx| match result {
             Ok(sessions) => {
                 stores.areas.update(cx, |a, cx| {
-                    if let Some((id, unread)) = &marked {
-                        a.hermes_marked_unread_here(id, *unread);
+                    if let Some(mark) = mark {
+                        a.hermes_mark_ended(mark, true);
                     }
                     a.adopt_hermes(sessions, cx);
                     if hid || unhid {
@@ -291,7 +297,16 @@ fn set_flags(stores: &Stores, update: HermesSessionUpdate, cx: &mut App) {
             }
             Err(e) => {
                 log::warn!("hermes.sessions.update: {e}");
-                let text = cx.l10n().hermes_session_update_failed();
+                let text = match &marked {
+                    Some((_, false)) => cx.l10n().desktop_hermes_mark_all_read_partly(1),
+                    _ => cx.l10n().hermes_session_update_failed(),
+                };
+                if let Some(mark) = mark {
+                    stores.areas.update(cx, |a, cx| {
+                        a.hermes_mark_ended(mark, false);
+                        cx.notify();
+                    });
+                }
                 tell(&stores, &opened, NoticeLevel::Warning, text, cx);
             }
         });
@@ -330,6 +345,10 @@ pub fn rename(stores: &Stores, session: &HermesSessionRef, title: &str, cx: &mut
 /// Fork: a copy of the session joins the list (the phone's Fork opens
 /// nothing either).
 fn fork(stores: &Stores, session: &HermesSessionRef, cx: &mut App) {
+    let chat_id = crate::stores::navigation::hermes_chat_id(&session.id);
+    let Some(copying) = (stores.toasts).update(cx, |t, cx| t.start_copy(&chat_id, cx)) else {
+        return;
+    };
     let call = stores
         .connection
         .read(cx)
@@ -339,10 +358,20 @@ fn fork(stores: &Stores, session: &HermesSessionRef, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         let result = call.await;
         cx.update(|cx| match result {
-            Ok(_) => stores.areas.update(cx, |a, cx| {
-                a.refresh(crate::stores::navigation::Area::Hermes, cx)
-            }),
+            Ok(_) => {
+                stores.areas.update(cx, |a, cx| {
+                    a.refresh(crate::stores::navigation::Area::Hermes, cx)
+                });
+                // It is there once the list has it.
+                let toasts = stores.toasts.clone();
+                crate::stores::areas::once_hermes_read(
+                    &stores.areas,
+                    move |cx| toasts.update(cx, |t, cx| t.done(copying, cx)),
+                    cx,
+                );
+            }
             Err(e) => {
+                (stores.toasts).update(cx, |t, cx| t.done(copying, cx));
                 log::warn!("hermes.forkSession: {e}");
                 let text = cx.l10n().hermes_session_fork_failed();
                 tell(&stores, &opened, NoticeLevel::Warning, text, cx);
@@ -469,6 +498,9 @@ pub fn continue_chat(
 /// Branch from Here on reply `message_id` of Hermes chat `chat_id`: the
 /// new session's chat opens.
 pub fn branch(stores: &Stores, chat_id: &str, message_id: &str, cx: &mut App) {
+    let Some(copying) = (stores.toasts).update(cx, |t, cx| t.start_copy(chat_id, cx)) else {
+        return;
+    };
     let call = stores
         .connection
         .read(cx)
@@ -480,6 +512,7 @@ pub fn branch(stores: &Stores, chat_id: &str, message_id: &str, cx: &mut App) {
     let (stores, opened) = asked(stores, cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
         let result = call.await;
+        (stores.toasts).update(cx, |t, cx| t.done(copying, cx));
         cx.update(|cx| match result {
             Ok(session) => open(&stores, &opened, &session, cx),
             Err(e) => {
@@ -495,6 +528,16 @@ pub fn branch(stores: &Stores, chat_id: &str, message_id: &str, cx: &mut App) {
 /// Undo Last Turn of Hermes chat `chat_id` (a Desktop Gateway's): said
 /// once it is done; the chat reads itself again.
 pub fn undo(stores: &Stores, chat_id: &str, cx: &mut App) {
+    let (about, text) = (
+        format!("undo:{chat_id}"),
+        cx.l10n().hermes_undoing_last_turn(),
+    );
+    let undoing = (stores.toasts).update(cx, |t, cx| {
+        t.start(&about, Whose::HermesConnection, text, cx)
+    });
+    let Some(undoing) = undoing else {
+        return;
+    };
     let call = stores
         .connection
         .read(cx)
@@ -505,6 +548,7 @@ pub fn undo(stores: &Stores, chat_id: &str, cx: &mut App) {
     let (stores, opened) = asked(stores, cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
         let result = call.await;
+        (stores.toasts).update(cx, |t, cx| t.done(undoing, cx));
         cx.update(|cx| match result {
             Ok(done) if done.ok => {
                 let text = cx.l10n().hermes_undo_last_turn_done();
@@ -566,6 +610,102 @@ mod tests {
     }
 
     /// Delete… of a hidden session takes it out of Hidden Chats too, once
+    /// Fork and Branch from Here of one session are one copy, said until the list has it.
+    /// Once another connection is in use nothing is left of it, and that one's session
+    /// of the same id can be copied.
+    #[gpui_kit::test]
+    fn a_sessions_copy_is_one_until_the_list_has_it(cx: &mut gpui_kit::TestAppContext) {
+        use crate::stores::navigation::Area;
+        use crate::views::sheet::bench::{bench, hermes};
+        let (daemon, stores, vcx) = bench(cx);
+        daemon.returns::<methods::HermesForkSession>(session(false, false, false));
+        let uses = |id: &str, vcx: &mut gpui_kit::VisualTestContext| {
+            (stores.hermes_admin).update(vcx, |s, cx| s.adopt_connections(hermes(id), cx));
+            vcx.run_until_parked();
+        };
+        uses("a", vcx);
+        (stores.areas).update(vcx, |a, cx| a.set_wanted(&[Area::Hermes], cx));
+        vcx.run_until_parked();
+        let said = |vcx: &mut gpui_kit::VisualTestContext| {
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            vcx.run_until_parked();
+            let copying = L10n::new("en").chat_copying();
+            stores.toasts.read_with(vcx, |t, _| {
+                t.toasts.iter().filter(|t| t.message == copying).count()
+            })
+        };
+        let asked = |daemon: &crate::stores::rpc::fake::FakeDaemon| {
+            let forks = daemon.calls::<methods::HermesForkSession>().len();
+            (forks, daemon.calls::<methods::HermesHistoryBranch>().len())
+        };
+        let forks = daemon.hold::<methods::HermesForkSession>();
+        let list = daemon.hold::<methods::HermesSessions>();
+        vcx.update(|_, cx| {
+            fork(&stores, &named("s1"), cx);
+            branch(&stores, "local:hermes_s1", "m1", cx);
+        });
+        assert_eq!(said(vcx), 1);
+        forks.release();
+        assert_eq!(said(vcx), 1, "the list has no copy yet");
+        vcx.update(|_, cx| branch(&stores, "local:hermes_s1", "m1", cx));
+        vcx.run_until_parked();
+        assert_eq!(asked(&daemon), (1, 0));
+        list.release();
+        assert_eq!(said(vcx), 0);
+
+        let forks = daemon.hold::<methods::HermesForkSession>();
+        vcx.update(|_, cx| fork(&stores, &named("s1"), cx));
+        assert_eq!(said(vcx), 1);
+        uses("b", vcx);
+        assert_eq!(said(vcx), 0);
+        vcx.update(|_, cx| fork(&stores, &named("s1"), cx));
+        vcx.run_until_parked();
+        assert_eq!(asked(&daemon), (3, 0));
+        forks.release();
+        assert_eq!(said(vcx), 0);
+    }
+
+    /// Undo Last Turn is said while Hermes takes its time, and is one. Once another
+    /// connection is in use nothing is left of it.
+    #[gpui_kit::test]
+    fn an_undo_is_said_while_hermes_makes_it(cx: &mut gpui_kit::TestAppContext) {
+        use crate::views::sheet::bench::{bench, hermes};
+        let (daemon, stores, vcx) = bench(cx);
+        daemon.on::<methods::HermesHistoryUndo>(|_| Ok(serde_json::json!({"ok": true})));
+        let uses = |id: &str, vcx: &mut gpui_kit::VisualTestContext| {
+            (stores.hermes_admin).update(vcx, |s, cx| s.adopt_connections(hermes(id), cx));
+            vcx.run_until_parked();
+        };
+        uses("a", vcx);
+        let said = |ms: u64, vcx: &mut gpui_kit::VisualTestContext| -> Vec<String> {
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_millis(ms));
+            vcx.run_until_parked();
+            let toasts = stores.toasts.read_with(vcx, |t, _| t.toasts.clone());
+            toasts.into_iter().map(|t| t.message).collect()
+        };
+        let l = L10n::new("en");
+        let held = daemon.hold::<methods::HermesHistoryUndo>();
+        for _ in 0..2 {
+            vcx.update(|_, cx| undo(&stores, "local:hermes_s1", cx));
+        }
+        assert!(said(200, vcx).is_empty());
+        assert_eq!(said(1000, vcx), [l.hermes_undoing_last_turn()]);
+        assert_eq!(daemon.calls::<methods::HermesHistoryUndo>().len(), 1);
+        held.release();
+        assert_eq!(said(0, vcx), [l.hermes_undo_last_turn_done()]);
+
+        stores.toasts.update(vcx, |t, _| t.toasts.clear());
+        let held = daemon.hold::<methods::HermesHistoryUndo>();
+        vcx.update(|_, cx| undo(&stores, "local:hermes_s1", cx));
+        assert_eq!(said(1000, vcx).len(), 1);
+        uses("b", vcx);
+        assert!(said(0, vcx).is_empty());
+        held.release();
+        assert!(said(1000, vcx).is_empty());
+    }
+
     /// Undo Last Turn that Hermes did not answer may have been made: it
     /// says so, and whether the chat was read again, never "Try again"
     /// (that could undo a second turn). One Hermes refused keeps the
@@ -790,8 +930,8 @@ mod tests {
         assert_eq!(commands(&hidden, true), [C::Unhide, C::Delete]);
     }
 
-    /// Mark as Unread is kept on the gateway, and the session keeps its dot
-    /// while open until it is opened again.
+    /// Mark as Unread is kept on the gateway, and the session has its dot with the
+    /// press, while open too, until it is opened again.
     #[gpui_kit::test]
     fn mark_as_unread_goes_to_the_gateway(cx: &mut gpui_kit::TestAppContext) {
         use crate::stores::rpc::fake::FakeDaemon;
@@ -805,7 +945,13 @@ mod tests {
         daemon
             .returns::<methods::HermesSessionsUpdate>(conduit_protocol::HermesSessions::default());
         let vcx = cx.add_empty_window();
+        let held = daemon.hold::<methods::HermesSessionsUpdate>();
         vcx.update(|window, cx| run(&stores, &named("s1"), HermesCommand::MarkUnread, window, cx));
+        vcx.run_until_parked();
+        stores
+            .areas
+            .read_with(vcx, |a, _| assert!(a.hermes_unread_while_open("s1")));
+        held.release();
         vcx.run_until_parked();
         assert_eq!(
             daemon.calls::<methods::HermesSessionsUpdate>(),
@@ -814,16 +960,26 @@ mod tests {
         stores
             .areas
             .read_with(vcx, |a, _| assert!(a.hermes_unread_while_open("s1")));
-        // A Mark as Read the gateway refuses leaves the dot.
+        // A Mark as Read the gateway refuses brings the dot back, and says so.
         daemon.once::<methods::HermesSessionsUpdate>(Err(conduit_daemon::protocol::error(
             "rpc.serverError",
             "refused",
         )));
+        let held = daemon.hold::<methods::HermesSessionsUpdate>();
         vcx.update(|window, cx| run(&stores, &named("s1"), HermesCommand::MarkRead, window, cx));
         vcx.run_until_parked();
         stores
             .areas
+            .read_with(vcx, |a, _| assert!(!a.hermes_unread_while_open("s1")));
+        held.release();
+        vcx.run_until_parked();
+        stores
+            .areas
             .read_with(vcx, |a, _| assert!(a.hermes_unread_while_open("s1")));
+        let said =
+            (stores.toasts).read_with(vcx, |t, _| t.toasts.last().map(|t| t.message.clone()));
+        let words = vcx.update(|_, cx| cx.l10n().desktop_hermes_mark_all_read_partly(1));
+        assert_eq!(said, Some(words));
         vcx.update(|window, cx| run(&stores, &named("s1"), HermesCommand::MarkRead, window, cx));
         vcx.run_until_parked();
         stores

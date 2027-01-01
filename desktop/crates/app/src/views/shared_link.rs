@@ -291,7 +291,7 @@ fn ask_browser(url: String, title: String, message: String, l: &L10n, cx: &mut A
 /// Clone Chat on the shared chat `chat_id`: a copy in the account's own
 /// chats. `done` runs once the daemon has answered, with the copy to open:
 /// none after a failure (told in a toast), or once another account is in
-/// charge (the copy is the asking account's).
+/// charge, which is told nothing (the copy is the asking account's).
 pub fn clone(
     stores: &Stores,
     chat_id: &str,
@@ -312,7 +312,7 @@ pub fn clone(
     cx.spawn(async move |cx: &mut AsyncApp| {
         let result = call.await;
         cx.update(|cx| match result {
-            Ok(_) if stores.accounts.read(cx).is_another(&asked) => done(None, cx),
+            _ if stores.accounts.read(cx).is_another(&asked) => done(None, cx),
             Ok(copy) => done(Some(copy.chat_id), cx),
             Err(e) => {
                 done(None, cx);
@@ -324,9 +324,21 @@ pub fn clone(
     .detach();
 }
 
+/// A copy of a whole chat is no branch: only what is true of both is said as of one.
 fn clone_failure_text(e: &conduit_daemon::RpcError, l10n: &L10n) -> String {
     use crate::stores::chat::{ChatAction, copy_refusal};
-    crate::views::chat_pane::failure_text(ChatAction::Fork, copy_refusal(e), l10n)
+    match copy_refusal(e) {
+        Some("forkForbidden") => l10n.chat_duplicate_forbidden(),
+        Some("offline") => l10n.desktop_couldnt_reach_server(),
+        None | Some("forkFailed" | "forkUnsupported" | "unavailable") => {
+            crate::views::words::failed_or_not_reached(
+                e,
+                l10n.hermes_continue_in_copy_failed(),
+                l10n,
+            )
+        }
+        reason => crate::views::chat_pane::failure_text(ChatAction::Fork, reason, l10n),
+    }
 }
 
 fn toast(stores: &Stores, text: String, cx: &mut App) {
@@ -353,8 +365,31 @@ mod tests {
                 "forkFailed",
                 l10n.desktop_couldnt_reach_server(),
             ),
-            ("net.serverError", "forkFailed", l10n.chat_fork_failed()),
-            ("net.offline", "offline", l10n.chat_fork_offline()),
+            (
+                "net.serverError",
+                "forkFailed",
+                l10n.hermes_continue_in_copy_failed(),
+            ),
+            (
+                "net.offline",
+                "offline",
+                l10n.desktop_couldnt_reach_server(),
+            ),
+            (
+                "rpc.unauthorized",
+                "forkForbidden",
+                l10n.chat_duplicate_forbidden(),
+            ),
+            (
+                "capability.unsupported",
+                "unavailable",
+                l10n.hermes_continue_in_copy_failed(),
+            ),
+            (
+                "resource.notFound",
+                "forkSourceMissing",
+                l10n.chat_fork_source_missing(),
+            ),
         ] {
             let mut e = conduit_daemon::protocol::error(code, "x");
             e.args.insert("reason".into(), reason.into());

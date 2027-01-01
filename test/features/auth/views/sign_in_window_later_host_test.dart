@@ -158,6 +158,67 @@ void main() {
     });
   }
 
+  for (final (:name, clears: _, :page) in windows) {
+    testWidgets('$name keeps the page it shows when that asks for another app', (
+      tester,
+    ) async {
+      final rig = WebSignInRig(server);
+      InAppWebViewPlatform.instance = rig.webViews;
+      await tester.pumpWidget(rig.app(page));
+      Future<void> wait() async {
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await wait();
+      final view = tester
+          .widget<InAppWebView>(find.byType(InAppWebView))
+          .platform
+          .params;
+      const provider = 'https://idp.example.org/authorize';
+      final controller = InAppWebViewController.fromPlatform(
+        platform: _Controller()..url = WebUri(provider),
+      );
+      view.onLoadStart?.call(controller, WebUri(provider));
+      view.onLoadStop!(controller, WebUri(provider));
+      await wait();
+      expect(find.byType(InAppWebView), findsOneWidget);
+      final helper = WebUri('passkey-helper://sign-in');
+      check(
+        await view.shouldOverrideUrlLoading!(
+          controller,
+          NavigationAction(
+            request: URLRequest(url: helper),
+            isForMainFrame: true,
+          ),
+        ),
+      ).equals(NavigationActionPolicy.CANCEL);
+      for (final (type, description) in [
+        // iOS, of the navigation cancelled here, and of one it can't load.
+        (
+          WebResourceErrorType.UNKNOWN,
+          'domain=WebKitErrorDomain, code=102, interrupted',
+        ),
+        (WebResourceErrorType.UNSUPPORTED_SCHEME, 'unsupported URL'),
+      ]) {
+        view.onReceivedError!(
+          controller,
+          WebResourceRequest(url: helper, isForMainFrame: true),
+          WebResourceError(type: type, description: description),
+        );
+        await wait();
+        expect(
+          find.byType(InAppWebView),
+          findsOneWidget,
+          reason: description,
+        );
+      }
+      await tester.pumpWidget(const SizedBox());
+      await wait();
+    });
+  }
+
   // #2240: a list of saved servers that can't be read refuses every page.
   for (final (:name, clears: _, :page) in windows) {
     testWidgets('$name says that the saved servers could not be read, at each '
@@ -444,6 +505,36 @@ void main() {
         expect(find.byType(InAppWebView), findsNothing);
       });
     }
+
+    testWidgets('the Hermes window says so when its page leads where it '
+        'doesn\'t go, and starts over', (tester) async {
+      await tester.pumpWidget(
+        rig.app(const HermesDashboardAuthPage(config: HermesConfig(baseUrl: url))),
+      );
+      await wait(tester);
+      Future<NavigationActionPolicy?> goTo(String to) async =>
+          view(tester).shouldOverrideUrlLoading!(
+            show(tester, _Controller()),
+            NavigationAction(
+              request: URLRequest(url: WebUri(to)),
+              isForMainFrame: true,
+            ),
+          );
+      check(await goTo('https://idp.example.org/authorize'))
+          .equals(NavigationActionPolicy.ALLOW);
+      await wait(tester, 1);
+      expect(find.byType(InAppWebView), findsOneWidget);
+
+      check(await goTo('http://127.0.0.1:8191/authorize'))
+          .equals(NavigationActionPolicy.CANCEL);
+      await wait(tester, 1);
+      expect(find.byType(InAppWebView), findsNothing);
+      expect(find.text('Hermes sign-in could not be loaded.'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.refresh));
+      await wait(tester);
+      expect(find.byType(InAppWebView), findsOneWidget);
+    });
 
     testWidgets('the LibreChat window\'s cookie read neither closes the page '
         'nor clears the next one\'s cookies', (tester) async {

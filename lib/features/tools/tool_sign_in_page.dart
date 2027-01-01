@@ -33,6 +33,7 @@ import '../../shared/utils/platform_page_route.dart';
 import '../../shared/widgets/conduit_components.dart';
 import '../../shared/widgets/connection_components.dart';
 import '../../shared/widgets/platform_ui/platform_ui.dart';
+import '../auth/utils/web_view_load_failure.dart';
 import '../auth/views/openwebui_web_sign_in_page.dart'
     show signInWebViewUserAgent;
 
@@ -261,6 +262,7 @@ class _ToolSignInPageState extends ConsumerState<ToolSignInPage> {
                 notConnected: l10n.tailscaleAlwaysNotConnected,
                 notInBuild: l10n.tailscaleAlwaysNotInBuild,
                 noRoute: l10n.tailscaleAlwaysNoRoute,
+                notAllowed: l10n.tailscaleNotAllowed,
                 listUnread: l10n.savedServersUnread,
               ) ??
               switch (error) {
@@ -401,6 +403,15 @@ class _ToolSignInPageState extends ConsumerState<ToolSignInPage> {
                 : NavigationActionPolicy.ALLOW;
           case WebSignInNavigation.callback when action.isForMainFrame:
             unawaited(_complete(shown, url));
+          case WebSignInNavigation.block
+              when action.isForMainFrame &&
+                  !_finishing &&
+                  !leadsToAnotherApp(action.request.url):
+            DebugLogger.warning(
+              'tool-sign-in-navigation-blocked',
+              scope: 'tools/sign-in',
+            );
+            _fail(null, why: _network);
           case WebSignInNavigation.callback || WebSignInNavigation.block:
             break;
         }
@@ -415,9 +426,7 @@ class _ToolSignInPageState extends ConsumerState<ToolSignInPage> {
       onReceivedError: (_, request, error) {
         if (request.isForMainFrame != true || !current() || _finishing) return;
         // A navigation this page cancelled itself is reported too.
-        if (error.type == WebResourceErrorType.CANCELLED ||
-            error.type ==
-                WebResourceErrorType.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE) {
+        if (!webViewLoadFailed(request, error)) {
           setState(() => _loading = false);
           return;
         }

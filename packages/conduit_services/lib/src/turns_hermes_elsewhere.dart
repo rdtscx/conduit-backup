@@ -15,15 +15,34 @@ extension _HermesElsewhere on TurnsService {
               return;
             }
             _hermes?.ranOut(id);
-            if (service.isTranscriptShortened(id)) {
-              unawaited(_readShortenedHermes(service, id));
+            if (service.isTranscriptShortened(id) ||
+                _endsInLeftAnswer(hermesChatId(id))) {
+              unawaited(_readHermesAgain(service, id));
             }
           })
         : null;
   }
 
-  /// Reads session [id] again after an undo elsewhere, also where no window shows it now.
-  Future<void> _readShortenedHermes(
+  /// Whether the page of [chatId] still ends in an answer that was left at its Hermes, as
+  /// another connection came into use, and that one is in use again: the page has only
+  /// the beginning. Another Hermes can have a session of the same id.
+  bool _endsInLeftAnswer(String chatId) {
+    final session = _sessionOf(chatId);
+    final id = hermesSessionOf(chatId);
+    if (session == null || id == null || session.scope.isDisposed) return false;
+    final answer = session.scope.messages.lastOrNull;
+    return answer?.metadata?[kMessageServerUnfinishedMetadataKey] == true &&
+        (answer?.metadata?[kHermesConnectionIdentityMetadataKey] ??
+                TurnsService._hermesConnectionOf(
+                  session.scope.conversation,
+                  id,
+                )) ==
+            _hermes?.connection.identity;
+  }
+
+  /// Reads session [id] again after an undo elsewhere, or for an answer that was left
+  /// there, also where no window shows it now.
+  Future<void> _readHermesAgain(
     HermesDesktopApiService service,
     String id,
   ) async {
@@ -54,7 +73,7 @@ extension _HermesElsewhere on TurnsService {
       _announce(chatId);
     } on Object catch (error) {
       DebugLogger.warning(
-        'shortened-session-not-read',
+        'session-not-read-again',
         scope: 'daemon/turns',
         data: {'errorType': error.runtimeType.toString()},
       );
@@ -62,7 +81,8 @@ extension _HermesElsewhere on TurnsService {
   }
 
   /// Reads session [id] again once a turn of [session] is over, where words of it were
-  /// said while Hermes was out of reach: it stores them, in a moment at the latest.
+  /// said while Hermes was out of reach: it stores them, in a moment at the latest. The
+  /// turn that runs there by then is followed.
   Future<void> _fillHermesHoles(_ChatSession session, String id) async {
     final service = _container.read(hermesApiServiceProvider);
     if (service == null) return;
@@ -72,6 +92,7 @@ extension _HermesElsewhere on TurnsService {
         !TurnsService._busy(session) &&
         identical(_container.read(hermesApiServiceProvider), service) &&
         hermesAnswersHaveHoles(session.scope.container);
+    if (!wanted()) return;
     for (var tries = 1; tries <= 4 && wanted(); tries++) {
       try {
         final rows = await _hermes?.transcript(id, reload: true);
@@ -90,6 +111,10 @@ extension _HermesElsewhere on TurnsService {
         );
       }
       if (wanted()) await _pause(Duration(seconds: 1 << tries));
+    }
+    // The next turn can have begun meanwhile, which nobody here heard.
+    if (service is HermesDesktopApiService && _hermesRuns(service, id)) {
+      _followHermes([hermesChatId(id)]);
     }
   }
 
@@ -244,8 +269,13 @@ extension _HermesElsewhere on TurnsService {
     try {
       final messages = await read(atEnd: false);
       if (messages == null) {
-        // It ended as it was read.
-        if (ran && stands() && !isRunning(chatId)) _announce(chatId);
+        if (!stands() || isRunning(chatId)) return;
+        if (_endsInLeftAnswer(chatId)) {
+          await _readHermesAgain(service, sessionId);
+        } else if (ran) {
+          // It ended as it was read.
+          _announce(chatId);
+        }
         return;
       }
       if (isRunning(chatId) ||
@@ -441,11 +471,21 @@ extension _HermesElsewhere on TurnsService {
           choice: choice,
         ),
       );
-      if (sent.told == true) return;
+      if (sent.told == HermesDecisionAnswerOutcome.answered) return;
       DebugLogger.warning('hermes-approval-not-taken', scope: 'daemon/turns');
+      if (over()) return;
       heldBack = sent.heldBack;
-      // Asked again only for an answer Tailscale held back.
-      if (heldBack == null || over()) return;
+      _tellApproval(sent.told);
+      final now = session.scope.messages
+          .where((message) => message.id == approval.messageId)
+          .map((m) => pendingHermesApprovalOf(session.scope.container, m))
+          .firstOrNull;
+      if (now == null ||
+          now.promptKey != approval.promptKey ||
+          !OpenChatApprovals._takesAnswer(now)) {
+        return;
+      }
+      approval = now;
     }
   }
 }

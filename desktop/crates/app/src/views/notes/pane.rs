@@ -85,7 +85,7 @@ type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> NativeMenu>;
 pub const NOTE_PANE_CONTEXT: &str = "NotePane";
 
 /// How long after the last writing in a page a change made elsewhere is shown
-/// in it.
+/// in it. The phones' `kNoteRest` is the same.
 const NOTE_REST: Duration = Duration::from_secs(30);
 /// The pause after an edit before it is saved (the phone's).
 const SAVE_DELAY: Duration = Duration::from_millis(800);
@@ -278,6 +278,9 @@ pub struct NotePane {
     /// Told when the dictation run ends (its last words are in): a page
     /// change waits for them.
     run_waiters: Vec<futures::channel::oneshot::Sender<()>>,
+    /// The note may not be read any more (why, and the page asked for then), once the
+    /// dictation has ended: its last words can still come.
+    refused_in_run: Option<(String, u64)>,
     last_own_save: Option<Instant>,
     /// When somebody last wrote in the text or the title shown.
     written_at: Option<Instant>,
@@ -293,6 +296,7 @@ pub struct NotePane {
 
 mod conflict_copy;
 mod find_bar;
+pub(super) mod whose;
 
 use conflict_copy::ConflictCopy;
 
@@ -395,7 +399,7 @@ impl NotePane {
         stores.connection.update(cx, |c, _| {
             c.subscribe("note-pane", &[events::NOTES_CHANGED], vec![])
         });
-        let opened_under = stores.accounts.read(cx).active().map(|a| a.id.clone());
+        let opened_under = whose::opens_under(&stores, cx);
         let person = DraftsRead::person_of(opened_under.as_deref(), cx);
         let mut this = Self {
             stores,
@@ -446,6 +450,7 @@ impl NotePane {
             saves_landed: 0,
             refresh_asked: 0,
             run_waiters: vec![],
+            refused_in_run: None,
             last_own_save: None,
             written_at: None,
             awaiting_rest: false,
@@ -526,36 +531,6 @@ impl NotePane {
             || self.held_for_account
     }
 
-    /// The account the note was opened under is the active one (true when
-    /// it opened with none known).
-    pub fn account_active(&self, cx: &App) -> bool {
-        let accounts = self.stores.accounts.read(cx);
-        // An account change in flight: not this account yet (conduitd may
-        // be on the next one before this window hears).
-        if accounts.busy.is_some() {
-            return false;
-        }
-        let Some(opened) = &self.opened_under else {
-            return true;
-        };
-        accounts.active().map(|a| &a.id) == Some(opened)
-    }
-
-    /// The account the note was opened under is the active one (true when
-    /// it opened with none known), even while an account change is in
-    /// flight: the pane's own account may take it back.
-    pub fn opened_under_active(&self, cx: &App) -> bool {
-        let Some(opened) = &self.opened_under else {
-            return true;
-        };
-        self.stores.accounts.read(cx).active().map(|a| &a.id) == Some(opened)
-    }
-
-    /// Who had the account as the note was opened has it still.
-    pub fn is_the_same_persons(&self, cx: &App) -> bool {
-        DraftsRead::person_of(self.opened_under.as_deref(), cx) == self.person
-    }
-
     /// A refused text that only this pane holds.
     pub fn has_refused_draft(&self) -> bool {
         self.refused.is_some() && !self.draft_stored()
@@ -598,6 +573,7 @@ impl NotePane {
         let call = self.rpc.call::<methods::NotesGet>(&NoteOpen {
             id: self.id.clone(),
             page_id: page,
+            newest: false,
             account_id: self.opened_under.clone(),
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -726,6 +702,7 @@ impl NotePane {
         let call = self.rpc.call::<methods::NotesGet>(&NoteOpen {
             id: self.id.clone(),
             page_id: Some(self.page_id.clone()),
+            newest: false,
             account_id: self.opened_under.clone(),
         });
         let revision = self.editor.read(cx).revision();
@@ -736,18 +713,30 @@ impl NotePane {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| {
-                if this.page_asked != asked
-                    || this.page_loading
-                    || this.saves_landed != landed
-                    || this.refresh_asked != refresh
+                if this.page_asked != asked || this.page_loading || this.refresh_asked != refresh {
+                    return;
+                }
+                if let Err(e) = &result {
+                    log::warn!("notes.get (refresh): {e}");
+                    // No longer one this account may read. Words stored since are
+                    // the server's to refuse.
+                    if e.code == conduit_protocol::ErrorCode::Unauthorized
+                        && this.saves_landed == landed
+                        && this.saving_rev.is_none()
+                    {
+                        this.read_refused(e.to_string(), cx);
+                    }
+                    return;
+                }
+                if this.saves_landed != landed
                     || this.editor.read(cx).revision() != revision
                     || this.dirty(cx)
                 {
                     return;
                 }
                 let rests = this.rest_left(cx).is_none();
-                match result {
-                    Ok(found) => match found.note {
+                if let Ok(found) = result {
+                    match found.note {
                         // Words that the server refused are the ones shown: said at once.
                         Some(detail) if rests || detail.unsent_draft => {
                             this.adopt_quietly(detail, cx)
@@ -761,8 +750,7 @@ impl NotePane {
                             this.set_load(Load::Missing, cx);
                             cx.notify();
                         }
-                    },
-                    Err(e) => log::warn!("notes.get (refresh): {e}"),
+                    }
                 }
             });
         })
@@ -776,42 +764,6 @@ impl NotePane {
             .now()
             .saturating_duration_since(self.written_at?);
         NOTE_REST.checked_sub(past).filter(|left| !left.is_zero())
-    }
-
-    /// Shows the files the stored page gained, as cards at the end, and leaves
-    /// the text shown as it is. Nothing is unsaved here, and nothing is after.
-    fn take_files(&mut self, detail: NoteDetail, cx: &mut Context<Self>) {
-        // A line that shows already stays with its copy; a first one waits, as
-        // the copy can hold the very text shown.
-        if self.copy.shown() {
-            self.copy.named(&detail);
-            cx.notify();
-        }
-        let ids = |ops: &[Value]| -> Vec<String> {
-            Doc::from_ops(ops)
-                .blocks
-                .iter()
-                .filter_map(|b| b.file_link().map(|f| f.id))
-                .collect()
-        };
-        let known = [ids(&self.base_ops), ids(&self.saved_ops)].concat();
-        let gained: Vec<FileLink> = Doc::from_ops(&detail.ops)
-            .blocks
-            .iter()
-            .filter_map(|b| b.file_link())
-            .filter(|f| !known.contains(&f.id))
-            .collect();
-        if gained.is_empty() {
-            return;
-        }
-        self.base_ops = with_files(&self.base_ops, &gained);
-        if let Some(shown) = &mut self.detail {
-            shown.files = detail.files;
-        }
-        self.editor.update(cx, |e, cx| e.append_cards(&gained, cx));
-        self.saved_ops = self.editor.read(cx).ops();
-        self.playable_changed(cx);
-        cx.notify();
     }
 
     /// Takes in a stored copy that differs (another device's edit, a
