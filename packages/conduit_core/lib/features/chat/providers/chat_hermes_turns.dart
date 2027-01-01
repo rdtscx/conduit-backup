@@ -732,6 +732,13 @@ Future<void>? _requireAnsweringBackendReady(
   });
 }
 
+/// [_hermesMessageTransportId] where it is [message]'s own. A gateway names the
+/// session, and with it every answer of it.
+String? _hermesTurnId(Ref ref, ChatMessage message) =>
+    ref.read(hermesApiServiceProvider) is HermesApiService
+    ? _hermesMessageTransportId(message)
+    : null;
+
 String? _hermesMessageTransportId(ChatMessage message) {
   for (final key in const <String>['hermesResponseId', 'hermesRunId']) {
     final value = message.metadata?[key];
@@ -1090,8 +1097,8 @@ Future<void> _dispatchHermesRunFromChat(
   /// history read) and goes to its run.
   void Function()? onRunStarting,
 
-  /// Hermes has the prompt, or may have it, or its session was cut for it.
-  void Function()? onSessionTaken,
+  /// Hermes has the prompt; or, not [sure], it may have it, or have cut its session.
+  void Function({bool sure})? onSessionTaken,
 
   /// Cuts a Desktop session's transcript before this user row first (an
   /// edit or a regenerate sent into the session it replaces), if the session
@@ -1209,7 +1216,7 @@ Future<void> _dispatchOwnedHermesRunFromChat(
   required String? voiceContext,
   required bool voiceCall,
   required void Function()? onRunStarting,
-  required void Function()? onSessionTaken,
+  required void Function({bool sure})? onSessionTaken,
   required int? truncateBeforeRowId,
   required int? truncateSeenThroughRowId,
   required bool replaysStoredPrompt,
@@ -1589,7 +1596,7 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
   required String? voiceContext,
   required bool voiceCall,
   required void Function()? onRunStarting,
-  required void Function()? onSessionTaken,
+  required void Function({bool sure})? onSessionTaken,
   required int? truncateBeforeRowId,
   required int? truncateSeenThroughRowId,
   required bool replaysStoredPrompt,
@@ -2411,12 +2418,15 @@ Future<void> _dispatchRegisteredHermesRunFromChat(
           _noteTemporaryHermesCut(ref, place, answerId: assistantMessageId);
         }
         markPromptAccepted();
+        onSessionTaken?.call();
       },
       onMayHaveTurn: () {
-        onSessionTaken?.call();
+        // A gateway's history says it.
+        onSessionTaken?.call(sure: !isDesktop);
         _tellsHermes(ref, owner, assistantMessageId, told);
       },
-      onTranscriptCut: onSessionTaken,
+      onTranscriptCut: () => onSessionTaken?.call(sure: false),
+      onWordsMissed: projection.wordsMissed,
       onPromptStored: (stored) {
         final rowId = stored.rowId;
         projection.turnStoredIn(stored.turnRowIds);

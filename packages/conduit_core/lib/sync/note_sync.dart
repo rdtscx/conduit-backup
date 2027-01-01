@@ -77,6 +77,9 @@ class NotePullSync {
   /// The notes on the pages read so far.
   final Set<String> listedIds = {};
 
+  /// Whether those pages said which notes are pinned: Open WebUI does from 0.9 on.
+  bool _listsPins = false;
+
   /// Lock + one-transaction field-LWW merge of a full `NoteModel` map (D-11).
   /// On a merge that retained local-dirty content, enqueues a `noteUpdate`
   /// (mirrors the chat `mustPush` → updateChat enqueue). Public so the
@@ -93,6 +96,7 @@ class NotePullSync {
       final write = await _db.notesDao.mergeServerNote(
         serverRaw: resp,
         readerId: _readerAccountId?.call(),
+        readAt: _readAt[resp],
       );
       return write.mustPush;
     });
@@ -238,7 +242,15 @@ class NotePullSync {
 
   /// Full server-shaped note fetch (`GET /notes/{id}`); null on 404/not-ours.
   /// Exposed for the [NoteAdapter] seam.
-  Future<Map<String, dynamic>?> fetchRaw(String id) => _client.getNoteRaw(id);
+  Future<Map<String, dynamic>?> fetchRaw(String id) async {
+    final readAt = _db.notesDao.beginServerRead();
+    final raw = await _client.getNoteRaw(id);
+    if (raw != null) _readAt[raw] = readAt;
+    return raw;
+  }
+
+  /// When each copy was asked for.
+  final _readAt = Expando<int>();
 
   /// One explicit server page of raw note maps.
   /// Exposed for the [NoteAdapter] seam.
@@ -246,21 +258,59 @@ class NotePullSync {
     // The vendored endpoint applies `limit = 60` only when `?page=N` is present.
     // Pull always uses explicit pages so large note libraries are enumerated
     // with the same early-stop semantics as chat pull.
+    final readAt = _db.notesDao.beginServerRead();
     final (items, featureEnabled) = await _client.getNoteListRaw(page: page);
     _onFeatureEnabled?.call(featureEnabled);
     listedIds.addAll([
       for (final item in items)
         if (item['id'] case final String id when id.isNotEmpty) id,
     ]);
-    await _recordListedReadEvidence(items);
+    await _recordListed(items, readAt);
     return items;
+  }
+
+  /// Takes over the pins of the notes that the pages read didn't get to. Pinning
+  /// moves no date, so such a note would never be listed for it.
+  Future<void> readPinsFurtherDown() async {
+    final readerId = _readerAccountId?.call();
+    if (!_listsPins || readerId == null || readerId.isEmpty) return;
+    final held = await _db.notesDao.heldPins(readerId)
+      ..removeWhere((id, _) => listedIds.contains(id));
+    if (held.isEmpty) return;
+    final readAt = _db.notesDao.beginServerRead();
+    final Set<String> pinned;
+    try {
+      pinned = await _client.getPinnedNoteIds();
+    } catch (error, stackTrace) {
+      DebugLogger.error(
+        'pinned-list-failed',
+        scope: 'sync/notes',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return;
+    }
+    for (final MapEntry(key: id, value: wasPinned) in held.entries) {
+      final isPinned = pinned.contains(id);
+      if (isPinned == wasPinned) continue;
+      await _locks.runExclusive(id, () async {
+        if (_readerAccountId?.call() != readerId) return;
+        await _db.notesDao.storeListedPin(
+          id,
+          isPinned: isPinned,
+          readAt: readAt,
+        );
+      });
+    }
   }
 
   /// The list is the server's answer to which notes this account may read, so
   /// a listed note already cached (before read evidence was recorded, say, and
-  /// unchanged since) becomes visible to the account without a refetch.
-  Future<void> _recordListedReadEvidence(
+  /// unchanged since) becomes visible to the account without a refetch. It
+  /// has the note's pin as well, which is that account's own.
+  Future<void> _recordListed(
     List<Map<String, dynamic>> items,
+    int readAt,
   ) async {
     for (final item in items) {
       final id = item['id'];
@@ -270,6 +320,14 @@ class NotePullSync {
         final readerId = _readerAccountId?.call();
         if (readerId == null || readerId.isEmpty) return;
         await _db.notesDao.storeNoteAccessProjection(id, readerId: readerId);
+        if (item['is_pinned'] case final bool isPinned) {
+          _listsPins = true;
+          await _db.notesDao.storeListedPin(
+            id,
+            isPinned: isPinned,
+            readAt: readAt,
+          );
+        }
       });
     }
   }
@@ -824,6 +882,7 @@ class NotePushSync {
         _onDeleteRefused?.call(here ? note?.title.trim() : null);
         return;
       }
+      _db.notesDao.noteDeletedHere(noteId);
       await _db.notesDao.purgeReconciledNote(noteId);
     });
   }
@@ -942,12 +1001,14 @@ class NotePushSync {
   }
 
   Future<void> _clearNotePinDirty(String noteId) {
+    _db.notesDao.notePinnedHere(noteId);
     return (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
       const NotesCompanion(dirtyPinned: Value(false)),
     );
   }
 
   Future<void> _storeNotePinMirror(String noteId, bool isPinned) {
+    _db.notesDao.notePinnedHere(noteId);
     return (_db.update(_db.notes)..where((t) => t.id.equals(noteId))).write(
       NotesCompanion(
         isPinned: Value(isPinned),

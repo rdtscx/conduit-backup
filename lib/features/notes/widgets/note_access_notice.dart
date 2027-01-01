@@ -70,18 +70,18 @@ class NoteAccessNotice extends StatelessWidget {
                         ),
                       ],
                     ),
-                    if (offersDraft && failed) ...[
-                      const SizedBox(height: Spacing.xs),
-                      Text(
-                        l10n.errorMessage,
-                        style: theme.bodySmall?.copyWith(color: theme.error),
-                      ),
-                    ],
                   ],
                 ),
               ),
             ),
             if (offersDraft) ...[
+              if (failed) ...[
+                const SizedBox(height: Spacing.xs),
+                Text(
+                  l10n.errorMessage,
+                  style: theme.bodySmall?.copyWith(color: theme.error),
+                ),
+              ],
               const SizedBox(height: Spacing.sm),
               Wrap(
                 spacing: Spacing.sm,
@@ -128,8 +128,8 @@ class NoteLowNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Positioned(
-    left: Spacing.inputPadding,
-    right: Spacing.inputPadding,
+    left: Spacing.inputPadding + MediaQuery.paddingOf(context).left,
+    right: Spacing.inputPadding + MediaQuery.paddingOf(context).right,
     top: below,
     bottom: above,
     child: Align(

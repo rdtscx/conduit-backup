@@ -26,6 +26,16 @@ final class _ChatSession {
   /// device's ([_AnswersElsewhere]).
   bool followsElsewhere = false;
 
+  /// The turns that were followed in this Hermes chat, by their key: each is one answer
+  /// here still ([withHermesRunningAnswer]), for as long as Hermes has it.
+  final Map<String, HermesTurnPlace> hermesTurns = {};
+
+  /// Reads the one that is followed now again.
+  void Function()? hermesReads;
+
+  /// The last of them, if Stop ended it here: Hermes can say for a moment that it runs.
+  String? hermesTurnStopped;
+
   _PendingTurn? pending;
   _Turn? turn;
 
@@ -145,6 +155,14 @@ final class _ChatSession {
   /// The last send asked for, until its turn has started (or it failed): a
   /// send that comes meanwhile waits for it ([TurnsService._run]).
   Future<void>? admitting;
+
+  /// Whether what goes on here was asked again after a Stop pressed at [stop]
+  /// ([TurnsService._presses]), which waited for the chat meanwhile.
+  bool askedSince(int stop) {
+    final turn = this.turn;
+    final now = turn == null || turn.finished ? pending : turn.pending;
+    return (now?.askedAt ?? 0) > stop;
+  }
 
   String? get chatId {
     if (root) return requestedChatId ?? turn?.chatId;

@@ -69,6 +69,7 @@ mod pins;
 mod same_drafts;
 mod search;
 mod settings;
+mod terminal_skills;
 mod whose;
 pub use aside::RequestTicket;
 pub use draft_words::DraftWords;
@@ -1072,6 +1073,7 @@ pub struct ComposerStore {
     /// The query the list shown answered ([`Self::models`]): the chat it
     /// is for. A turn goes only once the open chat's own list answered.
     models_for: Option<conduit_protocol::ModelListQuery>,
+    usual_model: new_chat_model::UsualModel,
     /// What the model picker shows ([`Self::picker_list`]).
     picker_list: Option<PickerList>,
     /// The query whose list read failed last, with none shown for it: Send
@@ -1169,6 +1171,7 @@ pub struct ComposerStore {
     pub context_results: Vec<ContextSuggestion>,
     /// `$`: skills for the query typed.
     pub skill_results: Vec<SkillSummary>,
+    terminal_skills: terminal_skills::TerminalSkills,
     /// The query each list answers, once it has answered.
     searched: [Option<String>; 5],
     search_states: [SearchState; 5],
@@ -1358,6 +1361,7 @@ impl ComposerStore {
             saves_without_draft: false,
             followed_chat: None,
             models_for: None,
+            usual_model: Default::default(),
             picker_list: None,
             list_failed: None,
             looks_for_model: false,
@@ -1390,6 +1394,7 @@ impl ComposerStore {
             channel: None,
             context_results: vec![],
             skill_results: vec![],
+            terminal_skills: Default::default(),
             searched: [None, None, None, None, None],
             search_states: Default::default(),
             prompts_state: SearchState::default(),
@@ -1523,9 +1528,7 @@ impl ComposerStore {
             return None;
         }
         // The daemon's selection for this chat (its own pick, kept there).
-        list.selected_id
-            .as_deref()
-            .and_then(|id| find_model(list, id))
+        self.daemons_selection(list)
     }
 
     /// What the options answer for: the chat (none for a new one), the model
@@ -1671,6 +1674,7 @@ impl ComposerStore {
         self.forget_approval_mode();
         self.models = None;
         self.models_for = None;
+        self.usual_model = Default::default();
         self.picker_list = None;
         self.list_failed = None;
         self._models = None;
@@ -2108,6 +2112,7 @@ impl ComposerStore {
             self.mention = None;
         }
         self.lay_pins_over(&mut list);
+        self.note_usual_model(&list, &query);
         self.models = Some(list);
         self.show_folder_pair();
         self.comparison_changed(cx);
@@ -2153,6 +2158,7 @@ impl ComposerStore {
         // Shown at once; the daemon's answer replaces it.
         if let Some(list) = &mut self.models {
             list.selected_id = Some(id.to_string());
+            list.selected_name = None;
         }
         // The daemon keeps the pick for this chat; its answer is the chat's
         // list, shown while that chat is (the composer keeps nothing).
@@ -2183,6 +2189,9 @@ impl ComposerStore {
                     let Some((_, query)) = s.selecting.take() else {
                         return;
                     };
+                    if let Ok(list) = &result {
+                        s.note_pick(list, &query, (session, list.revision, seq));
+                    }
                     if s.list_query() == query {
                         match result {
                             Ok(list) => {
@@ -3054,17 +3063,6 @@ impl ComposerStore {
             search(query),
             cx,
             |s, list| s.context_results = list.items,
-        );
-    }
-
-    /// `skills.search` for what follows a `$`.
-    pub fn search_skills(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.search::<methods::SkillsSearch>(
-            Search::Skills,
-            query,
-            search(query),
-            cx,
-            |s, list| s.skill_results = list.items,
         );
     }
 
@@ -4708,20 +4706,19 @@ impl ComposerStore {
         }
     }
 
+    /// The id every turn names: [`Self::next_model`]'s (this chat's own agent
+    /// included), never the account's selection of the moment, which another
+    /// chat's pick can change before this chat's list catches up.
+    fn turn_model(&self) -> Option<String> {
+        (self.next_model().map(|m| m.id.clone()))
+            .or_else(|| self.waits_for_model().map(str::to_string))
+    }
+
     /// The options the next turn would take, with `mentions` from the text,
     /// leaving the composer as it is.
     pub fn turn_options(&self, mentions: Vec<ComposerMentionDto>) -> TurnOptions {
         TurnOptions {
-            model: self
-                .mention
-                .as_ref()
-                .map(|m| m.id.clone())
-                // Every turn names the model this chat shows (its own agent
-                // included): never the account's selection of the moment,
-                // which another chat's pick can change before this chat's
-                // list catches up.
-                .or_else(|| self.selected_model().map(|m| m.id.clone()))
-                .or_else(|| self.waits_for_model().map(str::to_string)),
+            model: self.turn_model(),
             folder_id: self.new_chats_folder(),
             picked: self.picked_here(),
             chat_params: self.new_chat_params(),
@@ -5579,6 +5576,7 @@ impl ComposerStore {
         self.mention_results = MentionList::default();
         self.context_results.clear();
         self.skill_results.clear();
+        self.terminal_skills = Default::default();
         self.searched = [None, None, None, None, None];
         self.search_states = Default::default();
         self.prompts_state = SearchState::default();
@@ -5646,6 +5644,7 @@ fn has_params(params: &serde_json::Value) -> bool {
 fn search(query: &str) -> ComposerSearch {
     ComposerSearch {
         query: query.to_string(),
+        ..Default::default()
     }
 }
 
@@ -6224,6 +6223,7 @@ mod tests {
             agents: vec![],
             agent_names: Default::default(),
             chat_agent: None,
+            selected_name: None,
             revision: 0,
         }
     }

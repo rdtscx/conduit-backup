@@ -193,14 +193,14 @@ fn save_edit(stores: Stores, channel: ChannelSummary, edit: ChannelEdit, cx: &mu
     let pane = super::current_pane(cx).filter(|p| p.read(cx).channel_id == channel.id);
     let open = pane.map(|p| p.read(cx).store.clone());
     let named = (edit.name.clone(), edit.description.clone());
-    let before = open
-        .as_ref()
-        .and_then(|open| open.update(cx, |s, cx| s.name(named.clone(), cx)));
+    if let Some(open) = &open {
+        open.update(cx, |s, cx| s.name(named.clone(), cx));
+    }
     cx.spawn(async move |cx: &mut AsyncApp| {
         let result = rpc.call::<methods::ChannelsSave>(&edit).await;
         cx.update(|cx| {
-            if let (Err(_), Some(open), Some(before)) = (&result, open, before) {
-                open.update(cx, |s, cx| s.unname(&named, before, cx));
+            if let Some(open) = open {
+                open.update(cx, |s, cx| s.named(&named, result.is_ok(), cx));
             }
             stores
                 .areas
@@ -433,5 +433,40 @@ mod tests {
             )
         });
         assert_eq!(filled, ("allotments".into(), "Seeds".into()));
+    }
+
+    /// An edit refused once another account is in charge isn't told to that one, nor
+    /// does the button of a notice from before open the form there.
+    #[gpui_kit::test]
+    fn a_refused_edit_is_its_own_accounts(cx: &mut gpui_kit::TestAppContext) {
+        use crate::views::sheet::bench::switch_account;
+        for switched_before in [true, false] {
+            let (daemon, stores, vcx) = bench(cx);
+            let of = |name: &str| serde_json::json!({"id": "c1", "name": name});
+            let channel = serde_json::from_value(of("garden-club")).unwrap();
+            let edit = serde_json::from_value(of("allotments")).unwrap();
+            let refusal = daemon.hold::<methods::ChannelsSave>();
+            vcx.update(|_, cx| save_edit(stores.clone(), channel, edit, cx));
+            vcx.run_until_parked();
+            assert_eq!(daemon.calls::<methods::ChannelsSave>().len(), 1);
+            if switched_before {
+                switch_account(&stores, vcx);
+            }
+            refusal.release();
+            vcx.run_until_parked();
+            let toasts = stores.toasts.read_with(vcx, |t, _| t.toasts.clone());
+            assert_eq!(toasts.len(), usize::from(!switched_before));
+            let Some(toast) = toasts.last().cloned() else {
+                continue;
+            };
+            switch_account(&stores, vcx);
+            vcx.update(|window, cx| {
+                window.activate_window();
+                (toast.retry.expect("a button").0)(cx)
+            });
+            vcx.run_until_parked();
+            let form = vcx.update(|_, cx| sheet::current::<ChannelForm>(cx));
+            assert!(form.is_none(), "the form of the last account's channel");
+        }
     }
 }
