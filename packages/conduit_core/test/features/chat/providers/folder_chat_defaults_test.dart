@@ -38,6 +38,7 @@ import 'package:test/fake.dart';
 import 'package:test/test.dart';
 
 import 'lost_direct_model_test.dart' show localId;
+import '../../../support/on_fake_time.dart';
 
 part 'folder_chat_defaults_fakes.dart';
 
@@ -740,6 +741,28 @@ void main() {
       }
     }
 
+    fakeTimeTest('a host waits so long for a new list, then the one at hand '
+        'says', () async {
+      for (final (saved, found) in [
+        (['m-new', 'm-b'], ['m-b']),
+        (['m-new'], <String>[]),
+      ]) {
+        modelsGate = Completer()..complete(_offered);
+        final c = await draftIn(saved: saved);
+        await c.read(modelsProvider.future);
+        (c.read(modelsProvider.notifier) as _GatedModels).gate = Completer();
+        c.invalidate(modelsProvider);
+        final draft = await resolveFolderDefaultModels(
+          c,
+          'f-1',
+          patience: kFolderModelWait,
+        );
+        check([for (final model in draft.usable) model.id]).deepEquals(found);
+        // Nobody knows yet that it is gone.
+        check(draft.missing).isFalse();
+      }
+    });
+
     test('a host\'s lookup of the defaults answers none once another '
         'account signs in', () async {
       final c = await draftIn(saved: ['m-a']);
@@ -825,6 +848,7 @@ void main() {
       ]) {
         modelsGate = Completer()..complete(_offered);
         final c = await newChat(saved: saved);
+        await c.read(modelsProvider.future);
         startUsual(c);
         check(c.read(pendingFolderIdProvider)).equals('f-1');
         final taking = takeNewChatFolderModel(c);
@@ -833,6 +857,25 @@ void main() {
         check(because: '$saved, $since', c.read(selectedModelProvider))
             .identicalTo(takes);
       }
+    });
+
+    test('gives it to a New Chat that picked its model from the list at hand, '
+        'until the next list has one before it', () async {
+      const added = Model(id: 'm-new', name: 'New');
+      modelsGate = Completer()..complete(_offered);
+      final c = await newChat(saved: ['m-new', 'm-b']);
+      await c.read(modelsProvider.future);
+      final next = (c.read(modelsProvider.notifier) as _GatedModels).gate =
+          Completer();
+      c.invalidate(modelsProvider);
+      startUsual(c);
+      final taking = takeNewChatFolderModel(c);
+      await settle();
+      check(c.read(selectedModelProvider)).identicalTo(_modelB);
+      check(c.read(folderModelLookupProvider)).isNull();
+      next.complete([..._offered, added]);
+      await taking;
+      check(c.read(selectedModelProvider)).identicalTo(added);
     });
 
     /// Starts New Chat in [c], whose folder is then asked for its model: one that

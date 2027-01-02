@@ -3,6 +3,27 @@ part of 'chat_providers.dart';
 /// The open chat's watch on the server's tasks: when it asks for them, and
 /// what it does once the task of the answer it follows is gone.
 extension _ChatMessagesTaskMonitor on ChatMessagesNotifier {
+  ActiveChatIds get _activeChats => _ref.read(activeChatIdsProvider.notifier);
+
+  /// Whether [chatId]'s answer ended after the server was [asked] what runs, and before
+  /// its words were listened to here, where nothing else says so. It is then over at
+  /// once, and the chat is read for the rest of it.
+  bool _endedUnheard(String chatId, int asked) {
+    if (!_activeChats.endedSince(chatId, asked) || !_hasStreamingAssistant) {
+      return false;
+    }
+    _cancelMessageStream();
+    _messages = [
+      ..._messages.sublist(0, _messages.length - 1),
+      _messages.last.copyWith(isStreaming: false),
+    ];
+    _scheduleConversationRefreshFromServer(
+      chatId,
+      source: 'an end before it was followed',
+    );
+    return true;
+  }
+
   void _ensureRemoteTaskMonitor() {
     if (!_hasOpenWebUiTaskRecoverableTail(
       _ref.read(activeConversationProvider),
@@ -296,6 +317,7 @@ extension _ChatMessagesTaskMonitor on ChatMessagesNotifier {
       return;
     }
     _cancelMessageStream();
+    _activeChats.answerEnded(owner.chatId);
     _recheckEarlierAnswers();
     unawaited(_takeStoredCopyThatGoesOn(owner));
   }
@@ -331,6 +353,7 @@ extension _ChatMessagesTaskMonitor on ChatMessagesNotifier {
     try {
       // The answers this lookup is for, before it is answered.
       final answersBeforeLookup = _answersThisAccountRuns();
+      final activation = _activeChats.activationToken(activeConversation.id);
       // Check both task status and server message state
       final taskIds = await api.getTaskIdsByChat(activeConversation.id);
       taskLookupSucceeded = true;
@@ -468,6 +491,7 @@ extension _ChatMessagesTaskMonitor on ChatMessagesNotifier {
         }
         if (followed && !_hasStreamingAssistant) {
           _cancelMessageStream();
+          _activeChats.answerEnded(owner.chatId);
           schedulePullChatNow(_ref, owner.chatId);
           _recheckEarlierAnswers();
           unawaited(_takeStoredCopyThatGoesOn(owner));
@@ -510,6 +534,7 @@ extension _ChatMessagesTaskMonitor on ChatMessagesNotifier {
           // stream's binding holds until it is cancelled.
           final polledRemoteId = _boundRemoteMessageId;
           _cancelMessageStream();
+          _activeChats.setInactiveIfUnchanged(owner.chatId, activation);
           // The account runs no task in the chat any more: answers a server
           // restart cut off are finished, as on open. Only those the lookup
           // was made for and the polled answer itself; the rest of the final

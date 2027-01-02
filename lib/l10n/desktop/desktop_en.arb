@@ -2331,7 +2331,7 @@
   },
   "desktopWorkspaceModelOptionsUnread": "What this model can use couldn’t be loaded.",
   "@desktopWorkspaceModelOptionsUnread": {
-    "description": "In the model editor: the knowledge, tools, skills, filters and actions to choose from could not be read; Try Again reads them again."
+    "description": "In the model editor, under Base Model and above Knowledge: the base models, knowledge, tools, skills, filters and actions to choose from could not be read; Try Again reads them again."
   },
   "desktopWorkspaceModelActions": "Actions",
   "@desktopWorkspaceModelActions": {
@@ -3767,10 +3767,6 @@
   "desktopAllModels": "All Models",
   "@desktopAllModels": {
     "description": "Section label in the model picker."
-  },
-  "desktopAnswering": "Sending your answer…",
-  "@desktopAnswering": {
-    "description": "Shown on an approval card while its answer is sent."
   },
   "desktopApprovalFailed": "Your answer didn't arrive. Try again.",
   "@desktopApprovalFailed": {
@@ -7059,6 +7055,10 @@
   "@desktopSharedChatsNone": {
     "description": "Settings › Data Controls › Shared Chats in the desktop app, when the account has no share links."
   },
+  "desktopEmojiPanel": "Emoji & Symbols",
+  "@desktopEmojiPanel": {
+    "description": "VoiceOver name and tooltip of the button beside the field for a folder's icon, in the desktop app's Folder Settings. It opens the Mac's own panel, which the Edit menu calls Emoji & Symbols: use Apple's name for it."
+  },
   "desktopStatusEmoji": "Emoji",
   "@desktopStatusEmoji": {
     "description": "Label of the field for the emoji of the account's status, in the desktop app's Settings › Profile › Status (Open WebUI 0.13 statuses)."
@@ -8799,5 +8799,23 @@
   "desktopArtifactOpen": "Open",
   "@desktopArtifactOpen": {
     "description": "Artifacts: a row's menu item that opens its page here."
+  },
+  "desktopHoldToTalkKey": "You can also hold {keys}.",
+  "@desktopHoldToTalkKey": {
+    "description": "Settings › Voice: added to the Hold to Talk setting's description on the Mac. {keys} is the Dictate shortcut, e.g. ⇧⌘L.",
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
+  },
+  "desktopCallHoldToTalk": "Hold the microphone or {keys} to talk",
+  "@desktopCallHoldToTalk": {
+    "description": "State line of a voice call with Hold to Talk on, while it rests muted. {keys} is a shortcut or the Space key.",
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
   }
 }

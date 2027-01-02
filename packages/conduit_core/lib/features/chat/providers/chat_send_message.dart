@@ -1142,6 +1142,10 @@ Future<void> _sendMessageInternal(
     }
   }
 
+  // A Stop from here on stays with this send, which then asks for nothing. One that
+  // admission passed on may have been stopped there.
+  final sending = reviewerMode ? null : sendHandle._beginSending(api);
+
   // Now do async work in parallel: user settings + server file info
   String? userSystemPrompt;
   _TurnUserSettings? turnUserSettings;
@@ -1149,7 +1153,7 @@ Future<void> _sendMessageInternal(
   // Picked once: the settings are read for it.
   final selectedTerminalId = choices != null
       ? choices.terminalId
-      : ref.read(selectedTerminalIdProvider) as String?;
+      : selectedTerminalIdForChat(ref.read);
   final serverFiles = <Map<String, dynamic>>[];
 
   if (!reviewerMode && api != null) {
@@ -1241,6 +1245,7 @@ Future<void> _sendMessageInternal(
 
   // Left meanwhile, its chat is not the one read here: a temporary message
   // would start a stored chat, or go into the one opened since.
+  if (_endsStopped(ref, sendHandle, sendMutationOwner)) return;
   _requireChatStillOpen(ref, sendMutationOwner);
 
   // Check if we need to create a new conversation first
@@ -1250,6 +1255,10 @@ Future<void> _sendMessageInternal(
 
   if (activeConversation == null) {
     final pendingFolderId = _folderIdNow(ref, newChatFolderId);
+    // Messages that were stopped before there was a chat for them.
+    final earlier = (ref.read(chatMessagesProvider) as List<ChatMessage>)
+        .takeWhile((message) => message.id != userMessageId)
+        .toList();
     if (startsTemporary || _chatsAreKeptTemporary(ref)) {
       // Temporary chat: use local ID, skip server creation entirely. The id
       // names the socket session the request below is sent from, so on Open
@@ -1260,6 +1269,7 @@ Future<void> _sendMessageInternal(
       final socketSessionId = ref.read(temporaryChatNeedsSocketProvider)
           ? await _ensureConnectedSocketSessionId(socket)
           : _connectedSocketSessionId(socket);
+      if (_endsStopped(ref, sendHandle, sendMutationOwner)) return;
       // The user may have opened another chat while the socket connected.
       if (!chatMutationTokenStillActive(ref, sendMutationOwner)) {
         throw ChatSendNotSent(
@@ -1273,7 +1283,7 @@ Future<void> _sendMessageInternal(
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
         model: selectedModel.id,
-        messages: [userMessage, assistantPlaceholder],
+        messages: [...earlier, userMessage, assistantPlaceholder],
         // Not listed there: this chat is in no list. Its requests name the
         // folder, and Save Chat files it there, as in Open WebUI.
         folderId: pendingFolderId,
@@ -1300,7 +1310,7 @@ Future<void> _sendMessageInternal(
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
         model: selectedModel.id,
-        messages: [userMessage, assistantPlaceholder],
+        messages: [...earlier, userMessage, assistantPlaceholder],
         folderId: pendingFolderId,
         chatParams: draftChatParamsAtSendStart,
       );
@@ -1330,7 +1340,7 @@ Future<void> _sendMessageInternal(
           );
           final serverConversation = await api.createConversation(
             title: kNewChatTitle,
-            messages: [lightweightMessage],
+            messages: [...earlier, lightweightMessage],
             model: serverModelId,
             folderId: pendingFolderId,
             chatParams: draftChatParamsAtSendStart.isEmpty
@@ -1499,6 +1509,8 @@ Future<void> _sendMessageInternal(
   String? sessionIdForBuffer;
   String? messageIdForBuffer;
   try {
+    // The chat is as a Stop finds it later, too: with this message in it.
+    sending?.requireNotStopped();
     final modelItem = _buildLocalModelItem(
       selectedModel,
       trustedDirectBinding: openWebUiDirectRoute?.binding,
@@ -1531,6 +1543,7 @@ Future<void> _sendMessageInternal(
         : activeOpenWebUiChatIdForMutation(ref, submittedOwner) != null;
 
     void requireOpenWebUiPreflightOwner() {
+      sending?.requireNotStopped();
       if (!ownsOpenWebUiPreflight()) {
         throw ChatSendNotSent(
           'The conversation changed while preparing the message.',
@@ -1565,6 +1578,18 @@ Future<void> _sendMessageInternal(
       isTemporary: isTemporary,
     );
 
+    /// A temporary chat is renamed in place for the session it is sent from.
+    void followRenamedChat() {
+      final renewed = ref.read(activeConversationProvider) as Conversation?;
+      if (renewed == null ||
+          renewed.id != submittedOwner?.chatId ||
+          renewed.id == activeConversation?.id) {
+        return;
+      }
+      activeConversation = renewed;
+      sendHandle._bindConversation(renewed);
+    }
+
     // Reconnect before choosing session_id so eligible sends stay on the
     // task/socket transport instead of falling back to fragile HTTP streaming.
     final socketService = _readOpenWebUiSocketForApi(ref, api);
@@ -1590,14 +1615,8 @@ Future<void> _sendMessageInternal(
         sessionId: socketSessionId,
         unknownToServer: mintedTemporaryChat,
       );
-      if (renewedId != submittedOwner.chatId) {
-        submittedOwner.chatId = renewedId;
-        final renewed = ref.read(activeConversationProvider) as Conversation?;
-        if (renewed != null && renewed.id == renewedId) {
-          activeConversation = renewed;
-          sendHandle._bindConversation(renewed);
-        }
-      }
+      submittedOwner.chatId = renewedId;
+      followRenamedChat();
       requireOpenWebUiPreflightOwner();
     }
 
@@ -1687,19 +1706,34 @@ Future<void> _sendMessageInternal(
       );
     } catch (_) {}
 
+    void stopBuffering() {
+      if (chatIdForBuffer case final chatId?) {
+        socketService?.stopBuffering(
+          chatId,
+          sessionId: sessionIdForBuffer,
+          messageId: messageIdForBuffer,
+        );
+      }
+    }
+
     // Start buffering socket events for this chat BEFORE sending the HTTP
     // request. The backend may emit events (especially for fast pipe models)
     // before dispatchChatTransport registers the streaming handler.
-    chatIdForBuffer = activeConversation?.id;
-    sessionIdForBuffer = socketSessionId;
-    messageIdForBuffer = assistantMessageId;
-    if (chatIdForBuffer != null) {
-      socketService?.startBuffering(
-        chatIdForBuffer,
-        sessionId: sessionIdForBuffer,
-        messageId: messageIdForBuffer,
-      );
+    void startBuffering(String? session) {
+      stopBuffering();
+      chatIdForBuffer = activeConversation?.id;
+      sessionIdForBuffer = session;
+      messageIdForBuffer = assistantMessageId;
+      if (chatIdForBuffer case final chatId?) {
+        socketService?.startBuffering(
+          chatId,
+          sessionId: session,
+          messageId: assistantMessageId,
+        );
+      }
     }
+
+    startBuffering(socketSessionId);
 
     // Clear context attachments after successfully initiating the message send.
     // This prevents stale attachments from being included in subsequent messages.
@@ -1711,19 +1745,24 @@ Future<void> _sendMessageInternal(
 
     try {
       requireOpenWebUiPreflightOwner();
-      _admitPersonalToolServers(
-        socketService,
-        sessionId: socketSessionId,
-        chatId: submittedOwner?.chatId,
-        messageId: assistantMessageId,
-        admitted: admittedToolServers,
-      );
       final ChatCompletionSession session;
       sendHandle
         .._emptyTray = clearSentContextAttachments
         .._beginStoring();
-      try {
-        session = await api.sendMessageSession(
+      Future<ChatCompletionSession> post(String? from) {
+        if (from != sessionIdForBuffer ||
+            submittedOwner?.chatId != chatIdForBuffer) {
+          followRenamedChat();
+          startBuffering(from);
+        }
+        _admitPersonalToolServers(
+          socketService,
+          sessionId: from,
+          chatId: submittedOwner?.chatId,
+          messageId: assistantMessageId,
+          admitted: admittedToolServers,
+        );
+        return api.sendMessageSession(
           messages: requestMessages(),
           model: serverModelId,
           conversationId: submittedOwner?.chatId,
@@ -1736,7 +1775,7 @@ Future<void> _sendMessageInternal(
           enableCodeInterpreter: codeInterpreterEnabled,
           isVoiceMode: isVoiceMode,
           modelItem: modelItem,
-          sessionIdOverride: socketSessionId,
+          sessionIdOverride: from,
           toolServers: toolServers,
           backgroundTasks: bgTasks,
           responseMessageId: assistantMessageId,
@@ -1750,6 +1789,22 @@ Future<void> _sendMessageInternal(
           viaTether: answerViaTether(placeholder),
           authSnapshot: submittedOwner?.authSnapshot,
         );
+      }
+
+      try {
+        session = isTemporary && submittedOwner != null
+            ? await _postInTemporaryChat(
+                ref,
+                api: api,
+                socket: socketService,
+                owner: submittedOwner,
+                session: socketSessionId,
+                messageId: assistantMessageId,
+                isFirst: mintedTemporaryChat || _hasNoAnswer(messages),
+                require: requireOpenWebUiPreflightOwner,
+                post: post,
+              )
+            : await post(socketSessionId);
         taken();
       } on ChatCompletionHeld {
         taken();
@@ -1857,18 +1912,13 @@ Future<void> _sendMessageInternal(
         }
       }
     } finally {
-      if (chatIdForBuffer != null) {
-        socketService?.stopBuffering(
-          chatIdForBuffer,
-          sessionId: sessionIdForBuffer,
-          messageId: messageIdForBuffer,
-        );
-      }
+      stopBuffering();
     }
 
     clearSentContextAttachments();
     return;
   } catch (e, st) {
+    sendHandle._endSending();
     // Clean up buffering on error
     DebugLogger.error(
       '_sendMessageInternal failed: $e',

@@ -37,8 +37,8 @@ use conduit_components::views::shell::MainWindowFrame;
 use conduit_protocol::BulkChatAction;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, Role, SharedString,
-    Subscription, Window, div, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, KeyUpEvent,
+    Role, SharedString, Subscription, Window, div, px,
 };
 
 use crate::actions::{
@@ -49,6 +49,7 @@ use crate::actions::{
     RenameChat, SaveTemporaryChat, ShareChat, ShowBranches, StopGenerating, TogglePinChat,
     ToolSettings, VoiceCall,
 };
+use crate::hold;
 use crate::l10n::ActiveL10n as _;
 use crate::stores::Stores;
 use crate::stores::connection::Status;
@@ -71,9 +72,11 @@ use crate::views::status::status_screen;
 use crate::views::toasts::{toast_dock, toast_overlay};
 
 mod banners;
+mod keyboard;
 pub mod material_hold;
 mod new_chat;
 mod side_pane_beside;
+mod stops_listening;
 
 #[cfg(target_os = "macos")]
 use material_hold::{MaterialHold, MaterialStep};
@@ -199,8 +202,12 @@ impl MainWindow {
     /// made again when the pane draws).
     pub fn leaving_screen(&mut self, cx: &mut Context<Self>) {
         self.chat_pane.update(cx, |p, cx| p.window_closing(cx));
+        self.window_gone(cx);
         if let Some(channel) = self.area_pane.read(cx).channel.clone() {
-            channel.update(cx, |c, cx| c.leave_front(cx));
+            channel.update(cx, |c, cx| {
+                c.leave_front(cx);
+                c.words.update(cx, |w, cx| w.keep_all(cx));
+            });
         }
         self.release_side_pane(cx);
     }
@@ -228,6 +235,7 @@ impl MainWindow {
         // chosen: it follows the choosing, not every redraw of the list.
         let mut choosing = false;
         let subscriptions = vec![
+            keyboard::settles_when_lost(window, cx),
             cx.observe(&sidebar, move |_, sidebar, cx| {
                 let now = sidebar.read(cx).has_selection();
                 if now != choosing {
@@ -950,21 +958,8 @@ impl Render for MainWindow {
         // where it is. Focus is the window's own: it activates nothing.
         let shown = (page, self.stores.navigation.read(cx).selection().clone());
         if self.page.as_ref().is_none_or(|p| *p != shown) {
-            let root = self.focus.clone();
-            let chat =
-                (shown.0 == Page::Main && shown.1.is_chat()).then(|| self.chat_pane.downgrade());
-            window.on_next_frame(move |window, cx| {
-                if root.contains_focused(window, cx) && !root.is_focused(window) {
-                    return;
-                }
-                match chat
-                    .and_then(|pane| pane.upgrade())
-                    .filter(|pane| pane.read(cx).composer_drawn(cx))
-                {
-                    Some(pane) => pane.update(cx, |p, cx| p.focus_composer(window, cx)),
-                    None => window.focus(&root, cx),
-                }
-            });
+            let settle = self.keyboard_settles(&shown.0, &shown.1);
+            window.on_next_frame(settle);
         }
         self.page = Some(shown);
         // On the main frame the chat pane docks the card above its composer;
@@ -1068,6 +1063,25 @@ impl Render for MainWindow {
             .aria_label(SharedString::from(cx.l10n().app_title()))
             .key_context("ConduitMainWindow")
             .track_focus(&self.focus)
+            .map(hold::hears_release)
+            // What Space repeats after it held a call goes nowhere, as into the message
+            // box, which has the keyboard once the call is over.
+            .capture_key_down(|e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key == "space" && hold::takes_space(e.is_held, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            })
+            // A call held to talk.
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                let space = e.keystroke.key == "space" && !e.keystroke.modifiers.modified();
+                if space && !e.is_held && this.space_talks(window, cx) {
+                    hold::press_space(&this.stores.call, window, cx);
+                }
+            }))
+            .on_key_up(cx.listener(|_, e: &KeyUpEvent, _, cx| {
+                hold::key_up(&e.keystroke.key, cx);
+            }))
             .on_action(cx.listener(|this, _: &StopGenerating, _, cx| this.close_live_on_esc(cx)))
             .on_action(cx.listener(|this, _: &AllowRequest, _, cx| {
                 this.answer_request(true, cx);
@@ -1133,12 +1147,10 @@ impl Render for MainWindow {
                         .as_ref()
                         .and_then(|l| l.connections.iter().find(|c| c.id == id))
                         .map(|c| c.name.clone());
-                    crate::stores::hermes_admin::activate(&this.stores, &id, cx);
-                    if let Some(name) = name {
-                        let text = cx.l10n().desktop_hermes_using_connection(&name);
-                        this.stores.toasts.update(cx, |t, cx| {
-                            t.show(conduit_protocol::NoticeLevel::Success, text, cx)
-                        });
+                    use crate::stores::hermes_admin;
+                    match name {
+                        Some(name) => hermes_admin::use_connection(&this.stores, &id, &name, cx),
+                        None => hermes_admin::activate(&this.stores, &id, cx),
                     }
                 }),
             )
@@ -1488,6 +1500,13 @@ impl Render for MainWindow {
                         .update(cx, |p, cx| p.open_tool_settings(window, cx));
                 }))
             })
+            // A note being enhanced, before the app stops a chat's answer.
+            .on_action(cx.listener(|this, _: &StopGenerating, _, cx| {
+                let note = this.area_pane.read(cx).notes.read(cx).note_pane().cloned();
+                if !note.is_some_and(|note| note.update(cx, |n, cx| n.stop_enhancing(cx))) {
+                    cx.propagate();
+                }
+            }))
             .map(|d| crate::menus::app_commands(d, &settings, &speech, cx))
             .map(|d| self.takes_side_pane(d, cx))
             .relative()
@@ -1936,6 +1955,7 @@ pub(crate) mod chat_menu_tests {
                 kind: "system".into(),
                 requires_saved_chat: false,
                 device: false,
+                page_only: false,
             }]);
             cx.notify();
         });
@@ -3954,6 +3974,10 @@ mod hermes_look_tests;
 
 #[cfg(test)]
 mod hermes_menu_tests;
+#[cfg(test)]
+mod keyboard_lost_tests;
 
 #[cfg(test)]
 mod comes_back_tests;
+#[cfg(test)]
+mod note_stop_tests;

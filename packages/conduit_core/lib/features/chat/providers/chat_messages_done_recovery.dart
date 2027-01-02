@@ -433,6 +433,7 @@ extension _ChatMessagesDoneRecovery on ChatMessagesNotifier {
     if (openedTail.role != 'assistant') return;
     final openedMessageId = openedTail.id;
     final openedAsStreaming = openedTail.isStreaming;
+    final openedUnfinished = _serverReportsRunning(openedTail);
 
     // Fast path: the active-chats set (populated by ActiveChatsSync) may already
     // know. Otherwise ask the server's task registry directly. Either way we
@@ -453,7 +454,9 @@ extension _ChatMessagesDoneRecovery on ChatMessagesNotifier {
     // The answers the lookup below is for: one that shows up meanwhile may
     // run under a task that started since.
     final eligible = _answersThisAccountRuns();
-    var isActive = _ref.read(activeChatIdsProvider).contains(chatId);
+    final asked = _activeChats.mark();
+    final activation = _activeChats.activationToken(chatId);
+    var isActive = activation != null;
     if (!isActive) {
       try {
         final taskIds = await api.getTaskIdsByChat(chatId);
@@ -475,6 +478,11 @@ extension _ChatMessagesDoneRecovery on ChatMessagesNotifier {
         final taskIds = await api.getTaskIdsByChat(chatId);
         if (activeOpenWebUiChatIdForMutation(_ref, owner) == null) return;
         resumeTaskId = taskIds.isNotEmpty ? taskIds.first : null;
+        // This account's tasks leave out another person's.
+        if (taskIds.isEmpty && !_tailIsAnotherPersons) {
+          _activeChats.setInactiveIfUnchanged(chatId, activation);
+          isActive = _activeChats.activationToken(chatId) != null;
+        }
       } catch (_) {
         // Best-effort only; resume still proceeds without a task id.
       }
@@ -487,6 +495,12 @@ extension _ChatMessagesDoneRecovery on ChatMessagesNotifier {
         kept.keeps(openedMessageId) ||
         !_stillOwnsReopenedTail(owner, openedMessageId) ||
         this._shouldProtectLocalStreamingState) {
+      return;
+    }
+    // It ended after the tasks were asked for: that one runs is older.
+    if (isActive &&
+        (openedUnfinished && !_serverReportsRunning(_messages.last) ||
+            _activeChats.endedSince(chatId, asked))) {
       return;
     }
 
@@ -621,27 +635,25 @@ extension _ChatMessagesDoneRecovery on ChatMessagesNotifier {
         last.copyWith(isStreaming: true),
       ];
     }
+    if (_endedUnheard(chatId, asked)) return;
     _reopenedStreamingMessageId = _messages.last.id;
-    // Pre-seed so the monitor's tasksDone finalization resolves once the server
-    // task disappears (otherwise tasksDone could never become true).
+    // Or the monitor could never take the task's going for the end.
     _observedRemoteTask = true;
-    // Arm the authoritative fallback before socket attachment. The connection
-    // can drop between the optimistic connected check and transport binding,
-    // which may otherwise leave this chat without deltas or polling while the
-    // socket reconnect attempt waits.
+    // Before the attachment, whose connection can drop on the way: the chat
+    // would then have neither deltas nor polling.
     _engageReopenedTailMonitor(_messages.last.id);
     // Attach a socket resume stream so deltas render token-by-token (mirroring
-    // Open WebUI) instead of waiting on the recovery poll. The poll stays armed
-    // as a safety-net fallback below. When no connected socket is available the
-    // attach is a no-op and behaviour is identical to today's poll-only resume.
+    // Open WebUI). Without a connected socket the poll alone follows it.
     await _attachResumeSocketStream(
       currentConversation ?? conversation,
       _messages.last,
       taskId: resumeTaskId,
+      since: asked,
     );
     if (_disposed ||
         activeOpenWebUiChatIdForMutation(_ref, owner) == null ||
-        !_hasStreamingAssistant) {
+        !_hasStreamingAssistant ||
+        _endedUnheard(chatId, asked)) {
       return;
     }
     if (this._shouldProtectLocalStreamingState) {
@@ -906,13 +918,19 @@ extension _ChatMessagesDoneRecovery on ChatMessagesNotifier {
   }) async {
     try {
       _lastReopenedSnapshotAt = clock.now();
-      final wasWritten = _messages.lastOrNull?.isStreaming ?? false;
+      final before = _messages.lastOrNull;
+      final wasWritten = before?.isStreaming ?? false;
+      final wasUnfinished = before != null && _serverReportsRunning(before);
+      final asked = _activeChats.mark();
       final serverConversation = await api.getConversation(owner.chatId);
       if (!_stillOwnsReopenedTail(owner, expectedLocalMessageId)) {
         return false;
       }
       // It ended after this was asked for: that it runs is older.
-      if (streaming == true && wasWritten && !_messages.last.isStreaming) {
+      if (streaming == true &&
+          (wasWritten && !_messages.last.isStreaming ||
+              wasUnfinished && !_serverReportsRunning(_messages.last) ||
+              _activeChats.endedSince(owner.chatId, asked))) {
         return false;
       }
       final adopted = _reconcileReopenedServerSnapshot(
@@ -1227,6 +1245,7 @@ extension _ChatMessagesDoneRecovery on ChatMessagesNotifier {
     Conversation conversation,
     ChatMessage last, {
     String? taskId,
+    int? since,
   }) async {
     if (_disposed ||
         isTemporaryChat(conversation.id) ||
@@ -1307,6 +1326,7 @@ extension _ChatMessagesDoneRecovery on ChatMessagesNotifier {
             _hasStreamingAssistant &&
             _stillOwnsReopenedTail(resumeOwner, last.id),
         viaTether: answerViaTether(last),
+        comparisonActivityMark: since,
       );
     } catch (error) {
       DebugLogger.log(

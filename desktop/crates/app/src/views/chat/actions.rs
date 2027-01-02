@@ -24,6 +24,7 @@ use crate::shell::sheet::{SheetSpec, present_sheet};
 use crate::stores::chat::{ChatAction, ChatStore};
 use crate::views::chat_pane::ChatPane;
 use crate::views::quick_ask::QuickAskView;
+use crate::views::sheet::ask_for_account;
 
 /// One message action, by its stable id (core's `messageActionIds`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -209,6 +210,15 @@ impl RowContext {
             self.parts.clone()
         }
     }
+
+    /// The stores of the window it stands in.
+    fn stores(&self, cx: &App) -> Option<crate::stores::Stores> {
+        if let Some(pane) = self.pane.as_ref().and_then(|p| p.upgrade()) {
+            return Some(pane.read(cx).stores().clone());
+        }
+        let quick_ask = self.quick_ask.as_ref()?.upgrade()?;
+        Some(quick_ask.read(cx).stores().clone())
+    }
 }
 
 /// A message action chosen from a native menu.
@@ -309,7 +319,8 @@ pub fn run(ctx: RowContext, command: RowCommand, window: &mut Window, cx: &mut A
             let Ok(source) = store.read_with(cx, |s, _| s.chat_id().to_string()) else {
                 return;
             };
-            let Ok(toasts) = pane.read_with(cx, |p, _| p.toasts()) else {
+            let Ok((toasts, asked)) = pane.read_with(cx, |p, cx| (p.toasts(), p.asked_under(cx)))
+            else {
                 return;
             };
             let Some(copying) = toasts.update(cx, |t, cx| t.start_copy(&source, cx)) else {
@@ -323,7 +334,7 @@ pub fn run(ctx: RowContext, command: RowCommand, window: &mut Window, cx: &mut A
                 };
                 toasts.update(cx, |t, cx| t.done(copying, cx));
                 if let Some(forked) = forked {
-                    let _ = pane.update(cx, |p, cx| p.open_forked(forked.chat_id, cx));
+                    let _ = pane.update(cx, |p, cx| p.open_forked(&asked, forked.chat_id, cx));
                 }
             })
             .detach();
@@ -478,7 +489,10 @@ fn confirm_delete(ctx: RowContext, window: &mut Window, cx: &mut App) {
                 l10n.cancel(),
             )
             .destructive();
-            present_sheet(window, spec, cx)
+            match ctx.stores(cx) {
+                Some(stores) => ask_for_account(&stores, window, spec, cx),
+                None => present_sheet(window, spec, cx),
+            }
         });
         let Ok(asked) = asked else {
             return;

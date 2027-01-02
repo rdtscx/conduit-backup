@@ -26,6 +26,7 @@ import 'package:riverpod/riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:collection/collection.dart' show ListEquality;
+import 'package:conduit_core/features/direct_connections/providers/direct_mcp_rest.dart';
 import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/services/api_service.dart' show ApiService;
 import 'package:conduit_core/features/chat/utils/shown_question_text.dart';
@@ -57,6 +58,7 @@ import 'package:conduit_core/features/chat/providers/attached_files_provider.dar
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
 import 'package:conduit_core/features/chat/providers/context_attachments_provider.dart';
 import 'package:conduit_core/features/chat/services/chat_turn_gate.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_chat_queue_providers.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart'
     show hermesActiveConnectionIdProvider;
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart'
@@ -65,7 +67,6 @@ import 'package:conduit_core/features/librechat/providers/librechat_providers.da
     show activeLibreChatAccountProvider;
 import 'package:conduit_core/features/librechat/providers/librechat_sync_providers.dart'
     show libreChatActiveGenerationsProvider;
-import 'package:conduit_core/features/tools/providers/tools_providers.dart';
 import 'package:conduit_core/database/daos/sent_words.dart' show SentWords;
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/models/chat_comparison.dart';
@@ -1246,7 +1247,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
     final contextAttachments = [
       for (final draft in batch) ...draft.contextAttachments,
     ];
-    final toolIds = ref.read(selectedToolIdsProvider);
+    final toolIds = ref.read(toolIdsInUseProvider);
 
     _replace(
       queueId,

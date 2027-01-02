@@ -39,8 +39,15 @@ use super::controls;
 /// The sheet's width.
 pub const WIDTH: f32 = 560.;
 
-/// What runs with the list a change answered.
-pub type OnChange = Rc<dyn Fn(WebhookList, &mut App)>;
+/// What the editor tells the list it was opened from.
+pub enum Change {
+    /// The list a change answered.
+    List(WebhookList),
+    /// To be deleted: the editor is gone by then.
+    Delete(WebhookDto),
+}
+
+pub type OnChange = Rc<dyn Fn(Change, &mut App)>;
 
 /// The one action running, so its control shows progress while the others
 /// wait.
@@ -49,12 +56,12 @@ pub enum Action {
     Save,
     MakeDefault,
     Test,
-    Delete,
 }
 
 const DELIVERIES: [&str; 2] = ["away", "always"];
 
 pub struct WebhookEditorSheet {
+    _account: gpui_kit::Subscription,
     stores: Stores,
     owner: String,
     catalog: Vec<WebhookEventDto>,
@@ -117,6 +124,7 @@ impl WebhookEditorSheet {
             url.update(cx, |s, cx| s.focus(window, cx));
         }
         Self {
+            _account: sheet::close_with_account(&stores, cx),
             stores,
             owner,
             catalog,
@@ -247,7 +255,7 @@ impl WebhookEditorSheet {
                 s.running = None;
                 match result {
                     Ok(list) => {
-                        on_change(list, cx);
+                        on_change(Change::List(list), cx);
                         if then(s, cx) {
                             sheet::dismiss(cx);
                         }
@@ -374,17 +382,14 @@ impl WebhookEditorSheet {
             l10n.cancel(),
         )
         .destructive();
-        let ask = present_sheet(window, spec, cx);
+        let ask = sheet::ask_for_account(&self.stores, window, spec, cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if !ask.await {
                 return;
             }
             let _ = this.update(cx, |s, cx| {
-                let call = s.rpc(cx).call::<methods::WebhooksDelete>(&WebhookRef {
-                    owner: s.owner.clone(),
-                    id: target.id.clone(),
-                });
-                s.run(Action::Delete, call, None, |_, _| true, cx);
+                (s.on_change)(Change::Delete(target), cx);
+                sheet::dismiss(cx);
             });
         })
         .detach();
@@ -877,5 +882,48 @@ mod tests {
         settle(vcx);
         assert!(!up(vcx), "Discard left the sheet open");
         assert_eq!(after.get(), 1, "Discard after the failed save did not quit");
+    }
+
+    /// The question before a destination is deleted is one account's: the list is told
+    /// to delete it only for that one.
+    #[gpui_kit::test]
+    fn a_destination_is_deleted_for_the_account_that_was_asked(cx: &mut gpui_kit::TestAppContext) {
+        use super::Change;
+        use crate::stores::accounts::tests::other;
+        use crate::views::sheet::bench::wrongly_asked;
+        let mut wrong = vec![];
+        for next in [None, Some(other())] {
+            let (_daemon, stores, vcx) = bench(cx);
+            let told = Rc::new(Cell::new(0));
+            let tells = told.clone();
+            let target = serde_json::from_value(serde_json::json!({"id": "garden"})).unwrap();
+            let sheet = vcx
+                .update(|window, cx| {
+                    WebhookEditorSheet::open(
+                        stores.clone(),
+                        "w1".into(),
+                        vec![],
+                        Some(target),
+                        Rc::new(move |change, _: &mut App| {
+                            tells
+                                .set(tells.get() + usize::from(matches!(change, Change::Delete(_))))
+                        }),
+                        window,
+                        cx,
+                    )
+                })
+                .expect("the editor opens");
+            vcx.run_until_parked();
+            wrong.extend(wrongly_asked(
+                &stores,
+                next,
+                || told.get(),
+                vcx,
+                |vcx| sheet.update_in(vcx, |s, window, cx| s.delete(window, cx)),
+            ));
+            vcx.update(|_, cx| sheet::dismiss(cx));
+            vcx.run_until_parked();
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

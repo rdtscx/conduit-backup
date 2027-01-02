@@ -56,6 +56,27 @@ import 'package:conduit_core/features/hermes/services/hermes_session_provenance.
 import 'package:conduit_core/features/tailscale/services/tailscale_route_refused.dart'
     show connectionFailureKind;
 
+bool _isOpen(WidgetRef ref, HermesSessionSummary session) => ref.watch(
+  activeConversationProvider.select(
+    (chat) => chat?.id == '$kHermesSessionConversationIdPrefix${session.id}',
+  ),
+);
+
+/// The session is "in progress" when its run is the one currently streaming.
+bool _isGenerating(WidgetRef ref, HermesSessionSummary session) =>
+    ref.watch(hermesActiveSessionProvider) == session.id &&
+    ref.watch(isChatStreamingProvider);
+
+/// Whether [session] has its unread dot, on its row or on the closed project that
+/// holds it.
+bool watchHermesSessionUnread(WidgetRef ref, HermesSessionSummary session) =>
+    hermesSessionShowsUnread(
+      session,
+      selected: _isOpen(ref, session),
+      generating: _isGenerating(ref, session),
+      markingAll: ref.watch(hermesMarkAllReadProvider),
+    );
+
 /// A single Hermes session row, styled to match the chat conversation tiles —
 /// single-line title, selected highlight, and an in-progress spinner while a
 /// run is streaming. Shared by the Hermes sidebar tab and settings page.
@@ -64,16 +85,10 @@ class HermesSessionTile extends ConsumerWidget {
 
   final HermesSessionSummary session;
 
-  String get _localConversationId => 'local:hermes_${session.id}';
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final selected =
-        ref.watch(activeConversationProvider)?.id == _localConversationId;
-    // The session is "in progress" when its run is the one currently streaming.
-    final isGenerating =
-        ref.watch(hermesActiveSessionProvider) == session.id &&
-        ref.watch(isChatStreamingProvider);
+    final selected = _isOpen(ref, session);
+    final isGenerating = _isGenerating(ref, session);
     final isOpening = ref.watch(hermesOpeningSessionIdProvider) == session.id;
 
     return ConduitContextMenu(
@@ -85,12 +100,7 @@ class HermesSessionTile extends ConsumerWidget {
         selected: selected,
         isLoading: isOpening,
         isGenerating: isGenerating,
-        unread: hermesSessionShowsUnread(
-          session,
-          selected: selected,
-          generating: isGenerating,
-          markingAll: ref.watch(hermesMarkAllReadProvider),
-        ),
+        unread: watchHermesSessionUnread(ref, session),
         onTap: () {
           closeSidebarDrawerIfOverlay(context);
           unawaited(openHermesSessionOnItsPage(context, session));
@@ -145,6 +155,7 @@ class HermesSessionTile extends ConsumerWidget {
     final l10n = AppLocalizations.of(context) ?? AppLocalizationsEn();
     final sessions = ref.read(hermesSessionsProvider.notifier);
     final messenger = Navigator.of(context, rootNavigator: true).context;
+    final isSame = sameHermesConnection(context);
     var hidden = false;
     await runHermesSessionAction(
       context,
@@ -155,7 +166,7 @@ class HermesSessionTile extends ConsumerWidget {
         hidden = true;
       },
     );
-    if (hidden && messenger.mounted) {
+    if (hidden && messenger.mounted && isSame()) {
       UiUtils.showMessage(messenger, l10n.hermesSessionHiddenNotice);
     }
   }
@@ -212,6 +223,16 @@ void requireHermesSessionOwner(WidgetRef ref, String owner) {
   }
 }
 
+/// Whether the Hermes connection in use is still the one in use as this was called.
+/// How a change ended is told only then: another one has nothing to hear of it.
+bool Function() sameHermesConnection(BuildContext context) {
+  final providers = ProviderScope.containerOf(context, listen: false);
+  String inUse() =>
+      hermesConnectionIdentity(providers.read(hermesConfigProvider));
+  final asked = inUse();
+  return () => inUse() == asked;
+}
+
 /// Runs a session change, saying [failureMessage] if it fails instead of
 /// dropping the future (menu callbacks are fire-and-forget).
 Future<void> runHermesSessionAction(
@@ -221,6 +242,7 @@ Future<void> runHermesSessionAction(
 ) async {
   // The row leaves its list before Hermes has answered.
   final page = Navigator.of(context, rootNavigator: true).context;
+  final isSame = sameHermesConnection(context);
   try {
     await action();
   } catch (error) {
@@ -229,7 +251,7 @@ Future<void> runHermesSessionAction(
       scope: 'hermes/sessions',
       data: {'errorType': error.runtimeType.toString()},
     );
-    if (page.mounted) {
+    if (page.mounted && isSame()) {
       UiUtils.showMessage(page, failureMessage, isError: true);
     }
   }

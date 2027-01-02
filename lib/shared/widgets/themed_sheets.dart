@@ -6,6 +6,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stupid_simple_sheet/stupid_simple_sheet.dart';
 
+import '../../platform/touch_exploration.dart';
 import '../theme/theme_extensions.dart';
 import '../utils/adaptive_glass.dart';
 import '../utils/platform_page_route.dart';
@@ -21,6 +22,16 @@ abstract final class DraggableModalSheetSizes {
   static const double minChildSize = 0.3;
   static const double maxChildSize = 0.92;
 }
+
+/// How tall a [DraggableScrollableSheet] opens: [size], and all of [full] where
+/// a screen reader reads. Such a sheet grows before its list scrolls, and "the
+/// next page" of a screen reader only makes it taller: no row comes, and its
+/// cursor stays where it is.
+double sheetOpenSize(
+  BuildContext context,
+  double size, {
+  required double full,
+}) => readsByTouch(context) ? full : size;
 
 /// Centralized helper for modal bottom sheets.
 ///
@@ -670,6 +681,58 @@ class SheetCloseButton extends StatelessWidget {
   }
 }
 
+/// A sheet's title, on one line. Large text makes it two, and smaller where they
+/// don't hold it, as iOS does with the titles of its bars, rather than cut it.
+class SheetTitle extends StatelessWidget {
+  const SheetTitle(this.title, {super.key, this.style, this.textAlign});
+
+  final String title;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    final large = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final text = Text(
+      title,
+      style: style,
+      textAlign: textAlign,
+      maxLines: large ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return Semantics(
+      header: true,
+      child: large
+          ? LayoutBuilder(
+              builder: (context, room) => _holds(context, room.maxWidth)
+                  ? text
+                  : MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 2,
+                      child: text,
+                    ),
+            )
+          : text,
+    );
+  }
+
+  /// Whether two lines of [width] hold the title, and a line each of its words.
+  bool _holds(BuildContext context, double width) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: title,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      maxLines: 2,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: width);
+    final holds =
+        !painter.didExceedMaxLines && painter.minIntrinsicWidth <= width;
+    painter.dispose();
+    return holds;
+  }
+}
+
 /// Shared chrome for modal sheet headers.
 ///
 /// Keeping the handle, title row, and close control in one widget
@@ -712,13 +775,7 @@ class ConduitModalSheetHeader extends StatelessWidget {
               children: [
                 leading,
                 const SizedBox(width: Spacing.sm),
-                Expanded(
-                  child: Text(
-                    title,
-                    overflow: TextOverflow.ellipsis,
-                    style: titleStyle,
-                  ),
-                ),
+                Expanded(child: SheetTitle(title, style: titleStyle)),
                 if (trailing != null) ...[
                   trailing!,
                   const SizedBox(width: Spacing.xs),

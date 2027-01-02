@@ -1,21 +1,28 @@
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:conduit_core/features/hermes/models/hermes_project.dart';
 import 'package:conduit_core/features/hermes/services/hermes_identifier.dart';
 import 'package:conduit_core/persistence/persistence_keys.dart';
 import 'package:conduit_core/persistence/preferences_store.dart';
 
+typedef _Change = List<String> Function(List<String> records);
+
 /// The places of the chats last listed, on this device alone, one record for each
 /// connection (`hermesSetAsideScope`): with them a start shows the groups at once.
 abstract final class HermesProjectPlacesStore {
   static const int _maxChats = 400;
+  static const int _maxClosed = 200;
   static const int _maxRecordCharacters = 512 * 1024;
 
   static Future<void>? _writes;
 
+  /// The changes that are not written yet, oldest first: what is read counts them in.
+  static final _unwritten = <(String key, _Change change)>[];
+
   /// Null where none are kept, or none that can be read.
   static HermesProjectPlaces? of(String scope) {
-    for (final record in _records()) {
+    for (final record in _records(PreferenceKeys.hermesProjectPlaces)) {
       if (_scopeOf(record) == scope) return _places(record);
     }
     return null;
@@ -38,26 +45,64 @@ abstract final class HermesProjectPlacesStore {
           chat: project?.id,
       },
     });
-    return _change(
-      (records) => [
-        for (final other in records)
-          if (_scopeOf(other) != scope) other,
-        if (record.length <= _maxRecordCharacters) record,
-      ],
-    );
+    return _put(PreferenceKeys.hermesProjectPlaces, scope, record);
   }
 
-  static Future<void> clearScopes(bool Function(String scope) test) => _change(
-    (records) => [
-      for (final record in records)
-        if (_scopeOf(record) case final scope? when !test(scope)) record,
-    ],
+  /// The projects closed in the list, by id; '' for the chats in none.
+  static Set<String> closed(String scope) {
+    for (final record in _records(PreferenceKeys.hermesClosedProjects)) {
+      final value = _decoded(record);
+      if (value?['scope'] != scope) continue;
+      if (value?['closed'] case final List<Object?> ids) {
+        return ids.whereType<String>().toSet();
+      }
+    }
+    return const {};
+  }
+
+  static Future<void> keepClosed(String scope, Set<String> ids) => _put(
+    PreferenceKeys.hermesClosedProjects,
+    scope,
+    jsonEncode({
+      'scope': scope,
+      'closed': ids.skip(max(0, ids.length - _maxClosed)).toList(),
+    }),
   );
 
-  static List<String> _records() => PreferencesStore.isReady
-      ? PreferencesStore.getStringList(PreferenceKeys.hermesProjectPlaces) ??
-            const []
+  /// Each key is tried, whatever becomes of the other; then a failure is told.
+  static Future<void> clearScopes(bool Function(String scope) test) =>
+      Future.wait([
+        for (final key in const [
+          PreferenceKeys.hermesProjectPlaces,
+          PreferenceKeys.hermesClosedProjects,
+        ])
+          _change(
+            key,
+            (records) => [
+              for (final record in records)
+                if (_scopeOf(record) case final scope? when !test(scope))
+                  record,
+            ],
+          ),
+      ]);
+
+  static List<String> _records(String key) => [
+    for (final (changed, change) in _unwritten)
+      if (changed == key) change,
+  ].fold(_written(key), (records, change) => change(records));
+
+  static List<String> _written(String key) => PreferencesStore.isReady
+      ? PreferencesStore.getStringList(key) ?? const []
       : const [];
+
+  static Future<void> _put(String key, String scope, String record) => _change(
+    key,
+    (records) => [
+      for (final other in records)
+        if (_scopeOf(other) != scope) other,
+      if (record.length <= _maxRecordCharacters) record,
+    ],
+  );
 
   static Map<Object?, Object?>? _decoded(String record) {
     if (record.length > _maxRecordCharacters) return null;
@@ -92,17 +137,18 @@ abstract final class HermesProjectPlacesStore {
   }
 
   /// One after the other: each writes the records of all connections.
-  static Future<void> _change(
-    List<String> Function(List<String> records) change,
-  ) {
+  static Future<void> _change(String key, _Change change) {
+    final unwritten = (key, change);
+    _unwritten.add(unwritten);
     final result = (_writes ?? Future<void>.value()).then((_) async {
-      final before = _records();
-      final after = change(before);
-      if (before.isEmpty && after.isEmpty) return;
-      await PreferencesStore.putChecked(
-        PreferenceKeys.hermesProjectPlaces,
-        after,
-      );
+      try {
+        final before = _written(key);
+        final after = change(before);
+        if (before.isEmpty && after.isEmpty) return;
+        await PreferencesStore.putChecked(key, after);
+      } finally {
+        _unwritten.remove(unwritten);
+      }
     });
     late final Future<void> tail;
     tail = result.catchError((_) {}).whenComplete(() {

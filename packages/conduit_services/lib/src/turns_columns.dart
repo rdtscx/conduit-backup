@@ -81,7 +81,7 @@ extension _TurnColumns on TurnsService {
     chatId: turn.chatId,
     messageId: turn.messageId,
     openWebUiLinks: _openWebUiLinks(session, turn),
-    blocks: _told(turn.messageId, _opened(session, turn.chatId, turn.lastBlocks)),
+    blocks: _told(turn.messageId, _opened(session, turn, turn.messageId, turn.lastBlocks)),
     artifacts: turn.lastArtifacts,
     tasks: _tasksOf(session),
   );
@@ -97,29 +97,63 @@ extension _TurnColumns on TurnsService {
       chatId: turn.chatId,
       messageId: id,
       openWebUiLinks: _openWebUiLinks(session, turn, id),
-      blocks: _told(id, _opened(session, turn.chatId, companion.lastBlocks)),
+      blocks: _told(id, _opened(session, turn, id, companion.lastBlocks)),
       artifacts: companion.lastArtifacts,
     );
   }
 
   List<MessageBlockDto> _opened(
     _ChatSession session,
-    String chatId,
+    _Turn turn,
+    String id,
     List<MessageBlockDto> blocks,
   ) {
     final named =
         pictures?.namedInAnswer(
-          chatId,
+          turn.chatId,
           blocks,
           account: () => AccountScope.capture(_container),
         ) ??
         blocks;
-    return session.scope.isDisposed
-        ? named
-        : MessageBlocks.opened(
-            named,
-            session.scope.container.read(madeItemOpeningProvider),
-          );
+    if (session.scope.isDisposed) {
+      return MessageBlocks.opened(
+        named,
+        const MadeItemOpening(notes: false, webClient: null),
+        shown: const [],
+        hermesIsHere: false,
+      );
+    }
+    final answer = TurnsService._answerOf(session, turn, id);
+    String? Function(ChatMessage)? names;
+    return MessageBlocks.opened(
+      named,
+      session.scope.container.read(madeItemOpeningProvider),
+      shown:
+          answer != null &&
+              isAnswerOfHermes(
+                session.scope.conversation,
+                answer,
+                chatId: turn.chatId,
+              )
+          ? hermesShown(
+              toolsOfAnswerEndingAt(
+                    session.scope.messages,
+                    answer.id,
+                    displayModelName: (message) => (names ??= answerNameReader(
+                      _container,
+                      session.scope.conversation,
+                    ))(
+                      // Its placeholder may not name it yet.
+                      message.model == null && message.id == turn.messageId
+                          ? message.copyWith(model: turn.model)
+                          : message,
+                    ),
+                  ) ??
+                  answer.statusHistory,
+            )
+          : const [],
+      hermesIsHere: _hermesIsHere(turn.chatId),
+    );
   }
 
   /// Whose the links in one of [turn]'s answers are ([answerLinksAreOpenWebUi]);
@@ -292,15 +326,38 @@ extension _TurnColumns on TurnsService {
     }
   }
 
-  /// The blocks [end] ended with, and the chat's task list as it is now: an
-  /// empty one when it had one then and has none any more. A copy of the chat
-  /// without one says nothing else: another device may have made one since.
+  /// Whether the Hermes whose chat [chatId] is runs on this computer, by the
+  /// address its connection is saved with now: another one's than that in use,
+  /// too.
+  bool _hermesIsHere(String chatId) {
+    final session = hermesSessionOf(chatId);
+    final owner = session == null
+        ? null
+        : _hermes?.connection.elsewhere(session);
+    return owner == null
+        ? _container.read(hermesIsHereProvider)
+        : _hermes!.connection.isHere(owner);
+  }
+
+  /// The blocks [end] ended with, with what a click on them does now, and the
+  /// chat's task list as it is now: an empty one when it had one then and has
+  /// none any more. A copy of the chat without one says nothing else: another
+  /// device may have made one since.
   TurnBlocks? _blocksOf(_ChatSession session, _Ended end) {
     final readable =
         !session.scope.isDisposed && session.scope.conversation != null;
     final blocks = end.blocks;
     return blocks?.copyWith(
-      blocks: _told(blocks.messageId, blocks.blocks),
+      blocks: _told(
+        blocks.messageId,
+        MessageBlocks.opened(
+          blocks.blocks,
+          _container.read(madeItemOpeningProvider),
+          // As it was told when it ended.
+          shown: null,
+          hermesIsHere: _hermesIsHere(blocks.chatId),
+        ),
+      ),
       tasks:
           _tasksOf(session) ??
           (readable && end.hadTasks ? const <ChatTaskDto>[] : null),

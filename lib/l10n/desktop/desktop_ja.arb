@@ -1264,7 +1264,6 @@
   "desktopAccountUnknownOutcome": "アカウントの変更は完了しましたが、このバージョンの Conduit では結果を判別できません。アカウント一覧を確認してください。",
   "desktopAdd": "追加",
   "desktopAllModels": "すべてのモデル",
-  "desktopAnswering": "回答を送信しています…",
   "desktopApprovalFailed": "回答が届きませんでした。もう一度お試しください。",
   "desktopApprovalUnsupportedBody": "このリクエストにはまだここから応答できません。スマートフォンの Conduit か Web 版の Open WebUI で応答するか、閉じてください。",
   "desktopApprovalUnsupportedTitle": "別のデバイスで応答してください",
@@ -2084,6 +2083,7 @@
   "desktopTagsOther": "その他のタグ",
   "desktopSharedChatsSection": "共有したチャット",
   "desktopSharedChatsNone": "共有したチャットはありません。",
+  "desktopEmojiPanel": "絵文字と記号",
   "desktopStatusEmoji": "絵文字",
   "desktopStatusMessage": "メッセージ",
   "desktopStatusPlaceholder": "いまどうしてる？",
@@ -2761,5 +2761,7 @@
   "desktopArtifactDeleteMessage": "共有している全員から削除され、中に保存された内容もすべて失われます。この操作は取り消せません。",
   "desktopArtifactNotDeleted": "アーティファクトは削除されませんでした。",
   "desktopArtifactDeleteOffline": "サーバーに接続できないため、アーティファクトは削除されていない可能性があります。",
-  "desktopArtifactOpen": "開く"
+  "desktopArtifactOpen": "開く",
+  "desktopHoldToTalkKey": "{keys}を押し続けることもできます。",
+  "desktopCallHoldToTalk": "マイクまたは{keys}を押し続けて話す"
 }

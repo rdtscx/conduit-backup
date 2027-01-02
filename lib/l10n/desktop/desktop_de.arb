@@ -1264,7 +1264,6 @@
   "desktopAccountUnknownOutcome": "Die Kontoänderung ist abgeschlossen, aber diese Conduit-Version kann nicht erkennen, wie. Prüfe die Kontoliste.",
   "desktopAdd": "Hinzufügen",
   "desktopAllModels": "Alle Modelle",
-  "desktopAnswering": "Deine Antwort wird gesendet…",
   "desktopApprovalFailed": "Deine Antwort ist nicht angekommen. Versuche es erneut.",
   "desktopApprovalUnsupportedBody": "Diese Anfrage kann hier noch nicht beantwortet werden. Beantworte sie in Conduit auf deinem Telefon oder in Open WebUI im Web, oder blende sie aus.",
   "desktopApprovalUnsupportedTitle": "Auf einem anderen Gerät beantworten",
@@ -2084,6 +2083,7 @@
   "desktopTagsOther": "Weitere Tags",
   "desktopSharedChatsSection": "Geteilte Chats",
   "desktopSharedChatsNone": "Du hast keine geteilten Chats.",
+  "desktopEmojiPanel": "Emoji & Symbole",
   "desktopStatusEmoji": "Emoji",
   "desktopStatusMessage": "Nachricht",
   "desktopStatusPlaceholder": "Was beschäftigt dich?",
@@ -2761,5 +2761,7 @@
   "desktopArtifactDeleteMessage": "Es wird für alle gelöscht, mit denen es geteilt ist, samt allem, was darin gespeichert ist. Das lässt sich nicht rückgängig machen.",
   "desktopArtifactNotDeleted": "Das Artefakt wurde nicht gelöscht.",
   "desktopArtifactDeleteOffline": "Dein Server ist nicht erreichbar, daher wurde das Artefakt vielleicht nicht gelöscht.",
-  "desktopArtifactOpen": "Öffnen"
+  "desktopArtifactOpen": "Öffnen",
+  "desktopHoldToTalkKey": "Du kannst auch {keys} gedrückt halten.",
+  "desktopCallHoldToTalk": "Zum Sprechen Mikrofon oder {keys} gedrückt halten"
 }

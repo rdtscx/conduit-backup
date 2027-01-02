@@ -3,8 +3,8 @@
 //!
 //! A channel's pane goes as soon as something else is shown. Its words stay in
 //! the window ([`KeptWords`]) for the channel, under the account they were
-//! typed in and for the person signed in to it, and are there again when it is. As the phone's, they live as long
-//! as the app does.
+//! typed in and for the person signed in to it, and are there again when it is. What
+//! of them outlasts the app is kept on the device ([`super::kept_boxes`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,12 +15,13 @@ use gpui_kit::{App, Context, Entity, WeakEntity, Window};
 
 use conduit_protocol::{AccountSummary, NoticeLevel};
 
+use super::kept_boxes::KeptBoxes;
 use crate::l10n::ActiveL10n as _;
 use crate::stores::Stores;
 use crate::stores::accounts::UploadAccounts;
 use crate::stores::channel::ChannelStore;
 use crate::stores::channel::edits::WaitingEdit;
-use crate::stores::channel::sending::Unsent;
+use crate::stores::channel::sending::Sending;
 use crate::stores::composer::{
     ComposerEvent, ComposerPrefs, ComposerStore, OneShot, UploadError, Uploader,
 };
@@ -40,29 +41,28 @@ pub struct ChannelWords {
     pub thread_composer: Entity<ChatComposer>,
     /// The thread the thread composer holds words for, and the words (with
     /// what they would send) left in the other threads opened here.
-    thread_parent: Option<String>,
-    thread_drafts: HashMap<String, (String, OneShot)>,
+    pub(super) thread_parent: Option<String>,
+    pub(super) thread_drafts: HashMap<String, (String, OneShot)>,
+    /// Both, as the device keeps them.
+    pub(super) boxes: KeptBoxes,
     /// The message being edited as the pane went, with the words in its field.
     pub edit: Option<(String, bool, Option<String>)>,
     /// Words of edits that wait for a field ([`ChannelStore::waiting_edits`]).
     pub waiting_edits: Vec<WaitingEdit>,
     /// The message the next post answers, likewise.
     pub replying_to: Option<String>,
-    /// How often a reply was chosen or taken back
-    /// ([`ChannelStore::reply_choices`]).
-    pub reply_choices: u64,
     /// The channel as it is shown over these, while it is.
     pub shown: Option<WeakEntity<ChannelStore>>,
-    /// Posts still out: refused, their words come back here.
+    /// Posts still out: refused, they come back here.
     posting: usize,
-    /// Those that came back while nothing shows them ([`Self::put_back`]).
-    unsent: Vec<Unsent>,
+    /// Messages that weren't sent, while nothing shows them.
+    unsent: Vec<Sending>,
     /// Another account is in use: no file goes out from here meanwhile, as it
     /// would go to that one's server.
-    away: Arc<AtomicBool>,
+    pub(super) away: Arc<AtomicBool>,
     /// They went with their account or their person ([`Self::stays`]): nothing
     /// goes out from here any more, and nothing comes back.
-    gone: bool,
+    pub(super) gone: bool,
 }
 
 impl ChannelWords {
@@ -102,26 +102,33 @@ impl ChannelWords {
             };
         let composer = make_composer(&composer_store, window, cx);
         let thread_composer = make_composer(&thread_store, window, cx);
-        let account = stores.accounts.read(cx).active();
-        Self {
-            account: account.map(|a| a.id.clone()),
-            person: account.and_then(person),
+        for (composer, in_thread) in [(&composer, false), (&thread_composer, true)] {
+            let input = composer.read(cx).input.clone();
+            cx.observe(&input, move |w, _, cx| w.box_changed(in_thread, cx))
+                .detach();
+        }
+        let accounts = stores.accounts.read(cx);
+        let mut this = Self {
+            account: accounts.active_in_session(),
+            person: accounts.active().and_then(person),
             composer_store,
             composer,
             thread_store,
             thread_composer,
             thread_parent: None,
             thread_drafts: HashMap::new(),
+            boxes: KeptBoxes::new(rpc.clone(), channel_id),
             edit: None,
             waiting_edits: vec![],
             replying_to: None,
-            reply_choices: 0,
             shown: None,
             posting: 0,
             unsent: vec![],
             away,
             gone: false,
-        }
+        };
+        this.read_box(None, window, cx);
+        this
     }
 
     /// They are shown: with the settings and the models as they are now.
@@ -179,6 +186,7 @@ impl ChannelWords {
             || !self.thread_drafts.is_empty()
             || box_holds_any(&self.composer, cx)
             || box_holds_any(&self.thread_composer, cx)
+            || self.owes_any(cx)
     }
 
     /// Another thread (or none) is open: the thread composer's words stay
@@ -195,7 +203,8 @@ impl ChannelWords {
         let text = self.thread_composer.read(cx).text(cx);
         let mentions = self.thread_composer.read(cx).mentions(cx);
         let used = self.thread_store.update(cx, |c, cx| c.take_draft(cx));
-        if let Some(left) = self.thread_parent.take()
+        let left = self.thread_parent.take();
+        if let Some(left) = left.clone()
             && (!text.trim().is_empty() || !used.attachments.is_empty())
         {
             self.thread_drafts
@@ -206,7 +215,13 @@ impl ChannelWords {
         if let Some((text, used)) = parent.as_ref().and_then(|p| self.thread_drafts.remove(p)) {
             self.put_thread_draft(text, used, window, cx);
         }
-        self.thread_parent = parent;
+        self.thread_parent = parent.clone();
+        if left.is_some() {
+            self.keep(&left, cx);
+        }
+        if parent.is_some() {
+            self.read_box(parent, window, cx);
+        }
     }
 
     /// `text` and what it would send, back in the thread composer.
@@ -238,81 +253,21 @@ impl ChannelWords {
         self.posting = self.posting.saturating_sub(1);
     }
 
-    /// A message that wasn't sent, whose channel is shown no more: it goes back
-    /// where it was written as that is shown again ([`Self::put_back`]).
-    pub fn not_sent(&mut self, unsent: Unsent) {
-        if !self.gone {
-            self.unsent.push(unsent);
+    /// A message that wasn't sent, whose channel was left: it stands among the
+    /// messages again as that is shown, or at once where it is.
+    pub fn not_sent(&mut self, unsent: Vec<Sending>, cx: &mut Context<Self>) {
+        if self.gone {
+            return;
+        }
+        match self.shown.as_ref().and_then(|s| s.upgrade()) {
+            Some(shown) => shown.update(cx, |s, cx| s.take_back(unsent, cx)),
+            None => self.unsent.extend(unsent),
         }
     }
 
-    /// The messages that weren't sent, in their boxes: behind what stands there,
-    /// a thread's in its own. The next message answers what the last one did,
-    /// unless a reply was chosen or taken back since.
-    pub fn put_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for unsent in std::mem::take(&mut self.unsent) {
-            let Unsent {
-                written,
-                answers,
-                choices,
-            } = unsent;
-            let (text, used) = (written.text, written.used.with_mentions(written.mentions));
-            match written.parent_id {
-                None => {
-                    match self.shown.as_ref().and_then(|s| s.upgrade()) {
-                        Some(shown) => shown.update(cx, |s, cx| {
-                            if s.reply_choices == choices {
-                                s.reply_to(answers, cx)
-                            }
-                        }),
-                        None if self.reply_choices == choices => self.replying_to = answers,
-                        None => {}
-                    }
-                    let (store, composer) = (&self.composer_store, &self.composer);
-                    put_behind(store, composer, &text, used, window, cx);
-                }
-                Some(parent) if self.thread_parent.as_ref() == Some(&parent) => {
-                    let (store, composer) = (&self.thread_store, &self.thread_composer);
-                    put_behind(store, composer, &text, used, window, cx);
-                }
-                Some(parent) => {
-                    let both = match self.thread_drafts.remove(&parent) {
-                        Some((typed, kept)) if kept.same_account(&used) => {
-                            OneShot::merge(&typed, kept, &text, used)
-                        }
-                        Some(kept) => kept,
-                        None => (text, used),
-                    };
-                    self.thread_drafts.insert(parent, both);
-                }
-            }
-        }
-    }
-}
-
-/// `text` and what it would send, behind what `composer` holds.
-fn put_behind(
-    store: &Entity<ComposerStore>,
-    composer: &Entity<ChatComposer>,
-    text: &str,
-    used: OneShot,
-    window: &mut Window,
-    cx: &mut Context<ChannelWords>,
-) {
-    let typed = composer.read(cx).text(cx);
-    let mentions = composer.read(cx).mentions(cx);
-    // Its files stay in the store, which puts the others with them.
-    let there = store.read(cx).text_only().with_mentions(mentions);
-    if !there.same_account(&used) {
-        return;
-    }
-    let (text, used) = OneShot::merge(&typed, there, text, used);
-    let mentions = used.mentions.clone();
-    if store.update(cx, |c, cx| c.put_draft(used, cx)) {
-        composer.update(cx, |c, cx| {
-            c.set_text("", window, cx);
-            c.restore_with(&text, &mentions, window, cx)
-        });
+    /// Those, for the channel as it is shown.
+    pub fn take_unsent(&mut self) -> Vec<Sending> {
+        std::mem::take(&mut self.unsent)
     }
 }
 
@@ -396,7 +351,11 @@ impl KeptWords {
         }
     }
 
-    /// Channel `id` is shown again under `account`.
+    pub fn all(&self) -> Vec<Entity<ChannelWords>> {
+        self.0.values().cloned().collect()
+    }
+
+    /// Channel `id` is shown again under `account`, or was left.
     pub fn take(&mut self, account: Option<String>, id: &str) -> Option<Entity<ChannelWords>> {
         self.0.remove(&(account, id.to_string()))
     }
@@ -412,7 +371,12 @@ impl KeptWords {
     ) {
         self.0.retain(|_, words| {
             words.read(cx).follow(active);
-            words.update(cx, |w, _| w.stays(listed))
+            words.update(cx, |w, cx| {
+                let stays = w.stays(listed);
+                // What couldn't be stored while another account was in use.
+                w.keep_all(cx);
+                stays
+            })
         });
     }
 }

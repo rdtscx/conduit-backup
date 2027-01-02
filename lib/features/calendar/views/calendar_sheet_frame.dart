@@ -58,8 +58,9 @@ class CalendarSheetFrame extends StatefulWidget {
 
   /// Below this height the title, form and footer scroll as one: a pinned
   /// footer of two buttons, or one with an error, would leave the form too
-  /// little room, or none at all.
-  static const _minimumPinnedHeight = 300.0;
+  /// little room, or none at all. Large text makes both of them higher.
+  static double _minimumPinnedHeight(BuildContext context) =>
+      300 * math.max(1, MediaQuery.textScalerOf(context).scale(1) / 1.3);
 
   @override
   State<CalendarSheetFrame> createState() => _CalendarSheetFrameState();
@@ -163,13 +164,9 @@ class _CalendarSheetFrameState extends State<CalendarSheetFrame>
                 final header = Row(
                   children: [
                     Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          widget.title,
-                          style: theme.headingSmall,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      child: SheetTitle(
+                        widget.title,
+                        style: theme.headingSmall,
                       ),
                     ),
                     SheetCloseButton(tooltip: l10n.close, onPressed: _close),
@@ -177,7 +174,7 @@ class _CalendarSheetFrameState extends State<CalendarSheetFrame>
                 );
                 final pinned =
                     constraints.maxHeight >=
-                    CalendarSheetFrame._minimumPinnedHeight;
+                    CalendarSheetFrame._minimumPinnedHeight(context);
                 final behavior = ScrollConfiguration.of(context);
                 // Both layouts are the same tree, so switching between them
                 // as the keyboard comes and goes keeps the form's state and

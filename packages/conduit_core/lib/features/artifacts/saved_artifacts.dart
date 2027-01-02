@@ -78,6 +78,9 @@ class SavedArtifacts extends Notifier<AsyncValue<SavedArtifactsData>> {
   String _query = '';
   SavedArtifactsShown _shown = SavedArtifactsShown.all;
 
+  /// Whose are asked for, also while they are read.
+  SavedArtifactsShown get shown => _shown;
+
   /// Deleted here or found gone: an answer sent before that still has them.
   final Set<String> _gone = {};
 
@@ -125,8 +128,11 @@ class SavedArtifacts extends Notifier<AsyncValue<SavedArtifactsData>> {
   /// Reads the list again, as far as it was read.
   Future<void> refresh() => _load(state.value?.page ?? 1);
 
-  /// Reads the next page.
+  /// Reads the next page, after a read of the list on its way: its answer
+  /// would be dropped otherwise, and the page put under the old rows.
   Future<void> loadMore() async {
+    await settled();
+    if (!ref.mounted) return;
     final data = state.value;
     if (data == null || !data.hasMore || _more == _asked) return;
     final asked = _more = ++_asked;
@@ -223,7 +229,8 @@ class SavedArtifacts extends Notifier<AsyncValue<SavedArtifactsData>> {
     }
   }
 
-  /// The first [pages] of the list, each artifact once.
+  /// The first [pages] of the list, each artifact once. Where one went between two of
+  /// them, the later ones had moved up: they are read again.
   Future<SavedArtifactsData> _pages(int pages) async {
     final asked = _asked;
     _moved = false;
@@ -241,6 +248,7 @@ class SavedArtifacts extends Notifier<AsyncValue<SavedArtifactsData>> {
       last = page;
       exhausted = read.items.isEmpty;
     }
+    if (_moved && last > 1 && asked == _asked) return _pages(pages);
     return _data(
       [...items.values],
       total: total,

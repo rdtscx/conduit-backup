@@ -47,25 +47,6 @@ Future<core.Model?> _accountDefault(ProviderContainer container) async {
   }
 }
 
-/// The Default Model somebody set, which New Chat starts on, as far as it is among
-/// [listed]: the one of Conduit's settings, else the one of the account's. A pick made
-/// in another chat doesn't come before it, as it does on Open WebUI's own page.
-core.Model? newChatsDefault(
-  ProviderContainer container,
-  List<core.Model> listed,
-) {
-  final read = container.read;
-  core.Model? offered(String? id) => id == null || id.isEmpty
-      ? null
-      : read(directModelRegistryProvider)
-                .resolveOpenWebUiWireModel(listed, id) ??
-            listed.where((model) => model.id == id && !model.isHidden)
-                .firstOrNull;
-  final own = offered(read(appSettingsProvider).defaultModel);
-  if (own != null || !read(openWebUiAccountAvailableProvider)) return own;
-  return offered(read(personalizationSettingsProvider).value?.defaultModelId);
-}
-
 /// What a turn that names no model takes where [currentModel] has none, such
 /// as when the default could not be worked out in time: the one of [listed]
 /// the windows show then. LibreChat's catalog is waited for first.
@@ -95,22 +76,23 @@ bool _sameInputs(_ModelInputs a, _ModelInputs b) =>
     identical(a.terminals, b.terminals);
 
 extension on ModelsService {
-  /// The account's default model, as mobile's picker marks it.
-  String? _defaultModelId() {
-    final local = _container.read(appSettingsProvider).defaultModel;
-    if (!_container.read(openWebUiAccountAvailableProvider)) return local;
-    return _container
-            .read(personalizationSettingsProvider)
-            .value
-            ?.defaultModelId ??
-        local;
+  /// The id of what New Chat starts on, or null when it cannot be read.
+  String? _defaultIdOrNull() {
+    try {
+      return newChatsDefault(
+        _container.read,
+        _container.read(modelsProvider).value ?? const [],
+      )?.id;
+    } on Object {
+      return null;
+    }
   }
 
   /// [plain] with mobile's picker layout: the pinned models, the default,
   /// and what goes under "More Models".
   ModelList _arranged(List<core.Model> models, ModelList plain) {
     final pinned = _container.read(effectivePinnedModelIdsProvider);
-    final defaultId = _defaultModelId();
+    final defaultId = newChatsDefault(_container.read, models)?.id;
     final layout = buildModelSelectorLayout(
       models: models,
       pinnedModelIds: pinned,
@@ -192,6 +174,58 @@ extension on ModelsService {
         }
       }).catchError((Object _) {}),
     );
+  }
+
+  /// The coding agents the selected terminal offers [conversation] (null
+  /// for a new chat): none where no agent can answer, or when the terminal
+  /// was not reached in time. [asked] tells whether a terminal was asked at
+  /// all (the chat can have an agent). Asked and answered for [account]
+  /// and for the terminal selected when it was asked: both are checked
+  /// right before the terminal is asked (the core reads the account's API
+  /// then) and when the answer is back, so no caller goes on (to Switch's
+  /// own-terminal lookup, say) for another account, and no list offers one
+  /// terminal's agents beside another's selection.
+  Future<({List<core.Model> agents, bool asked})> _agents(
+    Conversation? conversation,
+    AccountScope account, {
+    bool temporary = false,
+  }) async {
+    const none = (agents: <core.Model>[], asked: false);
+    final terminal = _terminalOf(conversation);
+    try {
+      final scope = await terminalAgentScopeFor(
+        _container,
+        conversation,
+        terminal: (id: terminal),
+        temporary: temporary,
+      );
+      account.require('the coding agents are asked for');
+      if (_terminalOf(conversation) != terminal) return none;
+      if (scope == null) return none;
+      final agents = await terminalAgentModelsIn(_container, scope);
+      account.require('the coding agents are answered');
+      if (_terminalOf(conversation) != terminal) return none;
+      return (agents: agents, asked: true);
+    } on RpcError {
+      rethrow;
+    } on Object catch (error) {
+      DebugLogger.warning(
+        'agents-unlisted',
+        scope: 'daemon/models',
+        data: <String, Object?>{'error': error.runtimeType.toString()},
+      );
+      return none;
+    }
+  }
+
+  /// The terminal [conversation] was put on, where that says it, else the one
+  /// selected.
+  String? _terminalOf(Conversation? conversation) {
+    final own = terminalSaidBy(
+      _container.read(chatTerminalPicksProvider),
+      conversation,
+    );
+    return own != null ? own.id : _container.read(selectedTerminalIdProvider);
   }
 
   /// Whether the app has a chat open, and not [chatId] (null: a new one): its
@@ -395,4 +429,23 @@ extension ModelsOfTurns on ModelsService {
     return model ??
         await modelFor(send._fromChat, temporary: send._isTemporary);
   }
+}
+
+/// One chat's pick, and the revision it was written at.
+final class _Pick {
+  _Pick(this.model, this.revision, {this.idOnly = false});
+
+  /// Null once the pick is gone (New Chat's, taken by its first send): the
+  /// record stays for its revision.
+  final core.Model? model;
+  final int revision;
+
+  /// Whether [model] is known by its id alone (a coding agent a first send
+  /// named), not as a terminal offered it: it has none of its controls.
+  final bool idOnly;
+
+  /// Set once [model], New Chat's coding agent, was found gone
+  /// ([ModelsService._checkNewChat]): a send that took this pick before then
+  /// ran without it, and leaves it to no chat.
+  bool gone = false;
 }

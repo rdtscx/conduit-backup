@@ -488,20 +488,10 @@ class NativeSheetHydrationService {
           : List<Model>.of(models, growable: false);
       final canTogglePinnedModels =
           allowsPinning && _ref.read(canTogglePinnedModelsProvider);
-      final hasOpenWebUiAccount = _ref.read(openWebUiAccountAvailableProvider);
-      final localDefaultModelId = _ref.read(appSettingsProvider).defaultModel;
-      final defaultModelId = hasOpenWebUiAccount
-          ? _ref
-                    .read(personalizationSettingsProvider)
-                    .asData
-                    ?.value
-                    .defaultModelId ??
-                localDefaultModelId
-          : localDefaultModelId;
       final layout = buildModelSelectorLayout(
         models: orderedModels,
         pinnedModelIds: pinnedModelIds,
-        defaultModelId: defaultModelId,
+        defaultModelId: newChatsDefault(_ref.read, orderedModels)?.id,
         // A coding agent leads the list only when pinned or selected.
         fillsFallback: (model) => !isTerminalAgentModel(model),
       );
@@ -1268,9 +1258,6 @@ class NativeSheetHydrationService {
             models: models,
             selectedModelId: appSettings.openRouterImageGenerationModel,
           );
-      final defaultModelSubtitle =
-          resolveNativeSheetModelName(models, appSettings.defaultModel) ??
-          l10n.autoSelectDescription;
 
       await _applyNativeDetail(
         NativeSheetDetailConfig(
@@ -1280,7 +1267,12 @@ class NativeSheetHydrationService {
             NativeSheetItemConfig(
               id: 'default-model',
               title: l10n.defaultModel,
-              subtitle: defaultModelSubtitle,
+              subtitle: nativeDefaultModelSubtitle(
+                l10n,
+                appSettings,
+                models,
+                _ref.read,
+              ),
               sfSymbol: 'wand.and.stars',
             ),
             ?openRouterImageGenerationModelItem,
@@ -1315,7 +1307,6 @@ class NativeSheetHydrationService {
             l10n: l10n,
             id: 'default-model',
             title: l10n.defaultModel,
-            subtitle: l10n.autoSelectDescription,
           ),
           if (openRouterImageGenerationModelItem != null)
             buildNativeLoadingDetail(

@@ -27,6 +27,7 @@ import '../../../shared/widgets/sidebar_layout_constants.dart'
 
 import 'dart:async';
 
+import 'package:conduit_core/features/direct_connections/providers/direct_mcp_rest.dart';
 import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/features/chat/attachments/known_files.dart';
 import 'package:conduit_core/features/chat/attachments/other_model_files.dart'
@@ -184,7 +185,6 @@ import '../voice_call/presentation/voice_call_launcher.dart';
 import '../voice_call/presentation/voice_call_not_started.dart';
 import '../../../core/services/media_upload_controller.dart';
 
-import 'package:conduit_core/features/tools/providers/tools_providers.dart';
 
 import '../../release_notes/widgets/release_notes_banner.dart';
 
@@ -205,6 +205,7 @@ import '../../../shared/widgets/server_version_warning_card.dart';
 import '../../../shared/widgets/adaptive_toolbar_components.dart';
 import '../../../shared/widgets/chrome_gradient_fade.dart';
 import '../../../shared/widgets/markdown/markdown_loading_skeleton.dart';
+import '../../../shared/utils/chat_action_notices.dart';
 import '../../../shared/utils/chat_title_text.dart';
 import '../../../shared/utils/conversation_context_menu.dart';
 import '../../../shared/utils/ui_utils.dart';
@@ -667,7 +668,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   ProviderSubscription<ScreenRequest?>? _screenRequestSub;
   ProviderSubscription<bool>? _conversationLoadingSub;
   ProviderSubscription<bool>? _reviewerModeSub;
-  ProviderSubscription<String?>? _conversationIdSub;
+  ProviderSubscription<Conversation?>? _conversationIdSub;
   // Each page has its own view, so a page leaving never takes back the chat
   // of the page that replaced it.
   static int _shownChatViews = 0;
@@ -886,6 +887,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     }
     final sourceConversationGeneration = _conversationOwnerGeneration;
     final sourceId = conversationScopedId(ref.read(activeConversationProvider)!);
+    final ended = startChatSave(context, sourceId);
+    if (ended == null) return;
     setState(() {
       _isSavingTemporary = true;
     });
@@ -896,7 +899,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         isCurrentOwner: () =>
             mounted &&
             _conversationOwnerGeneration == sourceConversationGeneration,
-      );
+      ).whenComplete(ended);
       if (!mounted) return;
       switch (outcome) {
         case TemporaryChatSaveOutcome.saved:
@@ -1041,29 +1044,31 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     _reviewerModeSub = ref.listenManual(reviewerModeProvider, (_, next) {
       if (!next || ref.read(selectedModelProvider) != null) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _checkAndAutoSelectModel();
-        }
+        if (mounted) _checkAndAutoSelectModel();
       });
     });
-    final conversationIdListenable = activeConversationProvider.select(
-      (conversation) =>
-          conversation == null ? null : conversationScopedId(conversation),
-    );
+    String? idOf(Conversation? chat) =>
+        chat == null ? null : conversationScopedId(chat);
+    _savedPlaces.shown = ref.read(activeConversationProvider);
     _attachModelSub = ref.listenManual(
       selectedModelProvider.select((model) => model?.id),
       (_, _) => _observeAttachOwner(),
       fireImmediately: true,
     );
-    _conversationIdSub = ref.listenManual(conversationIdListenable, (_, next) {
-      _observeAttachOwner();
-      _handleConversationChanged(next);
-      _reportShownChat();
+    _conversationIdSub = ref.listenManual(activeConversationProvider, (old, _) {
+      final id = idOf(ref.read(activeConversationProvider));
+      if (id != idOf(old)) {
+        _observeAttachOwner();
+        _handleConversationChanged(id);
+        _reportShownChat();
+      }
+      // This can change the chat again before the one shown until now is left.
+      final now = ref.read(activeConversationProvider);
+      if (idOf(now) == _lastConversationId) _savedPlaces.shown = now;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _handleConversationChanged(ref.read(conversationIdListenable));
-      }
+      if (!mounted) return;
+      _handleConversationChanged(idOf(ref.read(activeConversationProvider)));
     });
     _authEpochSub = ref.listenManual(openWebUiAuthSessionEpochProvider, (
       previous,
@@ -1077,9 +1082,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       if (!identical(previous, next)) _scheduleViewportOwnerChanged();
     });
     _databaseOwnerSub = ref.listenManual(appDatabaseProvider, (previous, next) {
-      if (!identical(previous, next)) {
-        _scheduleViewportOwnerChanged();
-      }
+      if (!identical(previous, next)) _scheduleViewportOwnerChanged();
     });
     _hermesTranscriptSub = ref.listenManual(
       hermesDesktopTranscriptChangesProvider,
@@ -2043,7 +2046,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
       // The tools belong to the chat, not the draft: a tapped follow-up
       // takes them too.
-      final toolIds = ref.read(selectedToolIdsProvider);
+      final toolIds = ref.read(toolIdsInUseProvider);
       final wasOffline = !ref.read(isOnlineProvider);
       final activeChat = ref.read(activeConversationProvider);
       final routeFacts = chatSendRouteFactsFor(
@@ -4414,6 +4417,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       modelIconUrl: rowMetadata.modelIconUrl,
       showModelHeader: rowMetadata.showModelHeader,
       showActionBar: rowMetadata.showActionBar,
+      answerIds: rowMetadata.showActionBar ? groupIds : const [],
       versionModelNames: rowMetadata.versionModelNames,
       versionModelIconUrls: rowMetadata.versionModelIconUrls,
       suppressStreamingHaptics: suppressStreamingHaptics,
@@ -5232,7 +5236,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     );
     final isLoadingConversation = ref.watch(isLoadingConversationProvider);
     final activeConversation = ref.watch(activeConversationProvider);
-    _savedPlaces.shown = activeConversation;
     final hermesBot = chatHermesBotPresentation(activeConversation);
     final formattedModelName = selectedModel != null
         ? displayNameForModel(selectedModel)

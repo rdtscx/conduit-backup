@@ -128,7 +128,8 @@ impl NotePane {
         let downloads = conduit_daemon::paths::downloads();
         let ask = cx.prompt_for_new_path(&downloads, Some(&name));
         let staged = stage_file(file, &name, cx);
-        let toasts = self.stores.toasts.clone();
+        let stores = self.stores.clone();
+        let asked = stores.accounts.read(cx).scope_key();
         cx.spawn(async move |_, cx: &mut AsyncApp| {
             let Ok(Ok(Some(target))) = ask.await else {
                 return;
@@ -146,8 +147,10 @@ impl NotePane {
             if let Err(e) = result {
                 log::warn!("downloading a note's file: {e}");
                 cx.update(|cx| {
-                    let text = cx.l10n().desktop_file_download_failed();
-                    toasts.update(cx, |t, cx| t.show(NoticeLevel::Error, text, cx));
+                    if !stores.accounts.read(cx).is_another(&asked) {
+                        let text = cx.l10n().desktop_file_download_failed();
+                        (stores.toasts).update(cx, |t, cx| t.show(NoticeLevel::Error, text, cx));
+                    }
                 });
             }
         })
@@ -162,7 +165,6 @@ impl NotePane {
             block: self.editor.read(cx).card_block(&link.id),
             page: self.page_asked,
         };
-        self.ai = None;
         let account = self.account_of_note(cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let result: Result<String, RpcError> = async {
@@ -232,7 +234,7 @@ impl NotePane {
             l.cancel(),
         )
         .destructive();
-        let ask = present_sheet(window, spec, cx);
+        let ask = crate::views::sheet::ask_for_account(&self.stores, window, spec, cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if !ask.await {
                 return;
@@ -427,6 +429,9 @@ impl NotePane {
         match command {
             Command::GenerateTitle => self.generate_title(window, cx),
             Command::Enhance => self.enhance(window, cx),
+            Command::StopEnhancing => {
+                self.stop_enhancing(cx);
+            }
             Command::ShowPage(page) => self.show_page(page, window, cx),
             Command::Style(kind) => self.editor.update(cx, |e, cx| e.toggle_kind(kind, cx)),
             Command::AttachFile => self.attach_files(cx),

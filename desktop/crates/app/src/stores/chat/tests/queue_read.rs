@@ -56,7 +56,7 @@ fn running(daemon: &FakeDaemon, cx: &mut TestAppContext) -> Entity<ChatStore> {
 #[gpui_kit::test]
 fn what_was_missed_is_read_again(cx: &mut TestAppContext) {
     type Row = (&'static str, fn(&FakeDaemon, &mut TestAppContext) -> bool);
-    let rows: [Row; 9] = [
+    let rows: [Row; 11] = [
         ("a continuation that added nothing", |daemon, cx| {
             now(
                 daemon,
@@ -174,6 +174,34 @@ fn what_was_missed_is_read_again(cx: &mut TestAppContext) {
                 held.release();
                 cx.run_until_parked();
                 store.read_with(cx, |s, _| offers_stop(s))
+            },
+        ),
+        (
+            "a question that failed while only the daemon's word stands",
+            |daemon, cx| {
+                now(daemon, answered("Done.", false), facts(false, false));
+                let (store, _) = open(daemon, "c1", cx);
+                hears(&store, Event::QueueChanged(facts(true, true)), cx);
+                daemon.on::<methods::QueueGet>(|_| {
+                    Err(conduit_daemon::protocol::error("rpc.timeout", "busy"))
+                });
+                store.update(cx, |s, cx| s.refresh_queue(cx));
+                cx.run_until_parked();
+                let kept = store.read_with(cx, |s, _| s.told_of() && s.stoppable());
+                hears(&store, Event::QueueChanged(facts(false, false)), cx);
+                kept && store.read_with(cx, |s, _| !s.stoppable())
+            },
+        ),
+        (
+            "a message written while only the daemon's word stands",
+            |daemon, cx| {
+                now(daemon, answered("Done.", false), facts(false, false));
+                let (store, _) = open(daemon, "c1", cx);
+                let before = store.read_with(cx, |s, _| s.queue_offered());
+                let mut told = facts(true, true);
+                told.offer = true;
+                hears(&store, Event::QueueChanged(told), cx);
+                !before && store.read_with(cx, |s, _| s.queue_offered())
             },
         ),
         ("the hand-over to the message that waits", |daemon, cx| {
@@ -499,6 +527,25 @@ fn a_missed_answers_words_are_its_stored_ones(cx: &mut TestAppContext) {
     store.read_with(cx, |s, _| {
         assert!(s.live.is_none());
         assert_eq!(s.finished_words("a1", thought), "High water at six");
+    });
+}
+
+/// Auto-Copy of an answer with a plugin's drawing leaves out its source.
+#[gpui_kit::test]
+fn a_finished_answers_words_are_without_a_drawings_source(cx: &mut TestAppContext) {
+    let daemon = FakeDaemon::new();
+    let store = running(&daemon, cx);
+    let drawn = "High water\n\n@@@VIZ-START\n<svg>\n@@@VIZ-END\n\nat six";
+    let mut messages = answered(drawn, false);
+    messages[1].blocks = vec![
+        text_block("High water"),
+        empty_block(MessageBlockKind::PluginDrawing),
+        text_block("at six"),
+    ];
+    now(&daemon, messages, facts(false, false));
+    gap(&store, cx);
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.finished_words("a1", drawn), "High water\n\nat six");
     });
 }
 

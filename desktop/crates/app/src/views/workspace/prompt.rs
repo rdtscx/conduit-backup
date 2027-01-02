@@ -30,8 +30,9 @@ use super::editor::{self, EditorEvent, Frame, ItemEditor};
 use super::{WorkspacePane, sheets};
 use crate::actions::SettingsChoice;
 use crate::l10n::{ActiveL10n as _, L10n};
-use crate::shell::sheet::{SheetSpec, present_sheet};
+use crate::shell::sheet::SheetSpec;
 use crate::stores::Stores;
+use crate::stores::composer::search::fold;
 use crate::stores::leaving::Leaving;
 use crate::stores::navigation::WorkspaceSection;
 use crate::stores::rpc::Rpc;
@@ -47,18 +48,41 @@ pub fn command_is_valid(command: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// A command from a prompt's name, while the command is untouched (the
-/// phone fills it the same way): lower case, spaces to hyphens, the rest
-/// left out. The daemon checks what is saved.
+/// `name` in lower case with the plain letter in place of an accented one, for an id
+/// that takes ASCII only. Also those that are letters of their own to a search.
+pub(super) fn plain_letters(name: &str) -> String {
+    let mut plain = String::with_capacity(name.len());
+    for letter in fold(name.trim()).chars() {
+        match letter {
+            'æ' => plain.push_str("ae"),
+            'œ' => plain.push_str("oe"),
+            'ø' => plain.push('o'),
+            'ł' => plain.push('l'),
+            'đ' => plain.push('d'),
+            'ı' => plain.push('i'),
+            _ => plain.push(letter),
+        }
+    }
+    plain
+}
+
+/// A command from a prompt's name, while the command is untouched, and an id from a
+/// model's or a skill's, as the core makes them (`WorkspacePromptCommand.slugify`):
+/// lower case, spaces to hyphens, the rest left out. Empty where no letter or digit is
+/// left. The daemon checks what is saved.
 pub fn command_from_name(name: &str) -> String {
-    name.trim()
-        .to_lowercase()
+    let command: String = plain_letters(name)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join("-")
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect()
+        .collect();
+    if command.contains(|c: char| c.is_ascii_alphanumeric()) {
+        command
+    } else {
+        String::new()
+    }
 }
 
 /// What the form holds, for the edits check.
@@ -88,6 +112,8 @@ pub struct PromptEditor {
     pub history: Option<WorkspacePromptHistory>,
     /// The versions deleted here that the daemon has not answered for.
     leaving: Leaving<WorkspacePromptVersion>,
+    /// The version being made the live one, and the one that the server has.
+    live: Option<(String, Option<String>)>,
     history_failed: bool,
     initial: PromptForm,
     /// The command was typed, so the name no longer fills it.
@@ -180,6 +206,7 @@ impl PromptEditor {
             preview: None,
             history: None,
             leaving: Leaving::default(),
+            live: None,
             history_failed: false,
             initial: PromptForm::default(),
             command_typed: false,
@@ -221,10 +248,22 @@ impl PromptEditor {
     /// A save answered while the form had changed since it was sent: the
     /// saved item is the one shown now (its id, its detail, what counts as
     /// unchanged), and the form keeps what was typed since.
-    fn saved_under_edits(&mut self, detail: WorkspaceDetail, sent: PromptForm) {
+    fn saved_under_edits(
+        &mut self,
+        detail: WorkspaceDetail,
+        sent: PromptForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = detail.prompt.as_ref().map(|i| i.id.clone()) else {
             return;
         };
+        // Made under this command: a name typed on since doesn't move it.
+        if !self.command_typed {
+            self.command
+                .update(cx, |s, cx| s.set_value(sent.command.clone(), window, cx));
+            self.command_typed = true;
+        }
         self.id = Some(id);
         self.detail = Some(detail);
         self.initial = sent;
@@ -256,9 +295,19 @@ impl PromptEditor {
         cx.notify();
     }
 
+    /// What was asked for and isn't answered yet, over the history as it was read.
     fn hide_leaving(&mut self) {
         if let Some(history) = &mut self.history {
             self.leaving.hide(&mut history.versions, |v| &v.id);
+        }
+        if let Some((id, _)) = self.live.clone() {
+            self.mark_live(Some(&id));
+        }
+    }
+
+    fn mark_live(&mut self, id: Option<&str>) {
+        for version in self.history.iter_mut().flat_map(|h| &mut h.versions) {
+            version.production = Some(version.id.as_str()) == id;
         }
     }
 
@@ -393,7 +442,7 @@ impl PromptEditor {
                             }
                             let kept = s.form(cx) != saved;
                             if kept {
-                                s.saved_under_edits(detail, saved);
+                                s.saved_under_edits(detail, saved, window, cx);
                             } else {
                                 s.adopt(detail, window, cx);
                             }
@@ -526,6 +575,16 @@ impl PromptEditor {
                 cx.notify();
             }
             "production" => {
+                // Marked at once; refused, the one before is.
+                let said = match self.live.take() {
+                    Some((_, said)) => said,
+                    None => self.production_version().map(|v| v.id),
+                };
+                let id = version.id.clone();
+                self.live = Some((id.clone(), said));
+                self.mark_live(Some(&id));
+                self.failure = None;
+                cx.notify();
                 let call = self.rpc.call::<methods::WorkspacePromptSetVersion>(
                     &WorkspacePromptVersionRef {
                         prompt_id,
@@ -538,6 +597,19 @@ impl PromptEditor {
                     let _ = handle.update(cx, |_, window, cx| {
                         let _ = this.update(cx, |s, cx| {
                             let l = cx.l10n().clone();
+                            // Another one was asked for since: that one's answer counts.
+                            let said = match &mut s.live {
+                                Some((wanted, said)) if *wanted != id => {
+                                    if result.is_ok() {
+                                        *said = Some(id);
+                                    }
+                                    return;
+                                }
+                                // Refused after the one asked for since was answered:
+                                // no mark is its own.
+                                None if result.is_err() => return,
+                                live => live.take().and_then(|(_, said)| said),
+                            };
                             match result {
                                 Ok(detail) => {
                                     if !s.is_dirty(cx) {
@@ -556,6 +628,7 @@ impl PromptEditor {
                                 }
                                 Err(e) => {
                                     log::warn!("workspace.promptSetVersion: {e}");
+                                    s.mark_live(said.as_deref());
                                     s.failure = Some(editor::failure_text(&e, &l));
                                 }
                             }
@@ -578,17 +651,11 @@ impl PromptEditor {
                     l.cancel(),
                 )
                 .destructive();
-                let ask = present_sheet(window, spec, cx);
+                let ask = crate::views::sheet::ask_for_account(&self.stores, window, spec, cx);
                 let call_rpc = self.rpc.clone();
                 let version_id = version.id.clone();
-                let stores = self.stores.clone();
-                let account = super::active_account(&stores, cx);
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     if !ask.await {
-                        return;
-                    }
-                    // Asked under one account: never deleted under the next.
-                    if cx.update(|cx| super::active_account(&stores, cx)) != account {
                         return;
                     }
                     let first = this.update(cx, |s, cx| {
@@ -1149,8 +1216,14 @@ impl Render for PromptEditor {
 }
 
 #[cfg(test)]
+mod live_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared_cases::{cases, same, str_at, verdict};
+
+    const IDS: &str = "workspace_ids.json";
 
     /// Update Details saves the name, command and tags: words changed
     /// beside them stay, still to save.
@@ -1265,59 +1338,6 @@ mod tests {
         );
     }
 
-    /// A version deleted is gone with the yes, over a history read meanwhile, and back
-    /// in its place where that is refused.
-    #[gpui_kit::test]
-    fn a_deleted_version_is_gone_at_once(cx: &mut gpui_kit::TestAppContext) {
-        use crate::views::workspace::editor::bench;
-        let (daemon, stores, vcx) = crate::views::sheet::bench::bench(cx);
-        daemon.returns::<methods::WorkspaceGet>(bench::detail(
-            WorkspaceKind::Prompts,
-            serde_json::json!({"id": "p1", "command": "trail", "name": "Trail",
-                               "content": "Plan a hike", "tags": [], "active": true,
-                               "production": true}),
-        ));
-        daemon.on::<methods::WorkspacePromptHistory>(|_| {
-            Ok(serde_json::json!({"promptId": "p1", "versions": [
-                {"id": "v3", "production": true}, {"id": "v2"}, {"id": "v1"},
-            ]}))
-        });
-        daemon.once::<methods::WorkspacePromptDeleteVersion>(Err(conduit_daemon::protocol::error(
-            "server.error",
-            "no",
-        )));
-        let editor = vcx.update(|window, cx| {
-            cx.set_global(crate::shell::sheet::AutoAnswer(Some(true)));
-            let parent = WeakEntity::new_invalid();
-            let id = Some("p1".into());
-            cx.new(|cx| PromptEditor::new(stores, parent, id, bench::manage(), window, cx))
-        });
-        vcx.run_until_parked();
-        let shown = |vcx: &mut gpui_kit::VisualTestContext| {
-            editor.read_with(vcx, |e, _| {
-                let versions = e.history.iter().flat_map(|h| &h.versions);
-                versions
-                    .map(|v| v.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-        };
-        assert_eq!(shown(vcx), "v3 v2 v1");
-        let held = daemon.hold::<methods::WorkspacePromptDeleteVersion>();
-        vcx.update(|window, cx| {
-            editor.update(cx, |e, cx| e.version_command("delete", "v2", window, cx))
-        });
-        vcx.run_until_parked();
-        assert_eq!(shown(vcx), "v3 v1");
-        editor.update(vcx, |e, cx| e.load_history(cx));
-        vcx.run_until_parked();
-        assert_eq!(shown(vcx), "v3 v1");
-        held.release();
-        vcx.run_until_parked();
-        assert_eq!(shown(vcx), "v3 v2 v1");
-        editor.read_with(vcx, |e, _| assert!(e.failure.is_some()));
-    }
-
     /// Text typed while a save is out is kept, still to save.
     #[gpui_kit::test]
     fn text_typed_while_a_prompt_saves_stays(cx: &mut gpui_kit::TestAppContext) {
@@ -1367,6 +1387,54 @@ mod tests {
         assert_eq!(daemon.calls::<methods::WorkspaceSave>().len(), 1);
     }
 
+    /// A name typed on while the prompt is being made moves its command no more: the
+    /// next save would rename it. One typed meanwhile stays.
+    #[gpui_kit::test]
+    fn a_prompt_keeps_the_command_it_was_made_with(cx: &mut gpui_kit::TestAppContext) {
+        use crate::views::workspace::editor::bench;
+        for typed in [None, Some("hike")] {
+            let (daemon, stores, vcx) = crate::views::sheet::bench::bench(cx);
+            daemon.returns::<methods::WorkspaceSave>(bench::detail(
+                WorkspaceKind::Prompts,
+                serde_json::json!({"id": "p1", "command": "trail", "name": "Trail", "content": "Plan a hike", "tags": [], "active": true, "production": true}),
+            ));
+            let editor = vcx.update(|window, cx| {
+                cx.new(|cx| {
+                    PromptEditor::new(
+                        stores.clone(),
+                        WeakEntity::new_invalid(),
+                        None,
+                        bench::manage(),
+                        window,
+                        cx,
+                    )
+                })
+            });
+            let set = |field: &str, text: &str, vcx: &mut gpui_kit::VisualTestContext| {
+                vcx.update(|window, cx| {
+                    editor.update(cx, |e, cx| e.set_field(field, text, window, cx))
+                });
+                vcx.run_until_parked();
+            };
+            set("name", "Trail", vcx);
+            set("content", "Plan a hike", vcx);
+            let held = daemon.hold::<methods::WorkspaceSave>();
+            vcx.update(|window, cx| editor.update(cx, |e, cx| e.save(window, cx)));
+            vcx.run_until_parked();
+            set("name", "Trail guide", vcx);
+            if let Some(command) = typed {
+                set("command", command, vcx);
+                editor.update(vcx, |e, _| e.command_typed = true);
+            }
+            drop(held);
+            vcx.run_until_parked();
+            set("name", "Trail guide 2", vcx);
+            let form = editor.read_with(vcx, |e, cx| e.form(cx));
+            assert_eq!(form.command, typed.unwrap_or("trail"));
+            assert_eq!(form.name, "Trail guide 2");
+        }
+    }
+
     #[test]
     fn commands_take_letters_digits_hyphens_and_underscores() {
         assert!(command_is_valid("summarize"));
@@ -1379,7 +1447,15 @@ mod tests {
 
     #[test]
     fn a_name_fills_the_command_until_one_is_typed() {
-        assert_eq!(command_from_name("  Trail Notes 2 "), "trail-notes-2");
-        assert_eq!(command_from_name("Ünïcode & more"), "ncode--more");
+        let results = cases(IDS)
+            .iter()
+            .map(|case| {
+                let fields = case.take(&["typed", "id", "toolId"]);
+                let typed = str_at(fields, "typed").expect("a name");
+                let id = str_at(fields, "id").expect("an id").to_string();
+                (case.name.clone(), same(command_from_name(typed), id))
+            })
+            .collect();
+        verdict(IDS, results, &[]);
     }
 }

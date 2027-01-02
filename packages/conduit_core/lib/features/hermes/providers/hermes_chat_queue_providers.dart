@@ -14,7 +14,11 @@ import 'package:conduit_core/utils/debug_logger.dart';
 /// The Hermes session whose gateway queue the open chat shows: a Hermes
 /// chat sent to a Desktop Gateway, the chats whose busy messages Send Next
 /// queues there. Null for every other chat.
-final hermesOpenChatQueueIdProvider = Provider.autoDispose<String?>((ref) {
+final hermesOpenChatQueueIdProvider = Provider.autoDispose<String?>(
+  hermesOpenChatQueueId,
+);
+
+String? hermesOpenChatQueueId(Ref ref) {
   if (!isHermesDesktopComposer(ref.watch, ref.watch(selectedModelProvider))) {
     return null;
   }
@@ -25,7 +29,7 @@ final hermesOpenChatQueueIdProvider = Provider.autoDispose<String?>((ref) {
       return id is String && id.isNotEmpty ? id : null;
     }),
   );
-});
+}
 
 /// A Hermes chat's turns queued on its Desktop Gateway, by stored session
 /// id, as the gateway lists them ([HermesDesktopQueue]); nothing is kept
@@ -115,6 +119,9 @@ class HermesChatQueueController extends Notifier<List<HermesQueuedTurn>?> {
       generation != _generation ||
       !ref.mounted ||
       !identical(ref.read(hermesApiServiceProvider), service);
+
+  /// Whether an edit shows in the list at once: not while Hermes is out of reach.
+  bool get showsEditsAtOnce => _service?.queueIsListed(storedId) ?? false;
 
   /// Saves [text] as queued turn [turnId]'s words; the gateway queues the
   /// edit last, under a new id. Pass the [submissionId] an

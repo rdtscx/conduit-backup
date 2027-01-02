@@ -25,7 +25,9 @@
 mod history;
 #[cfg(test)]
 mod late_group_tests;
+mod mcp_switch;
 mod not_loaded;
+mod refusal;
 mod switches;
 
 use conduit_components::views::kit::settings_row;
@@ -39,7 +41,7 @@ use conduit_components::views::settings::settings_section;
 use conduit_protocol::{
     AppleAvailability, AppleModelKind, AppleModelStatus, AppleModels, AppleUnavailableReason,
     DirectConnectionList, DirectConnectionSummary, DirectContextLimit, DirectHistory,
-    DirectImagesPerRequest, DirectKind, DirectOptions, Event, McpAuth, McpEnable, McpServerList,
+    DirectImagesPerRequest, DirectKind, DirectOptions, Event, McpAuth, McpServerList,
     McpServerSummary, NoParams, WebSearchSettings, WebSearchSettingsPatch, methods,
 };
 use gpui_kit::prelude::*;
@@ -56,6 +58,7 @@ use crate::stores::connection::ConnectionEvent;
 use crate::stores::pressed::Pressed;
 use crate::views::forms;
 use crate::views::model_logo;
+use crate::views::settings::connections::refresh_composer_tools;
 use crate::views::settings::controls::{self, Choice};
 
 /// The pop-ups' menus, routed here by the Settings window.
@@ -77,6 +80,7 @@ const REGION_AUTO: &str = "auto";
 pub(super) struct Writes {
     history: u64,
     enabled: u64,
+    mcp: u64,
 }
 
 pub struct DirectPane {
@@ -96,8 +100,11 @@ pub struct DirectPane {
     history_confirmed: Option<bool>,
     /// History switches sent and not yet answered.
     history_out: u32,
+    /// The presses of the page's switches ([`refusal`]).
+    presses: refusal::Presses,
     writes: Writes,
     enabled_pressed: Pressed,
+    mcp_pressed: Pressed,
     /// Apple Intelligence on this Mac, once asked; and whether it is being
     /// asked (again) now. An ask that failed reads as unknown, which keeps
     /// Check Again on screen.
@@ -122,8 +129,10 @@ impl DirectPane {
             reloading: false,
             history_confirmed: None,
             history_out: 0,
+            presses: Default::default(),
             writes: Writes::default(),
             enabled_pressed: Pressed::default(),
+            mcp_pressed: Pressed::default(),
             apple: None,
             apple_checking: false,
             apple_ask: 0,
@@ -185,11 +194,8 @@ impl DirectPane {
                 s.take_apple(ask, apple, cx)
             });
         }
-        self.land(mcp, window, cx, |s, mcp, _| match mcp {
-            Ok(m) => {
-                s.mcp = Some(m);
-                s.mcp_failed = false;
-            }
+        self.land(mcp, window, cx, move |s, mcp, _| match mcp {
+            Ok(m) => s.adopt_mcp(m, asked),
             Err(e) => {
                 log::warn!("mcp.list: {e}");
                 s.mcp_failed = true;
@@ -279,6 +285,7 @@ impl DirectPane {
         let session = self.stores.session.clone();
         Rc::new(move |cx: &mut App| {
             session.update(cx, |s, cx| s.refresh(cx));
+            refresh_composer_tools(cx);
             let this = this.clone();
             // The sheet is ending: refresh from the Settings window's turn.
             cx.defer(move |cx| {
@@ -331,8 +338,7 @@ impl DirectPane {
             async move |this: WeakEntity<Self>, cx: &mut gpui_kit::AsyncApp| {
                 if let Ok(m) = mcp.await {
                     let _ = this.update(cx, |s, cx| {
-                        s.mcp = Some(m);
-                        s.mcp_failed = false;
+                        s.adopt_mcp(m, asked);
                         cx.notify();
                     });
                 }
@@ -383,10 +389,12 @@ impl DirectPane {
             l.local_history = !sync;
         }
         cx.notify();
+        let refusal = self.refusal_of_press("history".into(), cx);
         cx.spawn_in(
             window,
             async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
                 let result = call.await;
+                let refused = result.is_err();
                 let _ = this.update(cx, |s, cx| {
                     s.history_out = s.history_out.saturating_sub(1);
                     s.writes.history += 1;
@@ -416,32 +424,9 @@ impl DirectPane {
                     }
                     cx.notify();
                 });
-            },
-        )
-        .detach();
-    }
-
-    pub fn set_mcp_enabled(
-        &mut self,
-        id: String,
-        on: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let call = self
-            .rpc(cx)
-            .call::<methods::McpSetEnabled>(&McpEnable { id, enabled: on });
-        cx.spawn_in(
-            window,
-            async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
-                let result = call.await;
-                let _ = this.update(cx, |s, cx| {
-                    match result {
-                        Ok(m) => s.mcp = Some(m),
-                        Err(e) => log::warn!("mcp.setEnabled: {e}"),
-                    }
-                    cx.notify();
-                });
+                if refused {
+                    refusal.tell(|l| l.desktop_model_control_not_saved(), cx);
+                }
             },
         )
         .detach();
@@ -456,7 +441,8 @@ impl DirectPane {
             };
             let call =
                 rpc.call::<methods::DirectSetImagesPerRequest>(&DirectImagesPerRequest { count });
-            self.adopt_options(call, window, cx);
+            let words = |l: &L10n| l.direct_images_per_request_save_failed();
+            self.adopt_options(call, words, window, cx);
         } else if let Some(model_id) = menu.strip_prefix(MENU_CONTEXT) {
             let Ok(tokens) = value.parse::<i64>() else {
                 return;
@@ -465,7 +451,8 @@ impl DirectPane {
                 model_id: model_id.to_string(),
                 tokens,
             });
-            self.adopt_options(call, window, cx);
+            let words = |l: &L10n| l.desktop_model_control_not_saved();
+            self.adopt_options(call, words, window, cx);
         } else if [MENU_ENGINE, MENU_SAFE, MENU_REGION].contains(&menu) {
             let mut patch = WebSearchSettingsPatch::default();
             match menu {
@@ -474,17 +461,21 @@ impl DirectPane {
                 _ => patch.region = Some(value.to_string()),
             }
             let call = rpc.call::<methods::WebSearchSet>(&patch);
+            let refusal = self.refusal(cx);
             cx.spawn_in(
                 window,
-                async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
-                    let result = call.await;
-                    let _ = this.update(cx, |s, cx| {
-                        match result {
-                            Ok(w) => s.search = Some(w),
-                            Err(e) => log::warn!("webSearch.set: {e}"),
-                        }
-                        cx.notify();
-                    });
+                async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| match call.await {
+                    Ok(w) => {
+                        let _ = this.update(cx, |s, cx| {
+                            s.search = Some(w);
+                            cx.notify();
+                        });
+                    }
+                    Err(e) => {
+                        log::warn!("webSearch.set: {}", e.code);
+                        refusal.tell(|l| l.desktop_model_control_not_saved(), cx);
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    }
                 },
             )
             .detach();
@@ -495,20 +486,25 @@ impl DirectPane {
         &mut self,
         call: impl std::future::Future<Output = Result<DirectOptions, conduit_daemon::RpcError>>
         + 'static,
+        words: fn(&L10n) -> String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let refusal = self.refusal(cx);
         cx.spawn_in(
             window,
-            async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
-                let result = call.await;
-                let _ = this.update(cx, |s, cx| {
-                    match result {
-                        Ok(o) => s.options = Some(o),
-                        Err(e) => log::warn!("direct options: {e}"),
-                    }
-                    cx.notify();
-                });
+            async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| match call.await {
+                Ok(o) => {
+                    let _ = this.update(cx, |s, cx| {
+                        s.options = Some(o);
+                        cx.notify();
+                    });
+                }
+                Err(e) => {
+                    log::warn!("direct options: {}", e.code);
+                    refusal.tell(words, cx);
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
             },
         )
         .detach();

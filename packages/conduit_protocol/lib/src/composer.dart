@@ -108,6 +108,12 @@ abstract class ComposerOptions with _$ComposerOptions {
     /// server, and a direct model never reaches it.
     @Default(<ToolSummary>[]) List<ToolSummary> mcpTools,
 
+    /// What a message to this model can't have beside [mcpTools]: `webSearch`, where
+    /// its provider does the search, and `imageGeneration`. While one of these is on, the
+    /// servers that were turned on rest: they show as off, with why, and don't go with a
+    /// message. They stay chosen. Turning one on turns these off.
+    @Default(<String>[]) List<String> mcpRestsBeside,
+
     /// Open WebUI's toggle filters (the server's `toggle` functions), as
     /// mobile's + panel lists them under Filters.
     @Default(<ToolSummary>[]) List<ToolSummary> filters,
@@ -250,6 +256,12 @@ abstract class ComposerOptions with _$ComposerOptions {
     /// chat's folder holds every chat in it to (Open WebUI 0.13.5). Null where a
     /// terminal can be chosen, as in a new chat in which an agent was only picked.
     FolderTerminal? folderTerminal,
+
+    /// The terminal the saved chat is on where each chat has its own (Open WebUI
+    /// 0.13.4 and later): the Terminal section ticks it, and `terminal.select` from
+    /// the chat changes that chat's alone. Null where `terminal.servers` says it
+    /// for all: in a new chat, on an older server, and under [folderTerminal].
+    ChatTerminal? chatTerminal,
   }) = _ComposerOptions;
 
   factory ComposerOptions.fromJson(Map<String, dynamic> json) =>
@@ -322,6 +334,19 @@ abstract class ComparisonFeaturesDto with _$ComparisonFeaturesDto {
 
   factory ComparisonFeaturesDto.fromJson(Map<String, dynamic> json) =>
       _$ComparisonFeaturesDtoFromJson(json);
+}
+
+/// The terminal a chat is on ([ComposerOptions.chatTerminal]).
+@freezed
+abstract class ChatTerminal with _$ChatTerminal {
+  const factory ChatTerminal({
+    /// As `terminal.select` names it; null for none, and for one that the account
+    /// can't use or that is gone: its turns name none then.
+    String? id,
+  }) = _ChatTerminal;
+
+  factory ChatTerminal.fromJson(Map<String, dynamic> json) =>
+      _$ChatTerminalFromJson(json);
 }
 
 /// The one machine a chat's turns run on: the one its folder fixes, or its coding

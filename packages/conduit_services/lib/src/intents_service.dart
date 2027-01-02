@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:conduit_core/features/chat/views/transcript_actions.dart'
     show messageCopyText;
+import 'package:conduit_markdown/conduit_markdown.dart'
+    show spokenAroundPluginDrawings;
 import 'package:conduit_protocol/conduit_protocol.dart';
 
 import 'chats_service.dart';
 import 'event_bus.dart';
+import 'models_service.dart';
 import 'turns_service.dart';
 
 /// Implements `intents.*`: what the Mac app's App Intents (Shortcuts, Siri,
@@ -39,8 +42,12 @@ final class IntentsService {
     required TurnsService turns,
     required ChatsService chats,
     required EventBus events,
+    ModelsService? models,
   }) => IntentsService(
-    send: turns.send,
+    // As New Chat's first message that names none.
+    send: (request) async => turns.send(
+      request.copyWith(model: request.model ?? await models?.modelFor(null)),
+    ),
     list: chats.list,
     search: chats.search,
     get: chats.get,
@@ -98,7 +105,10 @@ final class IntentsService {
         chatId: chatId,
         messageId: accepted.assistantMessageId,
         outcome: outcome,
-        text: _copyable(progress.text),
+        text: _copyable(
+          progress.text,
+          streaming: outcome == IntentAskOutcome.timedOut,
+        ),
         detail: outcome == IntentAskOutcome.failed ? progress.detail : null,
         title: await _titleOf(chatId),
       );
@@ -188,8 +198,12 @@ final class IntentsService {
   }
 
   /// The answer as the Copy action copies it (the phone's and the
-  /// desktop's): no reasoning, no tool-call blocks, entities decoded.
-  static String _copyable(String text) => messageCopyText([text]);
+  /// desktop's): no reasoning, no tool-call blocks, entities decoded. One that
+  /// was cut off within a plugin's drawing ends before it.
+  static String _copyable(String text, {bool streaming = false}) =>
+      messageCopyText([
+        spokenAroundPluginDrawings(text, streaming: streaming),
+      ]);
 }
 
 /// How one answer ended, from `turn.finished`.

@@ -44,6 +44,37 @@ impl NotePane {
         cx.notify();
     }
 
+    /// The window is closed, or hides for that: nothing listens without one. What was
+    /// said comes into the text, and is saved; a recording is kept as after its Stop.
+    /// Until then the note stays, though another window may show it by then.
+    pub fn window_gone(&mut self, cx: &mut Context<Self>) {
+        if !self.dictation.read(cx).is_active() && self.recorder.is_none() {
+            return;
+        }
+        self.page_change = None;
+        let ended = self.run_ended();
+        self.dictation.update(cx, |d, cx| {
+            // Else its words are on their way.
+            if d.is_listening() {
+                d.stop(cx);
+            }
+        });
+        let (kept, is_kept) = futures::channel::oneshot::channel();
+        if let Some(recorder) = self.recorder.clone() {
+            self.quit_waiters.push(kept);
+            recorder.update(cx, |r, cx| r.stop(cx));
+        }
+        let note = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let _ = ended.await;
+            note.update(cx, |n, cx| n.flush(cx)).await;
+            // At once where nothing was recorded.
+            let _ = is_kept.await;
+            drop(note);
+        })
+        .detach();
+    }
+
     pub(super) fn on_dictation(&mut self, e: &DictationEvent, cx: &mut Context<Self>) {
         match e {
             DictationEvent::Text { text, .. } => {
@@ -95,10 +126,10 @@ impl NotePane {
                     });
                 }
                 self.end_run();
-                if let Some((error, page)) = self.refused_in_run.take()
+                if let Some(page) = self.refused_in_run.take()
                     && page == self.page_asked
                 {
-                    self.read_refused(error, cx);
+                    self.read_refused(cx);
                 }
                 if let Some(notice) = self.dictation.read(cx).notice.clone() {
                     self.say_notice(&notice, cx);
@@ -106,6 +137,9 @@ impl NotePane {
                 // A note left while dictating goes once the words are in.
                 if self.leaving {
                     self.save_now(cx);
+                } else {
+                    // What the run kept out.
+                    self.changed_elsewhere(cx);
                 }
             }
         }
@@ -144,7 +178,7 @@ impl NotePane {
                 RecorderEvent::Cancelled => {}
             }
             // A note left while recording goes once the audio is handed on.
-            if this.leaving {
+            if this.leaving || !this.quit_waiters.is_empty() {
                 this.save_now(cx);
             }
             cx.notify();
@@ -286,7 +320,7 @@ impl NotePane {
                 }
                 this.recordings_out = this.recordings_out.saturating_sub(1);
                 // Quit waits until conduitd has the audio.
-                if this.leaving {
+                if this.leaving || !this.quit_waiters.is_empty() {
                     this.settle(cx);
                 }
                 cx.notify();
@@ -406,12 +440,18 @@ impl NotePane {
                 account_id: self.opened_under.clone(),
             });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Ok(list) = call.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.adopt_recordings(list.recordings, cx);
-                    cx.notify();
-                });
-            }
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(list) => this.adopt_recordings(list.recordings, cx),
+                    Err(e) => {
+                        log::warn!("notes.retryRecording: {}", e.code);
+                        let text = this.l(cx).desktop_action_failed();
+                        this.toast(NoticeLevel::Error, text, cx);
+                    }
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -430,7 +470,7 @@ impl NotePane {
             l.cancel(),
         )
         .destructive();
-        let ask = present_sheet(window, spec, cx);
+        let ask = crate::views::sheet::ask_for_account(&self.stores, window, spec, cx);
         let rpc = self.rpc.clone();
         let recording = NoteRecordingRef {
             note_id: self.id.clone(),
@@ -443,8 +483,21 @@ impl NotePane {
             }
             let result = rpc.call::<methods::NotesRemoveRecording>(&recording).await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(list) = result {
-                    this.adopt_recordings(list.recordings, cx);
+                let stays = match result {
+                    Ok(list) => {
+                        // One that could not be deleted is in the list still.
+                        let stays = list.recordings.iter().any(|r| r.id == recording.id);
+                        this.adopt_recordings(list.recordings, cx);
+                        stays
+                    }
+                    Err(e) => {
+                        log::warn!("notes.removeRecording: {}", e.code);
+                        true
+                    }
+                };
+                if stays {
+                    let text = this.l(cx).recording_discard_failed();
+                    this.toast(NoticeLevel::Error, text, cx);
                 }
                 cx.notify();
             });

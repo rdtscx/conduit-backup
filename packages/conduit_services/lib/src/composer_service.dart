@@ -23,6 +23,8 @@ import 'package:conduit_core/features/chat/services/url_context.dart';
 import 'package:conduit_core/features/chat/voice_call/voice_call_eligibility.dart'
     show voiceCallEligibilityFor;
 import 'package:conduit_core/features/direct_connections/providers/direct_mcp_providers.dart';
+import 'package:conduit_core/features/direct_connections/providers/direct_mcp_rest.dart'
+    show directMcpRestsBeside;
 import 'package:conduit_core/features/direct_connections/services/direct_model_registry.dart';
 import 'package:conduit_core/features/hermes/services/hermes_bot_chat.dart'
     show chatHermesBotPresentation;
@@ -50,13 +52,20 @@ import 'package:conduit_core/features/terminal/models/terminal_models.dart'
         TerminalServerInfo,
         isSavedTerminalChatScopeId,
         terminalPageScopeId;
+import 'package:conduit_core/features/terminal/providers/chat_terminals.dart';
 import 'package:conduit_core/features/terminal/providers/terminal_providers.dart'
     show
         ChatMachine,
         FolderMachine,
         chatMachineFor,
+        chatTerminalPicksProvider,
+        chatsHaveTheirOwnTerminalProvider,
         folderMachineFor,
+        pickedTerminalServer,
+        terminalAsListed,
         terminalAvailableServersProvider,
+        terminalPicksProvider,
+        terminalSaidBy,
         terminalServiceProvider;
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/models/folder.dart';
@@ -109,10 +118,17 @@ final class ComposerService {
     this._container, {
     Future<Conversation> Function(String chatId)? readChat,
     Future<String> Function(String chatId)? modelNow,
+    void Function(String chatId)? terminalKnown,
   }) : _readChat = readChat,
-       _modelNow = modelNow;
+       _modelNow = modelNow,
+       _terminalKnown = terminalKnown;
 
   final ProviderContainer _container;
+
+  /// Called once the terminals are here that the options of a chat couldn't wait for:
+  /// they said that it has none. Once for all who asked, and by the chat: told without
+  /// one, windows on two chats of a slow server would have each other ask for ever.
+  final void Function(String chatId)? _terminalKnown;
 
   /// The chat a send in it reads (`TurnsService.readChat`): an open
   /// temporary or native Hermes chat included. The core's stored chat when
@@ -305,12 +321,21 @@ final class ComposerService {
       account,
       chatId: chatId,
     );
+    final chatTerminal = held == null && chatId != null
+        ? await _terminalOfChat(chatId, conversation)
+        : null;
+    final ticked =
+        chatTerminal?.id ??
+        (chatTerminal != null && _saidBy(conversation) == null
+            ? await _switchedOn()
+            : null);
     // The interpreter as the + menu offers it with nothing chosen yet; why it
     // would not run, for a choice the window holds.
     final block = codeInterpreterBlockFor(
       read,
       answersFor,
       folderTerminal: held == null ? null : (id: held.selectionId),
+      chatTerminal: chatTerminal,
     );
     // Where this message's files go is the core's to say; the composer draws
     // it and holds no rule of its own. Not known -- the chat named but not
@@ -367,6 +392,9 @@ final class ComposerService {
               name: held.name,
               ofAgent: held.ofAgent,
             ),
+      chatTerminal: chatTerminal == null
+          ? null
+          : ChatTerminal(id: ticked),
       agentChat: agentChat,
       ownEffortControl:
           isTerminalAgentModel(model) || modelHasReasoningEffortControl(model),
@@ -384,6 +412,9 @@ final class ComposerService {
       imageGeneration: imageGeneration,
       tools: tools,
       mcpTools: mcpTools,
+      mcpRestsBeside: [
+        for (final it in directMcpRestsBeside(read, answersFor)) it.name,
+      ],
       filters: <ToolSummary>[
         for (final filter in model?.filters ?? const [])
           ToolSummary(
@@ -667,20 +698,34 @@ final class ComposerService {
   }
 
   /// The account's terminals, as the saved chat [chatId] may use them or a new one;
-  /// null while they can't be read.
-  Future<List<TerminalServerInfo>?> _serversIn(String? chatId) async {
+  /// null while they can't be read. [late] gets them where they come after all.
+  Future<List<TerminalServerInfo>?> _serversIn(
+    String? chatId, {
+    void Function(List<TerminalServerInfo> servers)? late,
+  }) async {
     try {
       if (chatId != null && isSavedTerminalChatScopeId(chatId)) {
         final service = _container.read(terminalServiceProvider);
-        final listed = await service?.getAvailableServers().timeout(
+        List<TerminalServerInfo> forChat(List<TerminalServerInfo> servers) => [
+          for (final server in servers)
+            if (server.isAvailableForChatScope(chatId)) server,
+        ];
+        final reading = service?.getAvailableServers();
+        final listed = await reading?.timeout(
           _folderReadWait,
+          onTimeout: () {
+            reading.then((servers) {
+              if (servers is! HalfReadTerminalServers) {
+                late?.call(forChat(servers));
+              }
+            }).ignore();
+            throw TimeoutException('the terminals are late');
+          },
         );
         // Half a list doesn't say that a machine is gone.
-        return listed is HalfReadTerminalServers
+        return listed == null || listed is HalfReadTerminalServers
             ? null
-            : listed
-                  ?.where((server) => server.isAvailableForChatScope(chatId))
-                  .toList();
+            : forChat(listed);
       }
       // A list that failed is tried again meanwhile: nothing to wait for.
       if (_container.read(terminalAvailableServersProvider).retrying) {
@@ -697,17 +742,71 @@ final class ComposerService {
 
   static const _folderReadWait = Duration(seconds: 3);
 
+  /// The terminals that came too late for the options of a chat, for the question that
+  /// [_terminalKnown] makes the windows ask: a server that is slow every time would be
+  /// late for that one, too, and the windows told again, without an end.
+  final _lateServers =
+      <
+        String,
+        ({
+          AccountScope account,
+          List<TerminalServerInfo> servers,
+          bool taken,
+          Timer ends,
+        })
+      >{};
+
+  /// The questions answered without a chat's terminals, in order, and by chat the last
+  /// one before the windows were told: all of them ask again then, so a list that comes
+  /// for an earlier one is no news.
+  int _gaveUp = 0;
+  final _lateTold = <String, int>{};
+
+  void _keepLate(
+    String chatId,
+    AccountScope account,
+    List<TerminalServerInfo> servers, {
+    bool taken = false,
+  }) {
+    _lateServers[chatId]?.ends.cancel();
+    _lateServers[chatId] = (
+      account: account,
+      servers: servers,
+      taken: taken,
+      ends: Timer(
+        taken ? _folderReadWait : const Duration(minutes: 1),
+        () => _lateServers.remove(chatId),
+      ),
+    );
+  }
+
+  /// Those kept for [chatId], once; but every window that shows it asks then, so the
+  /// others have a moment to.
+  List<TerminalServerInfo>? _takeLate(String chatId) {
+    final kept = _lateServers[chatId];
+    if (kept == null || !kept.account.isCurrent) return null;
+    if (!kept.taken) _keepLate(chatId, kept.account, kept.servers, taken: true);
+    return kept.servers;
+  }
+
   /// The machine that the saved chat [chatId] is held to: a coding agent's own,
   /// wherever the chat is, as its turns run there ([terminalIdForModelRequest]), or
   /// else its folder's. Null where neither is, and where the account can't use the
   /// folder's: the terminal chosen for chats counts then. A chat that can't be read
   /// is `unread`, and so is one whose folder can't be: it may be held to a machine,
   /// so no other may be taken for it.
-  Future<({String? id, bool unread})> fixedMachineOf(String chatId) async {
-    if (!isSavedTerminalChatScopeId(chatId)) return (id: null, unread: false);
+  ///
+  /// `own` where the chat itself says which it is on ([terminalSaidBy]), with no `id`
+  /// for none.
+  Future<({String? id, bool unread, bool own})> fixedMachineOf(
+    String chatId,
+  ) async {
+    if (!isSavedTerminalChatScopeId(chatId)) {
+      return (id: null, unread: false, own: false);
+    }
     final account = AccountScope.capture(_container);
     final read = await _conversation(chatId);
-    if (read.unread) return (id: null, unread: true);
+    if (read.unread) return (id: null, unread: true, own: false);
     final folder = await _folderMachine(
       read.chat?.folderId,
       account,
@@ -722,11 +821,71 @@ final class ComposerService {
             isTerminalAgentModelId(saved)
         ? await _agentTerminalIn(chatId, saved: saved)
         : null;
+    final held = agents ?? folder.machine?.selectionId;
+    final own = held == null && folder.machine == null && !folder.unread
+        ? _saidBy(read.chat)
+        : null;
     return (
-      id: account.isCurrent ? agents ?? folder.machine?.selectionId : null,
+      id: account.isCurrent ? held ?? own?.id : null,
       unread: agents == null && folder.unread,
+      own: account.isCurrent && own != null,
     );
   }
+
+  ({String? id})? _saidBy(Conversation? chat) =>
+      terminalSaidBy(_container.read(chatTerminalPicksProvider), chat);
+
+  /// The terminal the saved [chat] is on where each has its own: what it says itself,
+  /// if it may use that, else the one chosen for chats. Null where that is everyone's.
+  Future<({String? id})?> _terminalOfChat(
+    String chatId,
+    Conversation? chat,
+  ) async {
+    if (chat == null ||
+        !isSavedTerminalChatScopeId(chatId) ||
+        !_container.read(chatsHaveTheirOwnTerminalProvider)) {
+      return null;
+    }
+    final own = _saidBy(chat);
+    if (own == null) return (id: selectedTerminalIdForChat(_container.read));
+    if (own.id == null) return own;
+    final account = AccountScope.capture(_container);
+    // Its window hears no news before it is answered: it has to have what came for
+    // another question meanwhile.
+    List<TerminalServerInfo>? servers;
+    int? gaveUp;
+    servers =
+        _takeLate(chatId) ??
+        await _serversIn(
+          chatId,
+          late: (listed) {
+            final told = _lateTold[chatId] ?? 0;
+            if (!account.isCurrent ||
+                servers != null ||
+                gaveUp != null && gaveUp <= told) {
+              return;
+            }
+            _lateTold[chatId] = _gaveUp;
+            _keepLate(chatId, account, listed);
+            _terminalKnown?.call(chatId);
+          },
+        ) ??
+        _takeLate(chatId);
+    if (servers == null) gaveUp = ++_gaveUp;
+    return terminalAsListed(
+      own.id!,
+      servers,
+      picked: _container.read(chatTerminalPicksProvider).containsKey(chat.id),
+    );
+  }
+
+  /// The one of their own that the account's settings switch on, for a saved chat
+  /// with none chosen: it goes with every message ([pickedTerminalServer]).
+  Future<String?> _switchedOn() async => pickedTerminalServer(
+    [...terminalsForChat(_container.read, await _serversIn(null) ?? const [])],
+    null,
+    letGo: _container.read(terminalPicksProvider),
+  )?.selectionId;
 
   /// The terminal of the coding agent that a turn in [chatId] runs with, if any:
   /// while that can't be said, of the one the chat was [saved] with.
@@ -966,11 +1125,14 @@ final class ComposerService {
           );
     if (folder?.unread ?? false) return null;
     final fixed = folder?.machine;
+    final own = fixed == null ? _saidBy(saved?.chat) : null;
     final id = terminalIdForModelRequest(
       model,
-      selectedTerminalId: fixed == null
-          ? _container.read(selectedTerminalIdProvider)
-          : fixed.selectionId,
+      selectedTerminalId: fixed != null
+          ? fixed.selectionId
+          : own != null
+          ? own.id
+          : selectedTerminalIdForChat(_container.read),
     );
     if (id == null || !account.isCurrent) return null;
     final server = servers.where((server) => server.isNamed(id)).firstOrNull;

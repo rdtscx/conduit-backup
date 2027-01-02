@@ -118,14 +118,15 @@ impl NotePane {
         self.saving_rev = None;
         self.last_own_save = Some(cx.background_executor().now());
         match result {
-            Ok(detail) => {
+            Ok(mut detail) => {
                 self.saves_landed += 1;
                 if detail.recovered_from.is_some() {
                     self.recovered = true;
                 }
                 self.follow_id(&detail.summary.id, cx);
                 // With the title alone saved, the note's text is still the other one.
-                if self.copy.holds_shown && ops == self.saved_ops {
+                let title_alone = ops == self.saved_ops;
+                if self.copy.holds_shown && title_alone {
                     self.copy.named_while_written(&detail, true);
                 } else {
                     self.copy.named(&detail);
@@ -148,6 +149,10 @@ impl NotePane {
                     .filter(|f| !sent.contains(&f.id))
                     .collect();
                 self.base_ops = with_files(&self.saved_ops, &gained);
+                // A text that came with the title was never shown here.
+                if title_alone && let Some(shown) = &self.detail {
+                    detail.markdown = shown.markdown.clone();
+                }
                 self.detail = Some(detail);
                 self.playable_changed(cx);
                 self.save = SaveState::Saved;
@@ -213,16 +218,16 @@ impl NotePane {
 
     /// The account may not read the note any more: it closes, unless it holds words
     /// that are saved nowhere.
-    pub(super) fn read_refused(&mut self, error: String, cx: &mut Context<Self>) {
+    pub(super) fn read_refused(&mut self, cx: &mut Context<Self>) {
         if self.run.is_some() {
-            self.refused_in_run = Some((error, self.page_asked));
+            self.refused_in_run = Some(self.page_asked);
             self.dictation.update(cx, |d, cx| d.stop(cx));
             return;
         }
         if self.dirty(cx) {
             self.refuse(Refusal::ReadOnly, cx);
         } else {
-            self.set_load(Load::Failed(error), cx);
+            self.set_load(Load::NoAccess, cx);
         }
         self._debounce = None;
         self.retrying = false;
@@ -352,13 +357,15 @@ impl NotePane {
 
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.leaving = true;
+        self.page_change = None;
+        self.stop_enhancing(cx);
         // A pane whose save is still out stays alive a while after it is
         // left: its recording stops now, not when the pane goes.
         self.stop_audio(cx);
         // Before dictation is told to stop: how that ends is still said.
         self.unsay_microphone(cx);
         if self.dictation.read(cx).is_active() {
-            self.dictation.update(cx, |d, cx| d.stop(cx));
+            self.dictation.update(cx, |d, cx| d.finish(cx));
         }
         if let Some(recorder) = &self.recorder {
             recorder.update(cx, |r, cx| r.stop(cx));
@@ -419,6 +426,10 @@ impl NotePane {
                     this.refused = None;
                     this.saved_ops = this.editor.read(cx).ops();
                     this.settle(cx);
+                    // Another account doesn't have it.
+                    if this.is_anothers_turn(cx) {
+                        return;
+                    }
                     let id = detail.summary.id;
                     stores.navigation.update(cx, |n, cx| {
                         n.open_item(crate::stores::navigation::AreaItem::Note(id), cx)

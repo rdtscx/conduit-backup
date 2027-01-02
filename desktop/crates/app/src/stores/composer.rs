@@ -61,6 +61,7 @@ mod kept_model;
 mod kind;
 mod lasting;
 mod left_behind;
+mod mcp_rest;
 mod model_lines;
 mod new_chat;
 pub mod new_chat_model;
@@ -69,14 +70,16 @@ mod owed;
 mod picture_fit;
 mod pins;
 mod same_drafts;
-mod search;
+pub(crate) mod search;
 mod settings;
+mod skills_left_out;
 mod terminal_skills;
 mod whose;
 pub use aside::RequestTicket;
 pub use draft_words::DraftWords;
 pub use event::ComposerEvent;
 pub use lasting::{Copies, NoCopy};
+pub use mcp_rest::McpRest;
 pub use model_lines::{match_models, model_description, picker_row_line};
 pub use new_chat::Turn;
 pub use no_model::{Composed, NoModel};
@@ -940,6 +943,8 @@ struct MentionAnswer {
     context: ContextAnswer,
     /// Whose Auto-Send counts for it ([`ComposerStore::auto_send`]).
     account_auto_send: Option<bool>,
+    /// Whether it takes skills ([`ComposerStore::takes_skills`]).
+    skills: bool,
     /// Whether models chosen beside it may answer too.
     compared: bool,
 }
@@ -959,6 +964,9 @@ pub struct ComposerStore {
     /// The chat a composer that keeps no draft follows once its first
     /// message made one ([`Self::follow_chat`]).
     followed_chat: Option<String>,
+    /// Counts the terminals picked in a chat: options asked for before the last one
+    /// say where the chat was.
+    terminal_picks: u32,
     /// The query the list shown answered ([`Self::models`]): the chat it
     /// is for. A turn goes only once the open chat's own list answered.
     models_for: Option<conduit_protocol::ModelListQuery>,
@@ -992,6 +1000,7 @@ pub struct ComposerStore {
     /// The names [`ComposerEvent::ContextLeftOut`] last said, while it
     /// stands.
     context_said: Option<Vec<String>>,
+    skills_said: Vec<String>,
     /// Failed reads of a verdict in a row, and the wait before the next:
     /// the selected model's ([`VERDICT_SELECTED`]) and the `@` model's
     /// ([`VERDICT_MENTION`]), each its own.
@@ -1251,6 +1260,7 @@ impl ComposerStore {
             models: None,
             saves_without_draft: false,
             followed_chat: None,
+            terminal_picks: 0,
             models_for: None,
             usual_model: Default::default(),
             picker_list: None,
@@ -1354,6 +1364,7 @@ impl ComposerStore {
             _options: None,
             route_pending: false,
             context_said: None,
+            skills_said: vec![],
             verdict_failures: [0, 0],
             verdict_said: false,
             _verdict_retry: [None, None],
@@ -1457,8 +1468,9 @@ impl ComposerStore {
     pub fn chats_changed(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
         let open = self.chat_id();
         let bot = self.selected_model().is_some_and(is_hermes_agent);
-        if self.prefs.show_model_name
-            && bot
+        // Its server keeps its terminal, which may have been chosen elsewhere.
+        let terminal = self.options.chat_terminal.is_some();
+        if (self.prefs.show_model_name && bot || terminal)
             && open.is_some()
             && (id.is_none() || id == open.as_deref())
         {
@@ -2142,6 +2154,7 @@ impl ComposerStore {
                 });
         let scope = self.scope;
         let session = self.session;
+        let picks = self.terminal_picks;
         let librechat = self
             .rpc
             .call::<methods::LibrechatComposer>(&LibreChatComposerTarget { model_id });
@@ -2157,8 +2170,14 @@ impl ComposerStore {
                         return;
                     }
                     match options {
-                        Ok(options) => {
+                        Ok(mut options) => {
                             s.route_pending = false;
+                            let was = s.answered_options().and_then(|o| o.chat_terminal.clone());
+                            if s.terminal_picks != picks && options.chat_terminal.is_some() {
+                                options.chat_terminal = was.clone().or(options.chat_terminal);
+                            }
+                            // Each terminal has its own coding agents.
+                            let moved = was.is_some() && was != options.chat_terminal;
                             let placed = options.attachment_route.is_some();
                             // A daemon without LibreChat answers as none.
                             s.librechat = librechat.unwrap_or_default();
@@ -2166,6 +2185,9 @@ impl ComposerStore {
                             s.set_options(options, cx);
                             s.release_held(cx);
                             s.verdict_read(VERDICT_SELECTED, placed, cx);
+                            if moved {
+                                s.refresh_models(cx);
+                            }
                         }
                         Err(e) => {
                             // The last verdict stays stale: files wait for
@@ -2177,6 +2199,16 @@ impl ComposerStore {
                 });
             }),
         );
+    }
+
+    /// The open chat is put on terminal `id` (or none), where each has its own: its
+    /// menu ticks it at once. The daemon's answer follows with the options.
+    pub fn put_on_terminal(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if let Some(terminal) = &mut self.options.chat_terminal {
+            terminal.id = id;
+            self.terminal_picks += 1;
+            cx.notify();
+        }
     }
 
     /// LibreChat's switches for the model: `(tool id, which)`.
@@ -2401,7 +2433,8 @@ impl ComposerStore {
     }
 
     pub fn toggle_tool(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.sign_in_to_tool(id, cx) && !self.tool_ids.remove(id) {
+        if !self.wakes_mcp_server(id) && !self.sign_in_to_tool(id, cx) && !self.tool_ids.remove(id)
+        {
             self.tool_ids.insert(id.to_string());
         }
         cx.notify();
@@ -2637,10 +2670,12 @@ impl ComposerStore {
                                 limits: o.direct_limits,
                                 context,
                                 account_auto_send: o.account_auto_send,
+                                skills: o.skills,
                                 compared: o.compared_answer,
                             });
                             s.release_held(cx);
                             s.verdict_read(VERDICT_MENTION, placed, cx);
+                            cx.notify();
                         }
                         Err(e) => {
                             log::warn!("composer.options for the @ model: {e}");
@@ -4607,6 +4642,7 @@ impl ComposerStore {
             web_search: self.web_search,
             image_generation: self.image_generation,
             code_interpreter: self.code_interpreter,
+            // The service leaves out what rests, by the model that answers.
             tool_ids: self.tool_ids.iter().cloned().collect(),
         }
     }
@@ -4627,6 +4663,7 @@ impl ComposerStore {
             folder_id: self.new_chats_folder(),
             picked: self.picked_here(),
             chat_params: self.new_chat_params(),
+            // The service leaves out what rests, by the model that answers.
             tool_ids: self.tool_ids.iter().cloned().collect(),
             filter_ids: self.filter_ids.iter().cloned().collect(),
             knowledge: self.knowledge.clone(),
@@ -6079,6 +6116,7 @@ mod tests {
             ],
             can_pin: true,
             default_id: None,
+            default_unread: false,
             agents: vec![],
             agent_names: Default::default(),
             chat_agent: None,

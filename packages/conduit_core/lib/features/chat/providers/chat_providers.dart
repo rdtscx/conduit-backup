@@ -21,11 +21,13 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:clock/clock.dart' show Clock, clock;
+import 'package:conduit_core/network/network_address.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:dio/dio.dart'
     show CancelToken, DioException, DioExceptionType, RequestOptions;
 import 'package:drift/drift.dart' show Value;
 import 'package:meta/meta.dart';
+import 'package:conduit_core/features/direct_connections/providers/direct_mcp_rest.dart';
 import 'package:conduit_core/services/share_staging_cleanup.dart' show keepBytes;
 import 'package:conduit_core/models/shared_chat.dart';
 import 'package:conduit_core/features/chat/providers/undecided_replies.dart'
@@ -349,6 +351,7 @@ import 'package:conduit_core/features/terminal/models/terminal_agent_model.dart'
 import 'package:conduit_core/models/model_controls.dart';
 import 'package:conduit_core/features/terminal/models/terminal_models.dart'
     show TerminalServerInfo;
+import 'package:conduit_core/features/terminal/providers/chat_terminals.dart';
 import 'package:conduit_core/features/terminal/providers/terminal_providers.dart';
 import 'package:conduit_core/features/terminal/services/terminal_service.dart'
     show TerminalService;
@@ -467,6 +470,7 @@ part 'chat_hermes_approvals.dart';
 part 'chat_hermes_asks.dart';
 part 'chat_hermes_decisions.dart';
 part 'chat_hermes_kept_answers.dart';
+part 'chat_hermes_left_answers.dart';
 part 'chat_hermes_open_turns.dart';
 part 'chat_hermes_projection_store.dart';
 part 'chat_hermes_prompts.dart';

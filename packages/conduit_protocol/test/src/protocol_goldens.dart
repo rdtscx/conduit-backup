@@ -426,6 +426,24 @@ const Map<String, String> protocolGoldens = <String, String>{
   "defaultChoice": "deny"
 }''',
 
+  'uiRequestUnconfirmed': r'''
+{
+  "requestId": "req_11",
+  "kind": "hermesDecision",
+  "messageCode": "hermes.approval",
+  "messageArgs": {
+    "summary": "Clean the build folder"
+  },
+  "detail": {
+    "choices": [
+      "once"
+    ],
+    "unconfirmed": "again",
+    "given": "once"
+  },
+  "defaultChoice": "none"
+}''',
+
   'uiRequestSelect': r'''
 {
   "requestId": "req_8",
@@ -1197,6 +1215,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "featuredIds": [],
   "moreSections": [],
   "canPin": false,
+  "defaultUnread": false,
   "agents": [],
   "agentNames": {},
   "revision": 0
@@ -1689,6 +1708,29 @@ const Map<String, String> protocolGoldens = <String, String>{
   'artifactRef': r'''
 {
   "id": "0b6f2c1e-6a53-4f0e-8f55-3c1f6f1f7f10"
+}''',
+
+  'hermesShown': r'''
+{
+  "target": "https://tides.example.com/today",
+  "label": "Tide table",
+  "place": "web"
+}''',
+
+  'messageBlockHermesShown': r'''
+{
+  "kind": "hermesShown",
+  "hermesShown": [
+    {
+      "target": "https://tides.example.com/today",
+      "label": "Tide table",
+      "place": "web"
+    },
+    {
+      "target": "/srv/demo/harbour.html",
+      "place": "hermesComputer"
+    }
+  ]
 }''',
 
   'chatFile': r'''
@@ -4089,7 +4131,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "name": "Laptop",
   "kind": "direct",
   "requiresSavedChat": true,
-  "device": false
+  "device": false,
+  "pageOnly": false
 }''',
 
   'terminalScope': r'''
@@ -4105,14 +4148,16 @@ const Map<String, String> protocolGoldens = <String, String>{
       "name": "Box",
       "kind": "system",
       "requiresSavedChat": false,
-      "device": false
+      "device": false,
+      "pageOnly": false
     },
     {
       "id": "tether:3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d",
       "name": "Studio Mac",
       "kind": "system",
       "requiresSavedChat": false,
-      "device": true
+      "device": true,
+      "pageOnly": false
     }
   ],
   "selectedId": "t1"
@@ -4233,7 +4278,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "chatTitle": "Tide tables",
       "chatKind": "saved"
     }
-  ]
+  ],
+  "onlyBegunHere": true
 }''',
 
   'terminalShellRef': r'''
@@ -7211,6 +7257,10 @@ const Map<String, String> protocolGoldens = <String, String>{
       "signedIn": false
     }
   ],
+  "mcpRestsBeside": [
+    "webSearch",
+    "imageGeneration"
+  ],
   "filters": [
     {
       "id": "tidy",
@@ -7450,6 +7500,43 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "text": "Half a thought",
   "stored": true
+}''',
+
+  'draftRefChannel': r'''
+{
+  "channelId": "channel-1",
+  "threadId": "message-1",
+  "account": "account-1"
+}''',
+
+  'draftSaveChannel': r'''
+{
+  "text": "Yes, at six",
+  "account": "account-1",
+  "channelId": "channel-1",
+  "answers": {
+    "id": "message-1",
+    "name": "Robin",
+    "text": "When is low tide?"
+  }
+}''',
+
+  'draftChannel': r'''
+{
+  "text": "Yes, at six",
+  "stored": true,
+  "answers": {
+    "id": "message-1",
+    "name": "",
+    "text": ""
+  }
+}''',
+
+  'draftAnswerDto': r'''
+{
+  "id": "message-1",
+  "name": "Robin",
+  "text": ""
 }''',
 
   'draftItems': r'''
@@ -8194,6 +8281,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "imageGeneration": false,
   "tools": [],
   "mcpTools": [],
+  "mcpRestsBeside": [],
   "filters": [],
   "filterDefaults": [],
   "codeInterpreter": false,
@@ -8246,6 +8334,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "imageGeneration": false,
   "tools": [],
   "mcpTools": [],
+  "mcpRestsBeside": [],
   "filters": [],
   "filterDefaults": [],
   "codeInterpreter": false,
@@ -9667,6 +9756,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "voiceSilenceDuration": 1500,
   "voiceBargeInEnabled": true,
   "voiceAutoSendFinal": true,
+  "voiceHoldToTalk": true,
   "ttsEngine": "server",
   "ttsVoice": "com.apple.voice.compact.en-US.Samantha",
   "ttsVoiceName": "Samantha",
@@ -11408,6 +11498,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   ],
   "canPin": true,
   "defaultId": "fake-model",
+  "defaultUnread": true,
   "agents": [],
   "agentNames": {},
   "revision": 0
@@ -11690,7 +11781,23 @@ const Map<String, String> protocolGoldens = <String, String>{
   "inlineActionIds": [
     "copy"
   ],
-  "moreActionIds": []
+  "moreActionIds": [],
+  "question": {
+    "options": [
+      "High",
+      "Low"
+    ],
+    "danger": true
+  }
+}''',
+
+  'answerQuestionDto': r'''
+{
+  "options": [
+    "High",
+    "Low"
+  ],
+  "danger": true
 }''',
 
   'chatMessageCompared': r'''
@@ -11714,7 +11821,14 @@ const Map<String, String> protocolGoldens = <String, String>{
     "inlineActionIds": [
       "copy"
     ],
-    "moreActionIds": []
+    "moreActionIds": [],
+    "question": {
+      "options": [
+        "High",
+        "Low"
+      ],
+      "danger": true
+    }
   },
   "openWebUiLinks": true,
   "streaming": false,
@@ -13465,11 +13579,39 @@ const Map<String, String> protocolGoldens = <String, String>{
   "canStopWork": false,
   "level": 0.5,
   "muted": false,
+  "holdToTalk": false,
+  "held": false,
   "canPause": true,
   "canResume": false,
   "startedAtMs": 1767225600000,
   "noticeCount": 0,
   "standardReason": "standardChosen"
+}''',
+
+  'callStateHeld': r'''
+{
+  "phase": "listening",
+  "call": 2,
+  "mode": "standard",
+  "chatId": "chat-harbour",
+  "transcript": "When does the tide",
+  "reply": "",
+  "answeredByVoice": false,
+  "modelMissedWords": false,
+  "canStopWork": false,
+  "level": 0.0,
+  "muted": false,
+  "holdToTalk": true,
+  "held": true,
+  "canPause": false,
+  "canResume": false,
+  "notice": "nothingHeard",
+  "noticeCount": 1
+}''',
+
+  'callEndTalking': r'''
+{
+  "end": "discard"
 }''',
 
   'callStateAnsweredByVoice': r'''
@@ -13487,6 +13629,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "canStopWork": false,
   "level": 0.0,
   "muted": false,
+  "holdToTalk": false,
+  "held": false,
   "canPause": true,
   "canResume": false,
   "noticeCount": 0
@@ -13508,6 +13652,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "workRequest": 3,
   "level": 0.0,
   "muted": false,
+  "holdToTalk": false,
+  "held": false,
   "canPause": true,
   "canResume": false,
   "noticeCount": 0
@@ -13524,6 +13670,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "canStopWork": false,
   "level": 0.0,
   "muted": false,
+  "holdToTalk": false,
+  "held": false,
   "canPause": false,
   "canResume": false,
   "errorKind": "message",
@@ -13543,6 +13691,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "canStopWork": false,
   "level": 0.0,
   "muted": false,
+  "holdToTalk": false,
+  "held": false,
   "canPause": false,
   "canResume": false,
   "errorKind": "message",
@@ -13561,6 +13711,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   "canStopWork": false,
   "level": 0.0,
   "muted": false,
+  "holdToTalk": false,
+  "held": false,
   "canPause": false,
   "canResume": false,
   "noticeCount": 0
@@ -13603,7 +13755,17 @@ const Map<String, String> protocolGoldens = <String, String>{
   "kind": "listen",
   "listen": 2,
   "continuous": true,
+  "throughPauses": false,
   "modelId": "fake-model"
+}''',
+
+  'callCommandListenThrough': r'''
+{
+  "id": 8,
+  "kind": "listenThrough",
+  "listen": 4,
+  "continuous": false,
+  "throughPauses": true
 }''',
 
   'callCommandAudio': r'''
@@ -13612,6 +13774,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "kind": "audioStart",
   "listen": 0,
   "continuous": false,
+  "throughPauses": false,
   "path": "/calls/call-7"
 }''',
 
@@ -13621,6 +13784,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "kind": "webRtcStart",
   "listen": 0,
   "continuous": false,
+  "throughPauses": false,
   "path": "/calls/call-8"
 }''',
 
@@ -14987,6 +15151,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "featuredIds": [],
   "moreSections": [],
   "canPin": false,
+  "defaultUnread": false,
   "agents": [
     {
       "id": "agent:buildbox:codex:gpt-5.1",
@@ -15110,6 +15275,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "imageGeneration": false,
   "tools": [],
   "mcpTools": [],
+  "mcpRestsBeside": [],
   "filters": [],
   "filterDefaults": [],
   "codeInterpreter": false,
@@ -15146,6 +15312,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "imageGeneration": false,
   "tools": [],
   "mcpTools": [],
+  "mcpRestsBeside": [],
   "filters": [],
   "filterDefaults": [],
   "codeInterpreter": false,
@@ -15188,6 +15355,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "imageGeneration": false,
   "tools": [],
   "mcpTools": [],
+  "mcpRestsBeside": [],
   "filters": [],
   "filterDefaults": [],
   "codeInterpreter": false,
@@ -15229,6 +15397,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "imageGeneration": false,
   "tools": [],
   "mcpTools": [],
+  "mcpRestsBeside": [],
   "filters": [],
   "filterDefaults": [],
   "codeInterpreter": false,
@@ -15263,11 +15432,94 @@ const Map<String, String> protocolGoldens = <String, String>{
   }
 }''',
 
+  'composerOptionsChatTerminal': r'''
+{
+  "webSearch": false,
+  "imageGeneration": false,
+  "tools": [],
+  "mcpTools": [],
+  "mcpRestsBeside": [],
+  "filters": [],
+  "filterDefaults": [],
+  "codeInterpreter": false,
+  "attachments": {
+    "files": true,
+    "serverFiles": false,
+    "images": true,
+    "webPage": false,
+    "mcpContent": false,
+    "notesAndKnowledge": false
+  },
+  "skills": false,
+  "context": false,
+  "notes": false,
+  "mentions": false,
+  "steer": false,
+  "redirect": false,
+  "hermesPaths": false,
+  "imageConversions": [],
+  "compareModels": false,
+  "comparedAnswer": false,
+  "quickPills": [],
+  "voiceCall": false,
+  "voiceCallAllowed": true,
+  "dictation": true,
+  "agentChat": false,
+  "ownEffortControl": false,
+  "chatInFolder": false,
+  "chatTerminal": {
+    "id": "buildbox"
+  }
+}''',
+
+  'composerOptionsChatTerminalNone': r'''
+{
+  "webSearch": false,
+  "imageGeneration": false,
+  "tools": [],
+  "mcpTools": [],
+  "mcpRestsBeside": [],
+  "filters": [],
+  "filterDefaults": [],
+  "codeInterpreter": false,
+  "attachments": {
+    "files": true,
+    "serverFiles": false,
+    "images": true,
+    "webPage": false,
+    "mcpContent": false,
+    "notesAndKnowledge": false
+  },
+  "skills": false,
+  "context": false,
+  "notes": false,
+  "mentions": false,
+  "steer": false,
+  "redirect": false,
+  "hermesPaths": false,
+  "imageConversions": [],
+  "compareModels": false,
+  "comparedAnswer": false,
+  "quickPills": [],
+  "voiceCall": false,
+  "voiceCallAllowed": true,
+  "dictation": true,
+  "agentChat": false,
+  "ownEffortControl": false,
+  "chatInFolder": false,
+  "chatTerminal": {}
+}''',
+
   'folderTerminal': r'''
 {
   "id": "buildbox",
   "name": "Build box",
   "ofAgent": false
+}''',
+
+  'chatTerminal': r'''
+{
+  "id": "buildbox"
 }''',
 
   'automationSummaryAgent': r'''

@@ -1104,6 +1104,59 @@ fn a_note_asks_under_its_own_account(cx: &mut gpui_kit::TestAppContext) {
     }
 }
 
+/// A recording that could not be discarded, or tried again, says so: refused, or in the
+/// list still that the daemon answers with.
+#[gpui_kit::test]
+fn a_recording_that_stays_says_so(cx: &mut gpui_kit::TestAppContext) {
+    let (daemon, stores, area, vcx) = bench::open(cx);
+    in_charge(&stores, "a", vcx);
+    vcx.update(|_, cx| cx.set_global(crate::shell::sheet::AutoAnswer(Some(true))));
+    let pane = bench::pane(&area, vcx);
+    let left = |ids: &[&str]| conduit_protocol::NoteRecordings {
+        note_id: "n1".into(),
+        recordings: (ids.iter())
+            .map(|id| NoteRecordingDto {
+                id: id.to_string(),
+                name: "take.wav".into(),
+                state: NoteRecordingState::Failed,
+                size: 1,
+                created_at_ms: 1,
+                page_id: None,
+                needs_https: false,
+            })
+            .collect(),
+    };
+    let refused = || {
+        Err(conduit_daemon::protocol::error(
+            "rpc.serverError",
+            "refused",
+        ))
+    };
+    let words = |vcx: &mut gpui_kit::VisualTestContext| {
+        let told = said(&stores, vcx).into_iter().map(|(words, _)| words);
+        told.collect::<Vec<_>>()
+    };
+    let stays = "Could not discard this recording. Try again.";
+    for (answer, told) in [
+        (Ok(left(&["r2"])), vec![]),
+        (Ok(left(&["r1", "r2"])), vec![stays]),
+        (refused(), vec![stays]),
+    ] {
+        stores.toasts.update(vcx, |t, _| t.toasts.clear());
+        daemon.once::<methods::NotesRemoveRecording>(answer);
+        pane.update_in(vcx, |p, window, cx| {
+            p.remove_recording("r1".into(), window, cx)
+        });
+        vcx.run_until_parked();
+        assert_eq!(words(vcx), told);
+    }
+    stores.toasts.update(vcx, |t, _| t.toasts.clear());
+    daemon.once::<methods::NotesRetryRecording>(refused());
+    pane.update(vcx, |p, cx| p.retry_recording("r1".into(), cx));
+    vcx.run_until_parked();
+    assert_eq!(words(vcx), ["That didn't work. Try again."]);
+}
+
 /// Quit waits for the accounts where a recording waits for them, and no longer: the
 /// recording is handed over, or is another account's now.
 #[gpui_kit::test]
@@ -1152,6 +1205,34 @@ fn said(stores: &Stores, vcx: &mut gpui_kit::VisualTestContext) -> Vec<(String, 
             .map(|t| (t.message.clone(), t.action_label.clone()))
             .collect()
     })
+}
+
+/// The Dictate shortcut held down in a note is pressed once.
+#[gpui_kit::test]
+fn a_held_shortcut_dictates_once(cx: &mut gpui_kit::TestAppContext) {
+    use crate::hold::{keys::KeyEvent, tests::EVENT};
+    let (daemon, _, area, vcx) = bench::open(cx);
+    let pane = bench::pane(&area, vcx);
+    let _asked = daemon.hold::<methods::DictationStatus>();
+    let focus = pane.read_with(vcx, |p, cx| p.editor.read(cx).focus.clone());
+    vcx.update(|window, cx| window.focus(&focus, cx));
+    vcx.run_until_parked();
+    let active = |vcx: &mut gpui_kit::VisualTestContext| {
+        pane.read_with(vcx, |p, cx| p.dictation.read(cx).is_active())
+    };
+    for repeat in [false, true, true, false] {
+        EVENT.set(Some(KeyEvent::Down {
+            key: 37,
+            with: 0b11,
+            at: 1.,
+            repeat,
+        }));
+        let before = active(vcx);
+        vcx.dispatch_action(crate::actions::Dictate);
+        vcx.run_until_parked();
+        assert_eq!(active(vcx) == before, repeat, "a repeat: {repeat}");
+    }
+    EVENT.set(None);
 }
 
 /// Dictation in a note that stops says why, one message at a time, with
@@ -1335,4 +1416,38 @@ fn the_message_is_the_shown_notes(cx: &mut gpui_kit::TestAppContext) {
         p.record_audio(cx);
     });
     assert_eq!(said(&stores, vcx), [refused]);
+}
+
+/// The question before a file or a recording is taken off a note closes as another
+/// account takes charge.
+#[gpui_kit::test]
+fn what_is_taken_off_a_note_is_asked_of_one_account(cx: &mut gpui_kit::TestAppContext) {
+    use crate::stores::accounts::tests::other;
+    use crate::views::sheet::bench::wrongly_asked;
+    let mut wrong = vec![];
+    for file in [true, false] {
+        for next in [None, Some(other())] {
+            let (daemon, stores, area, vcx) = bench::open(cx);
+            daemon.on::<methods::NotesSave>(|_| {
+                Ok(serde_json::to_value(bench::detail("n1", "main", "kept")).unwrap())
+            });
+            let pane = bench::pane(&area, vcx);
+            let sent = || {
+                daemon.calls::<methods::NotesDetach>().len()
+                    + daemon.calls::<methods::NotesRemoveRecording>().len()
+            };
+            let found = wrongly_asked(&stores, next, sent, vcx, |vcx| {
+                let link = FileLink {
+                    id: "f1".into(),
+                    name: "tide.wav".into(),
+                };
+                pane.update_in(vcx, |p, window, cx| match file {
+                    true => p.confirm_remove(link, window, cx),
+                    false => p.remove_recording("r1".into(), window, cx),
+                })
+            });
+            wrong.extend(found.map(|w| format!("file {file}, {w}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -69,6 +69,7 @@ impl Recorder {
                 no_speech_ms: LIMIT_MS,
                 limit_ms: LIMIT_MS,
                 keep_pcm: true,
+                through_pauses: false,
                 final_wait: std::time::Duration::from_millis(0),
             };
             let session = Session::spawn(config, voice::input(input.as_ref()), None, tx);
@@ -181,6 +182,22 @@ impl Recorder {
             Phase::Recording { since } => since.elapsed(),
             _ => std::time::Duration::ZERO,
         }
+    }
+}
+
+#[cfg(test)]
+impl Recorder {
+    /// Records without a microphone: what its session is told.
+    pub(crate) fn records_for_test(
+        &mut self,
+    ) -> std::sync::mpsc::Receiver<crate::voice::session::WorkerMsg> {
+        let (session, told) = Session::stand_in();
+        self._run = None;
+        self.session = Some(session);
+        self.phase = Phase::Recording {
+            since: Instant::now(),
+        };
+        told
     }
 }
 

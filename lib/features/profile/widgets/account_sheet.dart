@@ -75,7 +75,6 @@ class _AccountSheetState extends State<AccountSheet> {
   /// detent stops too. Worked out on each build, from the space it has.
   double _fullSize = _maxFullSize;
 
-
   final _navigator = GlobalKey<NavigatorState>();
   final _extent = DraggableScrollableController();
   late final _expandOnPush = _ExpandOnPush(_expand);
@@ -165,6 +164,7 @@ class _AccountSheetState extends State<AccountSheet> {
         Positioned.fill(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
             onTap: _close,
             child: const SizedBox.shrink(),
           ),
@@ -180,7 +180,11 @@ class _AccountSheetState extends State<AccountSheet> {
           child: DraggableScrollableSheet(
             controller: _extent,
             expand: false,
-            initialChildSize: _openSize,
+            initialChildSize: sheetOpenSize(
+              context,
+              _openSize,
+              full: _fullSize,
+            ),
             minChildSize: 0.4,
             maxChildSize: _fullSize,
             snap: true,
@@ -397,8 +401,8 @@ class _SheetHeader extends StatelessWidget {
     final closeLabel = AppLocalizations.of(context)!.close;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Spacing.md),
-      child: SizedBox(
-        height: TouchTarget.comfortable,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: TouchTarget.comfortable),
         child: Row(
           children: [
             // Drawn here, not as the native glass toolbar button, which
@@ -425,17 +429,12 @@ class _SheetHeader extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.bodyLargeStyle.copyWith(
-                    color: theme.textPrimary,
-                    fontWeight: FontWeight.w600,
-                  ),
+              child: SheetTitle(
+                title,
+                textAlign: TextAlign.center,
+                style: AppTypography.bodyLargeStyle.copyWith(
+                  color: theme.textPrimary,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),

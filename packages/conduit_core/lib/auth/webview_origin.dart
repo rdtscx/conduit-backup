@@ -1,3 +1,4 @@
+import 'package:conduit_core/network/network_address.dart';
 import 'package:meta/meta.dart';
 
 /// A normalized HTTP(S) origin used to bind WebView credential reads.
@@ -10,7 +11,7 @@ typedef NormalizedWebOrigin = ({String scheme, String host, int port});
 @visibleForTesting
 NormalizedWebOrigin? normalizeWebViewOrigin(Uri uri) {
   final scheme = uri.scheme.toLowerCase();
-  final host = uri.host.toLowerCase();
+  final host = networkHost(uri.host).toLowerCase();
   if (host.isEmpty || (scheme != 'http' && scheme != 'https')) return null;
 
   final port = uri.hasPort
@@ -28,11 +29,8 @@ NormalizedWebOrigin? normalizeWebViewOrigin(Uri uri) {
 /// Whether [candidate] has the same scheme, host, and effective port as
 /// [trustedServer]. Paths are intentionally ignored because Open WebUI can
 /// return from OAuth through several routes on its configured origin.
-bool hasExactWebViewOrigin(Uri candidate, Uri trustedServer) {
-  final candidateOrigin = normalizeWebViewOrigin(candidate);
-  final trustedOrigin = normalizeWebViewOrigin(trustedServer);
-  return candidateOrigin != null && candidateOrigin == trustedOrigin;
-}
+bool hasExactWebViewOrigin(Uri candidate, Uri trustedServer) =>
+    candidate.port > 0 && sameServerOrigin(candidate, trustedServer);
 
 /// String-safe form of [hasExactWebViewOrigin] for WebView callbacks.
 bool webViewUrlHasExactServerOrigin(String pageUrl, String serverUrl) {
@@ -105,7 +103,7 @@ String webViewCookieLookupUrl(String serverUrl) {
   }
   return Uri(
     scheme: uri.scheme.toLowerCase(),
-    host: uri.host,
+    host: networkHost(uri.host),
     port: uri.hasPort ? uri.port : null,
     path: lookupPath,
   ).toString();

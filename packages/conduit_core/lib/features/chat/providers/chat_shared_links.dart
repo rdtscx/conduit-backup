@@ -21,9 +21,7 @@ sealed class ChatLink {
   bool isOn(String serverUrl) {
     final other = Uri.tryParse(serverUrl.trim());
     return other != null &&
-        other.scheme.toLowerCase() == server.scheme &&
-        other.host.toLowerCase() == server.host &&
-        other.port == server.port &&
+        sameServerOrigin(other, server) &&
         _isUnder(other.pathSegments.where((s) => s.isNotEmpty).join('/'));
   }
 
@@ -122,6 +120,16 @@ ChatLink? chatLinkInMessage(dynamic ref, String text) {
   }
   final server = openWebUiServerInCharge(ref);
   return server == null ? null : parseChatLink(text, onServer: server.url);
+}
+
+/// The address of [chat]'s page on the Open WebUI server in charge, or null for
+/// one that server has no page for.
+String? chatPageAddress(dynamic ref, Conversation? chat) {
+  if (chat == null || !isKeptInOpenWebUi(chat) || !isLinkedChatId(chat.id)) {
+    return null;
+  }
+  final server = openWebUiServerInCharge(ref);
+  return server == null ? null : joinServerAddress(server.url, '/c/${chat.id}');
 }
 
 /// [parseChatLink] for a shared chat's link alone.

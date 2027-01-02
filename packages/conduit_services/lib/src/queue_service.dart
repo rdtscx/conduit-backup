@@ -37,8 +37,7 @@ extension TurnsQueue on TurnsService {
     final account = AccountScope.capture(_container);
     final stored = await readStoredConversation(_container, chatId);
     account.require('reading the queue');
-    final state = queueGet(chatId);
-    if (stored == null || hasScope(chatId)) return state;
+    if (stored == null || hasScope(chatId)) return queueGet(chatId);
     final facts = storedReplyFacts(
       withAnswerServerWrites(
         _container,
@@ -51,7 +50,21 @@ extension TurnsQueue on TurnsService {
       states: _queuedCompletions?.answersOf(chatId) ?? const {},
     );
     return _asTold(
-      state.copyWith(answering: facts.answering, stop: facts.stop),
+      QueueState(
+        chatId: chatId,
+        answering: facts.answering,
+        stop: facts.stop,
+        // Not beside the Stop of one that a crash left running: nothing would send
+        // what is queued behind it.
+        offer:
+            facts.stop &&
+            serverWritesAnswerIn(
+              _container,
+              chatId,
+              stored.messages,
+              ownerId: stored.userId,
+            ),
+      ),
     );
   }
 
@@ -66,7 +79,15 @@ extension TurnsQueue on TurnsService {
   /// then only the window has it. [QueueState.kept] says whether it is. The queue
   /// is told as it is by then.
   Future<QueueState> queueAddStored(QueueAdd request) async {
-    final state = await queueAddToShown(request);
+    final told = _toldElsewhere.contains(request.chatId);
+    if (told) await _queuedUntilLookedAt(request);
+    final QueueState state;
+    try {
+      state = await queueAddToShown(request);
+    } catch (_) {
+      if (told) _publishAnswering(request.chatId);
+      rethrow;
+    }
     final session = _sessionOf(request.chatId);
     if (session == null || session.root || session.scope.isDisposed) {
       return state;
@@ -669,7 +690,10 @@ extension TurnsQueue on TurnsService {
                 files?.attachmentIds ?? fileIds,
                 attachmentStates: files?.states ?? attachmentStates,
                 filesModelId: files == null ? null : (shown ?? model).id,
-                toolIds: toolIds,
+                // What rests goes by the model that answers, set since.
+                toolIds: shown == null || session.scope.isDisposed
+                    ? toolIds
+                    : toolIdsInUseFor(scope.read, shown),
                 contextAttachments: contextAttachments,
                 onPlaceholder: onPlaceholder,
                 onAssistantPlaceholderCreated: onAssistantPlaceholderCreated,

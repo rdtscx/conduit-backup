@@ -10,6 +10,8 @@ import 'package:conduit_core/features/channels/providers/channel_changes.dart';
 // The core's notifiers share the protocol's names for these lists.
 import 'package:conduit_core/features/channels/providers/channel_providers.dart'
     hide ChannelMessages, ChannelTypingUsers;
+import 'package:conduit_core/features/channels/providers/channel_drafts.dart'
+    show channelDraftsProvider;
 import 'package:conduit_core/features/channels/providers/channel_sends.dart';
 import 'package:conduit_core/features/channels/providers/channel_socket_handler.dart';
 import 'package:conduit_core/features/channels/utils/channel_actions.dart';
@@ -268,19 +270,20 @@ final class ChannelsService {
   /// use: one account's channel is never applied to, read under or shown
   /// for the next. Nor for anyone, once the service is disposed.
   void _sameAccount(Object session) {
-    if (_disposed) {
-      throw const RpcError(
-        code: ConduitErrorCodes.shuttingDown,
-        debugMessage: 'the channels service is stopping',
-      );
-    }
-    if (!identical(session, _session())) {
-      throw const RpcError(
-        code: ConduitErrorCodes.sessionExpired,
-        debugMessage: 'the account changed',
-      );
-    }
+    if (_refusalUnder(session) case final refusal?) throw refusal;
   }
+
+  RpcError? _refusalUnder(Object session) => _disposed
+      ? const RpcError(
+          code: ConduitErrorCodes.shuttingDown,
+          debugMessage: 'the channels service is stopping',
+        )
+      : !identical(session, _session())
+      ? const RpcError(
+          code: ConduitErrorCodes.sessionExpired,
+          debugMessage: 'the account changed',
+        )
+      : null;
 
   // ── The list ──────────────────────────────────────────────────────────
 
@@ -576,6 +579,18 @@ final class ChannelsService {
             channelId: edit.channelId,
             content: content,
           ),
+    );
+  }
+
+  /// What is stored of [query]'s channel or thread and wasn't sent.
+  Future<ChannelMessages> unsent(ChannelMessagesQuery query) async {
+    final session = _session();
+    await _sends.open(query.channelId);
+    _sameAccount(session);
+    return ChannelMessages(
+      channelId: query.channelId,
+      parentId: query.parentId,
+      unsent: _unsent(query.channelId, query.parentId),
     );
   }
 

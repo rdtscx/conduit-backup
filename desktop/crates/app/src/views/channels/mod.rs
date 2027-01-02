@@ -22,6 +22,7 @@
 
 pub mod apps;
 pub mod form;
+mod kept_boxes;
 pub mod link;
 pub mod members;
 pub mod model;
@@ -194,12 +195,11 @@ impl ChannelPane {
             let (store, pane) = (store.clone(), pane.clone());
             cx.new(|cx| ChannelTimeline::new(store, pane, Source::Channel, cx))
         };
-        words.update(cx, |w, cx| {
+        let unsent = words.update(cx, |w, cx| {
             w.refresh(&stores, cx);
-            w.put_back(window, cx);
-            w.shown = Some(store.downgrade());
+            w.shows(&store, window, cx);
+            w.take_unsent()
         });
-        let reply_choices = words.read(cx).reply_choices;
         let (composer_store, thread_store, composer, thread_composer, edit, replying_to) = {
             let w = words.read(cx);
             (
@@ -212,8 +212,8 @@ impl ChannelPane {
             )
         };
         store.update(cx, |s, cx| {
+            s.take_back(unsent, cx);
             s.reply_to(replying_to, cx);
-            s.reply_choices = reply_choices;
             if let Some((id, in_thread, text)) = edit {
                 s.start_editing(Some(id), in_thread, cx);
                 s.edit_draft = text;
@@ -305,16 +305,17 @@ impl ChannelPane {
     /// The pane goes (another item, another account): the window stops
     /// listening, and the channel is no longer in front.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.words.update(cx, |w, cx| w.goes(cx));
         let store = self.store.read(cx);
         let (edit, waiting) = (store.edit(), store.waiting_edits());
-        let (replying_to, choices) = (store.replying_to.clone(), store.reply_choices);
-        self.words.update(cx, |w, _| {
+        let replying_to = store.replying_to.clone();
+        let unsent = self.store.update(cx, |s, cx| s.close(cx));
+        self.words.update(cx, |w, cx| {
             (w.edit, w.replying_to, w.shown) = (edit, replying_to, None);
-            (w.waiting_edits, w.reply_choices) = (waiting, choices);
+            w.waiting_edits = waiting;
+            w.not_sent(unsent, cx);
+            w.keep_all(cx);
         });
-        for unsent in self.store.update(cx, |s, cx| s.close(cx)) {
-            self.words.update(cx, |w, _| w.not_sent(unsent));
-        }
         self.leave_front(cx);
     }
 
@@ -522,8 +523,6 @@ impl ChannelPane {
                 })
             })
             .collect();
-        // Given back with the text if the post fails.
-        let used = composer_store.read(cx).one_shot();
         composer_store.update(cx, |c, cx| c.clear_message(cx));
         let parent = if thread {
             self.store
@@ -542,11 +541,10 @@ impl ChannelPane {
             mentions: mentions.clone(),
             files,
             parent_id: parent,
-            used,
         };
         let me = self.my_name(cx);
         let answer = self.store.update(cx, |s, cx| s.post(written, me, cx));
-        self.follow_post(answer, window, cx);
+        self.follow_post(answer, cx);
     }
 
     /// Reply: the composer answers this message.
@@ -641,7 +639,7 @@ impl ChannelPane {
         let id = menu.message_id.clone();
         match &menu.command {
             MessageCommand::AddReaction => self.show_reaction_picker(id, menu.position, window, cx),
-            MessageCommand::Retry => self.send_again(&id, window, cx),
+            MessageCommand::Retry => self.send_again(&id, cx),
             MessageCommand::LetGo => self.store.update(cx, |s, cx| s.drop_unsent(&id, cx)),
             MessageCommand::Reply => self.reply_to(id, window, cx),
             MessageCommand::Thread => self.open_thread(id, window, cx),
@@ -844,6 +842,7 @@ impl ChannelPane {
         let name = store
             .message(&id)
             .map(|m| timeline::sender_name(m, l))
+            .or_else(|| store.kept_name(&id))
             .unwrap_or_else(|| l.channel_unknown_member());
         let r = t.roles;
         let store = self.store.downgrade();
@@ -1284,6 +1283,7 @@ pub fn run_channel_command(
             let answer = crate::views::sheet::ask_for_account(stores, window, spec, cx);
             let stores = stores.clone();
             let asked = stores.accounts.read(cx).scope_key();
+            let account = stores.accounts.read(cx).active_in_session();
             cx.spawn(async move |cx| {
                 if !answer.await {
                     return;
@@ -1318,6 +1318,8 @@ pub fn run_channel_command(
                             false => l.channel_delete_refused(&name),
                         };
                         (stores.toasts).update(cx, |t, cx| t.show(NoticeLevel::Error, text, cx));
+                    } else {
+                        crate::views::panes::channels::forget(account, &channel.id, cx);
                     }
                 });
             })
@@ -1336,6 +1338,8 @@ pub fn current_pane(cx: &App) -> Option<Entity<ChannelPane>> {
 mod day_tests;
 #[cfg(test)]
 mod edit_keys_tests;
+#[cfg(test)]
+mod kept_boxes_tests;
 #[cfg(test)]
 mod kept_words_tests;
 #[cfg(test)]
@@ -1396,66 +1400,6 @@ mod tests {
         pane.update_in(vcx, |p, window, cx| p.open_thread("m1".into(), window, cx));
         vcx.run_until_parked();
         assert_eq!(thread_text(vcx), "Seedlings by Friday");
-    }
-
-    /// A thread post that fails while another thread is open, its own thread
-    /// holding words typed since: both are kept for the thread, the failed
-    /// post's words and file with the newer words.
-    #[gpui_kit::test]
-    fn a_failed_thread_post_joins_the_threads_newer_draft(cx: &mut gpui_kit::TestAppContext) {
-        use crate::stores::composer::Attachment;
-        use crate::views::sheet::bench::bench;
-
-        let (_daemon, stores, vcx) = bench(cx);
-        let pane = vcx.update(|window, cx| {
-            cx.new(|cx| ChannelPane::new(stores.clone(), "c1".into(), window, cx))
-        });
-        pane.update_in(vcx, |p, window, cx| p.open_thread("m1".into(), window, cx));
-        vcx.run_until_parked();
-        let mut used = pane.read_with(vcx, |p, cx| p.thread_store.read(cx).one_shot());
-        used.attachments
-            .push(Attachment::uploaded_for_test(99, "plan.pdf", "f99"));
-        pane.update_in(vcx, |p, window, cx| {
-            p.thread_composer
-                .update(cx, |c, cx| c.set_text("Newer words", window, cx))
-        });
-        pane.update_in(vcx, |p, window, cx| p.open_thread("m2".into(), window, cx));
-        vcx.run_until_parked();
-        pane.update_in(vcx, |p, window, cx| {
-            p.words.update(cx, |w, cx| {
-                w.not_sent(crate::stores::channel::sending::Unsent {
-                    written: Written {
-                        text: "Seedlings by Friday".into(),
-                        mentions: vec![],
-                        files: vec![],
-                        parent_id: Some("m1".into()),
-                        used,
-                    },
-                    answers: None,
-                    choices: 0,
-                });
-                w.put_back(window, cx)
-            })
-        });
-        pane.update_in(vcx, |p, window, cx| p.open_thread("m1".into(), window, cx));
-        vcx.run_until_parked();
-        let (text, files) = pane.read_with(vcx, |p, cx| {
-            (
-                p.thread_composer.read(cx).text(cx),
-                p.thread_store
-                    .read(cx)
-                    .attachments
-                    .iter()
-                    .map(|a| a.name.clone())
-                    .collect::<Vec<_>>(),
-            )
-        });
-        assert_eq!(text, "Newer words\n\nSeedlings by Friday");
-        assert_eq!(
-            files,
-            vec!["plan.pdf".to_string()],
-            "the failed post's file was dropped"
-        );
     }
 
     /// New Channel, a channel's members and its Leave question belong to

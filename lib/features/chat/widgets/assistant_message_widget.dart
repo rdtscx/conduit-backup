@@ -74,6 +74,7 @@ import 'package:conduit/shared/widgets/chat_action_button.dart';
 
 import '../../../shared/widgets/model_avatar.dart';
 import '../../hermes/widgets/hermes_diff_card.dart';
+import '../../hermes/widgets/hermes_shown_lines.dart';
 import '../../hermes/widgets/hermes_error_card.dart';
 import '../../hermes/widgets/hermes_history_actions.dart';
 import '../../../shared/widgets/conduit_components.dart';
@@ -121,8 +122,12 @@ import 'sources/openwebui_sources.dart';
 import '../providers/assistant_response_builder_provider.dart';
 
 import 'package:conduit_core/features/chat/views/answer_links.dart';
+import 'package:conduit_core/features/chat/services/chat_draft_queue.dart'
+    show activeChatHasWaitingMessageProvider;
 import 'package:conduit_core/features/chat/views/chat_turn_render_state.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_thoughts_shown.dart';
+import 'package:conduit_core/features/hermes/services/hermes_answer_choices.dart'
+    show hermesQuestionToAnswer;
 import 'package:conduit_core/features/hermes/services/hermes_answer_text.dart'
     show kHermesThoughtsKey, answerWithThoughts;
 import 'package:conduit_core/features/chat/views/transcript_actions.dart';
@@ -130,6 +135,7 @@ import 'package:conduit_core/features/chat/views/transcript_rows.dart';
 
 import 'package:conduit_core/services/worker_manager.dart';
 
+import 'hermes_answer_buttons.dart';
 import 'made_artifacts.dart';
 import 'made_items.dart';
 import 'paced_answer_text.dart';
@@ -229,6 +235,10 @@ class AssistantMessageWidget extends ConsumerStatefulWidget {
   /// this answer cites; without it, the answer shows only its own.
   final ConversationCitations? citations;
 
+  /// The messages of the answer that ends with this one, for what stands under
+  /// all of them: none where it goes on below, null for this one alone.
+  final List<String>? answerIds;
+
   @visibleForTesting
   final VoidCallback? debugOnShellBuild;
 
@@ -247,6 +257,7 @@ class AssistantMessageWidget extends ConsumerStatefulWidget {
     this.showModelHeader = true,
     this.showActionBar = true,
     this.resolveGroupedResponseText,
+    this.answerIds,
     this.versionModelNames = const <String?>[],
     this.versionModelIconUrls = const <String?>[],
     this.suppressStreamingHaptics = false,
@@ -1648,6 +1659,13 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
                   message: widget.message,
                   versionIndex: _activeVersionIndex,
                 ),
+                // An earlier version keeps no record of what its tools did.
+                if (!showingVersion)
+                  HermesShownLines(
+                    message: widget.message,
+                    answerIds: widget.answerIds,
+                    onOpen: (address) => _handleMarkdownLinkTap(address, ''),
+                  ),
 
                 // Display error banner if message or active version has an error
                 if (_getActiveError() != null) ...[
@@ -1725,6 +1743,9 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
                 footer: footer,
                 hasFollowUps: hasFollowUps,
                 activeFollowUps: followUps.offered,
+                question: shouldBuildActionFooter && !holdsSuggestions
+                    ? _questionToAnswer()
+                    : null,
               ),
             ),
         ],
@@ -1746,6 +1767,7 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
     required Widget? footer,
     required bool hasFollowUps,
     required List<String> activeFollowUps,
+    required HermesLineQuestion? question,
   }) {
     if (_showActionRowNow) {
       final children = <Widget>[];
@@ -1760,6 +1782,16 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
         // already leave air; a wider gap detached the suggestions.
         children.add(const SizedBox(height: Spacing.xs));
         children.add(_buildFollowUpSuggestions(activeFollowUps));
+      }
+      if (question != null) {
+        children.add(const SizedBox(height: Spacing.xs));
+        children.add(
+          HermesAnswerButtons(
+            key: ValueKey('answers|${_markdownStateScopeId()}'),
+            question: question,
+            onAnswer: _handleFollowUpTap,
+          ),
+        );
       }
       if (footer != null && !hasFollowUps) {
         // The block's gap under the row, which suggestions replace with
@@ -1989,6 +2021,20 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
     return '${firstShownId(ref, widget.message.id)}|current';
   }
 
+  /// What the answer asks that its buttons can answer. An earlier version's
+  /// question isn't the one Hermes waits with.
+  HermesLineQuestion? _questionToAnswer() => _activeVersionIndex >= 0
+      ? null
+      : hermesQuestionToAnswer(
+          widget.message.content as String? ?? '',
+          chatId: ref.read(activeConversationProvider)?.id,
+          model: widget.message.model as String?,
+          isLast: widget.showFollowUps,
+          finished: _responseCompleted,
+          readOnly: widget.readOnly,
+          waiting: () => ref.watch(activeChatHasWaitingMessageProvider),
+        );
+
   String _followUpStateScopeId() => 'follow-ups|${_markdownStateScopeId()}';
 
   List<Map<String, dynamic>>? _resolveActiveEmbeds() {
@@ -1997,7 +2043,10 @@ class _AssistantMessageWidgetState extends ConsumerState<AssistantMessageWidget>
             _activeVersionIndex < widget.message.versions.length
         ? widget.message.versions[_activeVersionIndex].embeds
         : widget.message.embeds;
-    final embeds = normalizeEmbedList(rawEmbeds);
+    final embeds = [
+      for (final embed in normalizeEmbedList(rawEmbeds))
+        if (!isPluginDrawingPage(embed)) embed,
+    ];
     if (embeds.isEmpty) {
       return null;
     }

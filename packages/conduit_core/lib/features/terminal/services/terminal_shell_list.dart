@@ -50,9 +50,10 @@ Future<List<TerminalListedShell>> listTerminalShells(
 }) async {
   final database = read(appDatabaseProvider);
   final client = read(syncApiClientProvider);
+  final page = terminalRequestSessionId(server, terminalPageScopeId);
 
   Future<(TerminalShellOrigin, String?)> originOf(String id) async {
-    if (id.isEmpty || id == terminalProxySessionId(terminalPageScopeId)) {
+    if (id.isEmpty || id == page) {
       return (TerminalShellOrigin.noChat, null);
     }
     if (id.startsWith('channel:') ||
@@ -65,6 +66,13 @@ Future<List<TerminalListedShell>> listTerminalShells(
     }
     try {
       final row = await database?.chatsDao.getChat(id);
+      if (server.isDirect) {
+        // Open WebUI stands not in between: a gone chat's shell can be joined.
+        return (
+          TerminalShellOrigin.chat,
+          row == null || row.deleted ? null : row.title,
+        );
+      }
       if (row != null) {
         return row.deleted
             ? (TerminalShellOrigin.deletedChat, null)

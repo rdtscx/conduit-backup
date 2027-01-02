@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:conduit/features/chat/services/voice_input_service.dart';
 import 'package:conduit/features/notes/utils/note_editor_address.dart';
 import 'package:conduit/features/notes/utils/note_from_chat.dart';
 import 'package:conduit/features/notes/views/note_editor_page.dart';
+import 'package:conduit/features/notes/widgets/note_file_attachment.dart';
 import 'package:conduit/features/notes/widgets/note_floating_actions.dart';
 import 'package:conduit/features/workspace/models/workspace_capabilities.dart';
 import 'package:conduit/features/workspace/providers/workspace_capabilities_provider.dart';
@@ -11,6 +13,8 @@ import 'package:conduit/l10n/conduit_localizations.dart';
 import 'package:conduit/shared/services/navigation_service.dart';
 import 'package:conduit/shared/theme/app_theme.dart';
 import 'package:conduit/shared/theme/tweakcn_themes.dart';
+import 'package:conduit/shared/widgets/legacy_design_compatibility.dart';
+import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/daos/sync_meta_dao.dart';
 import 'package:conduit_core/database/database_provider.dart';
@@ -30,6 +34,8 @@ import 'package:conduit_core/services/settings_service.dart';
 import 'package:conduit_core/services/worker_manager.dart';
 import 'package:conduit_core/sync/chat_locks.dart';
 import 'package:conduit_core/sync/sync_engine.dart';
+import 'package:cupertino_native_better/cupertino_native_better.dart'
+    show CNToolbar, CNToolbarButton, CNToolbarMenu;
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -40,6 +46,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../support/attached_router.dart';
+import '../../../support/native_platform_views.dart';
 
 const _tides = '0b6f2c1e-6a53-4f0e-8f55-3c1f6f1f7f10';
 
@@ -82,20 +89,29 @@ class _Notes extends ApiService {
         workerManager: WorkerManager(),
       );
 
+  String title = 'Tide times';
   String text = 'High at six';
   int updatedAt = 1713786305000000000;
   bool writeAccess = true;
   DioException? fails;
 
+  /// Its files, as a server before 0.12.5 lists them.
+  List<Map<String, dynamic>>? files;
+
   /// While set, its answer is on the way.
   Completer<void>? held;
+
+  /// What the model was asked to enhance.
+  final enhances = <String>[];
 
   /// What the model writes, once it has.
   Completer<String>? written;
 
   @override
-  Future<String?> enhanceNoteContent(String content, {required String modelId}) =>
-      written!.future;
+  Future<String?> enhanceNoteContent(String content, {required String modelId}) {
+    enhances.add(content);
+    return written!.future;
+  }
 
   @override
   Future<String?> generateNoteTitle(String content, {required String modelId}) =>
@@ -108,10 +124,11 @@ class _Notes extends ApiService {
     return {
       'id': id,
       'user_id': writeAccess ? 'ada' : 'bo',
-      'title': 'Tide times',
+      'title': title,
       'write_access': writeAccess,
       'data': {
         'content': {'md': text, 'html': '', 'json': null},
+        'files': ?files,
       },
       'meta': <String, dynamic>{},
       'access_grants': <Map<String, dynamic>>[],
@@ -119,6 +136,43 @@ class _Notes extends ApiService {
       'updated_at': updatedAt,
     };
   }
+}
+
+/// Dictation that hands over its last words as it stops.
+class _Voice extends VoiceInputService {
+  StreamController<String>? run;
+
+  /// While set, its last words are on the way.
+  Completer<void>? ending;
+
+  @override
+  bool get isSupportedPlatform => true;
+
+  @override
+  Stream<String> get textStream => run?.stream ?? const Stream<String>.empty();
+
+  @override
+  Future<bool> initialize({bool forceLocalStt = false}) async => true;
+
+  @override
+  Future<Stream<String>> beginListening({
+    bool iosAudioSessionManagedExternally = false,
+    bool nativeAccumulateResults = true,
+    bool holdServerRecorderForResponseWait = false,
+    VoiceInputRecording? recording,
+  }) async => (run = StreamController<String>.broadcast()).stream;
+
+  @override
+  Future<void> stopListening() async {
+    final current = run;
+    run = null;
+    await ending?.future;
+    current?.add('and the last words');
+    await current?.close();
+  }
+
+  @override
+  Future<void> dispose() async {}
 }
 
 DioException _failure({int? status, Object? body}) {
@@ -137,12 +191,17 @@ DioException _failure({int? status, Object? body}) {
 void main() {
   late AppDatabase db;
   late _Notes api;
+  late _Voice voice;
   late ProviderContainer container;
+  late ValueNotifier<bool> inView;
 
   setUp(() {
+    inView = ValueNotifier(true);
+    addTearDown(inView.dispose);
     db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
     api = _Notes();
+    voice = _Voice();
     addTearDown(api.dispose);
     container = ProviderContainer(
       retry: retryUnlessTailscaleRefused,
@@ -166,6 +225,7 @@ void main() {
           (ref) async => WorkspaceCapabilities.all,
         ),
         syncEngineProvider.overrideWith(_QuietSyncEngine.new),
+        accountVoiceInputServiceProvider.overrideWithValue(voice),
         selectedModelProvider.overrideWithValue(
           const Model(id: 'gull', name: 'Gull'),
         ),
@@ -207,11 +267,17 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(
-          theme: AppTheme.light(TweakcnThemes.t3Chat),
-          localizationsDelegates: conduitLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          routerConfig: router,
+        child: ValueListenableBuilder(
+          valueListenable: inView,
+          builder: (_, inView, child) =>
+              TickerMode(enabled: inView, child: child!),
+          child: MaterialApp.router(
+            theme: AppTheme.light(TweakcnThemes.t3Chat),
+            localizationsDelegates: conduitLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            routerConfig: router,
+            builder: (_, child) => LegacyDesignCompatibility(child: child!),
+          ),
         ),
       ),
     );
@@ -551,6 +617,387 @@ void main() {
         await tester.pump(const Duration(seconds: 10));
       });
     }
+
+    group('while a model is at work on it,', () {
+      NoteFloatingActions actions(WidgetTester tester) => tester.widget(
+        find.byType(NoteFloatingActions),
+      );
+
+      Future<void> enhance(WidgetTester tester) async {
+        api.written = Completer<String>();
+        actions(tester).onEnhance();
+        await tester.pump();
+      }
+
+      Future<void> writes(WidgetTester tester, String words) async {
+        api.written!.complete(words);
+        await settle(tester);
+      }
+
+      Future<void> end(WidgetTester tester) async {
+        await close(tester);
+        await tester.pump(const Duration(seconds: 40));
+      }
+
+      Future<String> stored() async => Note.fromJson(
+        noteRowToServer((await db.notesDao.getNote(_tides))!),
+      ).markdownContent;
+
+      testWidgets('its text is locked, without the keyboard', (tester) async {
+        final l10n = await open(tester);
+        await enhance(tester);
+        expect(readOnly(tester), isTrue);
+        await tester.tap(find.byType(FleatherEditor));
+        await settle(tester);
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(find.bySemanticsLabel(l10n.stopGenerating), findsOneWidget);
+        await writes(tester, 'High at noon');
+        expect(readOnly(tester), isFalse);
+        expect(tester.testTextInput.isVisible, isFalse);
+        await tester.tap(find.byType(FleatherEditor));
+        await settle(tester);
+        expect(tester.testTextInput.isVisible, isTrue);
+        await end(tester);
+      });
+
+      testWidgets('it takes the answer, just written in or not', (
+        tester,
+      ) async {
+        final l10n = await open(tester);
+        type(tester, 11, ' sharp');
+        await enhance(tester);
+        await tester.pump(const Duration(seconds: 1));
+        await settle(tester);
+
+        await writes(tester, 'High at noon');
+        expect(shown(tester), 'High at noon');
+        expect(find.text(l10n.noteEnhanced), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        await settle(tester);
+        expect(await stored(), 'High at noon');
+        expect(await copies(), isEmpty);
+        await end(tester);
+      });
+
+      testWidgets('words that get into it stay', (tester) async {
+        final l10n = await open(tester);
+        await enhance(tester);
+        type(tester, 11, ' sharp');
+        await tester.pump(const Duration(seconds: 1));
+        await settle(tester);
+        await writes(tester, 'High at noon');
+        expect(shown(tester), 'High at six sharp');
+        expect(find.text(l10n.failedToEnhanceNote), findsOneWidget);
+        expect(readOnly(tester), isFalse);
+        expect(await stored(), 'High at six sharp');
+        await end(tester);
+      });
+
+      testWidgets('somebody else\'s words stay, and show after it', (
+        tester,
+      ) async {
+        final l10n = await openStored(tester);
+        await enhance(tester);
+        api
+          ..text = 'High at six, bring rope'
+          ..updatedAt += 60000000000;
+        await answer(tester);
+        expect(shown(tester), 'High at six');
+        await writes(tester, 'High at noon');
+        expect(shown(tester), 'High at six, bring rope');
+        expect(find.text(l10n.failedToEnhanceNote), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        await settle(tester);
+        expect(await stored(), 'High at six, bring rope');
+        expect(await copies(), isEmpty);
+        await end(tester);
+      });
+
+      testWidgets('a title changed elsewhere stays', (tester) async {
+        await openStored(tester);
+        api.written = Completer<String>();
+        actions(tester).onGenerateTitle();
+        await tester.pump();
+        api
+          ..title = 'Spring tides'
+          ..updatedAt += 60000000000;
+        await answer(tester);
+        await writes(tester, 'Neap tides');
+        await tester.pump(const Duration(seconds: 1));
+        await settle(tester);
+        expect(find.text('Neap tides'), findsNothing);
+        expect((await db.notesDao.getNote(_tides))!.title, 'Spring tides');
+        await end(tester);
+      });
+
+      void showsNativeBar() {
+        stubNativePlatformViews();
+        PlatformUiCapabilities.debugPlatformOverride = TargetPlatform.iOS;
+        PlatformUiCapabilities.debugIOSMajorVersionOverride = 26;
+        PlatformUiCapabilities.debugNativeIOS26Override = true;
+        addTearDown(PlatformUiCapabilities.resetDebugOverrides);
+      }
+
+      T item<T>(WidgetTester tester, String id) => tester
+              .widget<CNToolbar>(find.byType(CNToolbar))
+              .items
+              .singleWhere((item) => item.id == id)
+          as T;
+
+      testWidgets('iOS 26\'s bar offers Stop, and dictation has ended', (
+        tester,
+      ) async {
+        showsNativeBar();
+        final l10n = await open(tester);
+        item<CNToolbarMenu>(tester, 'voice').onSelected!([0]);
+        await settle(tester);
+        expect(voice.run, isNotNull);
+        api.written = Completer<String>();
+        item<CNToolbarMenu>(tester, 'enhance').onSelected!([0]);
+        await settle(tester);
+        expect(voice.run, isNull);
+        expect(api.enhances.single, contains('and the last words'));
+        expect(readOnly(tester), isTrue);
+        expect(item<CNToolbarMenu>(tester, 'voice').enabled, isFalse);
+
+        final stop = item<CNToolbarButton>(tester, 'enhance');
+        expect(stop.label, l10n.stopGenerating);
+        stop.onPressed!();
+        await settle(tester);
+        expect(readOnly(tester), isFalse);
+        expect(item<CNToolbarMenu>(tester, 'enhance').label, l10n.enhanceWithAI);
+        expect(item<CNToolbarMenu>(tester, 'voice').enabled, isTrue);
+        await end(tester);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+      testWidgets('iOS 26\'s bar keeps Stop when the right to edit goes', (
+        tester,
+      ) async {
+        showsNativeBar();
+        final l10n = await openStored(tester);
+        api.written = Completer<String>();
+        item<CNToolbarMenu>(tester, 'enhance').onSelected!([0]);
+        await settle(tester);
+        api.writeAccess = false;
+        await answer(tester);
+        final ids = [
+          for (final item in tester.widget<CNToolbar>(find.byType(CNToolbar)).items)
+            item.id,
+        ];
+        expect(ids, contains('enhance'));
+        expect(ids, isNot(contains('voice')));
+        final stop = item<CNToolbarButton>(tester, 'enhance');
+        expect(stop.label, l10n.stopGenerating);
+        stop.onPressed!();
+        await settle(tester);
+        expect(
+          tester
+              .widget<CNToolbar>(find.byType(CNToolbar))
+              .items
+              .where((item) => item.id == 'enhance'),
+          isEmpty,
+        );
+        await end(tester);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+      testWidgets('Stop stays when the right to edit goes', (tester) async {
+        final l10n = await openStored(tester);
+        await enhance(tester);
+        api.writeAccess = false;
+        await answer(tester);
+        final stop = find.bySemanticsLabel(l10n.stopGenerating);
+        expect(stop, findsOneWidget);
+        await tester.tap(stop);
+        await settle(tester);
+        expect(find.byType(NoteFloatingActions), findsNothing);
+        expect(readOnly(tester), isTrue);
+        await writes(tester, 'High at noon');
+        expect(shown(tester), 'High at six');
+        expect(find.text(l10n.failedToEnhanceNote), findsNothing);
+        await end(tester);
+      });
+
+      testWidgets('its files can\'t be taken out', (tester) async {
+        api.text = 'High at six\n\n[tide.wav](/api/v1/files/f1/content)';
+        final l10n = await open(tester);
+        final remove = find.byIcon(Icons.cancel_rounded);
+        expect(remove, findsOneWidget);
+        await enhance(tester);
+        expect(remove, findsNothing);
+        await tester.tap(find.bySemanticsLabel(l10n.stopGenerating));
+        await settle(tester);
+        expect(remove, findsOneWidget);
+        await end(tester);
+      });
+
+      testWidgets('its listed files can\'t be taken out, nor where it can only be '
+          'viewed', (tester) async {
+        api.files = [
+          {'type': 'file', 'id': 'f1', 'name': 'tide.pdf', 'url': 'f1'},
+        ];
+        final l10n = await open(tester);
+        final listed = find.byType(NoteFileAttachment);
+        final remove = find.descendant(
+          of: listed,
+          matching: find.byIcon(Icons.cancel_rounded),
+        );
+        expect(listed, findsOneWidget);
+        expect(remove, findsOneWidget);
+        await enhance(tester);
+        expect(remove, findsNothing);
+        await tester.tap(find.bySemanticsLabel(l10n.stopGenerating));
+        await settle(tester);
+        expect(remove, findsOneWidget);
+        await close(tester);
+
+        api
+          ..writeAccess = false
+          ..updatedAt += 60000000000;
+        await open(tester);
+        expect(listed, findsOneWidget);
+        expect(remove, findsNothing);
+        await end(tester);
+      });
+
+      testWidgets('what was written just before stays until it has rested, '
+          'also after Stop', (tester) async {
+        final l10n = await openStored(tester);
+        type(tester, 11, ' sharp');
+        await tester.pump(const Duration(seconds: 1));
+        await settle(tester);
+        await enhance(tester);
+        api
+          ..text = 'High at seven'
+          ..updatedAt += 60000000000;
+        await answer(tester);
+        await tester.tap(find.bySemanticsLabel(l10n.stopGenerating));
+        await settle(tester);
+        expect(shown(tester), 'High at six sharp');
+        await tester.pump(kNoteRest);
+        await settle(tester);
+        expect(shown(tester), 'High at seven');
+        await end(tester);
+      });
+
+      testWidgets('another text shows with Stop, also where it was due while a '
+          'file was still being taken out', (tester) async {
+        api.files = [
+          {'type': 'file', 'id': 'f1', 'name': 'tide.pdf', 'url': 'f1'},
+        ];
+        final l10n = await open(tester);
+        final removal = Completer<void>();
+        unawaited(
+          container
+              .read(noteLocksProvider)
+              .runExclusive(_tides, () => removal.future),
+        );
+        tester
+            .widget<NoteFileAttachment>(find.byType(NoteFileAttachment))
+            .onDelete!();
+        await settle(tester);
+        await tester.tap(find.text(l10n.delete));
+        await settle(tester);
+        await enhance(tester);
+        api
+          ..text = 'High at seven'
+          ..updatedAt += 60000000000;
+        await db.notesDao.mergeServerNote(
+          serverRaw: await api.getNoteById(_tides),
+          readerId: 'ada',
+        );
+        await settle(tester);
+        await tester.pump(kNoteRest);
+        await settle(tester);
+
+        // The device can't store that the file goes.
+        await db.customStatement(
+          'CREATE TRIGGER full BEFORE UPDATE ON notes '
+          "BEGIN SELECT RAISE(ABORT, 'full'); END",
+        );
+        removal.complete();
+        await settle(tester);
+        await db.customStatement('DROP TRIGGER full');
+        expect(shown(tester), 'High at six');
+        // What says so lies over Stop.
+        actions(tester).onStopEnhancing();
+        await settle(tester);
+        expect(shown(tester), 'High at seven');
+        await end(tester);
+      });
+
+      for (final title in [false, true]) {
+        testWidgets('closing it drops the ${title ? 'title' : 'text'}', (
+          tester,
+        ) async {
+          await open(tester);
+          api.written = Completer<String>();
+          final asks = actions(tester);
+          (title ? asks.onGenerateTitle : asks.onEnhance)();
+          await tester.pump();
+          await close(tester);
+          await writes(tester, 'High at noon');
+          final row = (await db.notesDao.getNote(_tides))!;
+          expect(row.title, 'Tide times');
+          expect(await stored(), 'High at six');
+          await end(tester);
+        });
+      }
+
+      for (final (what, happens) in [
+        ('left', () => inView.value = false),
+        (
+          'of another session',
+          () => container.invalidate(openWebUiAuthSessionEpochProvider),
+        ),
+      ]) {
+        testWidgets('no model is asked about a note $what while dictation ends', (
+          tester,
+        ) async {
+          showsNativeBar();
+          await open(tester);
+          item<CNToolbarMenu>(tester, 'voice').onSelected!([0]);
+          await settle(tester);
+          expect(voice.run, isNotNull);
+          final ending = voice.ending = Completer<void>();
+          api.written = Completer<String>()..complete('High at noon');
+          item<CNToolbarMenu>(tester, 'enhance').onSelected!([0]);
+          await tester.pump();
+          happens();
+          await settle(tester);
+          inView.value = true;
+          await settle(tester);
+          ending.complete();
+          await settle(tester);
+          expect(api.enhances, isEmpty);
+          expect(shown(tester), contains('High at six'));
+          expect(shown(tester), isNot(contains('High at noon')));
+          await end(tester);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+      }
+
+      for (final leaves in [false, true]) {
+        testWidgets('${leaves ? 'leaving it' : 'Stop'} frees the text, and no '
+            'answer comes later', (tester) async {
+          final l10n = await open(tester);
+          await enhance(tester);
+          if (leaves) {
+            inView.value = false;
+          } else {
+            await tester.tap(find.bySemanticsLabel(l10n.stopGenerating));
+          }
+          await settle(tester);
+          inView.value = true;
+          await settle(tester);
+          expect(readOnly(tester), isFalse);
+          expect(find.bySemanticsLabel(l10n.stopGenerating), findsNothing);
+          await writes(tester, 'High at noon');
+          expect(shown(tester), 'High at six');
+          expect(find.text(l10n.noteEnhanced), findsNothing);
+          expect(find.text(l10n.failedToEnhanceNote), findsNothing);
+          await end(tester);
+        });
+      }
+    });
 
     testWidgets('and says that it is gone also where the list of notes can\'t be '
         'read, and deletes nothing', (tester) async {

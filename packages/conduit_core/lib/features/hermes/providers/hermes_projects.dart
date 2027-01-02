@@ -6,7 +6,7 @@ const Duration _projectsGap = Duration(seconds: 10);
 /// How long after a tree that could not be read.
 const Duration _projectsGapAfterFailure = Duration(minutes: 1);
 
-/// A list asked for again after this long is one that somebody comes back to.
+/// The projects change places no more often than this.
 const Duration _orderLasts = Duration(minutes: 1);
 
 /// The names of a connection's projects go with it, and with its sign-in.
@@ -72,7 +72,8 @@ class HermesProjects extends Notifier<HermesProjectsState> {
 
   /// The projects as they were last shown, one below the other.
   var _order = <String>[];
-  DateTime? _arrangedAt;
+  DateTime? _orderedAt;
+  Timer? _reorder;
 
   @override
   HermesProjectsState build() {
@@ -87,9 +88,12 @@ class HermesProjects extends Notifier<HermesProjectsState> {
     _reading = _failed = false;
     _askedAt = null;
     _order = [];
+    _orderedAt = null;
     ref.onDispose(() {
       _next?.cancel();
       _next = null;
+      _reorder?.cancel();
+      _reorder = null;
       _service = null;
     });
     if (_wasOn && !on) {
@@ -257,17 +261,19 @@ class HermesProjects extends Notifier<HermesProjectsState> {
   /// project of the newest chat on top, those in none last. Null where the list is
   /// not grouped. Chats with no known place yet are [unplaced], for above them.
   ///
-  /// The projects stay in the order they were first put in, and a new one comes in
-  /// where its newest chat puts it, until nobody has asked for [_orderLasts].
+  /// The projects stay in that order for [_orderLasts], and a new one comes in where
+  /// its newest chat puts it. Then whoever shows them is told, if they belong in
+  /// another.
   ({List<HermesSessionSummary> unplaced, List<HermesProjectGroup> groups})?
   arrange(List<HermesSessionSummary> rows) {
     final places = state.places;
     if (places == null) return null;
     final now = clock.now();
-    if (_arrangedAt case final at? when now.difference(at) >= _orderLasts) {
+    final ordered = _orderedAt;
+    if (ordered == null || now.difference(ordered) >= _orderLasts) {
       _order = [];
+      _orderedAt = now;
     }
-    _arrangedAt = now;
     final unplaced = <HermesSessionSummary>[];
     final inNone = <HermesSessionSummary>[];
     final byProject = <String, HermesProjectGroup>{};
@@ -295,6 +301,13 @@ class HermesProjects extends Notifier<HermesProjectsState> {
       }
     }
     _order = order;
+    _reorder?.cancel();
+    _reorder = const ListEquality<String>().equals(order, [...byProject.keys])
+        ? null
+        : Timer(
+            _orderLasts - now.difference(_orderedAt!),
+            ref.notifyListeners,
+          );
     return (
       unplaced: unplaced,
       groups: [
@@ -303,4 +316,80 @@ class HermesProjects extends Notifier<HermesProjectsState> {
       ],
     );
   }
+}
+
+/// The chat on screen, as opened this time, and the project that the list has it in, by
+/// id; null while it has none there.
+typedef _OpenChatPlace = ({int visit, String chat, String project});
+
+final _openChatPlaceProvider = Provider<_OpenChatPlace?>((ref) {
+  final places = ref.watch(hermesProjectsProvider).places;
+  final open = ref.watch(activeConversationProvider.select((chat) => chat?.id));
+  if (places == null ||
+      open == null ||
+      !open.startsWith(kHermesSessionConversationIdPrefix)) {
+    return null;
+  }
+  final chat = open.substring(kHermesSessionConversationIdPrefix.length);
+  final listed = ref.watch(
+    hermesSessionsProvider.select(
+      (rows) => rows.value?.any((row) => row.id == chat && !row.pinned),
+    ),
+  );
+  return listed != true || !places.containsKey(chat)
+      ? null
+      : (
+          visit: ref.watch(openChatVisitProvider),
+          chat: chat,
+          project: places[chat]?.id ?? '',
+        );
+});
+
+/// The projects closed in the list of the connection in use, by id; '' for the chats
+/// in none.
+final hermesClosedProjectsProvider =
+    NotifierProvider<HermesClosedProjects, Set<String>>(
+      HermesClosedProjects.new,
+    );
+
+/// The one that the chat on screen is in opens as that is known: once each time that the
+/// chat is opened, so that it can be closed over it.
+class HermesClosedProjects extends Notifier<Set<String>> {
+  _OpenChatPlace? _openedFor;
+
+  @override
+  Set<String> build() {
+    final service = ref.watch(hermesApiServiceProvider);
+    final on = ref.watch(
+      appSettingsProvider.select((s) => s.hermesGroupByProject),
+    );
+    final place = ref.watch(_openChatPlaceProvider);
+    if (service == null || !on) return const {};
+    final closed = HermesProjectPlacesStore.closed(
+      hermesSetAsideScope(service.config),
+    );
+    if (place == null || place == _openedFor) return closed;
+    _openedFor = place;
+    if (!closed.contains(place.project)) return closed;
+    final others = {...closed}..remove(place.project);
+    _keep(service, others);
+    return others;
+  }
+
+  void toggle(HermesProject? project) {
+    final service = ref.read(hermesApiServiceProvider);
+    if (service == null) return;
+    final id = project?.id ?? '';
+    state = state.contains(id) ? ({...state}..remove(id)) : {...state, id};
+    _keep(service, state);
+  }
+
+  void _keep(HermesBackendService service, Set<String> closed) => unawaited(
+    _kept(
+      () => HermesProjectPlacesStore.keepClosed(
+        hermesSetAsideScope(service.config),
+        closed,
+      ),
+    ),
+  );
 }

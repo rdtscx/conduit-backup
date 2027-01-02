@@ -1264,7 +1264,6 @@
   "desktopAccountUnknownOutcome": "账户更改已完成，但此版本的 Conduit 无法判断结果。请查看账户列表。",
   "desktopAdd": "添加",
   "desktopAllModels": "所有模型",
-  "desktopAnswering": "正在发送您的回答…",
   "desktopApprovalFailed": "您的回答未送达。请重试。",
   "desktopApprovalUnsupportedBody": "暂时无法在此回应此请求。请在手机上的 Conduit 或网页版 Open WebUI 中回应，或将其关闭。",
   "desktopApprovalUnsupportedTitle": "请在其他设备上回应",
@@ -2084,6 +2083,7 @@
   "desktopTagsOther": "其他标签",
   "desktopSharedChatsSection": "已共享的聊天",
   "desktopSharedChatsNone": "你没有已共享的聊天。",
+  "desktopEmojiPanel": "表情与符号",
   "desktopStatusEmoji": "表情",
   "desktopStatusMessage": "消息",
   "desktopStatusPlaceholder": "在想什么？",
@@ -2761,5 +2761,7 @@
   "desktopArtifactDeleteMessage": "它会对所有共享对象一并删除，其中保存的全部内容也会删除。此操作无法撤销。",
   "desktopArtifactNotDeleted": "工件未被删除。",
   "desktopArtifactDeleteOffline": "无法连接你的服务器，工件可能未被删除。",
-  "desktopArtifactOpen": "打开"
+  "desktopArtifactOpen": "打开",
+  "desktopHoldToTalkKey": "你也可以按住 {keys}。",
+  "desktopCallHoldToTalk": "按住麦克风或 {keys} 说话"
 }

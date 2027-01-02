@@ -880,6 +880,8 @@ pub fn toggle_hidden(pane: &mut WorkspacePane, id: String, cx: &mut Context<Work
             let _ = this.update(cx, |p, cx| {
                 let l = cx.l10n().clone();
                 match result {
+                    // Another account's workspace by now.
+                    _ if super::active_account(p.stores(), cx) != account => {}
                     Ok(_) => p.load(WorkspaceSection::Models, false, cx),
                     Err(e) => {
                         log::warn!("hide model: {e}");
@@ -1254,7 +1256,7 @@ impl Render for ModelEditor {
             );
         }
         basics.push(forms::form_row(l.workspace_model_base_model(), base, cx).into_any_element());
-        basics.extend(self.base_unread_row(&l, cx));
+        basics.extend(self.options_unread_row("model-base-retry", cx));
         if let Some(e) = base_error {
             basics.push(
                 forms::part_error("model-base-error", e, attempt, cx)
@@ -1526,10 +1528,10 @@ impl Render for ModelEditor {
                             .then(|| l.desktop_workspace_model_params_hint().into()),
                         cx,
                     )
-                    .children(
-                        params_error
-                            .map(|e| forms::part_error("model-params-error", e, attempt, cx)),
-                    )
+                    .children(params_error.map(|e| {
+                        let name = l.workspace_model_advanced_params();
+                        forms::part_error_named("model-params-error", &name, e, attempt, cx)
+                    }))
                     .into_any_element(),
                     forms::field(
                         l.workspace_model_stop_sequences(),
@@ -1566,10 +1568,10 @@ impl Render for ModelEditor {
                             .then(|| l.desktop_workspace_model_builtin_tools_hint().into()),
                         cx,
                     )
-                    .children(
-                        builtin_error
-                            .map(|e| forms::part_error("model-builtin-error", e, attempt, cx)),
-                    )
+                    .children(builtin_error.map(|e| {
+                        let name = l.desktop_workspace_model_builtin_tools();
+                        forms::part_error_named("model-builtin-error", &name, e, attempt, cx)
+                    }))
                     .into_any_element(),
                 ],
                 None,
@@ -1708,6 +1710,39 @@ mod tests {
             write_access: true,
             owner_name: None,
             updated_at_ms: None,
+        }
+    }
+
+    /// Two of a model's fields take JSON: what is wrong with one is heard with its name.
+    #[gpui_kit::test]
+    fn invalid_json_is_heard_with_its_fields_name(cx: &mut gpui_kit::TestAppContext) {
+        use crate::views::sheet::bench::{bench, drawn};
+        use conduit_components::announce::AnnouncementLog;
+        let l = L10n::new("en");
+        for (field, name) in [
+            ("params", l.workspace_model_advanced_params()),
+            ("builtin_tools", l.desktop_workspace_model_builtin_tools()),
+        ] {
+            let (daemon, stores, vcx) = bench(cx);
+            daemon.returns::<methods::WorkspaceGet>(detail("Trail Guide", ""));
+            let access = crate::views::workspace::editor::bench::manage();
+            let (editor, page) = vcx.add_window_view(|window, cx| {
+                AnnouncementLog::install(cx);
+                let (id, none) = (Some("trail-guide".to_string()), WeakEntity::new_invalid());
+                ModelEditor::new(stores.clone(), none, id, access, window, cx)
+            });
+            drawn(page);
+            editor.update_in(page, |e, window, cx| {
+                e.set_field(field, "{", window, cx);
+                e.save(window, cx);
+            });
+            drawn(page);
+            let said = page.update(|_, cx| AnnouncementLog::texts(cx));
+            let wanted = format!("{name}, {}", l.desktop_workspace_model_invalid_json());
+            assert!(
+                said.iter().any(|t| t.as_ref() == wanted),
+                "{field}: {said:?}"
+            );
         }
     }
 

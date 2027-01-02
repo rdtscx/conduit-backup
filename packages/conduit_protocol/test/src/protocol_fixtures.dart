@@ -5,6 +5,7 @@ import 'protocol_fixtures_channels.dart';
 import 'protocol_fixtures_chat_files.dart';
 import 'protocol_fixtures_computer.dart';
 import 'protocol_fixtures_diagrams.dart';
+import 'protocol_fixtures_drafts.dart';
 import 'protocol_fixtures_librechat.dart';
 import 'protocol_fixtures_ollama.dart';
 import 'protocol_fixtures_messages.dart';
@@ -21,13 +22,9 @@ export 'protocol_decoders.dart';
 /// DTO, and the handshake's goldens should change only with the handshake.
 const String _protocolVersion = 'wire-0123456789ab';
 
-/// The canonical sample of every DTO that crosses the wire.
-///
-/// One map, consumed by three things: the golden encode/decode test, the
-/// compiled-to-JS variant of that same test, and (later) the daemon and UI
-/// integration fakes. Adding a DTO without adding it here is what "schema
-/// drift" looks like in practice, so [protocolFixtures] is asserted to be
-/// exhaustive in the golden test.
+/// The canonical sample of every DTO that crosses the wire, for the golden test, the
+/// same test compiled to JS, and the fakes of the daemon and the UIs. The golden test
+/// asserts that none is missing: one added without a sample here is schema drift.
 final Map<String, Object> protocolFixtures = <String, Object>{
   'handshakeRequest': const HandshakeRequest(
     protocolVersion: _protocolVersion,
@@ -149,6 +146,18 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     },
     timeoutMs: 120000,
   ),
+  'uiRequestUnconfirmed': const UiRequest(
+    requestId: 'req_11',
+    kind: UiRequestKind.hermesDecision,
+    messageCode: 'hermes.approval',
+    messageArgs: <String, String>{'summary': 'Clean the build folder'},
+    detail: <String, dynamic>{
+      'choices': <String>['once'],
+      UiRequestDetail.unconfirmed: UiRequestDetail.again,
+      UiRequestDetail.given: 'once',
+    },
+    defaultChoice: 'none',
+  ),
   'uiRequestSelect': const UiRequest(
     requestId: 'req_8',
     kind: UiRequestKind.inputPrompt,
@@ -186,9 +195,8 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     sizeBytes: 148213,
   ),
 
-  // Nested inside handshakeResponse, so it is encoded there -- but its own
-  // `fromJson` had never been exercised until the missing-fixture check in
-  // protocol_golden_test.dart went looking.
+  // Nested inside handshakeResponse, so it is encoded there; this exercises
+  // its own `fromJson`, too.
   'daemonPaths': const DaemonPaths(
     userData: '/home/u/.config/Conduit',
     database: '/home/u/.config/Conduit/db',
@@ -197,9 +205,8 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     staging: '/home/u/.config/Conduit/staging',
   ),
 
-  // servers.* and auth.*. Two variants of ServerSummary on purpose:
-  // the redacted-secrets shape is the one that carries the security claim, so
-  // it is golden-checked rather than trusted.
+  // servers.* and auth.*. Two variants of ServerSummary on purpose: the one
+  // with redacted secrets carries the security claim, so it is golden-checked.
   'serverSummaryMinimal': const ServerSummary(
     id: '7c1f0b2a-5e3d-4a9c-8b7e-1d2f3a4b5c6d',
     name: 'Home',
@@ -1391,6 +1398,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
         chatKind: TerminalShellChat.saved,
       ),
     ],
+    onlyBegunHere: true,
   ),
   'terminalShellRef': const TerminalShellRef(handle: 'h1', shellId: 's-1'),
   'terminalHandleRef': const TerminalHandleRef(handle: 'h1'),
@@ -2751,6 +2759,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     webSearch: true,
     tools: <ToolSummary>[ToolSummary(id: 'weather', name: 'Weather')],
     mcpTools: <ToolSummary>[ToolSummary(id: 'local_mcp:mcp-1', name: 'Docs')],
+    mcpRestsBeside: <String>['webSearch', 'imageGeneration'],
     filters: <ToolSummary>[
       ToolSummary(id: 'tidy', name: 'Tidy Up', description: 'Fix spacing'),
     ],
@@ -2856,75 +2865,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     label: 'Plain English',
     kind: MentionKind.skill,
   ),
-  'draftRef': const DraftRef(folderId: 'folder-1'),
-  'draftSave': const DraftSave(chatId: 'chat-7c1f0b2a', text: 'Half a thought'),
-  'draftSaveItems': const DraftSave(
-    folderId: 'folder-1',
-    items: <DraftItemDto>[
-      DraftItemDto(
-        file: DraftFileDto(
-          name: 'tides.csv',
-          size: 2048,
-          kept: '5b1c-tides.csv',
-          destination: 'openWebUi',
-          account: 'srv-1',
-          failed: true,
-          error: 'No answer',
-        ),
-      ),
-    ],
-    account: 'srv-1',
-  ),
-  'draft': const Draft(text: 'Half a thought'),
-  'draftItems': const Draft(
-    text: 'Half a thought',
-    items: <DraftItemDto>[
-      DraftItemDto(file: DraftFileDto(name: 'tides.csv', fileId: 'file-2')),
-      DraftItemDto(
-        context: ContextAttachmentDto(
-          id: 'note-1',
-          kind: ContextAttachmentKind.note,
-          name: 'Harbour',
-        ),
-      ),
-    ],
-  ),
-  'draftItemDto': const DraftItemDto(
-    file: DraftFileDto(name: 'tides.csv', kept: '5b1c-tides.csv'),
-  ),
-  'draftFileDto': const DraftFileDto(
-    name: 'tides.csv',
-    size: 2048,
-    fileId: 'file-2',
-    destination: 'openWebUi',
-  ),
-  'keptDraftFile': const KeptDraftFile(name: '5b1c-tides.csv'),
-  'draftUnstored': const Draft(stored: false),
-  'draftReturned': const Draft(
-    text: 'And the ebb?',
-    returned: ['5b1f0a52-7c1e-4f0e-9a53-0d2f6f0c9d11'],
-  ),
-  'draftSaveReturned': const DraftSave(
-    chatId: 'chat-7c1f0b2a',
-    returned: ['5b1f0a52-7c1e-4f0e-9a53-0d2f6f0c9d11'],
-  ),
-  'draftModel': const Draft(
-    text: 'Half a thought',
-    model: DraftModelDto(
-      id: 'hermes:agent:default',
-      name: 'Harbour',
-      state: 'offered',
-    ),
-  ),
-  'draftModelDto': const DraftModelDto(id: ''),
-  'draftSaveModel': const DraftSave(
-    text: 'Half a thought',
-    model: 'hermes:agent:default',
-  ),
-  'composerInsertText': const ComposerInsertText(
-    chatId: 'chat-7c1f0b2a',
-    text: 'Summarise the packing list',
-  ),
+  ...draftFixtures,
   ...queueFixtures,
   'syncState': const SyncState(running: true, progress: 0.4, online: false),
   'chatsChanged': const ChatsChanged(chatId: 'chat-7c1f0b2a'),
@@ -3577,6 +3518,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     sttLanguageCode: 'de',
     voiceSilenceDuration: 1500,
     voiceBargeInEnabled: true,
+    voiceHoldToTalk: true,
     voiceAutoSendFinal: true,
     ttsEngine: 'server',
     ttsVoice: 'com.apple.voice.compact.en-US.Samantha',
@@ -4427,6 +4369,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     notReached: <String>['user'],
   ),
   'modelListFeatured': const ModelList(
+    defaultUnread: true,
     models: <ModelSummary>[
       ModelSummary(id: 'fake-model', name: 'Kestrel 8B', pinned: true),
     ],
@@ -4545,6 +4488,7 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   ),
   'answerFooterActionDto': _copyAction,
   'answerPresentationDto': _answer,
+  'answerQuestionDto': _question,
   'chatMessageCompared': const ChatMessageDto(
     id: 'msg-a1',
     answer: _answer,
@@ -5449,6 +5393,18 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     startedAtMs: 1767225600000,
     standardReason: CallStandardReason.standardChosen,
   ),
+  'callStateHeld': const CallState(
+    phase: CallPhase.listening,
+    call: 2,
+    mode: CallMode.standard,
+    chatId: 'chat-harbour',
+    transcript: 'When does the tide',
+    holdToTalk: true,
+    held: true,
+    notice: CallNotice.nothingHeard,
+    noticeCount: 1,
+  ),
+  'callEndTalking': const CallEndTalking(end: CallHoldEnd.discard),
   'callStateAnsweredByVoice': const CallState(
     phase: CallPhase.listening,
     call: 4,
@@ -5509,6 +5465,12 @@ final Map<String, Object> protocolFixtures = <String, Object>{
     listen: 2,
     continuous: true,
     modelId: 'fake-model',
+  ),
+  'callCommandListenThrough': const CallCommand(
+    id: 8,
+    kind: CallCommandKind.listenThrough,
+    listen: 4,
+    throughPauses: true,
   ),
   'callCommandAudio': const CallCommand(
     id: 5,
@@ -6226,7 +6188,14 @@ final Map<String, Object> protocolFixtures = <String, Object>{
   'composerOptionsFolderTerminalUnusable': const ComposerOptions(
     folderTerminal: FolderTerminal(name: 'Kiln box'),
   ),
+  'composerOptionsChatTerminal': const ComposerOptions(
+    chatTerminal: ChatTerminal(id: 'buildbox'),
+  ),
+  'composerOptionsChatTerminalNone': const ComposerOptions(
+    chatTerminal: ChatTerminal(),
+  ),
   'folderTerminal': const FolderTerminal(id: 'buildbox', name: 'Build box'),
+  'chatTerminal': const ChatTerminal(id: 'buildbox'),
   'automationSummaryAgent': const AutomationSummary(
     id: 'task-agent',
     name: 'Nightly tidy',
@@ -6309,4 +6278,6 @@ const _answer = AnswerPresentationDto(
   footerActions: [_copyAction],
   inlineActionIds: ['copy'],
   moreActionIds: [],
+  question: _question,
 );
+const _question = AnswerQuestionDto(options: ['High', 'Low'], danger: true);

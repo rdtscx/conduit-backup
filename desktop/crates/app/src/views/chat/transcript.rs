@@ -61,11 +61,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, FollowMode,
     FontWeight, ListAlignment, ListState, PathBuilder, Pixels, Point, Role, SharedString,
-    Subscription, Window, anchored, canvas, deferred, div, list, point, px, size,
+    Subscription, WeakFocusHandle, Window, anchored, canvas, deferred, div, list, point, px, size,
 };
 
 use super::CitationTarget;
-use super::rows::{RowFlags, RowHost, RowView};
+use super::rows::{RowFlags, RowHost, RowView, parts::room_between};
 use super::time_line::{TimeLines, under_its_time};
 use crate::l10n::ActiveL10n as _;
 use crate::stores::chat::{ChatStore, ChatStoreEvent, Role as ChatRole, Row};
@@ -182,12 +182,14 @@ pub struct Transcript {
     pins_queued: bool,
     /// The view rested there: the next growth is followed from here.
     parked: bool,
+    /// How high the buttons under the newest answer were as last looked at.
+    buttons: f32,
     /// The newest answer as the last sync saw it: the view rests as it ends.
     newest: NewestAnswer,
     focus: FocusHandle,
     /// What had focus when last drawn: Tab moving onto a row's buttons
     /// scrolls that row into view.
-    last_focus: Option<FocusHandle>,
+    last_focus: Option<WeakFocusHandle>,
     /// Whether the edges fade by painting the content colour over them
     /// (exactly an alpha fade on the opaque chat column). Off where the
     /// surface is translucent and the window masks GPUI's layer instead
@@ -421,18 +423,21 @@ impl Transcript {
                 }
             }),
         ];
-        // A chat a coding agent answers offers no Regenerate or Edit: the
-        // rows follow the composer's word on it.
+        // A chat a coding agent answers offers no Regenerate or Edit, and no answer
+        // can be pressed before a message can go: the rows follow the composer's word.
         if let Some(composer) = host
             .composer
             .as_ref()
             .and_then(gpui_kit::WeakEntity::upgrade)
         {
-            let mut agent_chat = composer.read(cx).agent_chat();
+            let says = |composer: &crate::stores::composer::ComposerStore| {
+                (composer.agent_chat(), composer.can_name_model())
+            };
+            let mut said = says(composer.read(cx));
             subscriptions.push(cx.observe(&composer, move |_, composer, cx| {
-                let now = composer.read(cx).agent_chat();
-                if now != agent_chat {
-                    agent_chat = now;
+                let now = says(composer.read(cx));
+                if now != said {
+                    said = now;
                     cx.notify();
                 }
             }));
@@ -471,6 +476,7 @@ impl Transcript {
             newest_question: None,
             pins_queued: true,
             parked: false,
+            buttons: 0.,
             newest: NewestAnswer::Other,
             along: Default::default(),
             focus: cx.focus_handle(),
@@ -532,6 +538,8 @@ impl Transcript {
             can_branch: store.can_branch(),
             can_run_again: store.can_run_again(),
             can_follow_up: !store.missing && !store.read_only(),
+            message_waits: store.message_waits(cx),
+            awaits_models: self.host.awaits_models(cx),
             abilities: store.abilities(),
             merging: store.merging(),
             actions: self.action_prefs.clone(),
@@ -1280,6 +1288,7 @@ impl Transcript {
         // The row's key, not its message's id: a regenerate's answer is the
         // same row (and view) from the regenerate to the stored copy.
         let key = store.row_key(row);
+        let goes_on = (store.blocks_above(row)).map(|above| room_between(above, &item.blocks));
         let flags = self.flags(cx);
         let view = match self.rows.get(&key) {
             Some(view) if view.set(item.clone(), flags.clone(), cx) => view.clone(),
@@ -1291,8 +1300,9 @@ impl Transcript {
         };
         self.drawn.insert(key);
         // Each kind keeps its own room (rows::rhythm): a question close over
-        // its answer, a constant gap between turns.
+        // its answer, a constant gap between turns. Within an answer, its blocks'.
         let (top, bottom) = view.padding();
+        let top = goes_on.unwrap_or(top);
         let element = div()
             .w_full()
             .flex()
@@ -1727,10 +1737,11 @@ impl Transcript {
     /// been laid out is scrolled to first.
     fn reveal_focused(&mut self, window: &Window, cx: &App) {
         let focused = window.focused(cx);
-        if focused == self.last_focus {
+        let now = focused.as_ref().map(FocusHandle::downgrade);
+        if now == self.last_focus {
             return;
         }
-        self.last_focus = focused.clone();
+        self.last_focus = now;
         if focused.is_none() || !self.focus.contains_focused(window, cx) {
             return;
         }
@@ -1771,10 +1782,11 @@ fn newest_answer(store: &ChatStore) -> NewestAnswer {
     match store.item(row) {
         Some(item) if item.role == ChatRole::Assistant && !item.streaming => NewestAnswer::Done {
             key: store.row_key(row),
-            suggestions: item.blocks.iter().any(|b| {
-                b.kind == conduit_protocol::MessageBlockKind::FollowUps
-                    && b.follow_ups.as_ref().is_some_and(|f| !f.is_empty())
-            }),
+            suggestions: item.question.is_some()
+                || item.blocks.iter().any(|b| {
+                    b.kind == conduit_protocol::MessageBlockKind::FollowUps
+                        && b.follow_ups.as_ref().is_some_and(|f| !f.is_empty())
+                }),
         },
         Some(item) if item.role == ChatRole::Assistant => NewestAnswer::Writing,
         _ => NewestAnswer::Other,
@@ -1979,6 +1991,7 @@ impl Render for Transcript {
 #[cfg(test)]
 mod tests {
     mod along;
+    mod answer_buttons;
     mod ask_again;
     mod asked_place;
     mod auto_scroll;
@@ -1987,6 +2000,7 @@ mod tests {
     mod follow;
     mod held;
     mod opening;
+    mod parts;
     mod pictures;
     mod ran_out;
     mod shorter;
@@ -2072,7 +2086,11 @@ mod tests {
         FakeDaemon,
     ) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            // Once, as the app: on a second one the kit puts its own text style back
+            // after ours, with another gap between paragraphs.
+            if !cx.has_global::<ConduitTheme>() {
+                gpui_kit::init(cx);
+            }
             install(
                 ConduitTheme::new("conduit", false, DesignPrefs::default(), gpui_kit::black()),
                 cx,

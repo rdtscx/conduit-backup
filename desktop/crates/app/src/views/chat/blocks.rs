@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use conduit_components::ActiveConduitTheme as _;
 use conduit_components::assets::{IconName, icon};
-use conduit_components::theme::{ConduitTheme, mono_font, with_alpha};
+use conduit_components::theme::{ConduitTheme, PARAGRAPH_GAP, mono_font, with_alpha};
 use conduit_components::views::focus::ControlExt as _;
 use conduit_components::views::kit::Button;
 use conduit_components::views::markdown::CodeBlock;
@@ -276,6 +276,7 @@ pub fn block_header(block: &MessageBlockDto, l10n: &L10n, t: &ConduitTheme) -> O
         }
         MessageBlockKind::Details => details_summary(block, l10n),
         MessageBlockKind::Compaction => compaction_stage(block).words(l10n),
+        MessageBlockKind::PluginDrawing => l10n.plugin_drawing_not_shown(),
         MessageBlockKind::Status => status_line(block, l10n)?,
         // A Hermes failure leads its card with what kind it is.
         MessageBlockKind::Error => match &block.hermes_error {
@@ -307,6 +308,7 @@ pub fn block_header(block: &MessageBlockDto, l10n: &L10n, t: &ConduitTheme) -> O
         | MessageBlockKind::FollowUps
         | MessageBlockKind::MadeArtifacts
         | MessageBlockKind::MadeItems
+        | MessageBlockKind::HermesShown
         | MessageBlockKind::Unknown => return None,
     };
     let words = words.trim().to_string();
@@ -900,7 +902,7 @@ impl AssistantRow {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(m.body * 0.8))
+                    .gap(px(PARAGRAPH_GAP))
                     .text_size(px(m.body))
                     .line_height(relative(m.leading))
                     .text_color(r.text)
@@ -1238,6 +1240,10 @@ impl AssistantRow {
                 )
                 .into_any_element()
             }
+            MessageBlockKind::PluginDrawing => {
+                let chat = self.host.chat_id(cx).unwrap_or_default();
+                super::plugin_drawing::line(format!("{key}-drawing-{i}"), &chat, server, cx)
+            }
             MessageBlockKind::Compaction => {
                 use super::compaction::{Stage, label, stage_line};
                 let stage = compaction_stage(block);
@@ -1566,7 +1572,10 @@ impl AssistantRow {
             }
             MessageBlockKind::MadeItems => made_item_chips(&key, i, block, &l10n, &t)?,
             // Drawn by the row itself.
-            MessageBlockKind::Sources | MessageBlockKind::FollowUps | MessageBlockKind::Unknown => {
+            MessageBlockKind::Sources
+            | MessageBlockKind::FollowUps
+            | MessageBlockKind::HermesShown
+            | MessageBlockKind::Unknown => {
                 return None;
             }
         })

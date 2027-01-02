@@ -353,6 +353,45 @@ List<List<ChatStatusUpdate>> groupHermesToolStatuses(
   ]);
 }
 
+/// What the tools of a whole answer report, for the message [id] of [messages]
+/// where the answer ends: of all its messages, as [resolveAssistantGrouping]
+/// puts them together. None for one that the answer goes on after, and null where
+/// [messages] don't have it. [displayModelName] is asked for the messages beside
+/// it alone.
+///
+/// Hermes stores what it says after a tool as a message of its own; what stands
+/// under an answer stands under the last of them.
+List<ChatStatusUpdate>? toolsOfAnswerEndingAt(
+  List<ChatMessage> messages,
+  String id, {
+  required String? Function(ChatMessage message) displayModelName,
+}) {
+  final at = messages.lastIndexWhere((message) => message.id == id);
+  if (at < 0) return null;
+  bool asks(ChatMessage message) =>
+      chatGroupingRowOf(message, displayModelName: null).isUser;
+  var start = at;
+  while (start > 0 && !asks(messages[start - 1])) {
+    start--;
+  }
+  var end = at + 1;
+  while (end < messages.length && !asks(messages[end])) {
+    end++;
+  }
+  final rows = messages.sublist(start, end);
+  final place = resolveAssistantGrouping([
+    for (final row in rows)
+      chatGroupingRowOf(
+        row,
+        displayModelName: rows.length == 1 ? null : displayModelName(row),
+      ),
+  ])[at - start];
+  return [
+    if (place.showActionBar)
+      for (final member in place.groupIndices) ...rows[member].statusHistory,
+  ];
+}
+
 bool _isHermesToolStatus(ChatStatusUpdate status) =>
     status.action?.startsWith('hermes_tool_') ?? false;
 

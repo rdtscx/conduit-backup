@@ -20,16 +20,24 @@ extension _Sending on ChannelsService {
       replyToId: replyToId,
       files: files,
     );
+    // One the windows don't hold can be gone: words that were kept answer it.
+    final held = replyToId == null ? null : _held(channelId, replyToId);
+    final replyTo = replyToId == null
+        ? null
+        : held ?? ChannelMessage(id: replyToId, channelId: channelId);
     final sending = unsent != null
         ? (id: unsent, sent: _sends.again(unsent))
         : _sends.send(
             channelId,
             content: content,
             parentId: parentId,
-            replyTo: replyToId == null
+            replyTo: replyTo,
+            replyToIsThere: replyTo == null || held != null
                 ? null
-                : _held(channelId, replyToId) ??
-                      ChannelMessage(id: replyToId, channelId: channelId),
+                : _container
+                      .read(channelDraftsProvider)
+                      .stillThere(channelId, replyTo)
+                      .then((message) => message != null),
             files: files,
           );
     _answering[sending.id] = null;
@@ -39,14 +47,12 @@ extension _Sending on ChannelsService {
       // A window can have had it from here, as one that wasn't sent.
       if (unsent != null) _unsentGone(channelId, parentId, unsent);
       return _message(_shown(message)!);
-    } on RpcError {
-      rethrow;
     } on Object catch (error) {
-      _sameAccount(session);
-      final told = tailscaleRefusalRpcError(error);
+      final told = _refusalUnder(session) ?? tailscaleRefusalRpcError(error);
       throw RpcError(
         code: told?.code ?? failedOrNotReachedCode(error),
-        // Found on the server later, it is told as gone under this id.
+        // Found on the server later, it is told as gone under this id, and with the
+        // next page it is not among the unsent: also once another account is in use.
         args: {...?told?.args, 'sendId': sending.id},
         debugMessage: 'not posted: ${error.runtimeType}',
       );

@@ -1,12 +1,16 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart' show ListEquality;
+import 'package:conduit_core/database/daos/composer_drafts_dao.dart'
+    show ComposerDraftsDao;
 import 'package:conduit_core/auth/openwebui_account_owner_marker.dart'
     show openWebUiAccountOwnerMarkerStoreProvider;
 import 'package:conduit_core/auth/openwebui_account_summaries.dart'
     show openWebUiAccountSummariesProvider;
 import 'package:conduit_core/features/chat/attachments/attachment_routing.dart'
     show AttachmentDestination;
+import 'package:conduit_core/features/channels/providers/channel_drafts.dart'
+    show ChannelDrafts, channelDraftsProvider;
 import 'package:conduit_core/features/chat/providers/undecided_replies.dart'
     show undecidedRepliesProvider;
 import 'package:conduit_core/database/app_database.dart' show AppDatabase;
@@ -15,7 +19,7 @@ import 'package:conduit_core/database/chat_database_repository.dart'
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/chat/composer/composer_draft_context.dart';
 import 'package:conduit_core/features/chat/composer/composer_draft_store.dart'
-    show draftIsBlank, draftWithMessages;
+    show ComposerDraftStore, draftIsBlank, draftWithMessages;
 import 'package:conduit_core/features/chat/composer/draft_model.dart';
 import 'package:conduit_core/features/chat/composer/sent_messages.dart';
 import 'package:conduit_core/features/chat/composer/stored_composer_item.dart'
@@ -41,6 +45,7 @@ import 'package:conduit_core/utils/debug_logger.dart';
 import 'package:conduit_core/features/hermes/services/hermes_local_document_trust_store.dart'
     show kHermesConnectionIdentityMetadataKey;
 import 'package:conduit_core/features/hermes/services/hermes_session_provenance.dart';
+import 'package:conduit_core/models/channel_message.dart';
 import 'package:conduit_core/models/conversation.dart';
 import 'package:conduit_core/models/model.dart';
 import 'package:conduit_protocol/conduit_protocol.dart';
@@ -52,10 +57,11 @@ import 'draft_items_service.dart';
 import 'draft_mentions.dart';
 import 'hermes_service.dart';
 import 'hermes_words.dart' show KeptWords;
-import 'models_service.dart' show newChatsDefault;
 import 'settled.dart';
 import 'stored_chat.dart';
 import 'temporary_chats.dart';
+
+part 'channel_boxes.dart';
 
 /// The account that has the chats: no [id] while it isn't known yet, and
 /// Open WebUI's [session] alone, as LibreChat's opens for its account's user
@@ -202,6 +208,7 @@ final class DraftsService {
   }
 
   Future<Draft> get(DraftRef ref) async {
+    if (ref.channelId case final channelId?) return _getOfChannel(ref, channelId);
     if (_keptInDemo(ref.chatId)) {
       return _demo[_boxOf(ref.chatId, ref.folderId)] ?? const Draft();
     }
@@ -261,8 +268,9 @@ final class DraftsService {
     String text,
     List<ComposerMentionDto> mentions,
     List<String> returned,
-    ({StoredComposerModel? model})? wordsFor,
-  ) async {
+    ({StoredComposerModel? model})? wordsFor, {
+    Future<void> Function(ComposerDraftsDao drafts)? along,
+  }) async {
     if (_items case final items?) {
       await items.saveWords(
         draft,
@@ -270,9 +278,10 @@ final class DraftsService {
         DraftMentions.encode(text, mentions),
         returned: returned,
         wordsFor: wordsFor,
+        along: along,
       );
     } else {
-      await draft.store!.save(draft.scope, draft.chatId, text);
+      await draft.store!.save(draft.scope, draft.chatId, text, along: along);
     }
   }
 
@@ -366,7 +375,7 @@ final class DraftsService {
     final listed = _container.read(modelsProvider).value ?? const [];
     final usual =
         (_windowsPickModels
-                ? newChatsDefault(_container, listed)
+                ? newChatsDefault(_container.read, listed)
                 : null) ??
         _container.read(selectedModelProvider);
     final id = request.model ?? usual?.id;
@@ -389,6 +398,9 @@ final class DraftsService {
   }
 
   Future<Draft> save(DraftSave request) async {
+    if (request.channelId case final channelId?) {
+      return _saveOfChannel(request, channelId);
+    }
     final DraftSave(:text, :mentions, :items, :account, :model, :returned) =
         request;
     if (account != null) {

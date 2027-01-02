@@ -82,7 +82,7 @@ typedef DirectHistoryPolicyWriter = Future<void> Function(
 /// on platform-specific preference write timing.
 final directHistoryPolicyWriterProvider = Provider<DirectHistoryPolicyWriter>(
   (ref) =>
-      (policy) => PreferencesStore.put(
+      (policy) => PreferencesStore.putOrKeep(
         PreferenceKeys.directHistoryPolicy,
         policy.storageValue,
       ),
@@ -161,7 +161,7 @@ class DirectContextLengthOverridesController
 
   Future<void> _persist(String modelId, int contextLength) async {
     final updated = Map<String, int>.of(state)..[modelId] = contextLength;
-    await PreferencesStore.put(
+    await PreferencesStore.putOrKeep(
       PreferenceKeys.directContextLengthOverrides,
       jsonEncode(updated),
     );
@@ -228,7 +228,7 @@ class DirectMaxImagesPerRequestController extends Notifier<int> {
   }
 
   Future<void> _persist(int count) async {
-    await PreferencesStore.put(PreferenceKeys.directMaxImagesPerRequest, count);
+    await PreferencesStore.putOrKeep(PreferenceKeys.directMaxImagesPerRequest, count);
     if (ref.mounted) state = count;
   }
 }
@@ -260,7 +260,7 @@ abstract class _QueuedBoolPreferenceController extends Notifier<bool> {
   }
 
   Future<void> _persist(bool enabled) async {
-    await PreferencesStore.put(preferenceKey, enabled);
+    await PreferencesStore.putOrKeep(preferenceKey, enabled);
     if (ref.mounted) state = enabled;
   }
 }
@@ -2124,6 +2124,7 @@ final class DirectModelDiscoveryState {
     Map<String, String> errorsByProfile = const {},
     this.alwaysRefused = const {},
     this.isRefreshing = false,
+    this.isFromLastRun = false,
   }) : models = List.unmodifiable(models),
        errorsByProfile = Map.unmodifiable(errorsByProfile);
 
@@ -2132,6 +2133,7 @@ final class DirectModelDiscoveryState {
     Map<String, String> errorsByProfile = const {},
     this.alwaysRefused = const {},
     this.isRefreshing = false,
+    this.isFromLastRun = false,
   }) : errorsByProfile = Map.unmodifiable(errorsByProfile);
 
   final List<model.Model> models;
@@ -2141,6 +2143,10 @@ final class DirectModelDiscoveryState {
   /// be asked for its models ([alwaysRefusalIn]).
   final Map<String, TailscaleRefusalReason> alwaysRefused;
   final bool isRefreshing;
+
+  /// Whether [models] are the ones the device kept from the run before: no
+  /// connection has answered in this one.
+  final bool isFromLastRun;
 }
 
 const int _maxConcurrentDirectProfileDiscoveries = 4;
@@ -2169,7 +2175,9 @@ class DirectModelDiscoveryController
     // build installs a fresh one.
     ref.onDispose(() => _activeDiscovery?.cancel());
     final cancellation = _beginDiscoveryGeneration();
-    final fallback = state.value ?? DirectModelDiscoveryState();
+    // A build that is cancelled is so for a refresh, which is still asking.
+    final fallback =
+        state.value ?? DirectModelDiscoveryState(isRefreshing: true);
     // A build-scoped listener is no longer active after this build errors, so
     // keep the error boundary as a watched dependency. This rebuilds discovery
     // when profile storage recovers without duplicating the initial loading
@@ -2264,6 +2272,7 @@ class DirectModelDiscoveryController
           errorsByProfile: previous.errorsByProfile,
           alwaysRefused: previous.alwaysRefused,
           isRefreshing: true,
+          isFromLastRun: previous.isFromLastRun,
         ),
       );
     }
@@ -2521,6 +2530,7 @@ class DirectModelDiscoveryController
     return DirectModelDiscoveryState._withStableModels(
       models: List<model.Model>.unmodifiable(models),
       isRefreshing: true,
+      isFromLastRun: true,
     );
   }
 
@@ -2602,6 +2612,7 @@ class DirectModelDiscoveryController
         errorsByProfile: retainedErrors,
         alwaysRefused: retainedRefusals,
         isRefreshing: true,
+        isFromLastRun: previous.isFromLastRun,
       ),
     );
   }

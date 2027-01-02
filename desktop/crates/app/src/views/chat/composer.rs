@@ -62,6 +62,7 @@ use super::dictation::{self as dictation_view, RecordingMenu};
 use crate::l10n::ActiveL10n as _;
 use crate::stores::chat::BusyMode;
 use crate::stores::composer::LibreChatTool;
+use crate::stores::composer::McpRest;
 use crate::stores::composer::{
     Attachment, ComposerEvent, ComposerStore, CompositionTicket, MentionTarget, Trigger,
     TriggerKind, UploadState, has_more_models, match_models, match_prompts, mentions_in,
@@ -252,6 +253,7 @@ mod comparison;
 mod empty_menu;
 mod given;
 mod held;
+mod held_to_talk;
 pub(crate) mod keyboard;
 mod lit_row;
 mod outside;
@@ -357,6 +359,9 @@ pub struct ChatComposer {
     /// The dictation under way ended with its final words (not a failure
     /// that left the words heard so far): what Auto-Send may send.
     dictation_done: bool,
+    /// The dictation was taken from the user's hand ([`crate::hold`]): its words
+    /// don't go out by themselves.
+    pub(crate) dictation_taken: bool,
     /// The prompt being rendered: its request, where its text goes, and the
     /// draft it was asked over ([`Self::render_prompt`]).
     rendering: Option<(u64, usize, String)>,
@@ -379,6 +384,8 @@ pub struct ChatComposer {
     /// channel, rather than the model for the next message.
     pub channel_mode: bool,
     _dictation: Vec<Subscription>,
+    /// What the box would hold, since its window is closed.
+    unseen: Option<String>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -561,6 +568,10 @@ impl ChatComposer {
                 }
                 // Dictation follows the draft and its model.
                 this.sync_dictation_target(cx);
+                if let Some(takes) = store.read(cx).takes_skills() {
+                    let left_out = if takes { vec![] } else { this.mentions(cx) };
+                    store.update(cx, |s, cx| s.say_skills_left_out(left_out, cx));
+                }
                 let offered = store.read(cx).context_offered();
                 if std::mem::replace(&mut this.context_offered, offered) != offered
                     && offered
@@ -732,6 +743,7 @@ impl ChatComposer {
             held: None,
             dictation_base: None,
             dictation_done: false,
+            dictation_taken: false,
             rendering: None,
             transcribing: None,
             waiting: Vec::new(),
@@ -740,6 +752,7 @@ impl ChatComposer {
             window_handle: window.window_handle(),
             channel_mode: false,
             _dictation: vec![],
+            unseen: None,
             focus,
             _subscriptions: subscriptions,
         }
@@ -814,6 +827,7 @@ impl ChatComposer {
                 this.on_dictation(e, window, cx)
             }),
             cx.observe(&store, |_, _, cx| cx.notify()),
+            Self::hears_without_window(&store, cx),
         ];
         self.dictation = Some(store);
         self.sync_dictation_target(cx);
@@ -919,7 +933,8 @@ impl ChatComposer {
             }
             DictationEvent::Ended { restore } => {
                 let base = self.dictation_base.take();
-                let finished = std::mem::take(&mut self.dictation_done);
+                let finished = std::mem::take(&mut self.dictation_done)
+                    & !std::mem::take(&mut self.dictation_taken);
                 if let Some(base) = &base
                     && *restore
                 {
@@ -1126,7 +1141,7 @@ impl ChatComposer {
     }
 
     pub fn text(&self, cx: &App) -> String {
-        self.input.read(cx).value().to_string()
+        (self.unseen.clone()).unwrap_or_else(|| self.input.read(cx).value().to_string())
     }
 
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2675,13 +2690,9 @@ impl ChatComposer {
         }
     }
 
-    /// The saved chat this composer writes in: None for a new or
-    /// temporary chat, and for Quick Ask, which keeps no draft.
+    /// The chat this composer writes in, Quick Ask's too: None for a new one.
     fn saved_chat(&self, cx: &App) -> Option<String> {
-        self.composer
-            .read(cx)
-            .draft_key()
-            .and_then(|k| k.chat_id.clone())
+        self.composer.read(cx).chat_id()
     }
 
     /// The + menu's rows, in order (see [`Self::show_plus_menu`]).
@@ -2851,7 +2862,8 @@ impl ChatComposer {
                 ComposerMenu::MessagePair,
             );
         }
-        // Only an Open WebUI turn gets a terminal.
+        // Only an Open WebUI turn gets a terminal: the chat's own, where each has one,
+        // else the one chosen for all.
         let chat = self.saved_chat(cx);
         let (device_terminals, terminals): (Vec<_>, Vec<_>) = cx
             .try_global::<crate::AppState>()
@@ -2860,7 +2872,10 @@ impl ChatComposer {
             .map(|areas| {
                 crate::views::terminal::chat::offered(
                     areas.terminals.as_deref().unwrap_or_default(),
-                    areas.terminal_selected.as_deref(),
+                    match &options.chat_terminal {
+                        Some(own) => own.id.as_deref(),
+                        None => areas.terminal_selected.as_deref(),
+                    },
                     chat.as_deref(),
                 )
             })
@@ -2916,6 +2931,21 @@ impl ChatComposer {
                     Some(tool_ids.contains(&tool.id)),
                     ComposerMenu::Tool(tool.id.clone()),
                 );
+                if store.mcp_server_rests(&tool.id)
+                    && let Some(rest) = store.mcp_rest()
+                {
+                    let what = match rest {
+                        McpRest::WebSearch => l10n.web_search(),
+                        McpRest::ImageGeneration => l10n.desktop_image_generation(),
+                    };
+                    item(
+                        &mut rows,
+                        l10n.off_while_feature_on(&what),
+                        true,
+                        None,
+                        ComposerMenu::Heading,
+                    );
+                }
             }
             for (id, tool) in librechat {
                 let (label, action) = match tool {
@@ -3147,7 +3177,20 @@ impl ChatComposer {
             ComposerMenu::Filter(id) => composer.update(cx, |c, cx| c.toggle_filter(id, cx)),
             ComposerMenu::Terminal(id) => {
                 let chat = self.saved_chat(cx);
-                crate::views::terminal::chat::toggle_terminal(id.clone(), chat, cx)
+                let own = (composer.read(cx).answered_options())
+                    .and_then(|options| options.chat_terminal.clone());
+                match (chat, own) {
+                    (Some(chat), Some(own)) => crate::views::terminal::chat::toggle_chats_own(
+                        id.clone(),
+                        chat,
+                        own.id,
+                        composer,
+                        cx,
+                    ),
+                    (chat, _) => {
+                        crate::views::terminal::chat::toggle_terminal(id.clone(), chat, cx)
+                    }
+                }
             }
             ComposerMenu::Heading => {}
         }
@@ -5354,13 +5397,16 @@ fn hermes_identity(cx: &App) -> Option<(Option<String>, u64)> {
 
 #[cfg(test)]
 mod tests {
+    mod chat_terminal;
     mod code_interpreter;
     mod comparison;
     mod dictation;
     #[cfg(target_os = "macos")]
     mod folder_machine;
+    mod held_to_talk;
     mod keyboard;
     mod mcp_content;
+    mod mcp_rest;
     mod menu_keys;
     mod no_model;
     mod placeholder;

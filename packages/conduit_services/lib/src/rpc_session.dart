@@ -1249,6 +1249,7 @@ class RpcSession {
       turns: _requireTurns(),
       chats: _requireChats(),
       events: _events,
+      models: _models,
     );
     _on(ConduitMethodSpecs.intentsAsk, (request) => intents().ask(request));
     _on(ConduitMethodSpecs.intentsChats, (query) => intents().chats(query));
@@ -1457,6 +1458,7 @@ class RpcSession {
       (q) => _requireChannels().messages(q),
     );
     _on(ConduitMethodSpecs.channelsPost, (p) => _requireChannels().post(p));
+    _on(ConduitMethodSpecs.channelsUnsent, (q) => _requireChannels().unsent(q));
     _on(ConduitMethodSpecs.channelsDropUnsent, (p) async {
       await _requireChannels().dropUnsent(p);
       return ok;
@@ -1843,6 +1845,14 @@ class RpcSession {
     _on(ConduitMethodSpecs.callsPause, (_) => _need(_calls).pause());
     _on(ConduitMethodSpecs.callsResume, (_) => _need(_calls).resume());
     _on(ConduitMethodSpecs.callsMute, (_) => _need(_calls).mute());
+    _on(
+      ConduitMethodSpecs.callsBeginTalking,
+      (_) => _need(_calls).beginTalking(),
+    );
+    _on(
+      ConduitMethodSpecs.callsEndTalking,
+      (p) => _need(_calls).endTalking(p),
+    );
     _on(ConduitMethodSpecs.callsSkip, (_) => _need(_calls).skip());
     _on(ConduitMethodSpecs.callsStopWork, (p) => _need(_calls).stopWork(p));
     _on(ConduitMethodSpecs.callsReport, (p) async {

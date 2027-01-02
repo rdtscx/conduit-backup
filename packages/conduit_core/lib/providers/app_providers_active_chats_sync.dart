@@ -2,11 +2,13 @@ part of 'app_providers.dart';
 
 /// Helper function to select cached model based on settings and available models.
 /// Used by both chat page and defaultModel provider to ensure consistent behavior.
-/// Returns a cached model if available, otherwise returns null.
+/// Returns a cached model if available, otherwise returns null. Where
+/// [desiredModelId] is not among them that is the first one, but for [onlyDesired].
 Future<Model?> selectCachedModel(
   OptimizedStorageService storage,
-  String? desiredModelId,
-) async {
+  String? desiredModelId, {
+  bool onlyDesired = false,
+}) async {
   try {
     final cachedModels = sanitizeRemoteHermesModels(
       sanitizeRemoteDirectModels(await storage.getLocalModels()),
@@ -26,7 +28,7 @@ Future<Model?> selectCachedModel(
       }
     }
 
-    return match ?? cachedModels.first;
+    return match ?? (onlyDesired ? null : cachedModels.first);
   } catch (error, stackTrace) {
     DebugLogger.error(
       'cache-select-failed',
@@ -101,20 +103,25 @@ class ActiveChatIds extends _$ActiveChatIds {
   void _keepOnlyTasks(bool Function(String chatId) stays) =>
       ref.read(onlyTasksChatIdsProvider.notifier)._keep(stays);
 
-  final _starts = StreamController<({String chatId, bool again})>.broadcast(
-    sync: true,
-  );
+  final _starts =
+      StreamController<({String chatId, bool again, bool isOthers})>.broadcast(
+        sync: true,
+      );
 
   /// Each chat an event says starts an answer, not one that is only marked here. One
   /// that starts `again` counts as answering already, which changes nothing to listen
-  /// to: the task of the answer before may still make a title.
-  Stream<({String chatId, bool again})> get starts => _starts.stream;
+  /// to: the task of the answer before may still make a title. One that `isOthers`
+  /// another person asked for, in a chat they share.
+  Stream<({String chatId, bool again, bool isOthers})> get starts =>
+      _starts.stream;
 
   /// The server's event that [chatId] starts an answer.
-  void started(String chatId) {
+  void started(String chatId, {bool isOthers = false}) {
     final again = state.contains(chatId);
     setActive(chatId);
-    if (!_starts.isClosed) _starts.add((chatId: chatId, again: again));
+    if (!_starts.isClosed) {
+      _starts.add((chatId: chatId, again: again, isOthers: isOthers));
+    }
   }
 
   final _idle = StreamController<String>.broadcast(sync: true);
@@ -159,9 +166,14 @@ class ActiveChatIds extends _$ActiveChatIds {
     _keepOnlyTasks((id) => id != chatId);
   }
 
-  /// A mark to take before asking the server, for [setAll]'s `since`, or for
-  /// [clear].
-  int mark() => _seq;
+  /// A mark to take before asking the server, for [setAll]'s `since`, for
+  /// [clear] or for [endedSince].
+  int mark() => ++_seq;
+
+  /// Whether the server said after [mark] that nothing runs in [chatId]: what it was
+  /// asked before then is older.
+  bool endedSince(String chatId, int mark) =>
+      !state.contains(chatId) && (_changedAt[chatId] ?? 0) > mark;
 
   /// Drops the chats active at [mark]; one an event started after it stays.
   void clear(int mark) {
@@ -210,6 +222,10 @@ class ActiveChatIds extends _$ActiveChatIds {
     if (since == null) _changedAt.clear();
     _endedHere.retainAll(next);
     final ended = since == null ? const <String>{} : state.difference(next);
+    // As old as the question: it says nothing of what was asked later ([endedSince]).
+    for (final id in ended) {
+      _changedAt[id] = since!;
+    }
     state = next;
     _keepOnlyTasks(next.contains);
     if (!_idle.isClosed) ended.forEach(_idle.add);
@@ -645,7 +661,13 @@ class ActiveChatsSync extends _$ActiveChatsSync {
     }
     final notifier = ref.read(activeChatIdsProvider.notifier);
     if (active) {
-      notifier.started(chatId);
+      // Only what a chat's other readers hear names who asked.
+      final asker = map['user_id'];
+      final me = ref.read(currentUserProvider2)?.id;
+      notifier.started(
+        chatId,
+        isOthers: asker is String && me != null && asker != me,
+      );
     } else {
       notifier.ended(chatId);
       final idle = _untilIdle[chatId];

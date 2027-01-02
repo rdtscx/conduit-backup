@@ -22,6 +22,7 @@ import 'package:conduit_core/models/user.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/auth/api_auth_interceptor.dart' show ApiAuthSnapshot;
 import 'package:conduit_core/auth/auth_state_manager.dart';
+import 'package:conduit_core/services/location_service.dart';
 import 'package:conduit_core/services/api_service.dart';
 import 'package:conduit_core/services/chat_completion_transport.dart';
 import 'package:conduit_core/services/conversation_parsing.dart'
@@ -81,6 +82,9 @@ import '../../../support/on_fake_time.dart';
 import '../../../support/connection_note.dart';
 import '../../../support/read_tap.dart';
 import '../../../support/reads_no_chat.dart';
+
+part 'chat_stop_before_request_cases.dart';
+part 'chat_temporary_session_cases.dart';
 
 class _SeededActive extends ActiveConversationNotifier {
   _SeededActive(this.initial);
@@ -339,6 +343,9 @@ class _WireCompletionApi extends ApiService implements _AssistantIdSource {
   /// Every path the server was asked for, in order.
   final List<String> paths = [];
 
+  /// Runs as the server is asked for a path.
+  void Function(String path)? onAsked;
+
   /// What the server says about its code interpreter, as `/api/config` does for
   /// a signed-in account, and about the account's permission for it.
   Map<String, dynamic> configBody = _interpreterConfig();
@@ -368,6 +375,33 @@ class _WireCompletionApi extends ApiService implements _AssistantIdSource {
 
   /// When set, `/api/chat/completions` refuses with this status and detail.
   ({int status, String detail})? completionRefusal;
+
+  /// The sessions signed in with the server; null where it asks for none. Then it
+  /// takes a temporary chat from one of them alone, as Open WebUI 0.13 does, and one
+  /// it doesn't have ([heldTemporaryChats]) only from the one in its id.
+  Set<String>? liveSessions;
+  final Set<String> heldTemporaryChats = {};
+
+  /// Runs as that refusal has been read, before its end is.
+  void Function()? onRefusalRead;
+
+  /// Runs as it refuses one.
+  void Function()? onTemporaryRefused;
+
+  bool _takesTemporaryChat(Map<String, dynamic> body) {
+    final live = liveSessions;
+    final chatId = body['chat_id'];
+    if (live == null || chatId is! String || !chatId.startsWith('local:')) {
+      return true;
+    }
+    final session = body['session_id'];
+    final taken =
+        live.contains(session) &&
+        (heldTemporaryChats.contains(chatId) ||
+            chatId.startsWith('local:$session:'));
+    taken ? heldTemporaryChats.add(chatId) : onTemporaryRefused?.call();
+    return taken;
+  }
 
   /// When set, how the server answers a message's delete: 405 for a server
   /// before that route.
@@ -420,6 +454,7 @@ class _WireAdapter implements HttpClientAdapter {
     Future<void>? cancelOnError,
   ) async {
     api.paths.add(options.path);
+    api.onAsked?.call(options.path);
     api.credentials.add((
       path: options.path,
       authorization: options.headers['Authorization'] as String?,
@@ -490,6 +525,28 @@ class _WireAdapter implements HttpClientAdapter {
         api.completionBodies.add(
           jsonDecode(jsonEncode(options.data)) as Map<String, dynamic>,
         );
+        if (!api._takesTemporaryChat(api.sentBody)) {
+          if (api.onRefusalRead case final read?) {
+            final body = utf8.encode(
+              jsonEncode({'detail': TemporaryChatUnavailable.serverDetail}),
+            );
+            return ResponseBody(
+              () async* {
+                await pumpEventQueue();
+                yield body.sublist(0, 9);
+                read();
+                yield body.sublist(9);
+              }(),
+              404,
+              headers: {
+                Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          }
+          return _json(const <String, dynamic>{
+            'detail': TemporaryChatUnavailable.serverDetail,
+          }, status: 404);
+        }
         return _json(<String, dynamic>{
           'choices': <Map<String, dynamic>>[
             <String, dynamic>{
@@ -1512,6 +1569,46 @@ class _WireSocket extends SocketService {
   /// Holds each connection attempt until completed, when set.
   Completer<void>? hold;
 
+  /// Runs as a connection is waited for, with how often one was.
+  void Function(int attempt)? onConnectAsked;
+
+  /// How the server answers a sign-in asked for once more, by the session.
+  bool? Function(String session)? signsIn;
+
+  /// The session that a connection made anew gets, and how long that takes.
+  String? anew;
+  Duration anewTakes = Duration.zero;
+  var madeAnew = 0;
+
+  /// The connection comes back by itself, then as [anew].
+  var comesBack = false;
+
+  /// The chat and the session that events are kept for.
+  (String, String?)? buffered;
+
+  @override
+  void startBuffering(String chatId, {String? sessionId, String? messageId}) =>
+      buffered = (chatId, sessionId);
+
+  var atWork = false;
+
+  @override
+  bool get isAtWorkForServer => atWork;
+
+  void replaceWith(String? session) => _session = session;
+
+  @override
+  Future<bool?> confirmSignIn({
+    Duration timeout = const Duration(seconds: 3),
+  }) async => signsIn?.call(_session!);
+
+  @override
+  Future<void> connect({bool force = false}) async {
+    if (!force) return;
+    madeAnew++;
+    _session = null;
+  }
+
   @override
   bool get isConnected => _session != null;
 
@@ -1523,7 +1620,9 @@ class _WireSocket extends SocketService {
     Duration timeout = const Duration(seconds: 2),
   }) async {
     if (_session == null) _attempts++;
+    onConnectAsked?.call(_attempts);
     await hold?.future;
+    if ((madeAnew > 0 || comesBack) && timeout >= anewTakes) _session ??= anew;
     if (_session == null && connectAs != null && _attempts >= connectOnAttempt) {
       _session = connectAs;
     }
@@ -1610,325 +1709,8 @@ void main() {
     await db.close();
   });
 
-  group('temporary chats', () {
-    // Open WebUI 0.13 reads the socket session that started a temporary chat
-    // from its id and refuses the chat from any other session, or without one.
-    final uuid = RegExp(
-      r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
-    );
-
-    Future<({_WireCompletionApi api, ProviderContainer container})> send({
-      required SocketService socket,
-      required bool serverNeedsSocket,
-      Conversation? active,
-      List<ChatMessage> messages = const [],
-      int resumeStatus = 405,
-      String? resumeNotFoundDetail,
-      ({int status, String detail})? completionRefusal,
-    }) async {
-      final api = _WireCompletionApi()
-        ..resumeStatus = resumeStatus
-        ..completionRefusal = completionRefusal;
-      if (resumeNotFoundDetail != null) {
-        api.resumeNotFoundDetail = resumeNotFoundDetail;
-      }
-      final container = _container(
-        db: db,
-        active: active,
-        messages: messages,
-        api: api,
-        syncEngine: _PersistingSyncEngine(db, api),
-        socket: socket,
-        extraOverrides: [
-          temporaryChatNeedsSocketProvider.overrideWithValue(serverNeedsSocket),
-        ],
-      );
-      addTearDown(container.dispose);
-      container.listen(temporaryChatEnabledProvider, (_, _) {});
-      container.read(temporaryChatEnabledProvider.notifier).set(true);
-
-      await sendMessageWithContainer(container, 'hello', null);
-      return (api: api, container: container);
-    }
-
-    test('names the socket session it is sent from', () async {
-      final sent = await send(socket: _WireSocket(), serverNeedsSocket: true);
-
-      final body = sent.api.sentBody;
-      final chatId = body['chat_id'] as String;
-      check(body['session_id']).equals('socket-a');
-      check(chatId).startsWith('local:socket-a:');
-      check(uuid.hasMatch(chatId.substring('local:socket-a:'.length))).isTrue();
-      check(sent.container.read(activeConversationProvider)!.id).equals(chatId);
-      check(isTemporaryChat(chatId)).isTrue();
-    });
-
-    test('is not sent without a socket to a server that needs one', () async {
-      final sent = await send(
-        socket: _WireSocket(session: null),
-        serverNeedsSocket: true,
-      );
-
-      check(sent.api.completionBodies).isEmpty();
-      final reply = sent.container.read(chatMessagesProvider).last;
-      check(reply.role).equals('assistant');
-      check(reply.error?.content).isNotNull().contains('live connection');
-    });
-
-    test('is named for the session it is sent from when the socket connects '
-        'late', () async {
-      // The first look at the socket finds it still connecting.
-      final sent = await send(
-        socket: _WireSocket(
-          session: null,
-          connectAs: 'socket-b',
-          connectOnAttempt: 2,
-        ),
-        serverNeedsSocket: true,
-      );
-
-      final body = sent.api.sentBody;
-      final chatId = body['chat_id'] as String;
-      check(body['session_id']).equals('socket-b');
-      check(chatId).startsWith('local:socket-b:');
-      check(sent.container.read(activeConversationProvider)!.id).equals(chatId);
-      // A new chat is never asked about: the server cannot hold it yet.
-      check(sent.api.resumes).isEmpty();
-      final messages = sent.container.read(chatMessagesProvider);
-      check(messages.map((m) => m.role).toList()).deepEquals([
-        'user',
-        'assistant',
-      ]);
-      check(messages.first.content).equals('hello');
-    });
-
-    group('a chat named for an earlier session', () {
-      const earlierId = 'local:socket-a:6f1c4b1e-1d7a-4c49-9a8d-6a1f3e2b9c10';
-      final earlier = <ChatMessage>[
-        _user('earlier-user', 'first question'),
-        ChatMessage(
-          id: 'earlier-assistant',
-          role: 'assistant',
-          content: 'first answer',
-          timestamp: DateTime.utc(2026, 7, 13, 0, 0, 1),
-          model: 'model-1',
-        ),
-      ];
-      final conversation = Conversation(
-        id: earlierId,
-        title: 'New Chat',
-        createdAt: DateTime.utc(2026, 7, 13),
-        updatedAt: DateTime.utc(2026, 7, 13),
-        messages: earlier,
-      );
-
-      test('keeps its id while the server holds it', () async {
-        final sent = await send(
-          socket: _WireSocket(session: 'socket-b'),
-          serverNeedsSocket: true,
-          active: conversation,
-          messages: earlier,
-          resumeStatus: 200,
-        );
-
-        check(sent.api.resumes.single.chatId).equals(earlierId);
-        check(sent.api.resumes.single.sessionId).equals('socket-b');
-        check(sent.api.sentBody['chat_id']).equals(earlierId);
-        check(sent.api.sentBody['session_id']).equals('socket-b');
-      });
-
-      test('is renamed for the new session when the server does not hold '
-          'it', () async {
-        final sent = await send(
-          socket: _WireSocket(session: 'socket-b'),
-          serverNeedsSocket: true,
-          active: conversation,
-          messages: earlier,
-          resumeStatus: 404,
-        );
-
-        final chatId = sent.api.sentBody['chat_id'] as String;
-        check(chatId).startsWith('local:socket-b:');
-        check(chatId).not((it) => it.equals(earlierId));
-        check(sent.api.sentBody['session_id']).equals('socket-b');
-        check(
-          sent.container.read(activeConversationProvider)!.id,
-        ).equals(chatId);
-        // The conversation so far is kept and sent.
-        final roles = (sent.api.sentBody['messages'] as List)
-            .cast<Map<String, dynamic>>()
-            .map((m) => m['role'])
-            .where((role) => role != 'system')
-            .toList();
-        check(roles).deepEquals(['user', 'assistant', 'user']);
-        check(
-          sent.container.read(chatMessagesProvider).first.id,
-        ).equals('earlier-user');
-      });
-
-      test('keeps its id when the resume route is unknown', () async {
-        // A proxy before an older server can answer an unknown route so.
-        final sent = await send(
-          socket: _WireSocket(session: 'socket-b'),
-          serverNeedsSocket: true,
-          active: conversation,
-          messages: earlier,
-          resumeStatus: 404,
-          resumeNotFoundDetail: 'Not Found',
-        );
-
-        check(sent.api.sentBody['chat_id']).equals(earlierId);
-      });
-
-      test('keeps its id on a server before 0.13', () async {
-        final sent = await send(
-          socket: _WireSocket(session: 'socket-b'),
-          serverNeedsSocket: false,
-          active: conversation,
-          messages: earlier,
-        );
-
-        check(sent.api.sentBody['chat_id']).equals(earlierId);
-      });
-    });
-
-    test('switching chats while the socket connects leaves the other chat '
-        'alone', () async {
-      final socket = _WireSocket(session: null, connectAs: 'socket-b')
-        ..hold = Completer<void>();
-      final api = _WireCompletionApi();
-      final container = _container(
-        db: db,
-        active: null,
-        messages: const [],
-        api: api,
-        syncEngine: _PersistingSyncEngine(db, api),
-        socket: socket,
-        extraOverrides: [temporaryChatNeedsSocketProvider.overrideWithValue(true)],
-      );
-      addTearDown(container.dispose);
-      container.listen(temporaryChatEnabledProvider, (_, _) {});
-      container.read(temporaryChatEnabledProvider.notifier).set(true);
-
-      final sending = sendMessageWithContainer(container, 'hello', null);
-      // Wait until the send is held on the socket.
-      for (var i = 0; i < 200 && socket.attempts == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 1));
-      }
-      check(socket.attempts).equals(1);
-      final other = Conversation(
-        id: 'other-chat',
-        title: 'Other',
-        createdAt: DateTime.utc(2026, 7, 13),
-        updatedAt: DateTime.utc(2026, 7, 13),
-      );
-      container.read(activeConversationProvider.notifier).set(other);
-      socket.hold!.complete();
-      await sending.then((_) {}, onError: (Object _) {});
-
-      check(container.read(activeConversationProvider)!.id).equals('other-chat');
-      check(api.completionBodies).isEmpty();
-    });
-
-    test('an older server is not waited for before the chat is named', () async {
-      // No socket: an older server answers over HTTP, after one attempt to
-      // connect as the request goes out, not two.
-      final socket = _WireSocket(session: null);
-      final sent = await send(socket: socket, serverNeedsSocket: false);
-
-      check(socket.attempts).equals(1);
-      check(sent.api.sentBody.containsKey('session_id')).isFalse();
-    });
-
-    test('a saved chat open in temporary mode keeps its id', () async {
-      final saved = Conversation(
-        id: 'server-chat-1',
-        title: 'Saved',
-        createdAt: DateTime.utc(2026, 7, 13),
-        updatedAt: DateTime.utc(2026, 7, 13),
-        messages: [_user('saved-user', 'earlier')],
-      );
-      final sent = await send(
-        socket: _WireSocket(session: 'socket-b'),
-        serverNeedsSocket: true,
-        active: saved,
-        messages: [_user('saved-user', 'earlier')],
-        resumeStatus: 404,
-      );
-
-      check(sent.api.resumes).isEmpty();
-      check(
-        sent.container.read(activeConversationProvider)!.id,
-      ).equals('server-chat-1');
-    });
-
-    test('a refusal without a socket on a server of unknown version says it '
-        'needs one', () async {
-      final sent = await send(
-        socket: _WireSocket(session: null),
-        serverNeedsSocket: false,
-        completionRefusal: (
-          status: 404,
-          detail: TemporaryChatUnavailable.serverDetail,
-        ),
-      );
-
-      check(sent.api.sentBody.containsKey('session_id')).isFalse();
-      final reply = sent.container.read(chatMessagesProvider).last;
-      check(reply.error?.content).isNotNull().contains('live connection');
-    });
-
-    test('an older server still answers without a socket', () async {
-      final sent = await send(
-        socket: _WireSocket(session: null),
-        serverNeedsSocket: false,
-      );
-
-      final body = sent.api.sentBody;
-      check(body.containsKey('session_id')).isFalse();
-      final chatId = body['chat_id'] as String;
-      check(chatId).startsWith('local:');
-      check(uuid.hasMatch(chatId.substring('local:'.length))).isTrue();
-    });
-
-    test('a refusal for a chat the server forgot says so', () {
-      check(
-        chatErrorContentForException(
-          const ChatCompletionHttpException(
-            404,
-            TemporaryChatUnavailable.serverDetail,
-          ),
-        ),
-      ).equals(TemporaryChatUnavailable.userMessage);
-      // Any other refusal is shown in the server's words, as Open WebUI's
-      // own client shows them.
-      check(
-        chatErrorContentForException(
-          const ChatCompletionHttpException(404, 'Model not found'),
-        ),
-      ).contains('says: "Model not found"');
-      // A body that is not words (a proxy's error page, a validation error's
-      // field list) or no body at all falls back to what the status means.
-      check(
-        chatErrorContentForException(
-          const ChatCompletionHttpException(
-            502,
-            '<html><body>Bad Gateway</body></html>',
-          ),
-        ),
-      ).not((it) => it.contains('<'));
-      check(
-        chatErrorContentForException(
-          const ChatCompletionHttpException(400, '[{"loc": ["body"]}]'),
-        ),
-      ).contains("didn't take this");
-      check(
-        chatErrorContentForException(
-          const ChatCompletionHttpException(404, '  '),
-        ),
-      ).contains('model');
-    });
-  });
+  _temporaryChatSessionTests(() => db);
+  _stopBeforeRequestTests(() => db);
 
   group('a saved chat names only a socket session that is live', () {
     // Issue #848: Open WebUI streams a saved chat's reply to the socket
@@ -15610,6 +15392,7 @@ final class _OpenApiHost {
   _OpenApiHost._(this._server, this.title) {
     _server.listen((request) {
       authorizations.add(request.headers.value('authorization'));
+      onAsked?.call();
       request.response
         ..headers.contentType = ContentType.json
         ..write(
@@ -15637,6 +15420,9 @@ final class _OpenApiHost {
     await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     title,
   );
+
+  /// Runs as its tools are asked for.
+  void Function()? onAsked;
 
   final HttpServer _server;
   final String title;
@@ -15759,9 +15545,10 @@ class _FanOutApi extends ApiService implements _AssistantIdSource {
   void Function(String messageId)? onBeginSend;
 
   @override
-  void beginSend(String messageId, {bool adopt = false}) {
-    super.beginSend(messageId, adopt: adopt);
+  SendUnderWay beginSend(String messageId, {bool adopt = false}) {
+    final sending = super.beginSend(messageId, adopt: adopt);
     onBeginSend?.call(messageId);
+    return sending;
   }
 
   /// When set, an attached file's info is answered only once this completes,

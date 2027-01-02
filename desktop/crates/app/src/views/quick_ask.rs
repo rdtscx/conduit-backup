@@ -35,7 +35,7 @@ use crate::stores::Stores;
 use crate::stores::accounts::UploadAccounts;
 use crate::stores::chat::{CHAT_EVENTS, ChatStore, ChatStoreEvent, PendingMessage, Subscribe};
 use crate::stores::composer::new_chat_model::CallGoesTo;
-use crate::stores::composer::{ComposerEvent, ComposerPrefs, ComposerStore};
+use crate::stores::composer::{ComposerPrefs, ComposerStore};
 use crate::stores::connection::ConnectionEvent;
 use crate::stores::navigation::NewChatPlace;
 use crate::stores::router::RouterEvent;
@@ -64,6 +64,7 @@ pub struct QuickChat {
 mod not_read;
 mod render;
 mod requests;
+mod selection;
 mod send_here;
 
 /// What the Quick Ask window asks the shell to do.
@@ -265,12 +266,7 @@ impl QuickAskView {
                 let l10n = cx.l10n().clone();
                 let about = super::chat::composer::composer_notice_about(store.entity_id(), event);
                 // A file's notice goes with its chip.
-                if let ComposerEvent::FileGone { .. }
-                | ComposerEvent::ContextBack
-                | ComposerEvent::ModelChosen
-                | ComposerEvent::ApprovalModeChangeBegun
-                | ComposerEvent::ToolSignInBegun = event
-                {
+                if event.takes_back() {
                     // Another file's going leaves this one's notice as it is.
                     if this
                         .notice_about
@@ -1024,6 +1020,7 @@ fn scope_of(stores: &Stores, cx: &App) -> (Option<String>, bool) {
 
 #[cfg(test)]
 mod tests {
+    mod answer_buttons;
     mod earlier;
 
     use super::*;
@@ -1052,7 +1049,7 @@ mod tests {
     use gpui_kit::{TestAppContext, VisualTestContext};
 
     use crate::stores::accounts::tests::{account, list};
-    use crate::stores::composer::{Attachment, UploadState};
+    use crate::stores::composer::{Attachment, ComposerEvent, UploadState};
     use crate::stores::rpc::fake::FakeDaemon;
 
     fn bench(
@@ -1474,6 +1471,7 @@ mod tests {
     mod not_read;
     mod notices;
     mod requests;
+    mod selection;
     mod sent_once;
     mod usual_folder;
 

@@ -27,18 +27,25 @@ class ChannelDrafts {
   /// The next message in [channelId] answers [message], or none.
   Future<void> answer(String channelId, ChannelMessage? message) => _inTurn(
     'answered-message-not-stored',
-    (drafts) => drafts.saveDraft(
-      scope: channelDraftScope(channelId),
-      chatId: _answers,
-      content: message == null
-          ? ''
-          : jsonEncode({
-              'id': message.id,
-              'name': ?message.user?.name,
-              'text': message.previewText,
-            }),
-      updatedAt: clock.now().millisecondsSinceEpoch,
-    ),
+    (drafts) => storeAnswer(drafts, channelId, message),
+  );
+
+  /// [answer] as a part of the caller's own write.
+  static Future<void> storeAnswer(
+    ComposerDraftsDao drafts,
+    String channelId,
+    ChannelMessage? message,
+  ) => drafts.saveDraft(
+    scope: channelDraftScope(channelId),
+    chatId: _answers,
+    content: message == null
+        ? ''
+        : jsonEncode({
+            'id': message.id,
+            'name': ?message.user?.name,
+            'text': message.previewText,
+          }),
+    updatedAt: clock.now().millisecondsSinceEpoch,
   );
 
   /// The message that the words kept for [channelId] answer, as it was then. Without

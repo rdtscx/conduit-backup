@@ -149,6 +149,11 @@ class SettingsController {
   /// is (a change handled straight away, outside the queue).
   int? get controlHandled => _controlHandled;
 
+  /// Whether row change [number] ([controlsQueued] as it was sent) still waits
+  /// its turn: no page says yet what became of it, done or refused.
+  bool controlWaits(int number) =>
+      number > (_controlHandled ?? _controlsSettled);
+
   /// The account a row change belongs to: the user signed in, on the server
   /// they are signed in to (both null with none).
   (String?, String?) _controlOwner() => (
@@ -451,6 +456,7 @@ class SettingsController {
     HermesConnectionPress? hermesPress,
   }) async {
     final value = event.value;
+    final owner = _controlOwner();
     try {
       // Accountless (Hermes, Direct, Apple) "Connect to Open WebUI" row.
       // Dismiss the native sheet and route into the OWUI connect flow (the
@@ -640,15 +646,12 @@ class SettingsController {
             await _refreshNativeVoiceDetail(NativeSheetRoutes.voiceProvider);
           }
         case 'theme-light':
-          switch (value) {
-            case 'system':
-              ref
-                  .read(appThemeModeProvider.notifier)
-                  .setTheme(ThemeMode.system);
-            case 'light':
-              ref.read(appThemeModeProvider.notifier).setTheme(ThemeMode.light);
-            case 'dark':
-              ref.read(appThemeModeProvider.notifier).setTheme(ThemeMode.dark);
+          final mode = ThemeMode.values.asNameMap()[value];
+          if (mode != null) {
+            await ref
+                .read(appThemeModeProvider.notifier)
+                .setTheme(mode)
+                .onError((_, _) => _sayFailed((l10n) => l10n.errorMessage));
           }
           await _refreshNativeAppearanceDetail();
         case 'language':
@@ -838,6 +841,9 @@ class SettingsController {
         error: error,
         stackTrace: stackTrace,
       );
+      if (_attached && owner == _controlOwner()) {
+        _sayFailed((l10n) => l10n.errorMessage);
+      }
     }
   }
 

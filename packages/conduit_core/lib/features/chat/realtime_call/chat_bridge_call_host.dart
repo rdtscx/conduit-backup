@@ -4,6 +4,7 @@ import 'package:conduit_markdown/conduit_markdown.dart';
 import 'package:meta/meta.dart';
 import 'package:riverpod/riverpod.dart';
 
+import 'package:conduit_core/features/direct_connections/providers/direct_mcp_rest.dart';
 import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/database/database_provider.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
@@ -13,7 +14,6 @@ import 'package:conduit_core/features/chat/voice_mode/voice_call_account.dart';
 import 'package:conduit_core/features/hermes/models/hermes_approval_state.dart';
 import 'package:conduit_core/features/hermes/services/hermes_run_transport.dart'
     show kHermesApprovalMeta, kHermesDecisionMeta, kHermesTransport;
-import 'package:conduit_core/features/tools/providers/tools_providers.dart';
 import 'package:conduit_core/l10n/core_strings.dart';
 import 'package:conduit_core/l10n/core_strings_locale.dart'
     show coreStringsProvider;
@@ -360,7 +360,7 @@ final class ChatBridgeCallHost implements BridgeCallHost {
     final sending = _ref.read(chatVoiceSendProvider)(
       _ref,
       text,
-      toolIds: _ref.read(selectedToolIdsProvider),
+      toolIds: _ref.read(toolIdsInUseProvider),
       contextAttachments: const [],
       isVoiceMode: true,
       voice: ChatSendVoiceContext.delegated(
@@ -567,10 +567,15 @@ List<Map<String, Object?>> gptLiveHistory(List<ChatMessage> messages) {
   return history;
 }
 
-/// The answer as the voice should read it: the reply without its reasoning
-/// and tool blocks.
+/// The answer as the voice should read it: the reply without its reasoning,
+/// its tool blocks and the source of a plugin's drawing.
 String _answerText(ChatMessage message) =>
-    ConduitMarkdownPreprocessor.removeAllDetails(message.content).trim();
+    ConduitMarkdownPreprocessor.removeAllDetails(
+      spokenAroundPluginDrawings(
+        message.content,
+        streaming: message.isStreaming,
+      ),
+    ).trim();
 
 /// A delegated turn running in the chat, followed through its answer.
 final class _ChatTurn implements DelegatedTurn {

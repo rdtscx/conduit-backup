@@ -1869,6 +1869,23 @@ pub struct AnswerPresentationDto {
     /// The More menu in display order. See `inlineActionIds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more_action_ids: Option<Vec<String>>,
+    /// What this answer asks that a button can answer, while it is the chat's
+    /// last message. Draw a button for each answer: pressed, its words go as a
+    /// message of their own. Hosts offer none while another message follows or
+    /// waits to be sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<AnswerQuestionDto>,
+}
+
+/// A question an answer asks. Its words are a model's: plain text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerQuestionDto {
+    /// Empty for a yes or a no, which the host says in its language.
+    pub options: Vec<String>,
+    /// A yes does harm.
+    #[serde(default)]
+    pub danger: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3154,7 +3171,7 @@ pub struct AutomationDraftState {
 ///    `reasoning`, `toolCalls`, `codeInterpreter` and `details`, any number
 ///    of each; reasoning, tool calls and code-interpreter runs with nothing
 ///    between them may show as one group (`MessageBlockDto.group`);
-/// 5. `madeArtifacts`, then `madeItems` -- at most one of each;
+/// 5. `madeArtifacts`, `madeItems`, then `hermesShown` -- at most one of each;
 /// 6. `error` -- at most one;
 /// 7. `codeExecution` -- one per execution;
 /// 8. `sources` -- at most one;
@@ -3247,6 +3264,12 @@ pub enum MessageBlockKind {
     /// without one). Hosts word each state themselves.
     #[serde(rename = "compaction")]
     Compaction,
+    /// A drawing that Open WebUI's plugin "Inline Visualizer" has in the answer's
+    /// text, in its place among the content: only the web client can draw it. It
+    /// has no fields; hosts say so in words of their own, and link to the chat's
+    /// page where it has one.
+    #[serde(rename = "pluginDrawing")]
+    PluginDrawing,
     /// The artifacts the answer made or changed with Open WebUI's
     /// `manage_artifact` tool, which its server keeps
     /// (`MessageBlockDto.madeArtifacts`): one chip each, which opens its page
@@ -3260,10 +3283,50 @@ pub enum MessageBlockKind {
     /// `madeArtifacts`.
     #[serde(rename = "madeItems")]
     MadeItems,
+    /// What a Hermes agent asked its own desktop app to show beside the chat
+    /// (`MessageBlockDto.hermesShown`). The model was told that it is open: a
+    /// line for each says what it was.
+    #[serde(rename = "hermesShown")]
+    HermesShown,
     /// A value this build does not know, from a newer daemon. It decodes
     /// only: it encodes as `"unknown"`, which the daemon refuses.
     #[serde(other, rename = "unknown")]
     Unknown,
+}
+
+/// Where a `HermesShownDto` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HermesShownPlaceDto {
+    /// A web page: a press opens `HermesShownDto.target` as it would a link in
+    /// the answer, through the same check.
+    #[serde(rename = "web")]
+    Web,
+    /// On the computer Hermes runs on: offer to copy it, and open nothing. The
+    /// same name here is another file, or another server.
+    #[serde(rename = "hermesComputer")]
+    HermesComputer,
+    /// Nothing that may be opened: offer to copy it.
+    #[serde(rename = "other")]
+    Other,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+/// An address or a file a Hermes agent asked to have shown. Never opened by
+/// itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HermesShownDto {
+    /// The address or the path, always shown whole.
+    pub target: String,
+    /// The model's words for it: plain text on one line, never markdown, and
+    /// shown and read out after `target`. Null when it gave none, or some that
+    /// could pass for an address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub place: HermesShownPlaceDto,
 }
 
 /// What a `MadeItemDto` is.
@@ -3522,6 +3585,10 @@ pub struct MessageBlockDto {
     /// `madeItems`: in the order the answer last changed them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_items: Option<Vec<MadeItemDto>>,
+    /// `hermesShown`: each target once, in the order they were asked for, the
+    /// last five.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hermes_shown: Option<Vec<HermesShownDto>>,
     /// `changedFiles`: each changed file, in the order the tools changed
     /// them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4278,6 +4345,34 @@ pub enum CallNotice {
     ReplyIncomplete,
     #[serde(rename = "transcriptNotSaved")]
     TranscriptNotSaved,
+    /// The call was held to talk, and no words were heard.
+    #[serde(rename = "nothingHeard")]
+    NothingHeard,
+    /// It was held as long as it can be: what was said by then went.
+    #[serde(rename = "holdTooLong")]
+    HoldTooLong,
+    /// A value this build does not know, from a newer daemon. It decodes
+    /// only: it encodes as `"unknown"`, which the daemon refuses.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+/// What the end of a press on the microphone, by its button or its key, means:
+/// the core's `HoldToTalkEnd`, by the cases of its `hold_to_talk.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CallHoldEnd {
+    /// A tap: the call mutes, or listens on.
+    #[serde(rename = "tap")]
+    Tap,
+    /// What was said goes.
+    #[serde(rename = "send")]
+    Send,
+    /// What was said is thrown away.
+    #[serde(rename = "discard")]
+    Discard,
+    /// As `discard`, too short to have been a hold: all is as before.
+    #[serde(rename = "undo")]
+    Undo,
     /// A value this build does not know, from a newer daemon. It decodes
     /// only: it encodes as `"unknown"`, which the daemon refuses.
     #[serde(other, rename = "unknown")]
@@ -4391,6 +4486,13 @@ pub struct CallState {
     pub level: f64,
     #[serde(default)]
     pub muted: bool,
+    /// Whether the call rests muted and listens while it is held
+    /// (`calls.beginTalking`), and whether it is `held` now: letting go still
+    /// decides something.
+    #[serde(default)]
+    pub hold_to_talk: bool,
+    #[serde(default)]
+    pub held: bool,
     #[serde(default)]
     pub can_pause: bool,
     #[serde(default)]
@@ -4436,6 +4538,8 @@ impl Default for CallState {
             work_request: None,
             level: Default::default(),
             muted: Default::default(),
+            hold_to_talk: Default::default(),
+            held: Default::default(),
             can_pause: Default::default(),
             can_resume: Default::default(),
             started_at_ms: None,
@@ -4459,6 +4563,13 @@ fn default_call_state_phase() -> CallPhase {
 #[serde(rename_all = "camelCase")]
 pub struct CallStopWork {
     pub request: i64,
+}
+
+/// Params for `calls.endTalking`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallEndTalking {
+    pub end: CallHoldEnd,
 }
 
 /// Params for `calls.start`: a call in chat `chatId`, or in a new chat
@@ -4500,6 +4611,11 @@ pub enum CallCommandKind {
     /// said in it, then its end. Another listen may begin before they come.
     #[serde(rename = "finishListen")]
     FinishListen,
+    /// From now on `CallCommand.throughPauses` says whether a pause ends an
+    /// utterance of listen `CallCommand.listen`. Once it does again, a pause is
+    /// counted from there.
+    #[serde(rename = "listenThrough")]
+    ListenThrough,
     /// Open the realtime audio: the microphone and the speaker on one
     /// echo-cancelled engine, over `WS` `CallCommand.path`. Answered once
     /// the audio runs, or with why it cannot.
@@ -4532,6 +4648,11 @@ pub struct CallCommand {
     pub listen: i64,
     #[serde(default)]
     pub continuous: bool,
+    /// With `CallCommandKind.listen` and `CallCommandKind.listenThrough`: no
+    /// pause, and no wait for the first word, ends an utterance, as the call is
+    /// held to talk. It goes on until the listen is stopped or finished.
+    #[serde(default)]
+    pub through_pauses: bool,
     /// The model whose backend transcribes (server speech).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
@@ -7934,6 +8055,12 @@ pub struct ComposerOptions {
     /// server, and a direct model never reaches it.
     #[serde(default)]
     pub mcp_tools: Vec<ToolSummary>,
+    /// What a message to this model can't have beside `mcpTools`: `webSearch`, where
+    /// its provider does the search, and `imageGeneration`. While one of these is on, the
+    /// servers that were turned on rest: they show as off, with why, and don't go with a
+    /// message. They stay chosen. Turning one on turns these off.
+    #[serde(default)]
+    pub mcp_rests_beside: Vec<String>,
     /// Open WebUI's toggle filters (the server's `toggle` functions), as
     /// mobile's + panel lists them under Filters.
     #[serde(default)]
@@ -8077,6 +8204,12 @@ pub struct ComposerOptions {
     /// terminal can be chosen, as in a new chat in which an agent was only picked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_terminal: Option<FolderTerminal>,
+    /// The terminal the saved chat is on where each chat has its own (Open WebUI
+    /// 0.13.4 and later): the Terminal section ticks it, and `terminal.select` from
+    /// the chat changes that chat's alone. Null where `terminal.servers` says it
+    /// for all: in a new chat, on an older server, and under `folderTerminal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_terminal: Option<ChatTerminal>,
 }
 
 impl Default for ComposerOptions {
@@ -8087,6 +8220,7 @@ impl Default for ComposerOptions {
             image_generation: Default::default(),
             tools: Default::default(),
             mcp_tools: Default::default(),
+            mcp_rests_beside: Default::default(),
             filters: Default::default(),
             filter_defaults: Default::default(),
             code_interpreter: Default::default(),
@@ -8114,6 +8248,7 @@ impl Default for ComposerOptions {
             own_effort_control: Default::default(),
             chat_in_folder: Default::default(),
             folder_terminal: None,
+            chat_terminal: None,
         }
     }
 }
@@ -8184,6 +8319,16 @@ pub struct ComparisonFeaturesDto {
     pub web_search: Vec<String>,
     #[serde(default)]
     pub images: Vec<String>,
+}
+
+/// The terminal a chat is on (`ComposerOptions.chatTerminal`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatTerminal {
+    /// As `terminal.select` names it; null for none, and for one that the account
+    /// can't use or that is gone: its turns name none then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// The one machine a chat's turns run on: the one its folder fixes, or its coding
@@ -10096,7 +10241,8 @@ pub struct FolderUpdate {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// An empty alias clears the icon.
+    /// An alias of `FolderSettings.iconChoices`, or any one emoji, which is
+    /// saved as Open WebUI's own picker saves it. An empty one clears the icon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15383,6 +15529,11 @@ pub struct ModelList {
     /// The account's default model (Settings › Personalization).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_id: Option<String>,
+    /// The service of the Default Model in Settings has yet to say what it
+    /// offers: that `models` lacks the model doesn't mean it is gone.
+    /// `models.changed` comes as that ends.
+    #[serde(default)]
+    pub default_unread: bool,
     /// The selected terminal's coding agents, listed after the account's
     /// models under "Coding Agents" (core's `terminalAgentModelsProvider`):
     /// only the server's own terminals offer them, only in a saved chat
@@ -16048,7 +16199,9 @@ pub struct NotePin {
 
 /// Params for `notes.generateTitle` and `notes.enhance`: the note as it is
 /// in the editor, which may be ahead of what is saved, and the model to
-/// ask -- by default the one selected for chats.
+/// ask. Without one, or with one that isn't the note's server's: the model
+/// chosen for chats where it is that server's, else the one new chats start
+/// on, else the server's first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteAi {
@@ -16703,8 +16856,8 @@ pub struct RenderedPrompt {
     pub inputs: Vec<PromptInput>,
 }
 
-/// Names a composer's draft: a stored chat's, or a new chat's (in a
-/// folder, or none). Params for `drafts.get`.
+/// Names a composer's draft: a stored chat's, a new chat's (in a folder, or
+/// none), or a channel's. Params for `drafts.get`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DraftRef {
@@ -16714,10 +16867,21 @@ pub struct DraftRef {
     /// A new chat's folder ("New Chat in Folder"); ignored with a `chatId`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
+    /// A channel's message box, and no chat's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
+    /// The box of the thread of this message in `channelId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// Of a channel: the account it is in. Refused (`auth.sessionExpired`) once
+    /// another one is in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// Params for `drafts.save`: what the composer holds now. What is null stays
-/// as it is stored, but for `DraftSave.mentions`, which go with the text.
+/// as it is stored, but for `DraftSave.mentions`
+/// and `DraftSave.answers`, which go with the text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DraftSave {
@@ -16753,6 +16917,15 @@ pub struct DraftSave {
     /// is all it says. One that isn't named stays as it is, whatever is stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned: Option<Vec<String>>,
+    /// As in `DraftRef`. Such a box keeps `text` with its `mentions`, and `answers`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// The message that `text` answers in a channel. As with `mentions`, null beside
+    /// a text clears what was stored, and without one it is not looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<DraftAnswerDto>,
 }
 
 /// A composer's draft, as the account's database keeps it (the core's
@@ -16790,6 +16963,10 @@ pub struct Draft {
     /// (`DraftSave.returned`): this answer can be lost, or come too late.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned: Option<Vec<String>>,
+    /// The message that `text` answers in a channel, as it was then. It can be gone
+    /// by now: the words go out as an ordinary message then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<DraftAnswerDto>,
 }
 
 impl Default for Draft {
@@ -16802,12 +16979,25 @@ impl Default for Draft {
             model: None,
             kept_in: None,
             returned: None,
+            answers: None,
         }
     }
 }
 
 fn default_draft_stored() -> bool {
     true
+}
+
+/// A channel's message that unsent words answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftAnswerDto {
+    pub id: String,
+    /// Who wrote it, and its text.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub text: String,
 }
 
 /// The model that a new chat's unsent words are for. No other takes its place by
@@ -18362,6 +18552,10 @@ pub struct AppSettingsDto {
     /// (`ComposerOptions.accountAutoSend`).
     #[serde(default)]
     pub voice_auto_send_final: bool,
+    /// Hold the microphone, or its key, to talk: in Standard calls, from their
+    /// start on, and in dictation.
+    #[serde(default)]
+    pub voice_hold_to_talk: bool,
     #[serde(default = "default_app_settings_dto_tts_engine")]
     pub tts_engine: String,
     /// The device voice, by identifier and name.
@@ -18419,6 +18613,7 @@ impl Default for AppSettingsDto {
             voice_silence_duration: default_app_settings_dto_voice_silence_duration(),
             voice_barge_in_enabled: Default::default(),
             voice_auto_send_final: Default::default(),
+            voice_hold_to_talk: Default::default(),
             tts_engine: default_app_settings_dto_tts_engine(),
             tts_voice: None,
             tts_voice_name: None,
@@ -18524,6 +18719,8 @@ pub struct AppSettingsPatch {
     pub voice_barge_in_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_auto_send_final: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_hold_to_talk: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts_engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -20206,6 +20403,10 @@ pub struct TerminalServerDto {
     /// Tether: listed under Your Devices.
     #[serde(default)]
     pub device: bool,
+    /// For the terminal page alone: one of the account's own, which its server
+    /// takes for no chat any more (Open WebUI 0.13.4).
+    #[serde(default)]
+    pub page_only: bool,
 }
 
 fn default_terminal_server_dto_kind() -> String {
@@ -20241,7 +20442,8 @@ pub struct TerminalSelect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_id: Option<String>,
     /// The chat it is selected from, empty for none: a server that needs a
-    /// saved chat is selected from a saved one only.
+    /// saved chat is selected from a saved one only. Where each chat has its own
+    /// (`ComposerOptions.chatTerminal`), a saved one's is that chat's alone.
     #[serde(default)]
     pub scope_id: String,
 }
@@ -20300,8 +20502,8 @@ pub struct TerminalAttached {
     #[serde(default = "default_terminal_attached_supported")]
     pub supported: bool,
     /// Whether `terminal.shells` can tell which shells of the page run: not
-    /// for a direct terminal, whose key several people may use, nor for a
-    /// server that may list everyone's.
+    /// for a server that may list everyone's. Of a direct terminal, whose key
+    /// several people may use, those that Conduit began on this device.
     #[serde(default)]
     pub lists_shells: bool,
     /// What the terminal's listening ports open in.
@@ -20487,6 +20689,10 @@ pub struct TerminalShellDto {
 pub struct TerminalShells {
     #[serde(default)]
     pub shells: Vec<TerminalShellDto>,
+    /// A direct terminal's: only the shells that Conduit began on this device,
+    /// which hosts say below the list.
+    #[serde(default)]
+    pub only_begun_here: bool,
 }
 
 /// Params for `terminal.endShell`: a shell `terminal.shells` listed.
@@ -22889,6 +23095,33 @@ impl ErrorCode {
             other => Self::Other(other.to_owned()),
         }
     }
+}
+
+/// The names `UiRequestDetail` gives.
+pub mod ui_request_detail {
+    /// The answer was sent, and nothing says whether it arrived: `again`, where the
+    /// server takes one answer to this very question, so that the same one may be
+    /// sent once more; else `wait`. Absent otherwise. A window offers no other
+    /// answer then, and sends the same one with `UiResponse.choice` `again` (a
+    /// Hermes question: with no answer and no value).
+    pub const UNCONFIRMED: &str = "unconfirmed";
+    /// With `unconfirmed`: the answer given, as the id of a choice where the card has
+    /// such, else in words. Absent for a password or a secret.
+    pub const GIVEN: &str = "given";
+    /// True where the answer did not arrive: the question is open as before, or, with
+    /// `unconfirmed`, sending the same answer again failed and nothing else changed.
+    pub const FAILED: &str = "failed";
+    /// A value of `unconfirmed`, and the choice that sends the same answer.
+    pub const AGAIN: &str = "again";
+    /// A value of `unconfirmed`.
+    pub const WAIT: &str = "wait";
+}
+
+/// The names `RpcErrorArgs` gives.
+pub mod rpc_error_args {
+    /// `true` where what was asked for was sent, and nothing says whether it arrived:
+    /// the very same may be asked once more, as the server takes it once.
+    pub const UNCONFIRMED: &str = "unconfirmed";
 }
 
 /// The RPC methods, one zero-sized type each, so a call is typed by its
@@ -26595,6 +26828,29 @@ pub mod methods {
         type Result = super::CallState;
     }
 
+    /// Holds a call to talk: it listens until `calls.endTalking`, which says what
+    /// becomes of what was said. An end of no hold does nothing.
+    ///
+    /// `calls.beginTalking`: no params -> CallState.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct CallsBeginTalking;
+
+    impl RpcMethod for CallsBeginTalking {
+        const NAME: &'static str = "calls.beginTalking";
+        type Params = NoParams;
+        type Result = super::CallState;
+    }
+
+    /// `calls.endTalking`: CallEndTalking -> CallState.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct CallsEndTalking;
+
+    impl RpcMethod for CallsEndTalking {
+        const NAME: &'static str = "calls.endTalking";
+        type Params = super::CallEndTalking;
+        type Result = super::CallState;
+    }
+
     /// Stops the answer being said; the request a realtime call waits for.
     ///
     /// `calls.skip`: no params -> CallState.
@@ -27528,6 +27784,20 @@ pub mod methods {
         const NAME: &'static str = "channels.post";
         type Params = super::ChannelPost;
         type Result = super::ChannelMessageDto;
+    }
+
+    /// What wasn't sent in a channel or a thread, as it is stored here: the answer has
+    /// `unsent` alone. Nothing is asked of the server, so it is there also while
+    /// `channels.messages` can't be read.
+    ///
+    /// `channels.unsent`: ChannelMessagesQuery -> ChannelMessages.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+    pub struct ChannelsUnsent;
+
+    impl RpcMethod for ChannelsUnsent {
+        const NAME: &'static str = "channels.unsent";
+        type Params = super::ChannelMessagesQuery;
+        type Result = super::ChannelMessages;
     }
 
     /// Lets go of a message of `channels.messages`' `unsent`.
@@ -31197,6 +31467,16 @@ pub const METHODS: &[MethodSpec] = &[
         result: Some("CallState"),
     },
     MethodSpec {
+        name: "calls.beginTalking",
+        params: None,
+        result: Some("CallState"),
+    },
+    MethodSpec {
+        name: "calls.endTalking",
+        params: Some("CallEndTalking"),
+        result: Some("CallState"),
+    },
+    MethodSpec {
         name: "calls.skip",
         params: None,
         result: Some("CallState"),
@@ -31575,6 +31855,11 @@ pub const METHODS: &[MethodSpec] = &[
         name: "channels.post",
         params: Some("ChannelPost"),
         result: Some("ChannelMessageDto"),
+    },
+    MethodSpec {
+        name: "channels.unsent",
+        params: Some("ChannelMessagesQuery"),
+        result: Some("ChannelMessages"),
     },
     MethodSpec {
         name: "channels.dropUnsent",
@@ -33631,6 +33916,7 @@ pub mod conformance {
         "AnswerNamesQuery",
         "AnswerNotice",
         "AnswerPresentationDto",
+        "AnswerQuestionDto",
         "AnswerRef",
         "AnswerText",
         "AnswerToName",
@@ -33703,6 +33989,7 @@ pub mod conformance {
         "CalendarVisibility",
         "CalendarWallTime",
         "CallCommand",
+        "CallEndTalking",
         "CallReport",
         "CallStart",
         "CallState",
@@ -33798,6 +34085,7 @@ pub mod conformance {
         "ChatSystemPrompt",
         "ChatTagEdit",
         "ChatTaskDto",
+        "ChatTerminal",
         "ChatTree",
         "ChatTreeNode",
         "ChatUsageDto",
@@ -33858,6 +34146,7 @@ pub mod conformance {
         "DirectTestResult",
         "DirectVoiceProviderDto",
         "Draft",
+        "DraftAnswerDto",
         "DraftFileDto",
         "DraftItemDto",
         "DraftModelDto",
@@ -34028,6 +34317,7 @@ pub mod conformance {
         "HermesSettings",
         "HermesSettingsDto",
         "HermesSettingsEdit",
+        "HermesShownDto",
         "HermesSideTaskDto",
         "HermesSideTaskRef",
         "HermesSideTaskStart",
@@ -34553,6 +34843,7 @@ pub mod conformance {
             "AnswerNamesQuery" => roundtrip::<super::AnswerNamesQuery>(json),
             "AnswerNotice" => roundtrip::<super::AnswerNotice>(json),
             "AnswerPresentationDto" => roundtrip::<super::AnswerPresentationDto>(json),
+            "AnswerQuestionDto" => roundtrip::<super::AnswerQuestionDto>(json),
             "AnswerRef" => roundtrip::<super::AnswerRef>(json),
             "AnswerText" => roundtrip::<super::AnswerText>(json),
             "AnswerToName" => roundtrip::<super::AnswerToName>(json),
@@ -34625,6 +34916,7 @@ pub mod conformance {
             "CalendarVisibility" => roundtrip::<super::CalendarVisibility>(json),
             "CalendarWallTime" => roundtrip::<super::CalendarWallTime>(json),
             "CallCommand" => roundtrip::<super::CallCommand>(json),
+            "CallEndTalking" => roundtrip::<super::CallEndTalking>(json),
             "CallReport" => roundtrip::<super::CallReport>(json),
             "CallStart" => roundtrip::<super::CallStart>(json),
             "CallState" => roundtrip::<super::CallState>(json),
@@ -34720,6 +35012,7 @@ pub mod conformance {
             "ChatSystemPrompt" => roundtrip::<super::ChatSystemPrompt>(json),
             "ChatTagEdit" => roundtrip::<super::ChatTagEdit>(json),
             "ChatTaskDto" => roundtrip::<super::ChatTaskDto>(json),
+            "ChatTerminal" => roundtrip::<super::ChatTerminal>(json),
             "ChatTree" => roundtrip::<super::ChatTree>(json),
             "ChatTreeNode" => roundtrip::<super::ChatTreeNode>(json),
             "ChatUsageDto" => roundtrip::<super::ChatUsageDto>(json),
@@ -34780,6 +35073,7 @@ pub mod conformance {
             "DirectTestResult" => roundtrip::<super::DirectTestResult>(json),
             "DirectVoiceProviderDto" => roundtrip::<super::DirectVoiceProviderDto>(json),
             "Draft" => roundtrip::<super::Draft>(json),
+            "DraftAnswerDto" => roundtrip::<super::DraftAnswerDto>(json),
             "DraftFileDto" => roundtrip::<super::DraftFileDto>(json),
             "DraftItemDto" => roundtrip::<super::DraftItemDto>(json),
             "DraftModelDto" => roundtrip::<super::DraftModelDto>(json),
@@ -34954,6 +35248,7 @@ pub mod conformance {
             "HermesSettings" => roundtrip::<super::HermesSettings>(json),
             "HermesSettingsDto" => roundtrip::<super::HermesSettingsDto>(json),
             "HermesSettingsEdit" => roundtrip::<super::HermesSettingsEdit>(json),
+            "HermesShownDto" => roundtrip::<super::HermesShownDto>(json),
             "HermesSideTaskDto" => roundtrip::<super::HermesSideTaskDto>(json),
             "HermesSideTaskRef" => roundtrip::<super::HermesSideTaskRef>(json),
             "HermesSideTaskStart" => roundtrip::<super::HermesSideTaskStart>(json),
@@ -35483,7 +35778,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x2d204a9d583f, // dto AnswerNames
     0x55600a9edc38, // dto AnswerNamesQuery
     0x8cb1eaee1cbc, // dto AnswerNotice
-    0xddc93d920ffe, // dto AnswerPresentationDto
+    0xff7c87dd7e55, // dto AnswerPresentationDto
+    0x515fb6d55d67, // dto AnswerQuestionDto
     0x0b2349ac2782, // dto AnswerRef
     0x474bce45aeab, // dto AnswerText
     0x503b9a8617d7, // dto AnswerToName
@@ -35492,8 +35788,8 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x486ad13619ca, // dto ApiKeyValue
     0xf41f2ea12733, // dto AppPreferences
     0x485ab71f134b, // dto AppPreferencesPatch
-    0xd6ec304b7988, // dto AppSettingsDto
-    0xa017d915a07c, // dto AppSettingsPatch
+    0xb23c03583894, // dto AppSettingsDto
+    0x9fec5e354eb2, // dto AppSettingsPatch
     0xf74809891234, // dto AppleCommand
     0x76b21f34c943, // dto AppleEngineStatus
     0x53b9a323467e, // dto AppleGeneration
@@ -35555,10 +35851,11 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x01e1e0684552, // dto CalendarRsvpEdit
     0x53cb5cdc23a3, // dto CalendarVisibility
     0x69a839b4dc60, // dto CalendarWallTime
-    0xc947d7b3c0e4, // dto CallCommand
+    0x2ed64359f384, // dto CallCommand
+    0xae02b424fded, // dto CallEndTalking
     0x15224416dc82, // dto CallReport
     0xc7f9cf7ac020, // dto CallStart
-    0x5347c96dd772, // dto CallState
+    0xba344d484eb5, // dto CallState
     0x7ba30e87b971, // dto CallStopWork
     0x6229e530c27d, // dto CancelledResult
     0xfebde00ef634, // dto Capabilities
@@ -35651,6 +35948,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x2bf6fecc4cb7, // dto ChatSystemPrompt
     0x3661b9d7d6f5, // dto ChatTagEdit
     0x5a753d68e806, // dto ChatTaskDto
+    0x24ef0cba887e, // dto ChatTerminal
     0x19878f0e3214, // dto ChatTree
     0xbc03ff00ca72, // dto ChatTreeNode
     0x79a7edbafc5d, // dto ChatUsageDto
@@ -35662,7 +35960,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x32dfa6199788, // dto ComparisonSlotDto
     0xee378a06f07e, // dto ComposerInsertText
     0xa0ae96eac036, // dto ComposerMentionDto
-    0x9ca38fe65eeb, // dto ComposerOptions
+    0x9d9c53b8f173, // dto ComposerOptions
     0x2aa5940f0419, // dto ComposerOptionsQuery
     0xdd7e81171b16, // dto ComposerSearch
     0x619b50c1d6cb, // dto ComposerTemporary
@@ -35710,12 +36008,13 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x1e044beb7fa0, // dto DirectRef
     0xd55c7c0a2f5f, // dto DirectTestResult
     0x023d5cd4e85b, // dto DirectVoiceProviderDto
-    0x59ee16bf9d73, // dto Draft
+    0x09635800a720, // dto Draft
+    0x29eed8c8a10d, // dto DraftAnswerDto
     0x98c8d3837ea8, // dto DraftFileDto
     0x496df1b7f239, // dto DraftItemDto
     0xbf6f48210bbf, // dto DraftModelDto
-    0xa8d70f7a0ad8, // dto DraftRef
-    0x3d51f691c3f2, // dto DraftSave
+    0x5bb44f34a3fb, // dto DraftRef
+    0xdcfc533782a0, // dto DraftSave
     0x4f31b4c1d990, // dto EditAnswer
     0x0756721a2cf9, // dto EditTurn
     0xc70120777e51, // dto EmbedDocument
@@ -35881,6 +36180,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x984ee9a8c877, // dto HermesSettings
     0x51accdfd3ca9, // dto HermesSettingsDto
     0x16df770505e8, // dto HermesSettingsEdit
+    0x511f92f34e7b, // dto HermesShownDto
     0x64354808cd8d, // dto HermesSideTaskDto
     0x4dcf2148e5a9, // dto HermesSideTaskRef
     0x4aec7b0b86ef, // dto HermesSideTaskStart
@@ -35980,7 +36280,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x7b0eefb814d0, // dto MergeProgress
     0x0cf1cef07a5b, // dto MergeStarted
     0x903c165da3d4, // dto MergeTurn
-    0x6630b521bcc4, // dto MessageBlockDto
+    0x0c68857e5347, // dto MessageBlockDto
     0xcdc1981f8dda, // dto MessageCopyRef
     0x2f635df5ad98, // dto MessageCopyText
     0xb430e5819542, // dto MessagePairAdded
@@ -35990,7 +36290,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xaa6b02eb6b77, // dto ModelControlList
     0x83baa1ad5411, // dto ModelControlOptionDto
     0x112b733f99fb, // dto ModelControlsQuery
-    0xc95bda277bc2, // dto ModelList
+    0x7254a24f3012, // dto ModelList
     0x8e46d4b33e78, // dto ModelListQuery
     0x375f552aa9db, // dto ModelOptionsDto
     0x069e880c2533, // dto ModelOptionsQuery
@@ -36190,11 +36490,11 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x29b4f54234c3, // dto TerminalPreview
     0xa39aef50716f, // dto TerminalScope
     0xc06b0dcbce08, // dto TerminalSelect
-    0x7cd119d5d2d5, // dto TerminalServerDto
+    0x595d4679c7f4, // dto TerminalServerDto
     0x3b1cba052c34, // dto TerminalServers
     0x6b7f387783df, // dto TerminalShellDto
     0x479ab655e0a5, // dto TerminalShellRef
-    0x678e5298f17e, // dto TerminalShells
+    0x640f24ff6641, // dto TerminalShells
     0xc9168315765a, // dto TerminalWatch
     0x725b85508ae5, // dto TerminalWatching
     0x530167acd209, // dto TextAppend
@@ -36335,11 +36635,12 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xd28f4463ed6b, // enum ArtifactKindDto
     0x5c72bdde179b, // enum AuthPhase
     0xce3a0128714d, // enum BulkChatAction
-    0x6a4daabd1943, // enum CallCommandKind
+    0xc7c0f7c2b326, // enum CallCommandKind
     0xef9224decb8f, // enum CallErrorKind
+    0xef80df58b120, // enum CallHoldEnd
     0x508852bfe8db, // enum CallListenFailure
     0x77f56efaf29e, // enum CallMode
-    0xa863fa3520e9, // enum CallNotice
+    0xb2e0fca84843, // enum CallNotice
     0xe968ddb4b5f9, // enum CallPhase
     0x6a7c3121bbc1, // enum CallRefusal
     0x305b1581fdb7, // enum CallReportKind
@@ -36390,6 +36691,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x8bb580ecacac, // enum HermesSearchTitlesOnly
     0x5dc8a3e75355, // enum HermesSettingOutcome
     0x6cc1d754a01e, // enum HermesSettingReason
+    0xc31957ce552f, // enum HermesShownPlaceDto
     0xf3aa7dbba99a, // enum HostNamespace
     0x5f53bccc004c, // enum LibreChatProbeOutcome
     0x08ac1cb66fcf, // enum LibreChatSessionPhase
@@ -36402,7 +36704,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xaf8a6808ed66, // enum McpAppEventKind
     0x6c1b2794e586, // enum McpAuth
     0xe4baa7910119, // enum MentionKind
-    0x2894e1398b93, // enum MessageBlockKind
+    0xcb77dfdbd2f6, // enum MessageBlockKind
     0x704df1b9c615, // enum NoteRecordingState
     0x04285c3a1116, // enum NoteSection
     0x378f5a2140d8, // enum NoticeLevel
@@ -36598,7 +36900,9 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x758e75064222, // method calendar.respond
     0xc4fcb37fcaec, // method calendar.save
     0xb66df6808caa, // method calendar.setVisible
+    0x22915199c180, // method calls.beginTalking
     0x785f7b612163, // method calls.end
+    0x1b5ccf86a4a7, // method calls.endTalking
     0xbc8b1f19ff5d, // method calls.get
     0x8d3dd71f318b, // method calls.mute
     0x77d1b193a481, // method calls.pause
@@ -36630,6 +36934,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x8942059f39ac, // method channels.save
     0x5566f07c1cc4, // method channels.setMuted
     0x7ffe0978c04c, // method channels.typing
+    0xd43754337321, // method channels.unsent
     0x25351e3bafa7, // method chatPrompts.answer
     0x1c5a906987eb, // method chatPrompts.decide
     0x79904cb4f369, // method chatPrompts.elicit
@@ -37268,7 +37573,9 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xddef2ca2758c, // name ConduitMethods.calendarRespond
     0xdd0319485978, // name ConduitMethods.calendarSave
     0x51c9d159e0c1, // name ConduitMethods.calendarSetVisible
+    0x8a4e5850a600, // name ConduitMethods.callsBeginTalking
     0xe96d992edb51, // name ConduitMethods.callsEnd
+    0x48c1bc9c539b, // name ConduitMethods.callsEndTalking
     0xe7299ae4947e, // name ConduitMethods.callsGet
     0x9a03343ea60c, // name ConduitMethods.callsMute
     0x9ea7f96cedd6, // name ConduitMethods.callsPause
@@ -37303,6 +37610,7 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0x11f3b21baa91, // name ConduitMethods.channelsSave
     0xc13d9ecebdf8, // name ConduitMethods.channelsSetMuted
     0xc41c127121ba, // name ConduitMethods.channelsTyping
+    0x931251b28ecc, // name ConduitMethods.channelsUnsent
     0x4bf59bf546c8, // name ConduitMethods.chatPromptsAnswer
     0x5966fe916dc2, // name ConduitMethods.chatPromptsDecide
     0x207f84fa3f90, // name ConduitMethods.chatPromptsElicit
@@ -37795,6 +38103,12 @@ pub(crate) const WIRE_ENTRIES: &[u64] = &[
     0xbeb3dac644b6, // name IntentAskOutcome.failed
     0xb53647d62c58, // name IntentAskOutcome.queued
     0x43b3f0c597f0, // name IntentAskOutcome.timedOut
+    0x11afae84bb16, // name RpcErrorArgs.unconfirmed
+    0x68f9acddfed2, // name UiRequestDetail.again
+    0x9e7dfcf0d11e, // name UiRequestDetail.failed
+    0x5d31616fa665, // name UiRequestDetail.given
+    0xa0b0ac67ca9e, // name UiRequestDetail.unconfirmed
+    0x80e3e9417972, // name UiRequestDetail.wait
     0x85dd712cf49d, // route ConduitHttpRoutes.file
     0x6d710ac88ef6, // route ConduitHttpRoutes.modelImage
     0x9c4dce51b940, // route ConduitHttpRoutes.recording

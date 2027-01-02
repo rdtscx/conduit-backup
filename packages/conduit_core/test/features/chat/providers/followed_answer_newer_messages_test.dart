@@ -9,11 +9,13 @@ import 'package:conduit_core/database/chat_database_repository.dart';
 import 'package:conduit_core/database/mappers/conversation_assembler.dart';
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/features/chat/providers/chat_providers.dart';
+import 'package:conduit_core/features/chat/services/chat_transport_dispatch.dart';
 import 'package:conduit_core/models/chat_message.dart';
 import 'package:conduit_core/models/server_config.dart';
 import 'package:conduit_core/models/user.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:conduit_core/services/api_service.dart';
+import 'package:conduit_core/services/chat_completion_transport.dart';
 import 'package:conduit_core/services/connectivity_service.dart';
 import 'package:conduit_core/services/socket_service.dart';
 import 'package:conduit_core/services/worker_manager.dart';
@@ -64,6 +66,7 @@ class _Web implements HttpClientAdapter {
 
   /// Whether the chat's tasks can be read, and how often they were.
   bool tasksRead = true;
+  Completer<void>? holdTasks;
   int taskReads = 0;
   int reads = 0;
 
@@ -114,6 +117,7 @@ class _Web implements HttpClientAdapter {
         return reply;
       case '/api/v1/chats/$_chat/runs' || '/api/tasks/chat/$_chat':
         taskReads++;
+        await holdTasks?.future;
         if (!tasksRead) throw StateError('no connection');
         return json({
           'run_ids': server.getTaskIdsByChat(_chat),
@@ -638,6 +642,162 @@ void main() {
           await page.release();
           check(written).not((it) => it.contains(true));
           check(texts(page)).deepEquals(['Robin?', 'robin']);
+          check(page.messages.last.isStreaming).isFalse();
+        } finally {
+          await page.close();
+        }
+      });
+    });
+  }
+
+  // The live connection can lose the end: only the chat's copy and its tasks tell of it.
+  for (final tasksRead in [true, false]) {
+    test('a chat counts as answering no longer than a followed answer whose end is '
+        'not heard, its tasks ${tasksRead ? '' : 'not '}to be read', () {
+      return onFakeTime(() async {
+        final page = await _Page.open(
+          others: false,
+          socket: FakeSocketInjector(),
+        );
+        page.container.listen(activeChatsSyncProvider, (_, _) {});
+        try {
+          check(page.container.read(activeChatIdsProvider)).contains(_chat);
+          page
+            ..web.tasksRead = tasksRead
+            ..save(_ended)
+            ..server.endTask(_chat, 'task-1');
+          await Future<void>.delayed(const Duration(minutes: 2));
+          check(page.messages.last.isStreaming).isFalse();
+          check(page.container.read(activeChatIdsProvider)).isEmpty();
+        } finally {
+          await page.close();
+        }
+      });
+    });
+  }
+
+  test('an answer whose stream breaks off is still written at its server: the chat '
+      'read again has it running', () {
+    return onFakeTime(() async {
+      final page = await _Page.open(
+        others: false,
+        socket: FakeSocketInjector(),
+      );
+      final container = page.container;
+      try {
+        check(container.read(activeChatIdsProvider)).contains(_chat);
+        await dispatchChatTransport(
+          ref: container,
+          session: ChatCompletionSession.httpStream(
+            messageId: 'm1',
+            conversationId: _chat,
+            byteStream: Stream<List<int>>.error(StateError('the line is gone')),
+            abort: () async {},
+          ),
+          assistantMessageId: 'm1',
+          modelId: 'model',
+          modelItem: const {'id': 'model'},
+          activeConversationId: _chat,
+          api: container.read(apiServiceProvider)!,
+          socketService: container.read(socketServiceProvider),
+          workerManager: container.read(workerManagerProvider),
+          webSearchEnabled: false,
+          imageGenerationEnabled: false,
+          isBackgroundFlow: false,
+          modelUsesReasoning: false,
+          toolsEnabled: false,
+          isTemporary: false,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        check(page.messages.last.isStreaming).isFalse();
+
+        await Future<void>.delayed(const Duration(seconds: 2));
+        page.save([('Robin?', true), ('robin and', false)]);
+        await page.pull();
+        final stored = assembleConversation(
+          (await page.db.chatsDao.getChat(_chat))!,
+          await page.db.messagesDao.getForChat(_chat),
+        );
+        check(stored.messages.last.content).equals('robin and');
+        const me = FakeOpenWebUiServer.userId;
+        final shown = withAnswerServerWrites(
+          container,
+          _chat,
+          stored.messages,
+          ownerId: me,
+        );
+        check(shown.last.isStreaming).isTrue();
+        check(
+          storedReplyFacts(shown, userId: me, ownerId: me, states: const {}),
+        ).equals((answering: true, stop: true));
+      } finally {
+        await page.close();
+      }
+    });
+  });
+
+  test('an answer that ends just as it is taken up is over at once', () {
+    return onFakeTime(() async {
+      final socket = FakeSocketInjector();
+      final page = await _Page.open(
+        stored: _ended,
+        others: false,
+        socket: socket,
+      );
+      try {
+        void active(bool active) => socket.emitChatEvent(
+          'chat:active',
+          {'active': active},
+          conversationId: _chat,
+          messageId: 'm3',
+        );
+        page
+          ..save(asked('wr'))
+          ..server.runTask(_chat, 'task-1');
+        await page.pull();
+        page.container.listen(activeChatsSyncProvider, (_, _) {});
+        final written = Completer<void>();
+        page.container.listen(chatMessagesProvider, (_, messages) {
+          if (!messages.last.isStreaming || written.isCompleted) return;
+          written.complete();
+          // The server is slow to say what runs from here on.
+          page
+            ..save(asked('wren', done: true))
+            ..server.endTask(_chat, 'task-1')
+            ..web.holdTasks = Completer<void>();
+          active(false);
+        });
+        active(true);
+        await written.future;
+        await Future<void>.delayed(const Duration(seconds: 1));
+        check(page.messages.last.isStreaming).isFalse();
+        check(texts(page).last).equals('wren');
+        check(page.container.read(activeChatIdsProvider)).isEmpty();
+      } finally {
+        page.web.holdTasks?.complete();
+        await page.close();
+      }
+    });
+  });
+
+  for (final others in [false, true]) {
+    test('opening a chat that only counts as answering ends that, unless its last '
+        'answer is another person\'s: $others', () {
+      return onFakeTime(() async {
+        final page = await _Page.open(
+          stored: others ? _wentOn : _ended,
+          others: others,
+          socket: FakeSocketInjector(),
+        );
+        try {
+          final open = page.container.read(activeConversationProvider.notifier);
+          final chat = page.container.read(activeConversationProvider);
+          open.set(null);
+          page.container.read(activeChatIdsProvider.notifier).setActive(_chat);
+          open.set(chat);
+          await Future<void>.delayed(const Duration(seconds: 10));
+          check(page.container.read(activeChatIdsProvider).contains(_chat))
+              .equals(others);
           check(page.messages.last.isStreaming).isFalse();
         } finally {
           await page.close();

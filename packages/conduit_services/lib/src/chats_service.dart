@@ -7,6 +7,8 @@ import 'package:conduit_core/features/hermes/providers/hermes_thoughts_shown.dar
 import 'package:conduit_core/features/hermes/services/hermes_answer_text.dart'
     show withThoughts, withWordsAlone;
 import 'package:conduit_core/features/artifacts/made_item_opening.dart';
+import 'package:conduit_core/features/hermes/models/hermes_shown.dart';
+import 'package:conduit_core/features/hermes/providers/hermes_is_here.dart';
 import 'package:conduit_core/features/chat/server_speech/own_speech.dart'
     show AnswerOwner, AnswerWriter, speechAccounts, writerOf, writerOfVersion;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
@@ -169,7 +171,7 @@ import 'package:conduit_core/providers/account_change_chats.dart'
     show ChatOwner;
 import 'package:conduit_core/utils/unicode_prefix.dart';
 import 'package:conduit_markdown/conduit_markdown.dart'
-    show anyDetailsBlocks, withoutBlocks;
+    show anyDetailsBlocks, spokenAroundPluginDrawings, withoutBlocks;
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:riverpod/misc.dart' show ProviderListenable;
 import 'package:riverpod/riverpod.dart';
@@ -1051,6 +1053,9 @@ final class ChatsService {
           chatId: id,
           hermes: state,
           answeredBy: other?.connectionName,
+          itsHermesIsHere: other == null
+              ? null
+              : hermes.connection.isHere(other.connection),
           abilities: abilities,
           olderUnloaded: hermes.hasOlder(sessionId),
         );
@@ -1948,7 +1953,7 @@ final class ChatsService {
               preview: _preview(
                 row.role == 'user'
                     ? shownQuestionText(row.content)
-                    : row.content,
+                    : spokenAroundPluginDrawings(row.content),
               ),
               // Stored as Open WebUI sends it, in seconds.
               timestampMs: row.createdAt * 1000,
@@ -3327,6 +3332,8 @@ final class ChatsService {
     HermesChatDto? hermes,
     // The connection of a Hermes chat that is not on the one in use.
     String? answeredBy,
+    // Of that connection's.
+    bool? itsHermesIsHere,
     bool readOnly = false,
     bool temporary = false,
     bool answering = false,
@@ -3339,10 +3346,13 @@ final class ChatsService {
     List<core.ChatMessage>? within,
     bool olderUnloaded = false,
   }) async {
+    final bool hermesIsHere =
+        itsHermesIsHere ?? _container.read(hermesIsHereProvider);
     // What another connection shows isn't known.
     final shown =
         answeredBy != null ||
         hermesThoughtsShown(_container.read(hermesApiServiceProvider), chatId);
+    final latestWritten = messages.lastOrNull?.content;
     messages = [
       for (final message in shownAnswers(
         messages,
@@ -3435,6 +3445,8 @@ final class ChatsService {
       includesLatest: includesLatest,
       answering: answering || (turns?.isRunning(chatId) ?? false),
       mergeTarget: turns?.mergeTarget(chatId),
+      chatId: chatId,
+      latestWritten: latestWritten,
       chatModel: conversation?.model,
     );
     final places = _answerPlaces(
@@ -3458,6 +3470,12 @@ final class ChatsService {
       for (var i = 0; i < messages.length; i++)
         _message(
           messages[i],
+          chatId: chatId,
+          tools: [
+            for (final id in places.parts[messages[i].id] ?? const <String>[])
+              ...?rowById[id]?.statusHistory,
+          ],
+          hermesIsHere: hermesIsHere,
           index: i,
           answers: answers,
           parent: byId[messages[i].metadata?['parentId']?.toString()],
