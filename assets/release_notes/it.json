@@ -495,11 +495,11 @@
       "intro": "Ciao! Le risposte ora compaiono parola per parola a un ritmo costante, e la pagina resta dove stai leggendo, anche quando una risposta è finita. Quasi tutto quello che tocchi si vede subito, anche con un server lento. Quello che non hai ancora inviato è di nuovo lì dopo un riavvio, con i suoi file. Puoi tenere premuto il pulsante del microfono mentre parli, e le nuove chat possono andare in una cartella a tua scelta.",
       "bullets": [
         {
-          "text": "Da leggere se usi Hermes: nella versione 4.4.0, dopo aver aperto una chat di Hermes ed essere tornati indietro, il messaggio successivo nella chat precedente andava a Hermes, e con esso tutta la conversazione fino a quel punto. Ora è corretto, e ogni chat usa di nuovo il proprio modello.",
+          "text": "Da leggere se usi Hermes: nella versione 4.4.0, dopo aver aperto una chat di Hermes ed essere tornati indietro, il messaggio successivo nella chat precedente andava a Hermes, e con esso tutta la conversazione fino a quel punto. Ora è corretto.",
           "icon": "hermes"
         },
         {
-          "text": "Diverso da prima: la scheda Note si chiama Libreria se il tuo account può usare gli artefatti, e le tue note sono ancora lì. Con Open WebUI 0.13.4 o successivo, una chat si apre con il terminale che aveva nel browser. Le nuove chat iniziano con il Modello predefinito delle Impostazioni, qualunque cosa tu abbia scelto configurando Conduit. Se le notifiche sono attive nel tuo account, Conduit può chiedere una volta se questo dispositivo può mostrarle.",
+          "text": "Diverso da prima: una chat continua con l'ultimo modello che vi hai usato, anche dopo un riavvio. Può essere Hermes o una connessione a pagamento, quindi guarda in alto nella chat prima di inviare. La scheda Note si chiama Libreria se il tuo account può usare gli artefatti, e le tue note sono ancora lì. Con Open WebUI 0.13.4 o successivo, una chat si apre con il terminale che aveva nel browser. Le nuove chat iniziano con il Modello predefinito delle Impostazioni, qualunque cosa tu abbia scelto configurando Conduit. Se le notifiche sono attive nel tuo account, Conduit può chiedere una volta se questo dispositivo può mostrarle.",
           "icon": "polish"
         },
         {

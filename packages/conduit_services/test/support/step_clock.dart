@@ -15,10 +15,16 @@ import 'package:riverpod/misc.dart' show Override;
 /// caps a wait on something else and ends only when the test moves the
 /// clock past it ([advance]): until then, what it caps decides.
 final class StepClock {
+  StepClock() : _steps = 0;
+
+  /// One that is always in a step, for tests whose every wait may end as soon
+  /// as the event loop has turned.
+  StepClock.running() : _steps = 1;
+
   DateTime _now = DateTime.utc(2026, 11, 20, 9);
   final List<({DateTime end, Completer<void> done})> _paused = [];
   final List<({DateTime end, Completer<void> done})> _long = [];
-  int _steps = 0;
+  int _steps;
   bool _releasing = false;
 
   DateTime now() => _now;

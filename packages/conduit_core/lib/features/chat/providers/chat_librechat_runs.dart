@@ -60,7 +60,8 @@ final class LibreChatRun {
   /// versions, so a copy of the chat taken before shows it only there.
   String? _replaces;
 
-  bool _stopRequested = false;
+  bool get _stopRequested => _stopped.isCompleted;
+  final Completer<void> _stopped = Completer<void>();
 
   /// The server said that it writes the reply no longer. A run can end here
   /// without that: once nothing came of a stop, or the server was lost.
@@ -329,6 +330,8 @@ final class LibreChatRunRegistry {
     _runs.remove(run);
     _live._runs.remove(run);
     if (!run._done.isCompleted) run._done.complete();
+    // Where the server didn't say so, the chat can show the same pause again.
+    if (run._overThere) _forgetFilledIn(run);
     final conversationId = run.conversationId;
     if (conversationId != null && !_live.othersWrite(run)) {
       _ref
@@ -336,6 +339,20 @@ final class LibreChatRunRegistry {
           .removeFor(run.accountId, conversationId);
     }
     _publishAwaiting();
+  }
+
+  /// [run] waits on [action] now, or on nobody.
+  void _waitsOn(LibreChatRun run, Map<String, dynamic>? action) {
+    if (!_sameLibreChatPause(run.pendingAction, action)) _forgetFilledIn(run);
+    run.pendingAction = action;
+    _publishAwaiting();
+  }
+
+  /// The pause [run] waits in is over, and with it what was filled in for it.
+  void _forgetFilledIn(LibreChatRun run) {
+    if (run.pendingAction?['actionId'] case final String id) {
+      _ref.read(libreChatPausesAsideProvider).forget(id);
+    }
   }
 
   /// Lists the chats a run waits on the user in
@@ -353,10 +370,11 @@ final class LibreChatRunRegistry {
   /// Completes with whether the server said that the reply is over.
   Future<bool> stop(LibreChatRun run) async {
     if (run.isDone) return run._overThere;
-    run._stopRequested = true;
+    if (!run._stopRequested) run._stopped.complete();
     // A pause the run waits on is over from the press: its card goes now,
     // not when the server's aborted frame comes.
     if (run.pendingAction != null) {
+      _forgetFilledIn(run);
       final assistant = run.assistant;
       if (assistant != null) run.assistant = _withoutPendingAction(assistant);
       _ref
@@ -467,5 +485,44 @@ final class LibreChatRunRegistry {
         // The root closed as well.
       }
     });
+  }
+}
+
+/// Starts [request] and follows it, trying a start the server deferred
+/// again with the same request id, so the server takes it once.
+Stream<LibreChatTurnUpdate> _startLibreChatTurn(
+  LibreChatRun run,
+  LibreChatTurnRunner runner,
+  LibreChatTurnRequest request,
+  Future<void> Function(Duration) sleep,
+) async* {
+  for (var attempt = 1; ; attempt++) {
+    // `yield*` would pass the start's error on rather than throw it here.
+    var started = false;
+    try {
+      await for (final update in runner.run(request)) {
+        started = true;
+        yield update;
+      }
+      return;
+    } on LibreChatTurnDeferredException catch (error) {
+      if (started || attempt >= _libreChatStartAttempts) rethrow;
+      final wait = error.retryAfter ?? Duration(seconds: 2 * attempt);
+      if (!run._stopRequested) {
+        await Future.any([
+          sleep(
+            wait > const Duration(seconds: 30)
+                ? const Duration(seconds: 30)
+                : wait,
+          ),
+          run._stopped.future,
+        ]);
+      }
+      if (run._stopRequested) {
+        // Each start was answered with a "not yet", so the server has none of them.
+        run._overThere = true;
+        return;
+      }
+    }
   }
 }

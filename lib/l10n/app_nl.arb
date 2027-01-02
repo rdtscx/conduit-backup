@@ -50,6 +50,7 @@
   "searchModels": "Modellen zoeken...",
   "searchFiles": "Bestanden zoeken...",
   "errorMessage": "Er is iets misgegaan. Probeer het opnieuw.",
+  "namedActionFailed": "“{action}” is niet gelukt. Probeer het opnieuw.",
   "closeButtonSemantic": "Sluiten",
   "loadingContent": "Inhoud laden",
   "noItems": "Geen items",
@@ -1490,6 +1491,10 @@
   "channelMessageReact": "Reageren",
   "channelMessageEdit": "Bewerken",
   "channelMessageDelete": "Verwijderen",
+  "channelMessageDeleteTitle": "Dit bericht verwijderen?",
+  "channelMessageDeleteConfirm": "Het wordt voor iedereen in het kanaal verwijderd.",
+  "channelMessageDeleteConfirmThread": "Het wordt voor iedereen in het kanaal verwijderd, samen met de thread.",
+  "channelMessageDeleted": "Bericht verwijderd",
   "channelLoadError": "Kanalen konden niet worden geladen",
   "channelSendError": "Bericht kon niet worden verzonden",
   "channelDeleted": "Dit kanaal is verwijderd",
@@ -1580,6 +1585,7 @@
   "globalSystemPromptEditorDescription": "Opgeslagen in je Open WebUI-gebruikersinstellingen en gebruikt als standaard systeemprompt voor chats.",
   "modelNoEditableServerRecord": "Dit model heeft geen bewerkbare serverrecord.",
   "modelSystemPromptTitle": "Systeemprompt voor {modelName}",
+  "wordsNotSaved": "“{title}” is niet bewaard. Je tekst staat er nog.",
   "modelSystemPromptEditorDescription": "Opgeslagen in Open WebUI-model params.system.",
   "modelNoWriteAccessDescription": "Je hebt geen schrijftoegang tot dit model.",
   "unableToLoadFolder": "Kan deze map niet laden.",
@@ -2036,6 +2042,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "Het bericht waarop je antwoordt, is verwijderd",
+  "replySentAlone": "Het bericht waarop je antwoordde, is verwijderd. Dat van jou is als los bericht verzonden.",
   "replyingToUser": "Antwoorden op {name}",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -2290,10 +2298,6 @@
   "slidingSidebarDescription": "Toont Notities, Terminal en Kanalen boven je chats in plaats van als tabbladen, en houdt op een telefoon een deel van de chat in beeld.",
   "settingsPrivacy": "Privacy",
   "settingsData": "Gegevens en verbinding",
-  "settingsAccessibility": "Toegankelijkheid",
-  "settingsReduceMotion": "Verminder beweging",
-  "settingsAnimationSpeed": "Animatiesnelheid",
-  "settingsHighContrast": "Hoog contrast",
   "settingsTransportSignIn": "Meld je aan bij Open WebUI om de verbindingsmodus te wijzigen.",
   "settingsAppearance": "Weergave",
   "settingsAppearanceSubtitle": "Thema, kleurenpalet en taal",
@@ -3678,6 +3682,8 @@
   "hermesApprovalAlwaysSiteNote": "‘Altijd toestaan’ voegt deze site toe aan de toegestane sites van het profiel. Hermes vraagt er in geen enkele chat meer om.",
   "hermesApprovalAccessReadOnly": "Alleen lezen",
   "hermesApprovalAccessReadWrite": "Lezen en schrijven",
+  "hermesApprovalRestNotShown": "{count, plural, =1{Ongeveer 1 teken meer wordt hier niet getoond.} other{Ongeveer {count} tekens meer worden hier niet getoond.}}",
+  "hermesApprovalPartHidden": "Een deel is verborgen, omdat er een wachtwoord of sleutel in kan staan.",
   "hermesClarificationTitle": "Hermes heeft verduidelijking nodig",
   "hermesSudoTitle": "Hermes heeft sudo-toegang nodig",
   "hermesSecretTitle": "Hermes heeft een geheim nodig",
@@ -3721,6 +3727,7 @@
   "voiceCallHoldRelease": "Laat los om te verzenden",
   "voiceHoldRelease": "Laat los om te stoppen",
   "voiceHoldBeside": "Laat los om te verwijderen",
+  "voiceCallChatWaits": "Kijk even in de chat: daar is iets om goed te keuren of te beantwoorden. Ik wacht.",
   "voiceCallNoticeNothingHeard": "Er zijn geen woorden gehoord, dus er is niets verzonden.",
   "voiceCallNoticeHoldTooLong": "Langer kun je niet vasthouden.",
   "voiceBargeIn": "Onderbreken",
@@ -3835,6 +3842,7 @@
   ,"directMcpContentRequestFailed": "Kan deze MCP-inhoud niet laden. Probeer het opnieuw."
   ,"directMcpContentUnsupported": "Dit item is binair of wordt niet ondersteund. Kies een tekstprompt of tekstbron."
   ,"directMcpContentChanged": "Dit item is op de server gewijzigd. Vernieuw en kies het opnieuw."
+  ,"directMcpContentPromptRenewed": "Deze prompt is op de server gewijzigd. Controleer hem en ga verder."
   ,"directMcpContentTooLarge": "Deze inhoud is te groot om in te voegen."
   ,"directMcpContentComposerTooLarge": "Het concept en deze inhoud overschrijden samen de berichtlimiet van 256 KiB. Maak het concept of de inhoud korter en probeer het opnieuw."
   ,"directMcpContentLoading": "MCP-inhoud laden…"

@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:checks/checks.dart';
 import 'package:conduit_core/features/chat/realtime_call/chat_bridge_call_host.dart';
+import 'package:conduit_core/features/chat/services/chat_draft_queue.dart';
 import 'package:conduit_core/features/hermes/services/hermes_local_document_trust_store.dart'
     show kHermesConnectionIdentityMetadataKey;
 import 'package:conduit_core/features/push/providers/push_providers.dart'
@@ -243,6 +244,50 @@ void main() {
     );
     check(gateway.paramsOf('session.steer').single['text'])
         .equals('Ask @Tide first');
+  });
+
+  test('words a call left unsent in a Desktop Gateway chat go to it at Send',
+      () async {
+    final gateway = await FakeHermesGateway.start();
+    addTearDown(gateway.close);
+    gateway.rest['GET /api/sessions/stored-1/messages'] = (_, _) =>
+        (200, {'messages': <Object?>[]});
+    gateway.answers['config.get'] = (_) => {'value': 'medium'};
+    final asked = Completer<Object?>();
+    gateway.answers['prompt.submit'] = (params) {
+      asked.complete(params['text']);
+      return {'status': 'streaming'};
+    };
+    await hermes.saveSettings(
+      HermesSettingsEdit(
+        enabled: true,
+        baseUrl: gateway.baseUrl,
+        mode: 'desktop',
+        legacyToken: 'token',
+      ),
+    );
+    final models = ModelsService(runtime.container);
+    final agent = (await models.list()).models.firstWhere(
+      (model) => model.id.startsWith('hermes:'),
+    );
+    await models.select(agent.id);
+    const chat = 'local:hermes_stored-1';
+    final hold = await turns.holdForCall(chatId: chat, model: agent.id);
+    addTearDown(hold.release);
+    final scope = hold.scope.container;
+    final queue = scope.read(chatDraftQueueProvider.notifier);
+    check(
+      queue.waitIn(
+        queuedChatOf(scope, scope.read(activeConversationProvider)!),
+        ['And the roses.'],
+      ),
+    ).isTrue();
+    await pumpEventQueue();
+    check(gateway.paramsOf('prompt.submit')).isEmpty();
+    check(scope.read(activeChatDraftQueueProvider)!.admissionFailed).isTrue();
+
+    queue.retryAdmission();
+    check(await asked.future).equals('And the roses.');
   });
 
   // A call's turn is a typed turn with speech around it: the session's agent

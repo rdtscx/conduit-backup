@@ -495,11 +495,11 @@
       "intro": "Cześć! Odpowiedzi pojawiają się teraz słowo po słowie w równym tempie, a strona zostaje tam, gdzie czytasz, także po zakończeniu odpowiedzi. Większość tego, co naciskasz, widać od razu, nawet przy wolnym serwerze. To, czego jeszcze nie wysłano, jest po ponownym uruchomieniu znów na miejscu, razem z plikami. Możesz przytrzymać przycisk mikrofonu, gdy mówisz, a nowe czaty mogą trafiać do wybranego folderu.",
       "bullets": [
         {
-          "text": "Przeczytaj, jeśli używasz Hermes: w wersji 4.4.0 po otwarciu czatu Hermes i powrocie następna wiadomość w poprzednim czacie trafiała do Hermes, a wraz z nią cała wcześniejsza rozmowa z tego czatu. To już naprawione, a każdy czat znów ma swój własny model.",
+          "text": "Przeczytaj, jeśli używasz Hermes: w wersji 4.4.0 po otwarciu czatu Hermes i powrocie następna wiadomość w poprzednim czacie trafiała do Hermes, a wraz z nią cała wcześniejsza rozmowa z tego czatu. To już naprawione.",
           "icon": "hermes"
         },
         {
-          "text": "Inaczej niż dotąd: karta Notatki nazywa się Biblioteka, jeśli twoje konto może używać artefaktów, a notatki nadal w niej są. Z Open WebUI 0.13.4 lub nowszym czat otwiera się z terminalem, z którym był ostatnio w przeglądarce. Nowe czaty zaczynają się od Domyślnego modelu z Ustawień, bez względu na wybór przy konfiguracji Conduit. Jeśli powiadomienia są włączone na twoim koncie, Conduit może raz zapytać, czy to urządzenie może je pokazywać.",
+          "text": "Inaczej niż dotąd: czat trwa dalej z modelem, którego ostatnio w nim użyto, także po ponownym uruchomieniu. Może to być Hermes albo płatne połączenie, więc przed wysłaniem spójrz na górę czatu. Karta Notatki nazywa się Biblioteka, jeśli twoje konto może używać artefaktów, a notatki nadal w niej są. Z Open WebUI 0.13.4 lub nowszym czat otwiera się z terminalem, z którym był ostatnio w przeglądarce. Nowe czaty zaczynają się od Domyślnego modelu z Ustawień, bez względu na wybór przy konfiguracji Conduit. Jeśli powiadomienia są włączone na twoim koncie, Conduit może raz zapytać, czy to urządzenie może je pokazywać.",
           "icon": "polish"
         },
         {

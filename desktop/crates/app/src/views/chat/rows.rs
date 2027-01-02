@@ -404,7 +404,11 @@ pub fn answer_is_one_text(item: &RowItem) -> bool {
     })
 }
 
-fn small_action(
+/// How large a [`small_action`] is, each way.
+pub(super) const ACTION_SIZE: f32 = 28.;
+
+/// The quiet icon button that stands under a message.
+pub(super) fn small_action(
     id: String,
     ic: IconName,
     label: SharedString,
@@ -412,7 +416,7 @@ fn small_action(
     t: &ConduitTheme,
 ) -> IconButton {
     IconButton::new(ElementId::Name(id.into()), ic, label)
-        .size(28., 15.)
+        .size(ACTION_SIZE, 15.)
         .color(if active {
             t.roles.text
         } else {
@@ -848,6 +852,8 @@ pub struct AssistantRow {
     column_of: Option<ColumnOf>,
     /// The width the columns last had (for side by side or tabs).
     compare_width: Rc<std::cell::Cell<Option<f32>>>,
+    /// What is ticked of the answers to what it asks.
+    chosen: answers::Ticked,
     /// The tab chosen, by answer id, while the columns are tabs.
     compare_tab: Option<String>,
     /// The one column shown while they are tabs (by its place); the others
@@ -977,6 +983,7 @@ impl AssistantRow {
             column_of: None,
             compare_width: Rc::default(),
             compare_tab: None,
+            chosen: answers::Ticked::default(),
             compare_shown: None,
             tab_off_current: false,
             embeds: HashMap::new(),
@@ -1026,25 +1033,32 @@ impl AssistantRow {
         // The answer's words as stored when the edit opened, or what was
         // typed since (also when this row was dropped and made again): never
         // the blocks' markdown, which is written for display.
-        let text = self
-            .host
-            .store
-            .upgrade()
-            .and_then(|s| s.read(cx).answer_draft().map(str::to_string))
-            .unwrap_or_default();
+        let kept = self.host.store.upgrade().map(|s| {
+            let s = s.read(cx);
+            (
+                s.answer_draft().map(str::to_string),
+                s.answer_caret().cloned(),
+            )
+        });
+        let (text, caret) = kept.unwrap_or_default();
         let editor = cx.new(|cx| {
             let mut s = TextareaState::new(window, cx).auto_grow(3, 20);
-            s.set_value(text, window, cx);
+            edit_caret::fill(&mut s, text.unwrap_or_default(), caret, window, cx);
             s
         });
-        editor.update(cx, |s, cx| s.focus(window, cx));
+        edit_caret::take_keyboard(&editor, window, cx);
         let store = self.host.store.clone();
-        self._answer_editor = Some(cx.subscribe(&editor, move |_, field, e: &InputEvent, cx| {
+        let typed = cx.subscribe(&editor, move |_, field, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
                 let text = field.read(cx).value().to_string();
                 let _ = store.update(cx, |s, cx| s.set_answer_draft(text, cx));
             }
-        }));
+        });
+        let moved = edit_caret::follow(&editor, cx, |row, caret, cx| {
+            let store = &row.host.store;
+            let _ = store.update(cx, |s, cx| s.set_answer_caret(caret, cx));
+        });
+        self._answer_editor = Some(Subscription::join(typed, moved));
         self.answer_editor = Some(editor);
     }
 
@@ -2472,6 +2486,12 @@ impl AssistantRow {
                     .opacity(open)
                     .child(match &offered {
                         Offered::Suggestions(items) => follow_up_list(&key, items, &host, &t, cx),
+                        Offered::Answers(question) if question.several => {
+                            let (ticks, row) = (self.ticks(question), cx.entity().downgrade());
+                            answers::several_answers(
+                                &key, question, &ticks, can_go, &host, &row, window, cx,
+                            )
+                        }
                         Offered::Answers(question) => {
                             answers::answer_buttons(&key, question, can_go, &host, cx)
                         }
@@ -3002,9 +3022,9 @@ impl UserRow {
         match &self.markdown {
             Some((made_from, state)) if made_from == text => state.clone(),
             _ => {
-                let source = text.to_string();
-                let state = cx.new(|cx| TextViewState::markdown(&source, cx).selectable(true));
-                self.markdown = Some((source, state.clone()));
+                let drawn = super::typed_lines::typed_lines(text);
+                let state = cx.new(|cx| TextViewState::markdown(&drawn, cx).selectable(true));
+                self.markdown = Some((text.to_string(), state.clone()));
                 state
             }
         }
@@ -3074,14 +3094,7 @@ impl UserRow {
         if other {
             return;
         }
-        // An edit the chat kept (this row was made again, the chat was
-        // opened again, or its send was refused) comes back as it was.
-        let kept = self
-            .host
-            .store
-            .upgrade()
-            .and_then(|s| s.read(cx).kept_question_edit(&key).map(str::to_string));
-        let text = kept.unwrap_or_else(|| self.item.text.clone());
+        let (text, caret) = self.words_to_edit(&key, cx);
         let _ = self
             .host
             .store
@@ -3090,10 +3103,10 @@ impl UserRow {
             let mut s = TextareaState::new(window, cx)
                 .auto_grow(1, 12)
                 .submit_on_enter(true);
-            s.set_value(text, window, cx);
+            edit_caret::fill(&mut s, text, caret, window, cx);
             s
         });
-        editor.update(cx, |s, cx| s.focus(window, cx));
+        edit_caret::take_keyboard(&editor, window, cx);
         let sub = cx.subscribe_in(
             &editor,
             window,
@@ -3118,8 +3131,12 @@ impl UserRow {
                 }
             },
         );
+        let moved = edit_caret::follow(&editor, cx, |row, caret, cx| {
+            let (store, key) = (&row.host.store, &row.item.key);
+            let _ = store.update(cx, |s, cx| s.set_question_caret(key, caret, cx));
+        });
         self.editor = Some(editor);
-        self._editor = Some(sub);
+        self._editor = Some(Subscription::join(sub, moved));
         cx.notify();
     }
 
@@ -4261,6 +4278,7 @@ mod activity_tests {
 }
 
 pub mod again;
+mod edit_caret;
 mod hover;
 pub(super) mod parts;
 pub mod queued;
@@ -4271,6 +4289,8 @@ mod row_view;
 mod embed_tests;
 #[cfg(test)]
 mod switched_off_tests;
+#[cfg(test)]
+mod typed_lines_tests;
 
 /// The core's shared cases for what may be done to a chat's messages
 /// (`transcript/message_gates.json`, the core's `chatMessagesEditable` and

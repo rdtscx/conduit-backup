@@ -38,7 +38,220 @@ final class _TakenThereApi extends _FakeFolderApiService {
   }
 }
 
+/// One whose folder is long in coming.
+final class _SlowFolderApi extends _FakeFolderApiService {
+  Completer<void>? gate;
+  String? icon;
+
+  @override
+  Future<Map<String, dynamic>?> getFolderById(
+    String id, {
+    Object? authSnapshot,
+  }) async {
+    await gate?.future;
+    final folder = await super.getFolderById(id);
+    return {
+      ...?folder,
+      if (icon case final icon?) 'meta': {'icon': icon},
+    };
+  }
+}
+
+typedef _Change = Future<void> Function(WidgetTester tester, Finder field);
+
 void _editIconTests() {
+  testWidgets('at a large text size Edit Folder shows its hint whole', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(400, 1600)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _buildHarness(
+        api: _FakeFolderApiService(),
+        folders: const [Folder(id: 'work', name: 'Work')],
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('folder-page-overflow-button')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit Folder'));
+    await tester.pumpAndSettle();
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final field = find.byKey(const ValueKey<String>('folder-edit-name-field'));
+    await tester.enterText(field, '');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final hints = find.descendant(of: field, matching: find.text('Folder Name'));
+    final heights = [for (final it in hints.evaluate()) it.size!.height]..sort();
+    // Two lines: it isn't cut at the end of the first.
+    expect(heights.last, greaterThan(1.5 * 16 * 3));
+    expect(heights.last, lessThanOrEqualTo(tester.getSize(field).height));
+    await tester.enterText(field, 'Garden\nplans');
+    expect(tester.widget<TextField>(field).controller!.text, 'Gardenplans');
+  });
+
+  for (final typed in [false, true]) {
+    for (final (item, key, there) in [
+      ('System Prompt', 'folder-system-prompt-field', 'Be helpful'),
+      ('Edit Folder', 'folder-edit-name-field', 'Server Work'),
+    ]) {
+      testWidgets('$item ${typed ? 'keeps what is typed while' : 'follows'} '
+          'the folder that is read', (tester) async {
+        final api = _SlowFolderApi();
+        await tester.pumpWidget(
+          _buildHarness(
+            api: api,
+            folders: const [Folder(id: 'work', name: 'Work')],
+          ),
+        );
+        await tester.pumpAndSettle();
+        final gate = api.gate = Completer<void>();
+        await tester.tap(
+          find.byKey(const ValueKey<String>('folder-page-overflow-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(item));
+        Future<void> settled() async {
+          for (var i = 0; i < 10; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        await settled();
+        final field = find.byKey(ValueKey<String>(key));
+        if (typed) await tester.enterText(field, 'Tides');
+        gate.complete();
+        await settled();
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          typed ? 'Tides' : there,
+        );
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
+    testWidgets('the icon in Edit Folder ${typed ? 'stays as chosen while' : 'follows'} '
+        'the folder that is read', (tester) async {
+      final api = _SlowFolderApi();
+      await tester.pumpWidget(
+        _buildHarness(
+          api: api,
+          folders: const [Folder(id: 'work', name: 'Work')],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final gate = api.gate = Completer<void>();
+      api.icon = 'canoe';
+      await tester.tap(
+        find.byKey(const ValueKey<String>('folder-page-overflow-button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit Folder'));
+      Future<void> settled() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await settled();
+      final emoji = find.byKey(const ValueKey<String>('folder-emoji-field'));
+      String? icon() =>
+          tester.widget<FolderEmojiField>(find.byType(FolderEmojiField)).icon;
+      expect(icon(), isNot('canoe'));
+      if (typed) {
+        await tester.ensureVisible(emoji);
+        await tester.enterText(emoji, '🔥');
+      }
+      gate.complete();
+      await settled();
+      expect(icon(), typed ? 'fire' : 'canoe');
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final (item, what, key, change) in <(String, String, String, _Change)>[
+    (
+      'System Prompt',
+      'its words',
+      'folder-system-prompt-field',
+      (tester, field) => tester.enterText(field, 'Tides'),
+    ),
+    (
+      'Edit Folder',
+      'the name',
+      'folder-edit-name-field',
+      (tester, field) => tester.enterText(field, 'Tides'),
+    ),
+    (
+      'Edit Folder',
+      'the icon',
+      'folder-edit-name-field',
+      (tester, _) async {
+        final emoji = find.byKey(const ValueKey<String>('folder-emoji-field'));
+        await tester.ensureVisible(emoji);
+        await tester.enterText(emoji, '🔥');
+      },
+    ),
+  ]) {
+    testWidgets('$item asks once $what changed, before that is thrown away, '
+        'and only then', (tester) async {
+      // Higher than the sheet, for a tap beside it.
+      tester.view
+        ..physicalSize = const Size(800, 1600)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _buildHarness(
+          api: _FakeFolderApiService(),
+          folders: const [Folder(id: 'work', name: 'Work')],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byKey(ValueKey<String>(key));
+      Future<void> open() async {
+        await tester.tap(
+          find.byKey(const ValueKey<String>('folder-page-overflow-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(item));
+        await tester.pumpAndSettle();
+        expect(field, findsOneWidget);
+      }
+
+      await open();
+      await tester.tap(find.byType(SheetCloseButton));
+      await tester.pumpAndSettle();
+      expect(field, findsNothing);
+
+      await open();
+      await change(tester, field);
+      await tester.pumpAndSettle();
+      for (final close in [
+        find.byType(SheetCloseButton),
+        find.text('Cancel'),
+      ]) {
+        await tester.ensureVisible(close);
+        await tester.pumpAndSettle();
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Keep Editing'));
+        await tester.pumpAndSettle();
+        expect(field, findsOneWidget);
+      }
+      await tester.ensureVisible(find.byType(SheetCloseButton));
+      await tester.pumpAndSettle();
+      await expectSheetAsks(tester, find.byType(SheetDismissGuard));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('a folder edited without a look at its icon keeps it', (
     tester,
   ) async {
@@ -271,6 +484,70 @@ void _editIconTests() {
     await tester.pumpAndSettle();
     expect(name, findsNothing);
     expect(api.lastUpdatedName, 'Homework');
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets("on the iPhone a system prompt that is refused opens as it was "
+      'filled in', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final present = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.conduit.NativeSheetHostApi.presentResultSheet',
+      NativeSheetHostApi.pigeonChannelCodec,
+    );
+    final shown = <String>[];
+    final again = Completer<void>();
+    messenger.setMockDecodedMessageHandler<Object?>(present, (message) async {
+      final root =
+          ((message! as List).single as PlatformNativeSheetResultRequest).root;
+      shown.add(root.items.single.value! as String);
+      expect(root.discardTitle, isNotNull);
+      // What was refused is not saved yet.
+      expect(root.edited ?? false, shown.length == 2);
+      if (shown.length == 2) await again.future;
+      return <Object?>[
+        PlatformNativeSheetActionResult(
+          actionId: 'save-folder-system-prompt',
+          values: {'folder-system-prompt-value': 'Answer in metres'},
+        ),
+      ];
+    });
+    addTearDown(
+      () => messenger.setMockDecodedMessageHandler<Object?>(present, null),
+    );
+    final bridge = NativeSheetBridge.instance..debugIsIOSOverride = true;
+    addTearDown(() => bridge.debugIsIOSOverride = null);
+
+    final api = _FakeFolderApiService()..away = true;
+    await tester.pumpWidget(
+      _buildHarness(
+        api: api,
+        folders: const [Folder(id: 'work', name: 'Work')],
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(overflow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('System Prompt'));
+    await tester.pumpAndSettle();
+    expect(shown, ['Be helpful']);
+    expect(api.lastUpdatedData, isNull);
+    expect(find.textContaining('Unable to connect to server'), findsOneWidget);
+
+    api.away = false;
+    await tester.tap(find.text('System Prompt'));
+    await tester.pumpAndSettle();
+    expect(shown, ['Be helpful', 'Answer in metres']);
+    // What waits for the page to be free waits for this sheet too.
+    var uncovered = false;
+    final page = tester.state(find.byType(FolderPage)) as UncoveredPage;
+    unawaited(page.untilUncovered().then((_) => uncovered = true));
+    await tester.pump();
+    expect(uncovered, isFalse);
+    again.complete();
+    await tester.pumpAndSettle();
+    expect(uncovered, isTrue);
+    expect(api.lastUpdatedData?['system_prompt'], 'Answer in metres');
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -495,11 +495,11 @@
       "intro": "Hallo! Antworten erscheinen jetzt Wort für Wort in gleichmäßigem Tempo, und die Seite bleibt da, wo du gerade liest, auch wenn eine Antwort zu Ende ist. Das meiste, was du antippst, zeigt sich sofort, auch bei einem langsamen Server. Was du noch nicht gesendet hast, ist nach einem Neustart wieder da, samt Dateien. Du kannst beim Sprechen die Mikrofontaste halten, und neue Chats können in einen Ordner deiner Wahl gehen.",
       "bullets": [
         {
-          "text": "Bitte lesen, wenn du Hermes benutzt: Wenn du in 4.4.0 einen Hermes-Chat geöffnet hast und zurückgegangen bist, ging die nächste Nachricht im vorherigen Chat an Hermes, und mit ihr der ganze bisherige Verlauf dieses Chats. Das ist behoben, und jeder Chat hat wieder sein eigenes Modell.",
+          "text": "Bitte lesen, wenn du Hermes benutzt: Wenn du in 4.4.0 einen Hermes-Chat geöffnet hast und zurückgegangen bist, ging die nächste Nachricht im vorherigen Chat an Hermes, und mit ihr der ganze bisherige Verlauf dieses Chats. Das ist behoben.",
           "icon": "hermes"
         },
         {
-          "text": "Anders als bisher: Der Tab „Notizen“ heißt „Bibliothek“, wenn dein Konto Artefakte nutzen darf, und deine Notizen sind weiter darin. Mit Open WebUI 0.13.4 oder neuer öffnet sich ein Chat mit dem Terminal, mit dem du ihn im Browser verlassen hast. Neue Chats beginnen mit dem Standardmodell aus den Einstellungen, egal was du beim Einrichten von Conduit gewählt hast. Sind Benachrichtigungen in deinem Konto an, fragt Conduit vielleicht einmal, ob dieses Gerät sie zeigen darf.",
+          "text": "Anders als bisher: Ein Chat geht mit dem Modell weiter, das du zuletzt darin benutzt hast, auch nach einem Neustart. Das kann Hermes sein oder eine Verbindung, die Geld kostet. Sieh also oben im Chat nach, bevor du sendest. Der Tab „Notizen“ heißt „Bibliothek“, wenn dein Konto Artefakte nutzen darf, und deine Notizen sind weiter darin. Mit Open WebUI 0.13.4 oder neuer öffnet sich ein Chat mit dem Terminal, mit dem du ihn im Browser verlassen hast. Neue Chats beginnen mit dem Standardmodell aus den Einstellungen, egal was du beim Einrichten von Conduit gewählt hast. Sind Benachrichtigungen in deinem Konto an, fragt Conduit vielleicht einmal, ob dieses Gerät sie zeigen darf.",
           "icon": "polish"
         },
         {

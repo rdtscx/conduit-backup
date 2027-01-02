@@ -483,7 +483,7 @@ void main() {
     await engine.end();
   });
 
-  test('a turn waiting in the chat is said once', () async {
+  test('a turn waiting in the chat is said once for each wait', () async {
     await start();
     says('Delete the old files');
     delegates('del-1');
@@ -497,6 +497,15 @@ void main() {
         .length
         .equals(1);
     check(engine.state.approval).isTrue();
+
+    // Another one, in the same answer.
+    host.turns.single.move(DelegatedTurnState.working);
+    await _settle();
+    host.turns.single.move(DelegatedTurnState.approval);
+    await _settle();
+    check(media.sent.where((e) => e['type'] == 'session.commentary.append'))
+        .length
+        .equals(2);
     await engine.end();
   });
 
@@ -872,15 +881,18 @@ void main() {
     });
   });
 
-  test('a session that runs out of time ends the call and says so', () async {
-    await start();
+  for (final reason in ['expired', 'close_requested', 'remote_hangup', null]) {
+    test('a call the service closes ($reason) ends and says so', () async {
+      await start();
 
-    media.receive({'type': 'session.closed', 'reason': 'expired'});
-    await _settle();
+      media.receive({'type': 'session.closed', 'reason': ?reason});
+      await _settle();
 
-    check(engine.state.phase).equals(RealtimeCallPhase.ended);
-    check(engine.state.errorKind).equals(ChatVoiceModeError.callCutOff);
-  });
+      check(engine.state.phase).equals(RealtimeCallPhase.ended);
+      check(engine.state.error).isNotNull();
+      check(engine.state.errorKind).equals(ChatVoiceModeError.callCutOff);
+    });
+  }
 
   test('a session that never starts fails the call', () {
     fakeAsync((async) {

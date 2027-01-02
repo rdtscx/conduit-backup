@@ -357,8 +357,9 @@ Future<void> _sendLibreChatMessage(
   );
   final registry =
       ref.read(libreChatRunRegistryProvider) as LibreChatRunRegistry;
+  final bool taken;
   try {
-    await _runLibreChatTurn(
+    taken = await _runLibreChatTurn(
       registry,
       streams: streams,
       owner: _LibreChatConversationOwner(active),
@@ -372,37 +373,17 @@ Future<void> _sendLibreChatMessage(
     if (again != null) standsFailed(again, _shownIn(ref));
     rethrow;
   }
+  // Stopped before that, it stands in the chat to be sent again.
+  if (!taken) {
+    handle.failure ??= ChatCompletionStopped(RequestOptions());
+    if (again != null) standsFailed(again, _shownIn(ref));
+    return;
+  }
   handle.accepted = true;
   // Spent once the server has the turn. A refused one keeps them, for the
   // draft that is sent again. Read through the registry: the page that sent
   // may be gone.
   registry._ref.read(libreChatUploadedFilesProvider.notifier).forget(fileIds);
-}
-
-/// Starts [request] and follows it, trying a start the server deferred
-/// again with the same request id, so the server takes it once.
-Stream<LibreChatTurnUpdate> _startLibreChatTurn(
-  LibreChatTurnRunner runner,
-  LibreChatTurnRequest request,
-  Future<void> Function(Duration) sleep,
-) async* {
-  for (var attempt = 1; ; attempt++) {
-    // `yield*` would pass the start's error on rather than throw it here.
-    var started = false;
-    try {
-      await for (final update in runner.run(request)) {
-        started = true;
-        yield update;
-      }
-      return;
-    } on LibreChatTurnDeferredException catch (error) {
-      if (started || attempt >= _libreChatStartAttempts) rethrow;
-      final wait = error.retryAfter ?? Duration(seconds: 2 * attempt);
-      await sleep(
-        wait > const Duration(seconds: 30) ? const Duration(seconds: 30) : wait,
-      );
-    }
-  }
 }
 
 /// [LibreChatTurnClient] of [run]: never another account's, whoever signed in.
@@ -457,7 +438,7 @@ FutureOr<LibreChatStreamClient?> _libreChatClientOf(
 /// so the composer is free for the next message. Throws when the turn ended
 /// before the server took it (refused, or stopped while starting): the
 /// message was never sent, and its draft stays.
-Future<void> _runLibreChatTurn(
+Future<bool> _runLibreChatTurn(
   LibreChatRunRegistry registry, {
   required LibreChatStreamClient streams,
   required _LibreChatConversationOwner owner,
@@ -713,6 +694,8 @@ Future<void> _runLibreChatTurn(
     ...savedSources,
     ...parseOpenWebUISourceList(citations.sources),
   ];
+  // Its files, too.
+  var savedFiles = const <Map<String, dynamic>>[];
   List<StructuredOutputBlock> blocksOf(
     List<Map<String, dynamic>> parts, [
     LibreChatCitations? citations,
@@ -771,6 +754,7 @@ Future<void> _runLibreChatTurn(
     // the placeholder goes.
     final live = run.assistant!;
     savedSources = existing.sources;
+    savedFiles = existing.files ?? const [];
     final answered = holdsAnswer(blocksOf(lastParts ?? const []));
     if (!answered) lastParts = null;
     // A pause told first (a resumed run replays it before its progress) is
@@ -817,6 +801,14 @@ Future<void> _runLibreChatTurn(
     )) {
       updateAssistant((message) => message.copyWith(sources: sources));
     }
+    final files = LibreChatMessageMapper.filesMade(
+      savedFiles,
+      attachments: update.attachments,
+      parts: update.parts,
+    );
+    if (!const DeepCollectionEquality().equals(files, run.assistant!.files)) {
+      updateAssistant((message) => message.copyWith(files: files));
+    }
     final projection = projector.project(blocks);
     switch (projection) {
       case StructuredOutputStreamingAppend(content: final fragment):
@@ -853,6 +845,11 @@ Future<void> _runLibreChatTurn(
         ? null
         : LibreChatMessageMapper.outputItems(parts, citations: citations);
     final sources = parts == null ? null : sourcesOf(citations);
+    final files = LibreChatMessageMapper.filesMade(
+      savedFiles,
+      attachments: attachments,
+      parts: parts ?? const [],
+    );
     if (endedItems != null) {
       projector.project(parseOpenWebUIStructuredOutput(endedItems));
     }
@@ -879,6 +876,7 @@ Future<void> _runLibreChatTurn(
       content: parts == null ? run.assistant!.content : content,
       output: endedItems ?? run.assistant!.output,
       sources: sources ?? run.assistant!.sources,
+      files: files ?? run.assistant!.files,
       isStreaming: false,
       error: error ?? run.assistant!.error,
     );
@@ -892,6 +890,7 @@ Future<void> _runLibreChatTurn(
         (message) => over(message).copyWith(
           output: endedItems ?? message.output,
           sources: sources ?? message.sources,
+          files: files ?? message.files,
           error: error ?? message.error,
         ),
       );
@@ -952,7 +951,7 @@ Future<void> _runLibreChatTurn(
           resume: true,
           status: followStatus,
         )
-      : _startLibreChatTurn(runner, request, sleep);
+      : _startLibreChatTurn(run, runner, request, sleep);
   run._subscription = updates.listen(
     (update) {
       switch (update) {
@@ -971,8 +970,7 @@ Future<void> _runLibreChatTurn(
           materialize();
           // A pause streamed after Stop is not the user's to answer.
           if (run._stopRequested) break;
-          run.pendingAction = action;
-          registry._publishAwaiting();
+          registry._waitsOn(run, action);
           updateAssistant(
             (message) => message.copyWith(
               metadata: <String, dynamic>{
@@ -985,8 +983,7 @@ Future<void> _runLibreChatTurn(
           // Answered elsewhere while the stream was away: its card goes,
           // and the reply carries on.
           if (run.pendingAction == null) break;
-          run.pendingAction = null;
-          registry._publishAwaiting();
+          registry._waitsOn(run, null);
           if (run.assistant != null) updateAssistant(_withoutPendingAction);
         case LibreChatTurnReach(:final reached):
           held.reached = reached;
@@ -1040,6 +1037,8 @@ Future<void> _runLibreChatTurn(
         stackTrace: stackTrace,
       );
       materialize();
+      // Stopped, it is over, whatever became of its request.
+      if (run._stopRequested) return settle(announce: false);
       refuseAdmission(error, stackTrace);
       settle(error: chatMessageErrorFor(error, source));
     },
@@ -1052,14 +1051,17 @@ Future<void> _runLibreChatTurn(
   // Closing the registry ends its runs without settling them.
   unawaited(
     run.done.then(
-      (_) => refuseAdmission(
-        const LibreChatApiException(
-          message: 'The LibreChat server did not take the message.',
-        ),
-      ),
+      (_) => run._stopRequested && !admitted.isCompleted
+          ? admitted.complete()
+          : refuseAdmission(
+              const LibreChatApiException(
+                message: 'The LibreChat server did not take the message.',
+              ),
+            ),
     ),
   );
   await admitted.future;
+  return taken;
 }
 
 ChatMessage _withoutPending(ChatMessage message) {

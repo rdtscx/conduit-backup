@@ -18,8 +18,8 @@ use conduit_components::ActiveConduitTheme as _;
 use conduit_components::views::kit::Button;
 use conduit_components::views::settings::settings_section;
 use conduit_protocol::{
-    NoParams, PasswordChange, PasswordChangeResult, ProfileDto, ProfileEdit, ProfileImageEdit,
-    ProfileStatusEdit, methods,
+    NoParams, PasswordChange, PasswordChangeResult, ProfileDto, ProfileEdit, ProfileStatusEdit,
+    methods,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -30,10 +30,13 @@ use gpui_kit::{
 
 use crate::l10n::{ActiveL10n as _, L10n};
 use crate::stores::Stores;
+use crate::stores::profile::{Details, Photo, Picture};
+use crate::stores::unsaved;
 use crate::views::forms::{self, field, form_group, form_row};
 
 use super::controls::{self, Choice, popup, value};
 
+mod saving;
 mod status;
 
 /// The gender choices (core's `kProfileGenderChoices`): `""` is "prefer not
@@ -68,9 +71,11 @@ pub struct ProfilePane {
     pub confirm_password: Entity<InputState>,
     /// `""`, `male`, `female` or `custom`.
     pub gender: String,
-    /// The details ([`details`]) as the server last gave them to the form:
-    /// Save sends what differs. `None` where a save's outcome isn't known.
+    /// The details ([`details`]) as the server has them, or will once the saves on
+    /// their way are there: Save sends what differs. `None` where a save's outcome
+    /// isn't known.
     held: [Option<String>; 4],
+    /// A new password is on its way.
     pub busy: bool,
     pub details_note: Option<ProfileNote>,
     pub password_note: Option<ProfileNote>,
@@ -82,6 +87,9 @@ pub struct ProfilePane {
     status_out: bool,
     /// The photo, decoded once per `data:` URL.
     photo: Option<(String, Arc<gpui_kit::Image>)>,
+    /// The photo chosen here, as it was shown before the server had it: no blank moment
+    /// while the server's is decoded.
+    chosen: Option<(String, Arc<gpui_kit::RenderImage>)>,
     /// The API key section: made when drawn, and dropped with the key it
     /// held when the tab is left
     /// ([`Self::forget_security`]).
@@ -158,7 +166,7 @@ impl ProfilePane {
             new_password,
             confirm_password,
             gender: String::new(),
-            held: Default::default(),
+            held: std::array::from_fn(|_| Some(String::new())),
             busy: false,
             details_note: None,
             password_note: None,
@@ -167,9 +175,17 @@ impl ProfilePane {
             status_note: None,
             status_out: false,
             photo: None,
+            chosen: None,
             security: None,
             variables: Default::default(),
         };
+        let weak = cx.entity().downgrade();
+        let holds = move |cx: &App| {
+            weak.upgrade()
+                .is_some_and(|pane| pane.read(cx).is_typed(cx))
+        };
+        unsaved::asks_in_open_web_ui("profile-page", &this.stores.accounts, holds, |_| (), cx);
+        this.follow_saves(window, cx);
         this.refresh(window, cx);
         this.refresh_variables(window, cx);
         this
@@ -186,18 +202,14 @@ impl ProfilePane {
 
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let call = self.rpc(cx).call::<methods::ProfileGet>(&NoParams);
-        let asked = self.typed(cx);
         cx.spawn_in(
             window,
             async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
                 let result = call.await;
                 let _ = this.update_in(cx, |s, window, cx| match result {
-                    Ok(mut profile) => {
-                        if s.status_out {
-                            s.keep_status(&mut profile);
-                        }
-                        s.show(profile, Some(&asked), window, cx)
-                    }
+                    // A save answered first: that is newer.
+                    Ok(_) if s.profile.is_some() => {}
+                    Ok(profile) => s.show(profile, window, cx),
                     Err(e) => {
                         log::warn!("profile.get: {e}");
                         s.load_failed = true;
@@ -214,65 +226,6 @@ impl ProfilePane {
         self.load_failed = false;
         self.refresh(window, cx);
         cx.notify();
-    }
-
-    /// Shows `profile`. With `asked`, what the details fields held when it was
-    /// asked for, each that still holds that takes its value; one typed in
-    /// since keeps the typing.
-    fn show(
-        &mut self,
-        profile: ProfileDto,
-        asked: Option<&[String; 5]>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.load_failed = false;
-        if let Some(asked) = asked {
-            let now = self.typed(cx);
-            let untouched = |i: usize| now[i] == asked[i];
-            let gender = profile.gender.clone().unwrap_or_default();
-            let bio = profile.bio.clone().unwrap_or_default();
-            let birth = profile.date_of_birth.clone().unwrap_or_default();
-            let mut values = vec![];
-            if untouched(2) && untouched(4) {
-                let (choice, custom) = match gender.as_str() {
-                    "" => ("", ""),
-                    "male" | "female" => (gender.as_str(), ""),
-                    other => ("custom", other),
-                };
-                self.gender = choice.to_string();
-                values.push((&self.custom_gender, custom));
-            }
-            for (i, input, value) in [
-                (0, &self.name, &profile.name),
-                (1, &self.bio, &bio),
-                (3, &self.birth, &birth),
-            ] {
-                if untouched(i) {
-                    values.push((input, value.as_str()));
-                }
-            }
-            for (input, value) in values {
-                input.update(cx, |s, cx| s.set_value(value.to_string(), window, cx));
-            }
-            self.held =
-                [&profile.name, &bio, &gender, &birth].map(|value| Some(value.trim().to_string()));
-        }
-        // The status has its own Set Status: only the first read fills it,
-        // never a details save over what is being typed there.
-        if self.profile.is_none() {
-            self.fill_status(&profile, window, cx);
-        }
-        self.profile = Some(profile);
-        cx.notify();
-    }
-
-    /// The status shown stays over the one in `profile`, which can be from before it.
-    fn keep_status(&self, profile: &mut ProfileDto) {
-        if let Some(shown) = &self.profile {
-            profile.status_emoji = shown.status_emoji.clone();
-            profile.status_message = shown.status_message.clone();
-        }
     }
 
     /// The gender pop-up's choice.
@@ -329,7 +282,11 @@ impl ProfilePane {
             date_of_birth: given(3),
             clear,
         });
-        self.save_with_variables(edit, window, cx);
+        for i in (0..typed.len()).filter(|i| !changed(*i)) {
+            self.stores.profile.update(cx, |p, _| p.let_go(i));
+        }
+        let asked: Details = std::array::from_fn(|i| changed(i).then(|| typed[i].clone()));
+        self.save_with_variables(edit.map(|edit| (edit, asked)), window, cx);
     }
 
     /// Choose Photo…: the system's picker, then `profile.setImage`.
@@ -347,26 +304,31 @@ impl ProfilePane {
                     return;
                 };
                 let Some(path) = picked.pop() else { return };
-                let _ = this.update_in(cx, |s, window, cx| {
-                    s.set_photo(Some(path.to_string_lossy().to_string()), window, cx)
+                let _ = this.update(cx, |s, cx| {
+                    s.set_photo(Photo::File(path.to_string_lossy().to_string()), cx)
                 });
             },
         )
         .detach();
     }
 
-    /// The photo from `path`, or (None) the initials.
-    pub fn set_photo(&mut self, path: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let edit = ProfileImageEdit {
-            initials: path.is_none(),
-            path,
-        };
-        let call = self.rpc(cx).call::<methods::ProfileSetImage>(&edit);
-        let sent = self.typed(cx);
-        self.run(call, Target::Photo, sent, window, cx);
+    /// Whether the details, the status or the variables are others than the server has, and not on their
+    /// way.
+    fn is_typed(&self, cx: &App) -> bool {
+        let now = details(&self.typed(cx));
+        let details = self.profile.is_some()
+            && (self.held.iter().zip(&now)).any(|(held, now)| held.as_ref() != Some(now));
+        let kept = self
+            .variables
+            .kept
+            .as_ref()
+            .filter(|_| !self.variables.busy);
+        let status = self.profile.as_ref().filter(|p| p.status_editable);
+        let status = status.is_some_and(|p| {
+            let shown = |text: &Option<String>| text.clone().unwrap_or_default();
+            self.typed_status(cx) != (shown(&p.status_emoji), shown(&p.status_message))
+        });
+        details || status || kept.is_some_and(|kept| *kept != self.typed_variables(cx))
     }
 
     /// What the details fields hold now.
@@ -380,87 +342,10 @@ impl ProfilePane {
         ]
     }
 
-    pub fn remove_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let call = self.rpc(cx).call::<methods::ProfileRemoveImage>(&NoParams);
-        let sent = self.typed(cx);
-        self.run(call, Target::Photo, sent, window, cx);
-    }
-
-    /// Sends a profile change. `sent` is what the details fields held when
-    /// it was asked for ([`Self::show`]).
-    pub(super) fn run(
-        &mut self,
-        call: impl std::future::Future<Output = Result<ProfileDto, conduit_daemon::RpcError>>
-        + Send
-        + 'static,
-        target: Target,
-        sent: [String; 5],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.busy = true;
-        self.details_note = None;
-        cx.notify();
-        cx.spawn_in(
-            window,
-            async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
-                let result = call.await;
-                let _ = this.update_in(cx, |s, window, cx| {
-                    s.show_result(result, target, &sent, window, cx)
-                });
-            },
-        )
-        .detach();
-    }
-
-    /// Shows what a profile change answered.
-    pub(super) fn show_result(
-        &mut self,
-        result: Result<ProfileDto, conduit_daemon::RpcError>,
-        target: Target,
-        sent: &[String; 5],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.busy = false;
-        match result {
-            Ok(mut profile) => {
-                self.keep_status(&mut profile);
-                // A photo change leaves the details' fields alone.
-                let asked = (target == Target::Details).then_some(sent);
-                self.show(profile, asked, window, cx);
-                if target == Target::Details {
-                    self.details_note = Some(ProfileNote::Saved);
-                }
-                // The sidebar's and Settings' account cards follow.
-                self.stores.accounts.update(cx, |a, cx| a.refresh(cx));
-            }
-            Err(e) => {
-                log::warn!("profile: {e}");
-                if target == Target::Details
-                    && super::account_security::AccountSecurityPane::outcome_unknown(&e)
-                {
-                    // What was sent may be there now or not: Save sends it
-                    // again, typed back to what it was or not.
-                    for (held, sent) in self.held.iter_mut().zip(details(sent)) {
-                        held.take_if(|held| *held != sent);
-                    }
-                }
-                self.details_note = Some(match target {
-                    Target::Photo => ProfileNote::PhotoFailed,
-                    Target::Details => ProfileNote::Failed,
-                });
-            }
-        }
-        cx.notify();
-    }
-
     /// Change Password: the current one, the new one twice.
     pub fn change_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        // It signs the account out: not over details that are on their way.
+        if self.busy || self.stores.profile.read(cx).saving(cx) {
             return;
         }
         let current = forms::raw(&self.current_password, cx);
@@ -580,18 +465,35 @@ impl ProfilePane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.conduit().clone();
-        let shown = crate::views::privacy::name(&p.name, cx);
+        let store = self.stores.profile.read(cx);
+        let on_its_way = store.photo(cx).cloned();
+        let name = (store.asked(0, cx)).filter(|asked| !asked.refused);
+        let name = name.map_or(&p.name, |asked| &asked.value);
+        let shown = crate::views::privacy::name(name, cx);
         let initials: String = shown
             .split_whitespace()
             .filter_map(|w| w.chars().next())
             .take(2)
             .collect::<String>()
             .to_uppercase();
-        let image = p.image.clone().and_then(|url| self.photo_image(&url));
+        let image = match &on_its_way {
+            Some(Picture::Initials) => None,
+            Some(Picture::File(Some(image))) => Some(gpui_kit::ImageSource::Render(image.clone())),
+            _ => p.image.clone().and_then(|url| match &self.chosen {
+                Some((of, image)) if *of == url => {
+                    Some(gpui_kit::ImageSource::Render(image.clone()))
+                }
+                _ => self.photo_image(&url).map(gpui_kit::ImageSource::Image),
+            }),
+        };
+        let has_photo = match &on_its_way {
+            Some(picture) => !matches!(picture, Picture::Initials),
+            None => p.image.is_some(),
+        };
         let picture = match image {
-            Some(image) => gpui_kit::img(gpui_kit::ImageSource::Image(image))
-                .size(px(56.))
-                .rounded_full()
+            Some(image) => conduit_components::views::kit::photo(image, 56.)
+                .id("profile-picture")
+                .debug_selector(|| "profile-picture".into())
                 .into_any_element(),
             None => {
                 conduit_components::views::sidebar::monogram(&initials, 56., &t).into_any_element()
@@ -611,15 +513,15 @@ impl ProfilePane {
             .disabled(busy)
             .on_click(Rc::new({
                 let view = view.clone();
-                move |_, window, cx| {
-                    let _ = view.update(cx, |v, cx| v.set_photo(None, window, cx));
+                move |_, _, cx| {
+                    let _ = view.update(cx, |v, cx| v.set_photo(Photo::Initials, cx));
                 }
             }));
         let remove = Button::new("profile-remove-photo", l10n.remove_avatar())
             .ghost()
-            .disabled(busy || p.image.is_none())
-            .on_click(Rc::new(move |_, window, cx| {
-                let _ = view.update(cx, |v, cx| v.remove_photo(window, cx));
+            .disabled(busy || !has_photo)
+            .on_click(Rc::new(move |_, _, cx| {
+                let _ = view.update(cx, |v, cx| v.set_photo(Photo::Remove, cx));
             }));
         let r = t.roles;
         let header = div()
@@ -628,13 +530,15 @@ impl ProfilePane {
             .px(px(12.))
             .py(px(12.))
             .flex()
+            // In a narrow window the buttons go under the photo and the name.
+            .flex_wrap()
             .items_center()
             .gap(px(14.))
             .child(picture)
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(180.))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -659,6 +563,7 @@ impl ProfilePane {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(6.))
                     .child(choose)
                     .child(initials_button)
@@ -757,7 +662,10 @@ impl ProfilePane {
                     ProfileNote::Saved | ProfileNote::Failed | ProfileNote::PhotoFailed
                 )
             })
-            .map(|n| forms::form_note(Self::note_text(n, l10n), *n == ProfileNote::Saved, cx));
+            .map(|n| match n {
+                ProfileNote::Saved => forms::form_note(Self::note_text(n, l10n), true, cx),
+                _ => forms::form_error("profile-details-error", Self::note_text(n, l10n), cx),
+            });
         div()
             .flex()
             .flex_col()
@@ -892,7 +800,7 @@ impl ProfilePane {
         );
         let change = Button::new("profile-change-password", l10n.change_password_title())
             .primary()
-            .disabled(self.busy || !filled)
+            .disabled(self.busy || !filled || self.stores.profile.read(cx).saving(cx))
             .on_click(Rc::new(move |_, window, cx| {
                 let _ = view.update(cx, |v, cx| v.change_password(window, cx));
             }));
@@ -918,12 +826,6 @@ impl ProfilePane {
             .child(controls::buttons(vec![change.into_any_element()]))
             .into_any_element()
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Target {
-    Details,
-    Photo,
 }
 
 impl Render for ProfilePane {
@@ -985,6 +887,7 @@ mod tests {
 
     mod answers;
     mod next_account;
+    mod saving;
 
     #[gpui_kit::test]
     fn a_name_typed_while_a_save_is_out_is_kept(cx: &mut TestAppContext) {
@@ -1206,6 +1109,8 @@ mod tests {
         });
         vcx.run_until_parked();
         assert_eq!(message(vcx), "Weeding", "the details save replaced it");
+        let is_typed = |vcx: &mut VisualTestContext| view.read_with(vcx, |p, cx| p.is_typed(cx));
+        assert!(is_typed(vcx), "Quit asks about it");
 
         let held = daemon.hold::<methods::ProfileSetStatus>();
         view.update_in(vcx, |p, window, cx| {
@@ -1219,6 +1124,12 @@ mod tests {
         held.release();
         vcx.run_until_parked();
         assert_eq!(message(vcx), "Watering the beans");
+        assert!(is_typed(vcx));
+        view.update_in(vcx, |p, window, cx| {
+            p.status_message
+                .update(cx, |i, cx| i.set_value("Watering", window, cx));
+        });
+        assert!(!is_typed(vcx), "as it is set");
     }
 
     #[gpui_kit::test]

@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'native_profile_sheet_user.dart';
 import '../../platform/conduit_platform_apis.g.dart';
 
 import 'package:conduit_core/models/account_metadata.dart';
@@ -15,6 +16,7 @@ import 'native_sheet_notice.dart';
 
 export 'native_sheet_alert.dart';
 export 'native_sheet_notice.dart';
+export 'native_profile_sheet_user.dart';
 
 void _logNativeSheetBridgeError(
   String method,
@@ -967,6 +969,9 @@ class NativeSheetBridge implements NativeSheetFlutterApi {
   }
 
   @override
+  void onQuestionShown(String id) => _events.add(NativeSheetQuestionShown(id));
+
+  @override
   void onDetailAppeared(PlatformNativeSheetDetailAppearedEvent event) {
     if (event.detailId.isEmpty) return;
     _events.add(NativeSheetDetailAppeared(detailId: event.detailId));
@@ -1203,54 +1208,6 @@ class NativeEditProfileSheetConfig {
       'useInitialsLabel': useInitialsLabel,
       'removeAvatarLabel': removeAvatarLabel,
       'currentAvatarLabel': currentAvatarLabel,
-    };
-  }
-}
-
-class NativeProfileSheetUser {
-  const NativeProfileSheetUser({
-    required this.displayName,
-    required this.email,
-    required this.initials,
-    this.avatarUrl,
-    this.avatarBytes,
-    this.avatarIsTemplate = false,
-    this.avatarHeaders = const {},
-    this.bio,
-    this.gender,
-    this.dateOfBirth,
-    this.profileImageUrl,
-  });
-
-  final String displayName;
-  final String email;
-  final String initials;
-  final String? avatarUrl;
-  final Uint8List? avatarBytes;
-  final bool avatarIsTemplate;
-  final Map<String, String> avatarHeaders;
-
-  /// Account profile fields (parity with Flutter account settings).
-  final String? bio;
-  final String? gender;
-  final String? dateOfBirth;
-
-  /// Persisted profile image URL from the server (used when the user does not change the avatar).
-  final String? profileImageUrl;
-
-  Map<String, Object?> toMap() {
-    return {
-      'displayName': displayName,
-      'email': email,
-      'initials': initials,
-      'avatarUrl': avatarUrl,
-      'avatarBytes': avatarBytes,
-      'avatarIsTemplate': avatarIsTemplate,
-      'avatarHeaders': avatarHeaders,
-      if (bio != null) 'bio': bio,
-      if (gender != null) 'gender': gender,
-      if (dateOfBirth != null) 'dateOfBirth': dateOfBirth,
-      if (profileImageUrl != null) 'profileImageUrl': profileImageUrl,
     };
   }
 }
@@ -1905,6 +1862,14 @@ final class NativeSheetControlChanged extends NativeSheetEvent {
 
   final String id;
   final Object? value;
+}
+
+/// Row [id] asks before it acts. Its [NativeSheetControlChanged] follows if the answer
+/// is yes.
+final class NativeSheetQuestionShown extends NativeSheetEvent {
+  const NativeSheetQuestionShown(this.id);
+
+  final String id;
 }
 
 /// A native detail screen became visible (push). Used to lazy-load heavy payloads.

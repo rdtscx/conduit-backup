@@ -51,6 +51,14 @@ class ConduitContextMenuAction {
   /// Chosen: a check mark, which on iOS its icons draw.
   final bool checked;
 
+  /// Puts the cursor in the field that [onSelected] shows, once the menu is gone.
+  /// Flutter's menu on the iPhone shows what it is for a second time as it closes, with
+  /// the same field in it: [onSelected] waits there, too.
+  final VoidCallback? takeKeyboard;
+
+  /// What it shows stands where the menu's child was.
+  final bool inPlace;
+
   /// Which of a chat's menu items this is, where it is one.
   final ChatPageMoreItem? item;
 
@@ -63,6 +71,8 @@ class ConduitContextMenuAction {
     this.onBeforeClose,
     this.destructive = false,
     this.checked = false,
+    this.takeKeyboard,
+    this.inPlace = false,
     this.item,
   });
 }
@@ -116,6 +126,8 @@ class _ConduitContextMenuState extends State<ConduitContextMenu> {
           iosSymbol: action.sfSymbol,
           isDestructive: action.destructive,
           checked: action.checked,
+          takeKeyboard: action.takeKeyboard,
+          inPlace: action.inPlace,
           onPressed: () {
             ConduitHaptics.selectionClick();
             action.onBeforeClose?.call();
@@ -161,18 +173,23 @@ class _ConduitContextMenuState extends State<ConduitContextMenu> {
     final contextMenu = CupertinoContextMenu.builder(
       actions: [
         for (final action in widget.actions)
-          CupertinoContextMenuAction(
-            isDestructiveAction: action.destructive,
-            trailingIcon: action.cupertinoIcon,
-            onPressed: () {
-              Navigator.of(context, rootNavigator: true).pop();
-              Future.microtask(() {
-                ConduitHaptics.selectionClick();
-                action.onBeforeClose?.call();
-                action.onSelected();
-              });
-            },
-            child: Text(action.label),
+          Builder(
+            builder: (menu) => CupertinoContextMenuAction(
+              isDestructiveAction: action.destructive,
+              trailingIcon: action.cupertinoIcon,
+              onPressed: () {
+                final route = ModalRoute.of(menu);
+                Navigator.of(context, rootNavigator: true).pop();
+                Future.microtask(() async {
+                  ConduitHaptics.selectionClick();
+                  action.onBeforeClose?.call();
+                  if (action.takeKeyboard != null) await route?.completed;
+                  await action.onSelected();
+                  action.takeKeyboard?.call();
+                });
+              },
+              child: Text(action.label),
+            ),
           ),
       ],
       builder: (context, animation) {

@@ -12,6 +12,35 @@ part of 'turns_service.dart';
 /// root, and only while the root still has that chat open for the account
 /// that was asked; nothing here answers one by itself.
 extension OpenChatPrompts on TurnsService {
+  /// Whether the answer of [turn] waits for the person in the chat.
+  bool _waitsForPerson(_ChatSession session, _Turn turn) {
+    final answer = TurnsService._answerOf(session, turn);
+    return answer != null &&
+        answerWaitsForPerson(
+          answer,
+          asksHere: session.scope.container.read(openWebUiAsksHereProvider),
+        );
+  }
+
+  /// Whether the answer of [turn], which this ends, is over in time; not where
+  /// its stop is refused.
+  Future<bool> _overInTime(_ChatSession session, _Turn turn) =>
+      talkedOverInTime(
+        _over(session, turn),
+      ).onError<RpcError>((_, _) => false);
+
+  /// Once the answer of [turn] is over, which this ends. The call has asked for
+  /// its stop already, and the turn can be finished by that while a Hermes or
+  /// Direct run has not let go. A send that lasts on for an upload is over. An
+  /// answer not begun here has no send to go by, only its stop.
+  Future<void> _over(_ChatSession session, _Turn turn) async {
+    final stop = turn.finished ? null : _stopTurn(session, turn);
+    final sending = turn.pending?.sending;
+    if (!turn.clientOwned || sending == null) return stop;
+    stop?.ignore();
+    await Future.any([sending, ?turn.pending?.answerStored]);
+  }
+
   /// Follows the root's live prompt for [session] until it closes, and its
   /// saved one again once the chat has loaded.
   void _followAppChatPrompts(_ChatSession session) {

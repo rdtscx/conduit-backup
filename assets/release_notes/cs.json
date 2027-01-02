@@ -495,11 +495,11 @@
       "intro": "Ahoj! Odpovědi teď přibývají slovo za slovem stálým tempem a stránka zůstává tam, kde čteš, i když odpověď skončí. Většina toho, co stiskneš, se ukáže hned, i s pomalým serverem. Co ještě nebylo odeslané, najdeš po restartu zase na místě i se soubory. Při mluvení můžeš držet tlačítko mikrofonu a nové chaty můžou chodit do složky, kterou si vybereš.",
       "bullets": [
         {
-          "text": "Přečti si, pokud používáš Hermes: ve verzi 4.4.0 po otevření chatu Hermes a návratu zpět odešla další zpráva v předchozím chatu do Hermes a s ní i celá dosavadní konverzace toho chatu. Je to opravené a každý chat má zase svůj vlastní model.",
+          "text": "Přečti si, pokud používáš Hermes: ve verzi 4.4.0 po otevření chatu Hermes a návratu zpět odešla další zpráva v předchozím chatu do Hermes a s ní i celá dosavadní konverzace toho chatu. Je to opravené.",
           "icon": "hermes"
         },
         {
-          "text": "Jinak než dosud: karta Poznámky se jmenuje Knihovna, pokud tvůj účet může používat artefakty, a tvoje poznámky jsou pořád v ní. S Open WebUI 0.13.4 nebo novějším se chat otevře s terminálem, který měl naposledy v prohlížeči. Nové chaty začínají s Výchozím modelem z Nastavení, bez ohledu na volbu při prvním nastavení Conduitu. Pokud jsou v tvém účtu zapnutá oznámení, Conduit se může jednou zeptat, jestli je toto zařízení smí zobrazovat.",
+          "text": "Jinak než dosud: chat pokračuje s modelem, který jsi v něm použil naposledy, i po restartu. Může to být Hermes nebo placené připojení, proto se před odesláním podívej na horní okraj chatu. Karta Poznámky se jmenuje Knihovna, pokud tvůj účet může používat artefakty, a tvoje poznámky jsou pořád v ní. S Open WebUI 0.13.4 nebo novějším se chat otevře s terminálem, který měl naposledy v prohlížeči. Nové chaty začínají s Výchozím modelem z Nastavení, bez ohledu na volbu při prvním nastavení Conduitu. Pokud jsou v tvém účtu zapnutá oznámení, Conduit se může jednou zeptat, jestli je toto zařízení smí zobrazovat.",
           "icon": "polish"
         },
         {

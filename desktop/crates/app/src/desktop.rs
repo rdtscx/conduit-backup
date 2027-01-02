@@ -2000,7 +2000,7 @@ pub fn show_quick_ask(cx: &mut App) {
     let _ = handle.update(cx, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.set_shown(true, cx);
-            v.focus_composer(window, cx);
+            v.focus_shown(window, cx);
         })
     });
     if let Some(shell) = shell(cx) {
@@ -2423,7 +2423,7 @@ pub fn on_tray_command(command: crate::shell::tray::TrayCommand, cx: &mut App) {
         T::Help => cx.dispatch_action(&crate::actions::OpenHelp),
         // As ⌘Q: a sheet down ends first, unsaved notes are saved, and the
         // Admin Panel closes by its rule.
-        T::Quit => crate::quit_app(cx),
+        T::Quit => crate::views::quitting::quit(cx),
         T::ShowCall => {
             show_main(cx);
             cx.dispatch_action(&crate::actions::ShowCall);

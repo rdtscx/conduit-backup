@@ -44,6 +44,11 @@ abstract class ModelSummary with _$ModelSummary {
     /// Direct connection the server keeps, though that has a [connection].
     @Default(false) bool fromDevice,
 
+    /// It is not the account's own, but of another service: a Direct connection,
+    /// also one kept in the account, Apple's model, or Hermes's. Picked last in some
+    /// chat, it is no choice for a new one in an account's folder.
+    @Default(false) bool otherService,
+
     /// Absent for Ollama Cloud, server-relayed and non-Ollama models.
     OllamaModelRef? ollama,
 
@@ -222,8 +227,8 @@ abstract class ModelSection with _$ModelSection {
       _$ModelSectionFromJson(json);
 }
 
-/// Params for `models.refresh`, for a picker that opens, for Sync Now and for a
-/// message without a model. `models.changed` tells what the reading brought.
+/// Params for `models.refresh`, for a picker that opens, for Sync Now, for New Chat and
+/// for a message without a model. `models.changed` tells what the reading brought.
 @freezed
 abstract class RefreshModels with _$RefreshModels {
   const factory RefreshModels({
@@ -234,6 +239,11 @@ abstract class RefreshModels with _$RefreshModels {
     /// Answered once the lists are read and the default is worked out, or can't
     /// be, five seconds later at most; otherwise at once.
     @Default(false) bool wait,
+
+    /// A new chat starts: only the account's server is asked, and only for its default
+    /// model. Nothing is, where a Default Model is set. Answered at once, also with
+    /// [wait].
+    @Default(false) bool newChat,
   }) = _RefreshModels;
 
   factory RefreshModels.fromJson(Map<String, dynamic> json) =>

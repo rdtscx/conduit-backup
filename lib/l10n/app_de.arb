@@ -50,6 +50,7 @@
   "searchModels": "Modelle suchen...",
   "searchFiles": "Dateien suchen...",
   "errorMessage": "Etwas ist schief gelaufen. Bitte versuche es erneut.",
+  "namedActionFailed": "„{action}“ hat nicht geklappt. Versuche es noch einmal.",
   "closeButtonSemantic": "Schließen",
   "loadingContent": "Inhalt wird geladen",
   "noItems": "Keine Elemente",
@@ -1496,6 +1497,10 @@
   "channelMessageReact": "Reagieren",
   "channelMessageEdit": "Bearbeiten",
   "channelMessageDelete": "Löschen",
+  "channelMessageDeleteTitle": "Diese Nachricht löschen?",
+  "channelMessageDeleteConfirm": "Sie wird für alle im Kanal gelöscht.",
+  "channelMessageDeleteConfirmThread": "Sie wird für alle im Kanal gelöscht, ihr Thread ebenfalls.",
+  "channelMessageDeleted": "Nachricht gelöscht",
   "channelLoadError": "Kanäle konnten nicht geladen werden",
   "channelSendError": "Nachricht konnte nicht gesendet werden",
   "channelDeleted": "Dieser Kanal wurde gelöscht",
@@ -1586,6 +1591,7 @@
   "globalSystemPromptEditorDescription": "Wird in deinen Open WebUI-Benutzereinstellungen gespeichert und als Standard-System-Prompt für Chats verwendet.",
   "modelNoEditableServerRecord": "Dieses Modell hat keinen bearbeitbaren Servereintrag.",
   "modelSystemPromptTitle": "{modelName} System-Prompt",
+  "wordsNotSaved": "„{title}“ wurde nicht gespeichert. Dein Text ist noch da.",
   "modelSystemPromptEditorDescription": "Wird in Open WebUI unter params.system des Modells gespeichert.",
   "modelNoWriteAccessDescription": "Du hast keinen Schreibzugriff auf dieses Modell.",
   "unableToLoadFolder": "Dieser Ordner konnte nicht geladen werden.",
@@ -2042,6 +2048,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "Die Nachricht, auf die du antwortest, wurde gelöscht",
+  "replySentAlone": "Die Nachricht, auf die du geantwortet hast, wurde gelöscht. Deine wurde als eigene Nachricht gesendet.",
   "replyingToUser": "Antwort an {name}",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -2296,10 +2304,6 @@
   "slidingSidebarDescription": "Zeigt Notizen, Terminal und Kanäle über deinen Chats statt als Tabs und lässt auf dem Handy einen Teil des Chats sichtbar.",
   "settingsPrivacy": "Datenschutz",
   "settingsData": "Daten und Verbindung",
-  "settingsAccessibility": "Bedienungshilfen",
-  "settingsReduceMotion": "Bewegung reduzieren",
-  "settingsAnimationSpeed": "Animationsgeschwindigkeit",
-  "settingsHighContrast": "Hoher Kontrast",
   "settingsTransportSignIn": "Melde dich bei Open WebUI an, um den Verbindungsmodus zu ändern.",
   "settingsAppearance": "Erscheinungsbild",
   "settingsAppearanceSubtitle": "Design, Farbpalette und Sprache",
@@ -3679,6 +3683,8 @@
   "hermesApprovalAlwaysSiteNote": "„Immer erlauben“ fügt diese Website den erlaubten Websites des Profils hinzu. Hermes fragt in keinem Chat erneut danach.",
   "hermesApprovalAccessReadOnly": "Nur lesen",
   "hermesApprovalAccessReadWrite": "Lesen und schreiben",
+  "hermesApprovalRestNotShown": "{count, plural, =1{Etwa 1 weiteres Zeichen wird hier nicht angezeigt.} other{Etwa {count} weitere Zeichen werden hier nicht angezeigt.}}",
+  "hermesApprovalPartHidden": "Ein Teil ist ausgeblendet, weil er ein Passwort oder einen Schlüssel enthalten kann.",
   "hermesClarificationTitle": "Hermes benötigt eine Klärung",
   "hermesSudoTitle": "Hermes benötigt sudo-Zugriff",
   "hermesSecretTitle": "Hermes benötigt ein Geheimnis",
@@ -3722,6 +3728,7 @@
   "voiceCallHoldRelease": "Zum Senden loslassen",
   "voiceHoldRelease": "Zum Beenden loslassen",
   "voiceHoldBeside": "Zum Verwerfen loslassen",
+  "voiceCallChatWaits": "Bitte sieh im Chat nach: Dort gibt es etwas zu genehmigen oder zu beantworten. Ich warte.",
   "voiceCallNoticeNothingHeard": "Es wurden keine Worte erkannt, daher wurde nichts gesendet.",
   "voiceCallNoticeHoldTooLong": "Länger kannst du nicht halten.",
   "voiceBargeIn": "Dazwischenreden",
@@ -3836,6 +3843,7 @@
   ,"directMcpContentRequestFailed": "Dieser MCP-Inhalt konnte nicht geladen werden. Versuche es erneut."
   ,"directMcpContentUnsupported": "Dieses Element ist binär oder wird nicht unterstützt. Wähle einen Text-Prompt oder eine Textressource."
   ,"directMcpContentChanged": "Dieses Element wurde auf dem Server geändert. Aktualisiere und wähle es erneut aus."
+  ,"directMcpContentPromptRenewed": "Dieser Prompt wurde auf dem Server geändert. Prüfe ihn und fahre fort."
   ,"directMcpContentTooLarge": "Dieser Inhalt ist zu groß zum Einfügen."
   ,"directMcpContentComposerTooLarge": "Entwurf und Inhalt überschreiten zusammen das Nachrichtenlimit von 256 KiB. Kürze den Entwurf oder den Inhalt und versuche es erneut."
   ,"directMcpContentLoading": "MCP-Inhalt wird geladen…"

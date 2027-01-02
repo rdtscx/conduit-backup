@@ -133,6 +133,7 @@
   "@errorMessage": {
     "description": "Generic error message for unexpected failures."
   },
+  "namedActionFailed": "„{action}“ sa nepodarilo. Skúste to znova.",
   "closeButtonSemantic": "Zavrieť",
   "@closeButtonSemantic": {
     "description": "Accessible label for a generic Close button."
@@ -3278,6 +3279,10 @@
   "@channelMessageDelete": {
     "description": "Context menu option to delete own message"
   },
+  "channelMessageDeleteTitle": "Odstrániť túto správu?",
+  "channelMessageDeleteConfirm": "Odstráni sa všetkým v kanáli.",
+  "channelMessageDeleteConfirmThread": "Odstráni sa všetkým v kanáli, aj so svojím vláknom.",
+  "channelMessageDeleted": "Správa odstránená",
   "channelLoadError": "Kanály sa nepodarilo načítať",
   "@channelLoadError": {
     "description": "Error message when channels fail to load"
@@ -3470,6 +3475,7 @@
       }
     }
   },
+  "wordsNotSaved": "„{title}“: zmena sa neuložila. Váš text tam stále je.",
   "modelSystemPromptEditorDescription": "Uložené do Open WebUI model params.system.",
   "@modelSystemPromptEditorDescription": {
     "description": "Description for editable model system prompts."
@@ -4315,6 +4321,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "Správa, na ktorú odpovedáte, bola odstránená",
+  "replySentAlone": "Správa, na ktorú ste odpovedali, bola odstránená. Vaša bola odoslaná samostatne.",
   "replyingToUser": "Odpovedáte používateľovi {name}",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -4440,10 +4448,6 @@
   "slidingSidebarDescription": "Zobrazuje Poznámky, Terminál a Kanály nad vašimi chatmi namiesto kariet a na telefóne necháva časť chatu viditeľnú.",
   "settingsPrivacy": "Súkromie",
   "settingsData": "Dáta a pripojenie",
-  "settingsAccessibility": "Prístupnosť",
-  "settingsReduceMotion": "Obmedziť pohyb",
-  "settingsAnimationSpeed": "Rýchlosť animácií",
-  "settingsHighContrast": "Vysoký kontrast",
   "settingsTransportSignIn": "Ak chcete zmeniť režim pripojenia, prihláste sa do Open WebUI.",
   "settingsAppearance": "Vzhľad",
   "settingsAppearanceSubtitle": "Motív, paleta farieb a jazyk",
@@ -5828,6 +5832,8 @@
   "hermesApprovalAlwaysSiteNote": "„Vždy povoliť“ pridá túto stránku medzi povolené stránky profilu. Hermes sa na ňu už v žiadnom chate nespýta.",
   "hermesApprovalAccessReadOnly": "Len na čítanie",
   "hermesApprovalAccessReadWrite": "Čítanie aj zápis",
+  "hermesApprovalRestNotShown": "{count, plural, one{Približne 1 ďalší znak tu nie je zobrazený.} few{Približne {count} ďalšie znaky tu nie sú zobrazené.} other{Približne {count} ďalších znakov tu nie je zobrazených.}}",
+  "hermesApprovalPartHidden": "Časť je skrytá, pretože môže obsahovať heslo alebo kľúč.",
   "hermesClarificationTitle": "Hermes potrebuje spresnenie",
   "hermesSudoTitle": "Hermes potrebuje prístup sudo",
   "hermesSecretTitle": "Hermes potrebuje tajný kľúč",
@@ -5871,6 +5877,7 @@
   "voiceCallHoldRelease": "Uvoľnením odošlete",
   "voiceHoldRelease": "Uvoľnením dokončíte",
   "voiceHoldBeside": "Uvoľnením zahodíte",
+  "voiceCallChatWaits": "Pozrite sa, prosím, do četu: je tam niečo na schválenie alebo zodpovedanie. Počkám.",
   "voiceCallNoticeNothingHeard": "Neboli počuť žiadne slová, takže sa nič neodoslalo.",
   "voiceCallNoticeHoldTooLong": "Dlhšie držať nemožno.",
   "voiceBargeIn": "Skákať do reči",
@@ -5985,6 +5992,7 @@
   ,"directMcpContentRequestFailed": "Tento obsah MCP sa nepodarilo načítať. Skúste to znova."
   ,"directMcpContentUnsupported": "Táto položka je binárna alebo nepodporovaná. Vyberte textový prompt alebo textový zdroj."
   ,"directMcpContentChanged": "Táto položka sa na serveri zmenila. Obnovte obsah a vyberte ju znova."
+  ,"directMcpContentPromptRenewed": "Tento prompt sa na serveri zmenil. Skontrolujte ho a pokračujte."
   ,"directMcpContentTooLarge": "Tento obsah je príliš veľký na vloženie."
   ,"directMcpContentComposerTooLarge": "Koncept a tento obsah spolu prekračujú limit správy 256 KiB. Skráťte koncept alebo obsah a skúste to znova."
   ,"directMcpContentLoading": "Načítava sa obsah MCP…"

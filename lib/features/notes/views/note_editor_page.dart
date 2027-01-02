@@ -796,7 +796,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
           duration: const Duration(seconds: 2),
         );
       case NoteAudioNotice.error:
-        _showError(l10n.errorMessage);
+        _showError(l10n.recordingDiscardFailed);
     }
   }
 
@@ -1024,7 +1024,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
       setState(() => _draftFailed = true);
     } else {
       _showError(
-        AppLocalizations.of(context)!.errorMessage,
+        AppLocalizations.of(context)!.composerDraftSaveFailed,
         whileMeant: whileMeant,
       );
     }
@@ -1188,11 +1188,13 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
           if (!mounted || !_dictation.finished(stream)) return;
           _dictationRun = null;
           setState(() => _isRecording = false);
+          _workEnded();
         },
         onError: (Object error) {
           if (!mounted || !_dictation.finished(stream)) return;
           _dictationRun = null;
           setState(() => _isRecording = false);
+          _workEnded();
           if (error is SpeechAccountChangedException) {
             _showError(AppLocalizations.of(context)!.noteSessionChangedNotice);
             return;
@@ -1219,6 +1221,8 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
           otherwise: AppLocalizations.of(context)!.failedToStartDictation,
         ),
       );
+    } finally {
+      if (!_isRecording) _workEnded();
     }
   }
 
@@ -1265,6 +1269,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
     if (mounted) {
       setState(() => _isRecording = false);
       ConduitHaptics.selectionClick();
+      _workEnded();
     }
   }
 
@@ -1933,6 +1938,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
                                 readOnly: _readOnly,
                                 style: titleTextStyle,
                                 placeholder: l10n.untitled,
+                                wrapsHint: false,
                                 textAlign: TextAlign.center,
                                 textCapitalization:
                                     TextCapitalization.sentences,
@@ -2506,7 +2512,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
         stackTrace: stackTrace,
         data: {'id': item.id, ...errorKind(error)},
       );
-      if (mounted) _showError(l10n.errorMessage);
+      if (mounted) _showError(l10n.recordingExportFailed);
     }
   }
 
@@ -2586,7 +2592,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
       if (refreshed == NoteRefreshResult.exhausted && mounted) {
         AdaptiveSnackBar.show(
           context,
-          message: AppLocalizations.of(context)!.errorMessage,
+          message: AppLocalizations.of(context)!.noteRefreshFailed,
           type: AdaptiveSnackBarType.warning,
         );
       }
@@ -2771,7 +2777,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
         shareOrigin: shareOrigin,
       );
     } catch (_) {
-      if (mounted) _showError(l10n.errorMessage);
+      if (mounted) _showError(l10n.nativeChatPageFileNotOpened);
     }
   }
 
@@ -2910,6 +2916,7 @@ class _NoteEditorPageState extends ConsumerState<NoteEditorPage>
       }
     } finally {
       _removingFile = false;
+      _workEnded();
     }
   }
 

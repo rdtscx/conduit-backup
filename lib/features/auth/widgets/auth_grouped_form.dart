@@ -343,6 +343,9 @@ class AuthGroupedTextField extends StatefulWidget {
 class _AuthGroupedTextFieldState extends State<AuthGroupedTextField> {
   FocusNode? _ownFocusNode;
 
+  /// The field keeps its keyboard as the text size moves its label.
+  final _field = GlobalKey();
+
   FocusNode get _focusNode =>
       widget.focusNode ?? (_ownFocusNode ??= FocusNode());
 
@@ -389,7 +392,7 @@ class _AuthGroupedTextFieldState extends State<AuthGroupedTextField> {
 
   /// The label, which focuses its field when tapped, as tapping anywhere in
   /// an iOS form row does. Assistive tech hears the field's own label.
-  Widget _buildLabel(BuildContext context, String label) {
+  Widget _buildLabel(BuildContext context, String label, {int? maxLines = 2}) {
     return ExcludeSemantics(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -397,7 +400,7 @@ class _AuthGroupedTextFieldState extends State<AuthGroupedTextField> {
         child: Text(
           label,
           key: ValueKey<String>('auth-field-label:$label'),
-          maxLines: 2,
+          maxLines: maxLines,
           style: authGroupedRowStyle(context),
         ),
       ),
@@ -408,7 +411,7 @@ class _AuthGroupedTextFieldState extends State<AuthGroupedTextField> {
   Widget build(BuildContext context) {
     final trailing = widget.trailing;
     final label = widget.label;
-    final field = _buildField(context);
+    final field = KeyedSubtree(key: _field, child: _buildField(context));
     final Widget content;
     if (label == null || label.isEmpty) {
       content = field;
@@ -419,7 +422,7 @@ class _AuthGroupedTextFieldState extends State<AuthGroupedTextField> {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: Spacing.sm),
-            child: _buildLabel(context, label),
+            child: _buildLabel(context, label, maxLines: null),
           ),
           field,
         ],

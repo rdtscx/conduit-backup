@@ -495,11 +495,11 @@
       "intro": "¡Hola! Las respuestas aparecen ahora palabra por palabra a un ritmo constante, y la página se queda donde estás leyendo, también cuando una respuesta ha terminado. Casi todo lo que tocas se ve al instante, incluso con un servidor lento. Lo que aún no has enviado sigue ahí después de reiniciar, con sus archivos. Puedes mantener presionado el botón del micrófono mientras hablas, y los chats nuevos pueden ir a la carpeta que elijas.",
       "bullets": [
         {
-          "text": "Lee esto si usas Hermes: en la versión 4.4.0, después de abrir un chat de Hermes y volver atrás, el siguiente mensaje del chat anterior iba a Hermes, y con él toda la conversación previa de ese chat. Está corregido, y cada chat vuelve a usar su propio modelo.",
+          "text": "Lee esto si usas Hermes: en la versión 4.4.0, después de abrir un chat de Hermes y volver atrás, el siguiente mensaje del chat anterior iba a Hermes, y con él toda la conversación previa de ese chat. Está corregido.",
           "icon": "hermes"
         },
         {
-          "text": "Distinto que antes: la pestaña Notas se llama Biblioteca si tu cuenta puede usar artefactos, y tus notas siguen ahí. Con Open WebUI 0.13.4 o posterior, un chat se abre con el terminal con el que lo dejaste en el navegador. Los chats nuevos empiezan con el Modelo predeterminado de Ajustes, elijas lo que elijas al configurar Conduit. Si las notificaciones están activadas en tu cuenta, puede que Conduit pregunte una vez si este dispositivo puede mostrarlas.",
+          "text": "Distinto que antes: un chat sigue con el último modelo que usaste en él, también después de reiniciar. Puede ser Hermes o una conexión de pago, así que mira la parte superior del chat antes de enviar. La pestaña Notas se llama Biblioteca si tu cuenta puede usar artefactos, y tus notas siguen ahí. Con Open WebUI 0.13.4 o posterior, un chat se abre con el terminal con el que lo dejaste en el navegador. Los chats nuevos empiezan con el Modelo predeterminado de Ajustes, elijas lo que elijas al configurar Conduit. Si las notificaciones están activadas en tu cuenta, puede que Conduit pregunte una vez si este dispositivo puede mostrarlas.",
           "icon": "polish"
         },
         {

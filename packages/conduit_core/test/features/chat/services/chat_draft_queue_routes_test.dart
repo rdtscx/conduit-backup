@@ -190,6 +190,60 @@ void main() {
     check(q.queue.enqueue('Steer me')).isNull();
   });
 
+  group("words a call left in a Hermes Desktop Gateway's own chat", () {
+    late _Queue q;
+    setUp(() {
+      final chat = routes["Hermes's API server"]!.chat;
+      q = _Queue.start(chat, model: hermesSyntheticModel(), desktop: true);
+      check(
+        q.queue.waitIn(queuedChatOf(q.container, chat), ['And the roses.']),
+      ).isTrue();
+    });
+
+    test('wait for Send, also once the answer has ended, and then go', () async {
+      q.finishAnswer();
+      await pumpEventQueue();
+      check(q.sent).isEmpty();
+      check(q.active!.admissionFailed).isTrue();
+      q.queue.retryAdmission();
+      await q.sentOnce;
+      check(q.sent).deepEquals(['And the roses.']);
+      check(q.active).isNull();
+    });
+
+    test('go at Send Now, which stops the answer', () async {
+      final sent = q.sentOnce;
+      check(await q.queue.sendNow(q.active!.drafts.single.id))
+          .equals(ChatDraftSendNowOutcome.admitted);
+      await sent;
+      check(q.stops).equals(1);
+      check(q.sent).deepEquals(['And the roses.']);
+    });
+
+    test('are gone once removed, and back with Undo, still waiting', () async {
+      final from = q.active!;
+      final draft = from.drafts.single;
+      q.queue.removeDraft(draft.id);
+      check(q.active).isNull();
+      check(q.queue.restoreDraft(from, draft, 0)).isTrue();
+      q.finishAnswer();
+      await pumpEventQueue();
+      check(q.sent).isEmpty();
+      q.queue.retryAdmission();
+      await q.sentOnce;
+      check(q.sent).deepEquals(['And the roses.']);
+    });
+
+    test('go as they were edited', () async {
+      q.queue.editDraft(q.active!.drafts.single.id, 'And the tulips.');
+      q.finishAnswer();
+      await pumpEventQueue();
+      q.queue.retryAdmission();
+      await q.sentOnce;
+      check(q.sent).deepEquals(['And the tulips.']);
+    });
+  });
+
   group('commit', () {
     test(
       'the drafts stay until the send commits them, and leave then',

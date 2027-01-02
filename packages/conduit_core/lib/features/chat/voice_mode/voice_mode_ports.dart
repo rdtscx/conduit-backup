@@ -60,6 +60,10 @@ abstract interface class VoiceModeInput {
   /// final recognizer result, or a completed server transcription.
   bool get lastCompletedTranscriptSendable;
 
+  /// Why the listen that just ended never heard anything, when its recognizer
+  /// did not begin; null for one that heard, be it nothing.
+  Object? get lastListenFailure;
+
   /// Loudness of the current listen, 0 to 10.
   Stream<int> get intensityStream;
 
@@ -128,6 +132,9 @@ abstract interface class VoiceModeSpeech {
   /// The reply is over, and [finalText] is all of it: what the feeds held
   /// back is only said from there. [TtsCompleted] follows once spoken.
   Future<void> finishStreamingTts({required String finalText});
+
+  /// Says [text] after what the reply has so far; it is no part of the reply.
+  Future<void> sayAside(String text);
 
   Future<void> stopStreamingTts();
   Future<void> pause();
@@ -291,6 +298,8 @@ class UnavailableVoiceModeInput implements VoiceModeInput {
   @override
   bool get lastCompletedTranscriptSendable => false;
   @override
+  Object? get lastListenFailure => null;
+  @override
   Stream<int> get intensityStream => const Stream<int>.empty();
   @override
   Stream<Object> get responseCaptureFailures => const Stream<Object>.empty();
@@ -346,6 +355,8 @@ class SilentVoiceModeSpeech implements VoiceModeSpeech {
   }) async {}
   @override
   Future<void> feedStreamingText(String accumulatedText) async {}
+  @override
+  Future<void> sayAside(String text) async {}
   @override
   Future<void> finishStreamingTts({String? finalText}) async {
     if (!_events.isClosed) _events.add(const TtsCompleted());

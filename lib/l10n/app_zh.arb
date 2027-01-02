@@ -50,6 +50,7 @@
   "searchModels": "搜索模型...",
   "searchFiles": "搜索文件...",
   "errorMessage": "出了点问题。请重试。",
+  "namedActionFailed": "“{action}”未成功，请重试。",
   "closeButtonSemantic": "关闭",
   "loadingContent": "加载内容中",
   "noItems": "无项目",
@@ -1491,6 +1492,10 @@
   "channelMessageReact": "表情回应",
   "channelMessageEdit": "编辑",
   "channelMessageDelete": "删除",
+  "channelMessageDeleteTitle": "要删除此消息吗？",
+  "channelMessageDeleteConfirm": "将对频道中的所有人删除。",
+  "channelMessageDeleteConfirmThread": "将对频道中的所有人删除，其话题串也会一并删除。",
+  "channelMessageDeleted": "消息已删除",
   "channelLoadError": "无法加载频道",
   "channelSendError": "无法发送消息",
   "channelDeleted": "此频道已被删除",
@@ -1581,6 +1586,7 @@
   "globalSystemPromptEditorDescription": "保存到你的 Open WebUI 用户设置，并用作默认聊天系统提示词。",
   "modelNoEditableServerRecord": "此模型没有可编辑的服务器记录。",
   "modelSystemPromptTitle": "{modelName} 系统提示词",
+  "wordsNotSaved": "“{title}”未保存。你输入的内容仍在。",
   "modelSystemPromptEditorDescription": "保存到 Open WebUI 模型 params.system。",
   "modelNoWriteAccessDescription": "你没有此模型的写入权限。",
   "unableToLoadFolder": "无法加载此文件夹。",
@@ -2037,6 +2043,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "你正在回复的消息已被删除",
+  "replySentAlone": "你回复的消息已被删除，你的消息已作为普通消息发送",
   "replyingToUser": "正在回复 {name}",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -2291,10 +2299,6 @@
   "slidingSidebarDescription": "将笔记、终端和频道显示在您的聊天列表上方，而不是作为标签页；在手机上还会让部分聊天保持可见。",
   "settingsPrivacy": "隐私",
   "settingsData": "数据与连接",
-  "settingsAccessibility": "辅助功能",
-  "settingsReduceMotion": "减弱动态效果",
-  "settingsAnimationSpeed": "动画速度",
-  "settingsHighContrast": "高对比度",
   "settingsTransportSignIn": "请登录 Open WebUI 以更改连接模式。",
   "settingsAppearance": "外观",
   "settingsAppearanceSubtitle": "主题、调色板和语言",
@@ -3679,6 +3683,8 @@
   "hermesApprovalAlwaysSiteNote": "“始终允许”会将此网站加入该配置文件的允许网站，Hermes 不会在任何聊天中再次询问。",
   "hermesApprovalAccessReadOnly": "只读",
   "hermesApprovalAccessReadWrite": "读写",
+  "hermesApprovalRestNotShown": "此处还有约 {count} 个字符未显示。",
+  "hermesApprovalPartHidden": "部分内容已隐藏，因为其中可能含有密码或密钥。",
   "hermesClarificationTitle": "Hermes 需要澄清",
   "hermesSudoTitle": "Hermes 需要 sudo 权限",
   "hermesSecretTitle": "Hermes 需要一个密钥",
@@ -3722,6 +3728,7 @@
   "voiceCallHoldRelease": "松开发送",
   "voiceHoldRelease": "松开完成",
   "voiceHoldBeside": "松开取消",
+  "voiceCallChatWaits": "请查看聊天：那里有需要批准或回答的内容。我会等待。",
   "voiceCallNoticeNothingHeard": "没有听到任何话语，因此未发送任何内容。",
   "voiceCallNoticeHoldTooLong": "已达到最长按住时间。",
   "voiceBargeIn": "插话",
@@ -3836,6 +3843,7 @@
   ,"directMcpContentRequestFailed": "无法加载此 MCP 内容。请重试。"
   ,"directMcpContentUnsupported": "此项为二进制内容或不受支持。请选择文本提示词或文本资源。"
   ,"directMcpContentChanged": "此项已在服务器上更改。请刷新后重新选择。"
+  ,"directMcpContentPromptRenewed": "此提示词已在服务器上更改。请检查后继续。"
   ,"directMcpContentTooLarge": "此内容太大，无法插入。"
   ,"directMcpContentComposerTooLarge": "草稿和此内容超出了 256 KiB 的消息上限。请缩短草稿或内容后重试。"
   ,"directMcpContentLoading": "正在加载 MCP 内容…"

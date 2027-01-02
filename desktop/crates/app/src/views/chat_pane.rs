@@ -64,6 +64,7 @@ use crate::stores::navigation::{NavigationStore, Selection};
 use crate::stores::router::RouterEvent;
 use crate::stores::session::SessionEvent;
 use crate::stores::toasts::Whose;
+use crate::stores::unsaved::Typist;
 use crate::views::approvals::ApprovalsView;
 use crate::views::chat::composer::{ChatComposer, ChatComposerEvent, Given, send_blocked_why};
 use crate::views::chat::last_code_block;
@@ -127,6 +128,7 @@ pub struct ChatPane {
     playback: AutoPlayback,
     layout: Entity<LayoutStore>,
     approvals: Entity<ApprovalsView>,
+    card_room: card_room::CardRoom,
     /// Open WebUI's question or approval in the open chat.
     pub prompt_card: Entity<crate::views::chat::prompt::PromptCard>,
     /// The open chat's task checklist shows every task.
@@ -272,6 +274,7 @@ pub struct ChatPane {
     _subscriptions: Vec<Subscription>,
 }
 
+pub mod card_room;
 mod daemon_files;
 mod draft_copies;
 pub mod earlier;
@@ -285,6 +288,8 @@ pub mod send_refusal;
 mod unsent;
 
 pub use daemon_files::{daemon_uploader, follow_daemon_http};
+
+use card_room::Part;
 
 /// What [`ChatPane::settings_offer`] holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -482,7 +487,8 @@ impl ChatPane {
                         let folder = navigation.read(cx).new_chat_folder().map(str::to_string);
                         this.composer_store.update(cx, |c, cx| {
                             if c.new_chat_folder() == folder.as_deref() {
-                                c.look_for_model(cx)
+                                c.look_for_model(cx);
+                                c.ask_default_again(cx);
                             }
                         });
                     }
@@ -521,7 +527,14 @@ impl ChatPane {
                     this.composer_store.update(cx, |c, cx| c.save_owed(cx));
                     this.report_shown(cx);
                 }
-                if active != this.account {
+                if active == this.account {
+                    // Somebody else can have signed in to it.
+                    let typist = Typist::now(accounts.read(cx), cx);
+                    crate::stores::chat::held_edits_follow(typist, cx);
+                    if let Some(chat) = &this.chat {
+                        chat.store.update(cx, |s, cx| s.meet_held_edits(cx));
+                    }
+                } else {
                     this.start_over_for(active, cx);
                 }
                 let accounts = this.stores.accounts.read(cx);
@@ -632,6 +645,7 @@ impl ChatPane {
             cx.subscribe(
                 &stores.chat_list,
                 |this, _, gone: &crate::stores::chat_list::ChatsDeleted, cx| {
+                    crate::stores::chat::forget_edits_in(&gone.0, cx);
                     this.composer_store.update(cx, |c, cx| {
                         for id in &gone.0 {
                             c.chat_deleted(id, cx);
@@ -774,6 +788,10 @@ impl ChatPane {
             }),
         ];
         let account = stores.accounts.read(cx).scope_key();
+        if stores.accounts.read(cx).known_scope().is_some() {
+            let typist = Typist::now(stores.accounts.read(cx), cx);
+            crate::stores::chat::held_edits_follow(typist, cx);
+        }
         let prompt_card = cx.new(|cx| crate::views::chat::prompt::PromptCard::new(window, cx));
         // The waiting messages and the question over the message box, too.
         let dock_focus = cx.focus_handle();
@@ -797,6 +815,7 @@ impl ChatPane {
             playback: AutoPlayback::default(),
             layout,
             approvals,
+            card_room: Default::default(),
             prompt_card,
             tasks_open: false,
             side_tasks_scroll: gpui_kit::ScrollHandle::new(),
@@ -1585,7 +1604,11 @@ impl ChatPane {
         // answers for the new one.
         self.chat_on_screen = false;
         self.call_waits = None;
-        crate::stores::chat::forget_held_edits(cx);
+        let typist = Typist::now(self.stores.accounts.read(cx), cx);
+        // Stored drafts that are others don't tell whose the open edits are: the typist does.
+        if !crate::stores::chat::held_edits_follow(typist, cx) && active != self.account {
+            crate::stores::chat::forget_held_edits(cx);
+        }
         self.account = active;
         let accounts = UploadAccounts::now(self.stores.accounts.read(cx));
         let word = sign_in_word(self.stores.accounts.read(cx));
@@ -2264,6 +2287,7 @@ impl ChatPane {
                                 reason.as_deref(),
                                 &l10n,
                             );
+                            let text = send_refusal::or_by_action(text, *action, &l10n);
                             this.tell_failure(text, refused_for_https(args), cx);
                         }
                         // Gone (deleted elsewhere): the files its message
@@ -2711,6 +2735,7 @@ impl ChatPane {
                                 e.args.get("reason").map(String::as_str),
                                 cx.l10n(),
                             );
+                            let msg = send_refusal::or_by_action(msg, ChatAction::Send, cx.l10n());
                             this.tell_refusal(msg, refused_for_https(&e.args), cx);
                         }
                     }
@@ -2900,7 +2925,7 @@ impl ChatPane {
                         Err(e) => {
                             log::warn!("hermes.work.ask: {e}");
                             if this.refused_come_home(words, &e, window, cx) {
-                                let message = cx.l10n().desktop_action_failed();
+                                let message = cx.l10n().named_action_failed(&cx.l10n().send());
                                 this.toast_of_hermes(&opened, NoticeLevel::Warning, message, cx);
                             }
                         }
@@ -3090,6 +3115,11 @@ impl ChatPane {
             .text_only()
             .with_mentions(mentions.clone())
             .with_along(held);
+        let pressed = match mode {
+            BusyMode::Steer => cx.l10n().hermes_turn_steer(),
+            BusyMode::Redirect => cx.l10n().hermes_turn_redirect(),
+            _ => cx.l10n().hermes_turn_send_next(),
+        };
         let task = chat
             .store
             .update(cx, |s, cx| s.steer(text.clone(), mentions, mode, cx));
@@ -3106,11 +3136,11 @@ impl ChatPane {
                 let failure = match result {
                     Ok(r) if r.accepted => None,
                     Ok(r) if r.uncertain => Some(l10n.hermes_steer_uncertain()),
-                    Ok(_) => Some(l10n.desktop_action_failed()),
+                    Ok(_) => Some(l10n.named_action_failed(&pressed)),
                     Err(e) => {
                         log::warn!("turns.steer: {e}");
                         words.used = words.used.refused_by(&e);
-                        Some(l10n.desktop_action_failed())
+                        Some(l10n.named_action_failed(&pressed))
                     }
                 };
                 if let Some(message) = failure {
@@ -3241,7 +3271,7 @@ impl ChatPane {
                     Ok(_) => (NoticeLevel::Info, l10n.desktop_saved_as_note()),
                     Err(e) => {
                         log::warn!("notes.save: {e}");
-                        (NoticeLevel::Warning, l10n.error_message())
+                        (NoticeLevel::Warning, l10n.desktop_note_create_failed())
                     }
                 };
                 this.toast_of(&asked, level, text, cx);
@@ -3286,7 +3316,7 @@ impl ChatPane {
                     Err(e) => {
                         log::warn!("notes.save: {e}");
                         if this.come_home(words, window, cx) {
-                            let text = l10n.error_message();
+                            let text = l10n.desktop_note_create_failed();
                             this.toast_of(&asked, NoticeLevel::Warning, text, cx);
                         }
                     }
@@ -5014,8 +5044,18 @@ impl ChatPane {
                 .children(tasks)
                 .children(queue)
                 .children(speech)
-                .child(self.approvals.clone())
-                .when(self.chat.is_some(), |d| d.child(self.prompt_card.clone()))
+                .child(
+                    div()
+                        .relative()
+                        .child(self.card_room.probe(Part::Request, &cx.entity()))
+                        .child(self.approvals.clone()),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .child(self.card_room.probe(Part::Question, &cx.entity()))
+                        .when(self.chat.is_some(), |d| d.child(self.prompt_card.clone())),
+                )
                 .children(capsule)
                 .children(agent.map(|offer| div().pb(px(8.)).child(offer)))
                 .into_any_element(),
@@ -5060,20 +5100,57 @@ fn with_pane_now(cx: &mut App, f: impl FnOnce(&mut ChatPane, &mut Window, &mut C
     });
 }
 
-/// The chat shortcuts, on the app so they work wherever focus is. Not the
-/// Chat menu's items that grey out (Ask Conduit, Read Aloud, Stop Speaking,
-/// Start Voice Call, Chat Settings… and Tool Settings…): a handler here
-/// would keep them enabled, so the windows take them while they act
-/// ([`crate::views::main_window`], [`crate::menus::app_commands`]).
+/// The Chat menu's commands for the chat shown, and View › Show or Hide Sidebar, on the
+/// root of the main window: nobody takes them in another window, so the menu bar greys
+/// them there, and their keys are left to that window. (Stop Generating, Ask Conduit,
+/// Read Aloud and the others that come and go are taken there as well:
+/// [`crate::views::main_window`], [`crate::menus::app_commands`].)
+pub fn window_commands<E: InteractiveElement>(root: E) -> E {
+    root.on_action(|_: &FocusComposer, _, cx| with_pane(cx, |p, w, cx| p.focus_composer(w, cx)))
+        .on_action(|_: &FocusModelPicker, _, cx| {
+            with_pane(cx, |p, w, cx| p.open_model_picker(w, cx))
+        })
+        .on_action(|_: &CopyLastResponse, _, cx| with_pane(cx, |p, _, cx| p.copy_last_response(cx)))
+        .on_action(|_: &CopyLastCodeBlock, _, cx| {
+            with_pane(cx, |p, _, cx| p.copy_last_code_block(cx))
+        })
+        .on_action(|_: &crate::actions::Dictate, _, cx| {
+            let press = hold::press();
+            if let hold::Press::Down(by) = press {
+                hold::goes_down(by, cx);
+            }
+            with_pane(cx, move |p, w, cx| {
+                let call = p.stores.call.clone();
+                if !hold::press_shortcut(&call, press, w, cx) {
+                    p.composer.update(cx, |c, cx| c.dictate_key(press, w, cx))
+                }
+            })
+        })
+        .on_action(|_: &crate::actions::ExpandEditor, _, cx| {
+            with_pane(cx, |p, w, cx| {
+                p.composer.update(cx, |c, cx| {
+                    let on = !c.expanded;
+                    c.set_expanded(on, w, cx)
+                })
+            })
+        })
+        .on_action(|_: &ToggleSidebar, _, cx| {
+            if let Some(layout) = cx.try_global::<AppState>().map(|s| s.layout.clone()) {
+                layout.update(cx, |l, cx| l.toggle_sidebar(cx));
+            }
+        })
+}
+
+/// What the main window's own menus and buttons send, on the app: they reach the chat
+/// wherever the keyboard is. Nothing here belongs in the menu bar, which would offer it in
+/// every window.
 pub fn register_actions(cx: &mut App) {
+    crate::menus::quiet_keys::register(cx);
     cx.on_action(|a: &new_chat_folder::FileNewChat, cx| {
         let folder = a.folder_id.clone();
         with_pane(cx, |p, _, cx| p.file_new_chat_in(folder, cx))
     });
-    cx.on_action(|_: &FocusComposer, cx| with_pane(cx, |p, w, cx| p.focus_composer(w, cx)));
-    cx.on_action(|_: &FocusModelPicker, cx| with_pane(cx, |p, w, cx| p.open_model_picker(w, cx)));
     cx.on_action(|_: &ChooseModel, cx| with_pane(cx, |p, w, cx| p.open_model_picker(w, cx)));
-    cx.on_action(|_: &StopGenerating, cx| with_pane(cx, |p, _, cx| p.stop(cx)));
     cx.on_action(|_: &crate::actions::ShowCall, cx| {
         crate::open_main_window(cx);
         cx.defer(|cx| with_pane_now(cx, |p, _, cx| p.show_call(cx)));
@@ -5083,36 +5160,14 @@ pub fn register_actions(cx: &mut App) {
             call.update(cx, |c, cx| c.end(cx));
         }
     });
-    cx.on_action(|_: &CopyLastResponse, cx| with_pane(cx, |p, _, cx| p.copy_last_response(cx)));
     cx.on_action(|_: &crate::actions::OpenComputer, cx| {
         with_pane(cx, |p, _, cx| p.open_computer(cx))
     });
     cx.on_action(|_: &crate::actions::ToggleTemporaryChat, cx| {
         with_pane(cx, |p, _, cx| p.toggle_temporary(cx))
     });
-    cx.on_action(|_: &CopyLastCodeBlock, cx| with_pane(cx, |p, _, cx| p.copy_last_code_block(cx)));
     cx.on_action(|_: &crate::actions::CopySelection, cx| {
         with_pane(cx, |p, _, cx| p.copy_selection(cx))
-    });
-    cx.on_action(|_: &crate::actions::Dictate, cx| {
-        let press = hold::press();
-        if let hold::Press::Down(by) = press {
-            hold::goes_down(by, cx);
-        }
-        with_pane(cx, move |p, w, cx| {
-            let call = p.stores.call.clone();
-            if !hold::press_shortcut(&call, press, w, cx) {
-                p.composer.update(cx, |c, cx| c.dictate_key(press, w, cx))
-            }
-        })
-    });
-    cx.on_action(|_: &crate::actions::ExpandEditor, cx| {
-        with_pane(cx, |p, w, cx| {
-            p.composer.update(cx, |c, cx| {
-                let on = !c.expanded;
-                c.set_expanded(on, w, cx)
-            })
-        })
     });
 }
 
@@ -5506,7 +5561,10 @@ impl Render for ChatPane {
         );
         let picker = self
             .composer
-            .update(cx, |c, cx| c.picker_view(&t, window, cx))
+            .update(cx, |c, cx| {
+                let room = f32::from(window.viewport_size().height) - picker_y;
+                c.picker_view(room, &t, window, cx)
+            })
             .map(|p| {
                 div()
                     .absolute()
@@ -5524,6 +5582,9 @@ impl Render for ChatPane {
             .map(IntoElement::into_any_element);
         // The voice call in this chat, open: its strip where the composer is.
         let place = self.composer_place(cx);
+        let card_room = (self.card_room).most(transcript_top_inset(header_height, self.find_open));
+        self.approvals.update(cx, |a, _| a.room = card_room);
+        self.prompt_card.update(cx, |p, _| p.room = card_room);
         let docked = self.docked(place, window, cx);
         // The message box gave way (a call opened, the chat's details came
         // back read-only) while it had the keyboard: off the drawn tree,
@@ -5592,15 +5653,19 @@ impl Render for ChatPane {
                 )
                 .children(self.new_chat_folder_row(column, window, cx))
                 .child(
-                    div().track_focus(&self.dock_focus).child(composer_dock(
-                        toasts,
-                        docked,
-                        call_strip
-                            .take()
-                            .unwrap_or_else(|| self.composer.clone().into_any_element()),
-                        column,
-                        None,
-                    )),
+                    div()
+                        .relative()
+                        .track_focus(&self.dock_focus)
+                        .child(self.card_room.probe(Part::Dock, &cx.entity()))
+                        .child(composer_dock(
+                            toasts,
+                            docked,
+                            call_strip
+                                .take()
+                                .unwrap_or_else(|| self.composer.clone().into_any_element()),
+                            column,
+                            None,
+                        )),
                 )
                 .into_any_element(),
             Some(transcript) => div()
@@ -5640,6 +5705,7 @@ impl Render for ChatPane {
                         .right_0()
                         .bottom_0()
                         .children(room_probe)
+                        .child(self.card_room.probe(Part::Dock, &cx.entity()))
                         .child(composer_dock(
                             toasts,
                             docked,
@@ -5702,6 +5768,7 @@ impl Render for ChatPane {
             .size_full()
             .flex()
             .flex_col()
+            .child(self.card_room.probe(Part::Pane, &cx.entity()))
             .child(body)
             // Over the transcript (drawn after it, so it takes its own
             // clicks and paints over what scrolls under it), but first in
@@ -6514,6 +6581,7 @@ mod tests {
 
     mod pane {
         mod answer_buttons;
+        mod approval_room;
         mod auto_playback;
         mod behind_the_box;
         mod came_back;
@@ -9299,9 +9367,11 @@ mod tests {
             vcx.run_until_parked();
             assert_eq!(shown(vcx).as_deref(), Some("off"));
             // And the servers' lists, where the daemon finds them old.
+            let mut asked = daemon.calls::<methods::ModelsRefresh>();
+            asked.retain(|call| call["newChat"] != true);
             assert_eq!(
-                daemon.calls::<methods::ModelsRefresh>(),
-                [serde_json::json!({"asked": false, "wait": false})]
+                asked,
+                [serde_json::json!({"asked": false, "wait": false, "newChat": false})]
             );
         }
 
@@ -9855,28 +9925,50 @@ mod tests {
             }
         }
 
-        /// Hermes didn't answer: the editor stays, and the next save goes
-        /// under the id the first answered with, so the gateway makes the
-        /// edit once.
+        /// Hermes didn't answer, or the daemon didn't: the editor stays, and the
+        /// next save goes under the id of the first, so the gateway makes the edit
+        /// once. Refused, it is a new edit.
         #[gpui_kit::test]
         fn an_unknown_hermes_queue_edit_is_saved_again_under_its_id(cx: &mut TestAppContext) {
-            let (daemon, stores, pane, vcx) = bench(cx);
-            open_hermes_queue(&stores, &pane, serde_json::from_str(ONE_TURN).unwrap(), vcx);
-            daemon.once::<methods::HermesWorkEditQueued>(Ok(queue_result("unknown", Some("e1"))));
-            edit_hermes_turn(&pane, "Evening ferry times", vcx);
-            assert_eq!(
-                hermes_editing(&pane, vcx).as_deref(),
-                Some("Evening ferry times")
-            );
+            use crate::l10n::ActiveL10n as _;
 
-            daemon.returns::<methods::HermesWorkEditQueued>(queue_result("done", Some("e1")));
-            pane.update_in(vcx, |p, window, cx| p.save_hermes_queue_edit(window, cx));
-            vcx.run_until_parked();
-            assert_eq!(hermes_editing(&pane, vcx), None);
-            let sent = daemon.calls::<methods::HermesWorkEditQueued>();
-            assert_eq!(sent.len(), 2);
-            assert!(sent[0]["editId"].is_null());
-            assert_eq!(sent[1]["editId"], "e1");
+            for (code, unknown) in [
+                (None, true),
+                (Some("rpc.timeout"), true),
+                (Some("server.error"), false),
+            ] {
+                let (daemon, stores, pane, vcx) = bench(cx);
+                open_hermes_queue(&stores, &pane, serde_json::from_str(ONE_TURN).unwrap(), vcx);
+                daemon.once::<methods::HermesWorkEditQueued>(match code {
+                    Some(code) => Err(conduit_daemon::protocol::error(code, "no")),
+                    None => Ok(queue_result("unknown", Some("e1"))),
+                });
+                edit_hermes_turn(&pane, "Evening ferry times", vcx);
+                assert_eq!(
+                    hermes_editing(&pane, vcx).as_deref(),
+                    Some("Evening ferry times")
+                );
+                let told = stores
+                    .toasts
+                    .read_with(vcx, |t, _| t.toasts.last().unwrap().message.clone());
+                let says = vcx.update(|_, cx| match unknown {
+                    true => cx.l10n().hermes_queue_edit_unknown(),
+                    false => cx.l10n().desktop_channel_edit_failed(),
+                });
+                assert_eq!(told, says, "{code:?}");
+
+                daemon.returns::<methods::HermesWorkEditQueued>(queue_result("done", Some("e1")));
+                pane.update_in(vcx, |p, window, cx| p.save_hermes_queue_edit(window, cx));
+                vcx.run_until_parked();
+                assert_eq!(hermes_editing(&pane, vcx), None);
+                let sent = daemon.calls::<methods::HermesWorkEditQueued>();
+                assert_eq!(sent.len(), 2);
+                assert!(sent[0]["editId"].is_string());
+                match code {
+                    None => assert_eq!(sent[1]["editId"], "e1"),
+                    Some(_) => assert_eq!(sent[1]["editId"] == sent[0]["editId"], unknown),
+                }
+            }
         }
 
         /// The edit is the user's until they set it aside: another chat
@@ -10002,7 +10094,7 @@ mod tests {
             vcx.run_until_parked();
             let sent = daemon.calls::<methods::HermesWorkEditQueued>();
             assert_eq!(sent[1]["text"], "Late ferry times");
-            assert!(sent[1]["editId"].is_null(), "{:?}", sent[1]);
+            assert_ne!(sent[1]["editId"], "e1");
         }
 
         /// A save answered while another chat is shown leaves focus where the

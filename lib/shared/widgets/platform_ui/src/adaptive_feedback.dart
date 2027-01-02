@@ -13,11 +13,15 @@ import '../../../../platform/touch_exploration.dart';
 import '../../../theme/color_tokens.dart';
 import '../../../theme/theme_extensions.dart';
 import '../../measure_size.dart';
-import 'adaptive_glass_controls.dart';
+import 'dialog_parts.dart';
+import 'hint_lines.dart';
+import 'notice_pane.dart';
 import 'platform_ui_capabilities.dart';
 import 'placeholder_caret_gap.dart';
 import 'popup_anchor.dart';
 import 'ios_text_magnifier.dart';
+
+part 'adaptive_notice_action.dart';
 
 enum AdaptiveSnackBarType { info, success, warning, error }
 
@@ -32,6 +36,7 @@ class AdaptiveSnackBar {
   /// The message on an overlay, and the overlay.
   static OverlayEntry? _activeEntry;
   static OverlayState? _activeOverlay;
+  static Widget Function(VoidCallback dismiss)? _activeBuild;
 
   /// What the message there was queued as, when it was.
   static _QueuedNotice? _activeNotice;
@@ -45,6 +50,71 @@ class AdaptiveSnackBar {
   /// popup lies over the page: then they go on in [_queued].
   static final List<_QueuedNotice> _onPage = [];
 
+  /// The sidebar that has pushed the page aside, as it stands now; null while the
+  /// page is there to show a notice. What is drawn on the page, in its scaffold or
+  /// its own overlay, is off the screen meanwhile, and no screen reader finds it.
+  static BuildContext? Function()? overPushedPage;
+
+  /// The sidebar opens over the page. What the page shows and what waits there goes
+  /// on over the sidebar, but for iOS's own toast, which can't be moved.
+  static void pageIsAside() {
+    final sidebar = overPushedPage?.call();
+    final over = sidebar == null ? null : Overlay.maybeOf(sidebar);
+    if (over == null) return;
+    if (_activeBuild case final build? when _isIn(sidebar!, _activeOverlay)) {
+      final notice = _activeNotice;
+      final dismiss = _insert(over, build);
+      _activeNotice = notice?..dismiss = dismiss;
+    }
+    final page = [
+      for (final one in _onPage)
+        if (!one.goes && one.messenger!.mounted) one,
+    ];
+    _onPage.clear();
+    if (page.isEmpty) return;
+    for (final messenger in {for (final one in page) one.messenger!}) {
+      messenger
+        ..clearSnackBars()
+        ..removeCurrentSnackBar();
+    }
+    for (final one in page) {
+      _queued.add(
+        one
+          ..overlay = over
+          ..left = null
+          ..overSidebar = true,
+      );
+    }
+    if (_activeEntry == null) _showQueued();
+  }
+
+  static bool _isIn(BuildContext context, OverlayState? overlay) {
+    if (overlay == null || !overlay.mounted) return false;
+    var isIn = false;
+    overlay.context.visitAncestorElements((one) {
+      isIn = identical(one, context);
+      return !isIn;
+    });
+    return isIn;
+  }
+
+  /// The sidebar makes way for the page. A notice that stays, or has a button, goes
+  /// there for the rest of its time, where the page makes room for it; those that wait
+  /// follow as their turn comes.
+  static void pageIsBack() {
+    final notice = _activeNotice;
+    if (notice == null || !notice.overSidebar) return;
+    if (!notice.stays) {
+      final left = notice.time - clock.now().difference(notice.since!);
+      // It would only flash up once more.
+      if (!notice.hasAction || left < _aMoment) return;
+      notice.left = left;
+    }
+    _removeActiveEntry();
+    _queued.insert(0, notice..dismiss = null);
+    _showQueued();
+  }
+
   /// Shows [message]. What it returns, called, takes the message away again:
   /// nothing happens once it has gone by itself, and nothing for iOS's own toast.
   ///
@@ -55,7 +125,8 @@ class AdaptiveSnackBar {
   ///
   /// [whileMeant] marks one the user must not miss. It waits until no native
   /// sheet lies over the app, and for those before it, and is dropped if it is
-  /// false by then.
+  /// false by then. One with an action goes once it is false, and the action does
+  /// nothing any more.
   ///
   /// [untilDone] marks one that stands while something is under way, until what
   /// this returns is called: a page's lowest controls don't wait for that under it.
@@ -72,6 +143,14 @@ class AdaptiveSnackBar {
     bool untilDone = false,
   }) {
     if (ownFirst && !message.contains('\n')) maxLines = null;
+    if (whileMeant != null && onActionPressed != null) {
+      final act = onActionPressed;
+      onActionPressed = () {
+        if (whileMeant()) act();
+      };
+    }
+    final sidebar = overPushedPage?.call();
+    if (sidebar != null && PlatformUiCapabilities.isIOS) context = sidebar;
     // A navigator's own context (kept by callers whose page may be gone by
     // the time they report) sits above that navigator's overlay.
     final contextOverlay = Overlay.maybeOf(context);
@@ -101,7 +180,13 @@ class AdaptiveSnackBar {
     if (!PlatformUiCapabilities.isIOS) {
       // What waits its turn there goes first, also once the popup has closed.
       final busy = (_activeOverlay?.mounted ?? false) && _activeEntry != null;
-      final over = busy ? _activeOverlay : _overPopup(context);
+      final popup = busy ? null : _overPopup(context);
+      final over = busy
+          ? _activeOverlay
+          : popup ?? (sidebar == null ? null : Overlay.maybeOf(sidebar));
+      final overSidebar = busy
+          ? _activeNotice?.overSidebar ?? false
+          : popup == null && over != null;
       final messenger = ScaffoldMessenger.maybeOf(context);
       if (over == null && messenger == null) {
         return const ShownNotice._(_nothing);
@@ -110,14 +195,18 @@ class AdaptiveSnackBar {
       // another, or sliding in, closes as soon as it is there.
       var visible = false;
       var unwanted = false;
-      late final ScaffoldFeatureController<SnackBar, SnackBarClosedReason> bar;
+      late ScaffoldFeatureController<SnackBar, SnackBarClosedReason> bar;
       late final _QueuedNotice notice;
       void close() {
         notice.takeAway();
         unwanted = true;
-        // Only while it is the page's: closed later, it takes the one there
-        // along.
-        if (visible && _onPage.contains(notice) && messenger!.mounted) {
+        // Only while it is the page's, and once: closed later, it takes the one
+        // there along.
+        if (visible &&
+            !notice.goes &&
+            _onPage.contains(notice) &&
+            messenger!.mounted) {
+          notice.goes = true;
           bar.close();
         }
       }
@@ -158,9 +247,11 @@ class AdaptiveSnackBar {
         content: _WhileMeant(
           meant: meant,
           unmeant: unmeant,
+          follows: action != null,
           child: _TakesRoom(
             after: switch (onPage) {
-              true when persist => Duration.zero,
+              // Somebody is to reach its button.
+              true when action != null => Duration.zero,
               true when untilDone => _aMoment,
               _ => null,
             },
@@ -172,17 +263,20 @@ class AdaptiveSnackBar {
             ),
           ),
         ),
-        duration: time,
+        duration: (onPage ? notice.left : null) ?? time,
         persist: persist,
         showCloseIcon: persist,
         closeIconColor: status?.onBase,
         backgroundColor: background,
         action: action == null
             ? null
-            : SnackBarAction(
+            : _NoticeAction(
+                closes: persist,
                 label: action,
                 textColor: status?.onBase,
                 onPressed: () {
+                  // Material closes it itself.
+                  if (onPage) notice.goes = true;
                   dismiss?.call();
                   onActionPressed?.call();
                 },
@@ -191,12 +285,39 @@ class AdaptiveSnackBar {
       notice = _QueuedNotice(
         over,
         (dismiss) => _SnackBarOverPopup(
-          bar: snackBar(dismiss: dismiss),
+          bar: snackBar(dismiss: dismiss, meant: whileMeant, unmeant: dismiss),
           onDismiss: dismiss,
         ),
         whileMeant,
+        time: time,
         hasAction: action != null,
-      );
+        stays: persist || untilDone,
+      )..overSidebar = overSidebar;
+      if (messenger != null) {
+        notice.showOnPage = () {
+          if (!messenger.mounted) return;
+          visible = false;
+          _onPage.add(
+            notice
+              ..messenger = messenger
+              ..overSidebar = false,
+          );
+          // Each scaffold that draws it finds that it means nothing any more. Taken
+          // away twice, it would take the one behind it along.
+          notice.goes = false;
+          bar = messenger.showSnackBar(
+            snackBar(
+              onPage: true,
+              meant: whileMeant,
+              unmeant: () {
+                if (!notice.goes) messenger.removeCurrentSnackBar();
+                notice.goes = true;
+              },
+            ),
+          );
+          bar.closed.then((_) => _onPage.remove(notice)).ignore();
+        };
+      }
       if (over != null) {
         if (!busy) {
           // The page's own lies under the popup, and would still be there
@@ -206,7 +327,10 @@ class AdaptiveSnackBar {
           final page = [
             for (final one in _onPage)
               // Not one whose own page is gone.
-              if (identical(one.messenger, messenger)) one..overlay = over,
+              if (!one.goes && identical(one.messenger, messenger))
+                one
+                  ..overlay = over
+                  ..overSidebar = overSidebar,
           ];
           _onPage.clear();
           _queued
@@ -218,37 +342,28 @@ class AdaptiveSnackBar {
         } else {
           _queued.add(notice);
         }
-        return ShownNotice._(notice.takeAway, notice);
+        return ShownNotice._(close, notice);
       }
-      _onPage.add(notice..messenger = messenger);
-      // Each scaffold that draws it finds that it means nothing any more. Taken
-      // away twice, it would take the one behind it along.
-      var taken = false;
-      bar = messenger!.showSnackBar(
-        snackBar(
-          onPage: true,
-          meant: whileMeant,
-          unmeant: () {
-            if (!taken) messenger.removeCurrentSnackBar();
-            taken = true;
-          },
-        ),
-      );
-      bar.closed.then((_) => _onPage.remove(notice)).ignore();
+      notice.showOnPage!();
       return ShownNotice._(close, notice);
     }
 
     final overlay = contextOverlay ?? Navigator.maybeOf(context)?.overlay;
     if (overlay == null) return const ShownNotice._(_nothing);
-    Widget banner(VoidCallback dismiss) => _IOSBanner(
-      message: message,
-      type: type,
-      duration: duration,
-      action: action,
-      onActionPressed: onActionPressed,
-      maxLines: maxLines,
-      ownFirst: ownFirst,
-      onDismiss: dismiss,
+    Widget banner(VoidCallback dismiss) => _WhileMeant(
+      meant: whileMeant,
+      unmeant: dismiss,
+      follows: action != null,
+      child: _IOSBanner(
+        message: message,
+        type: type,
+        duration: duration,
+        action: action,
+        onActionPressed: onActionPressed,
+        maxLines: maxLines,
+        ownFirst: ownFirst,
+        onDismiss: dismiss,
+      ),
     );
     // One that may be missed takes the place of another such, and shows under
     // a sheet rather than after it.
@@ -287,6 +402,7 @@ class AdaptiveSnackBar {
   static void _forgetGonePages() {
     if (_activeOverlay?.mounted == false) {
       _activeEntry = null;
+      _activeBuild = null;
       _activeOverlay = null;
       _activeNotice = null;
     }
@@ -313,17 +429,18 @@ class AdaptiveSnackBar {
     Widget Function(VoidCallback dismiss) build,
   ) {
     _removeActiveEntry();
-    late final OverlayEntry entry;
     // The active one is the only one there: removed once, before its first
     // frame too.
     void dismiss() {
-      if (!identical(_activeEntry, entry)) return;
+      // The same one, also where it was moved since.
+      if (!identical(_activeBuild, build)) return;
       _removeActiveEntry();
       _showQueued();
     }
 
-    entry = OverlayEntry(builder: (_) => build(dismiss));
+    final entry = OverlayEntry(builder: (_) => build(dismiss));
     _activeEntry = entry;
+    _activeBuild = build;
     _activeOverlay = overlay;
     overlay.insert(entry);
     return dismiss;
@@ -337,12 +454,24 @@ class AdaptiveSnackBar {
   static void _showNext() {
     while (_queued.isNotEmpty) {
       final next = _queued.removeAt(0);
-      final overlay = next.overlay;
-      if (overlay == null ||
-          !overlay.mounted ||
-          next.whileMeant?.call() == false)
-        continue;
-      next.dismiss = _insert(overlay, next.build);
+      if (next.whileMeant?.call() == false) continue;
+      var overlay = next.overlay;
+      if (next.overSidebar && overPushedPage?.call() == null) {
+        // The sidebar is gone, or something lies over it: the page is no place
+        // for a notice under a popup.
+        final popup = overlay != null && overlay.mounted
+            ? _overPopup(overlay.context)
+            : null;
+        if (popup == null) {
+          next.showOnPage?.call();
+          continue;
+        }
+        overlay = popup;
+      }
+      if (overlay == null || !overlay.mounted) continue;
+      next
+        ..since = clock.now()
+        ..dismiss = _insert(overlay, next.build);
       _activeNotice = next;
       return;
     }
@@ -351,6 +480,7 @@ class AdaptiveSnackBar {
   static void _removeActiveEntry() {
     final entry = _activeEntry;
     _activeEntry = null;
+    _activeBuild = null;
     _activeNotice = null;
     entry?.remove();
     _watchCover();
@@ -435,7 +565,9 @@ class _QueuedNotice {
     this.overlay,
     this.build,
     this.whileMeant, {
+    this.time = Duration.zero,
     this.hasAction = false,
+    this.stays = false,
   });
 
   /// None yet for one on the page, which its [messenger] keeps.
@@ -444,6 +576,23 @@ class _QueuedNotice {
   final Widget Function(VoidCallback dismiss) build;
   final bool Function()? whileMeant;
   final bool hasAction;
+
+  /// For how long it shows, since when it does on [overlay], and what the page it goes
+  /// back to has left of that.
+  final Duration time;
+  DateTime? since;
+  Duration? left;
+
+  /// Until it is closed, or something is done.
+  final bool stays;
+
+  /// Whether it is on [overlay] only because a sidebar has pushed the page aside.
+  bool overSidebar = false;
+  VoidCallback? showOnPage;
+
+  /// Whether it leaves the page: it is there until it is off it, and Material shows the
+  /// next one by itself. Closed once more, that one would go.
+  bool goes = false;
 
   /// Whether it was all there on the page once.
   bool seen = false;
@@ -458,12 +607,19 @@ class _QueuedNotice {
 }
 
 /// Asks whether a message still means something as its turn comes. Material
-/// builds one that waits behind others only then, before any of it is seen.
+/// builds one that waits behind others only then, before any of it is seen. With
+/// [follows], it is asked again as anything on screen changes.
 class _WhileMeant extends StatefulWidget {
-  const _WhileMeant({this.meant, this.unmeant, required this.child});
+  const _WhileMeant({
+    this.meant,
+    this.unmeant,
+    required this.follows,
+    required this.child,
+  });
 
   final bool Function()? meant;
   final VoidCallback? unmeant;
+  final bool follows;
   final Widget child;
 
   @override
@@ -474,17 +630,23 @@ class _WhileMeantState extends State<_WhileMeant> {
   @override
   void initState() {
     super.initState();
-    if (widget.meant?.call() ?? true) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.unmeant?.call();
-    });
+    if (widget.meant == null) return;
+    if (widget.follows || !widget.meant!()) _look();
   }
+
+  /// Once the frame under way is drawn, and no frame for it.
+  void _look() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted) return;
+    if (!widget.meant!()) return widget.unmeant?.call();
+    if (widget.follows) _look();
+  });
 
   @override
   Widget build(BuildContext context) => widget.child;
 }
 
-/// How high the notice is that stays at the bottom of each scaffold's page.
+/// How high the notice at the bottom of each scaffold's page is, where the page makes
+/// room for it.
 final _roomTaken = Expando<_RoomTaken>();
 
 _RoomTaken _roomTakenIn(ScaffoldState scaffold) =>
@@ -524,8 +686,8 @@ final class _RoomTaken extends ValueNotifier<double> {
   }
 }
 
-/// The body of a scaffold, ending above a notice that stays until it is closed, or
-/// until something is done: it would keep the page's lowest controls, a chat's
+/// The body of a scaffold, ending above a notice with a button, or one that stays until
+/// something is done: it would keep the page's lowest controls, a chat's
 /// message box say, from somebody who can't see why they don't answer.
 class RoomForNotice extends StatefulWidget {
   const RoomForNotice({super.key, required this.child});
@@ -589,8 +751,7 @@ class NoticesAboveKeyboard extends StatelessWidget {
         : 0.0;
     return SnackBarTheme(
       data: Theme.of(context).snackBarTheme.copyWith(
-        insetPadding:
-            _noticeInsets(context) + EdgeInsets.only(bottom: raised),
+        insetPadding: _noticeInsets(context) + EdgeInsets.only(bottom: raised),
       ),
       child: scaffold,
     );
@@ -650,8 +811,7 @@ class _TakesRoomState extends State<_TakesRoom> {
     final raised = margin == null
         ? 0.0
         : margin.bottom - _noticeInsets(context).bottom;
-    _room = _roomTakenIn(scaffold)
-      ..take(this, max(0, bar.height - raised));
+    _room = _roomTakenIn(scaffold)..take(this, max(0, bar.height - raised));
   }
 
   @override
@@ -947,77 +1107,51 @@ class _IOSBannerState extends State<_IOSBanner> {
         bottom: false,
         child: Semantics(
           liveRegion: true,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: PlatformUiCapabilities.usesNativeIOS26
-                  ? null
-                  : bannerColor,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x26000000),
-                  blurRadius: 18,
-                  offset: Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Stack(
-              fit: StackFit.passthrough,
-              children: [
-                if (PlatformUiCapabilities.usesNativeIOS26)
-                  Positioned.fill(
-                    child: AdaptiveGlassBackdrop(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  child: LayoutBuilder(
-                    builder: (context, row) {
-                      final words = Row(
-                        children: [
-                          Icon(icon, color: tint, size: _iconSize),
-                          const SizedBox(width: _gap),
-                          Expanded(
-                            child: _NoticeText(
-                              widget.message,
-                              style: style,
-                              maxLines: widget.maxLines,
-                              ownFirst: widget.ownFirst,
-                            ),
-                          ),
-                        ],
-                      );
-                      final action = widget.action;
-                      if (action == null) return words;
-                      final button = CupertinoButton(
-                        padding: const EdgeInsets.only(left: _gap),
-                        minimumSize: const Size.square(_minimumAction),
-                        onPressed: () {
-                          widget.onActionPressed?.call();
-                          widget.onDismiss();
-                        },
-                        child: Text(action, textAlign: TextAlign.end),
-                      );
-                      if (_actionGoesUnder(context, row.maxWidth, style)) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [words, button],
-                        );
-                      }
-                      return Row(
-                        children: [
-                          Expanded(child: words),
-                          button,
-                        ],
-                      );
+          child: NoticePane(
+            color: bannerColor,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: LayoutBuilder(
+                builder: (context, row) {
+                  final words = Row(
+                    children: [
+                      Icon(icon, color: tint, size: _iconSize),
+                      const SizedBox(width: _gap),
+                      Expanded(
+                        child: _NoticeText(
+                          widget.message,
+                          style: style,
+                          maxLines: widget.maxLines,
+                          ownFirst: widget.ownFirst,
+                        ),
+                      ),
+                    ],
+                  );
+                  final action = widget.action;
+                  if (action == null) return words;
+                  final button = CupertinoButton(
+                    padding: const EdgeInsets.only(left: _gap),
+                    minimumSize: const Size.square(_minimumAction),
+                    onPressed: () {
+                      widget.onActionPressed?.call();
+                      widget.onDismiss();
                     },
-                  ),
-                ),
-              ],
+                    child: Text(action, textAlign: TextAlign.end),
+                  );
+                  if (_actionGoesUnder(context, row.maxWidth, style)) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [words, button],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: words),
+                      button,
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -1155,30 +1289,38 @@ class AdaptiveAlertDialog {
     await showDialog<void>(
       context: context,
       anchorPoint: popupAnchorOf(context),
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        content: message == null ? null : Text(message),
-        actions: [
-          for (final action in actions)
-            TextButton(
-              style: action.style == AlertActionStyle.destructive
-                  ? TextButton.styleFrom(
-                      foregroundColor: Theme.of(dialogContext)
-                          .colorScheme
-                          .error,
-                    )
-                  : null,
-              onPressed:
-                  !action.enabled || action.style == AlertActionStyle.disabled
-                  ? null
-                  : () {
-                      Navigator.of(dialogContext).pop();
-                      action.onPressed();
-                    },
-              child: Text(action.title),
-            ),
-        ],
-      ),
+      builder: (dialogContext) {
+        final parts = dialogParts(
+          dialogContext,
+          content: message == null ? null : Text(message),
+          actions: [
+            for (final action in actions)
+              TextButton(
+                style: action.style == AlertActionStyle.destructive
+                    ? TextButton.styleFrom(
+                        foregroundColor: Theme.of(dialogContext)
+                            .colorScheme
+                            .error,
+                      )
+                    : null,
+                onPressed:
+                    !action.enabled || action.style == AlertActionStyle.disabled
+                    ? null
+                    : () {
+                        Navigator.of(dialogContext).pop();
+                        action.onPressed();
+                      },
+                child: Text(action.title),
+              ),
+          ],
+        );
+        return AlertDialog(
+          title: Text(title),
+          content: parts.content,
+          actions: parts.actions,
+          scrollable: true,
+        );
+      },
     );
   }
 
@@ -1200,6 +1342,13 @@ class AdaptiveAlertDialog {
     required AdaptiveAlertDialogInput input,
   }) async {
     final controller = TextEditingController(text: input.initialValue);
+    HintLines linesIn(BuildContext dialog) => HintLines(
+      dialog,
+      hint: input.placeholder,
+      maxLines: input.maxLines,
+      obscureText: input.obscureText,
+      keyboardType: input.keyboardType,
+    );
     ModalRoute<dynamic>? dialogRoute;
     try {
       if (PlatformUiCapabilities.isIOS) {
@@ -1208,6 +1357,7 @@ class AdaptiveAlertDialog {
           anchorPoint: popupAnchorOf(context),
           builder: (dialogContext) {
             dialogRoute = ModalRoute.of(dialogContext);
+            final lines = linesIn(dialogContext);
             return CupertinoAlertDialog(
               title: Text(title),
               content: Column(
@@ -1218,8 +1368,11 @@ class AdaptiveAlertDialog {
                   CupertinoTextField(
                     magnifierConfiguration: nativeIosTextMagnifierConfiguration,
                     controller: controller,
-                    placeholder: placeholderClearOfCaret(input.placeholder),
-                    keyboardType: input.keyboardType,
+                    placeholder: placeholderClearOfCaret(
+                      input.placeholder,
+                      textScaler: MediaQuery.textScalerOf(dialogContext),
+                    ),
+                    keyboardType: lines.keyboardType,
                     obscureText: input.obscureText,
                     autocorrect: input.autocorrect,
                     enableSuggestions: input.autocorrect,
@@ -1230,7 +1383,10 @@ class AdaptiveAlertDialog {
                         ? null
                         : SmartQuotesType.disabled,
                     maxLength: input.maxLength,
-                    maxLines: input.maxLines,
+                    textAlignVertical: lines.textAlignVertical,
+                    maxLines: lines.maxLines,
+                    minLines: lines.minLines,
+                    inputFormatters: lines.inputFormatters,
                     autofocus: true,
                   ),
                 ],
@@ -1264,12 +1420,13 @@ class AdaptiveAlertDialog {
         anchorPoint: popupAnchorOf(context),
         builder: (dialogContext) {
           dialogRoute = ModalRoute.of(dialogContext);
-          return AlertDialog(
-            title: Text(title),
+          final lines = linesIn(dialogContext);
+          final parts = dialogParts(
+            dialogContext,
             content: TextField(
               magnifierConfiguration: nativeIosTextMagnifierConfiguration,
               controller: controller,
-              keyboardType: input.keyboardType,
+              keyboardType: lines.keyboardType,
               obscureText: input.obscureText,
               autocorrect: input.autocorrect,
               enableSuggestions: input.autocorrect,
@@ -1280,9 +1437,14 @@ class AdaptiveAlertDialog {
                   ? null
                   : SmartQuotesType.disabled,
               maxLength: input.maxLength,
-              maxLines: input.maxLines,
+              maxLines: lines.maxLines,
+              minLines: lines.minLines,
+              inputFormatters: lines.inputFormatters,
               autofocus: true,
-              decoration: InputDecoration(hintText: input.placeholder),
+              decoration: InputDecoration(
+                hintText: input.placeholder,
+                maintainHintSize: !lines.wraps,
+              ),
             ),
             actions: [
               for (final action in actions)
@@ -1309,6 +1471,12 @@ class AdaptiveAlertDialog {
                   child: Text(action.title),
                 ),
             ],
+          );
+          return AlertDialog(
+            title: Text(title),
+            content: parts.content,
+            actions: parts.actions,
+            scrollable: true,
           );
         },
       );

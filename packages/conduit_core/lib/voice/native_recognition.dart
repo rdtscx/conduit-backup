@@ -21,11 +21,15 @@ extension _NativeRecognition on VoiceCapture {
       VoiceInputLanguageMissingException(error.toString()),
     NativeSttException(
       code: 'ANDROID_SPEECH_START_FAILED' ||
+          'ANDROID_SPEECH_NOT_AGAIN' ||
           'ANDROID_SPEECH_4' || // ERROR_SERVER
           'ANDROID_SPEECH_5' || // ERROR_CLIENT
           'ANDROID_SPEECH_11' || // ERROR_SERVER_DISCONNECTED
           'MLKIT_ERROR_8' || // NOT_AVAILABLE
-          'MLKIT_ERROR_-101', // AICORE_INCOMPATIBLE
+          'MLKIT_ERROR_-101' || // AICORE_INCOMPATIBLE
+          // iOS's two recognizers, or the microphone under them.
+          'SPEECH_ANALYZER_ERROR' ||
+          'IOS_SPEECH_FAILED',
     )
         // One that heard words works.
         when !_heardWords =>
@@ -231,6 +235,15 @@ extension _NativeRecognition on VoiceCapture {
           ),
         );
       case 'done':
+        if (event.code case final code?) {
+          // It doesn't work, whatever it heard before.
+          _heardWords = false;
+          lastListenFailure = _orNoVoiceProvider(
+            _nameNativeFailure(
+              NativeSttException('The recognizer did not begin', code: code),
+            ),
+          );
+        }
         if (_isListening && !_usingServerStt) {
           unawaited(_stopListening());
         }

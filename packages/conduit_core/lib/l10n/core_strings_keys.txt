@@ -91,6 +91,7 @@ enterSystemPrompt
 # Settings › Tailscale (features/settings_pages/tailscale_settings_pages.dart).
 copiedToClipboard
 errorMessage
+namedActionFailed
 retry
 tailscaleAddressCopied
 tailscaleAuthKeyHint
@@ -129,13 +130,9 @@ tailscaleTailnetLabel
 tailscaleTitle
 tailscaleUnavailableDescription
 
-# Privacy, Data, Appearance and Accessibility.
+# Privacy, Data and Appearance.
 settingsPrivacy
 settingsData
-settingsAccessibility
-settingsReduceMotion
-settingsAnimationSpeed
-settingsHighContrast
 settingsTransportSignIn
 syncDirectHistory
 syncDirectHistorySubtitle
@@ -333,6 +330,7 @@ hermesKeepCurrentConnection
 signInHttpsNeeded
 answerErrorLibreChatHttpsOnly
 answerErrorMaybeSent
+voiceCallChatWaits
 voiceCallNoticeTranscriptNotSaved
 voiceCallNoticeWordsWait
 

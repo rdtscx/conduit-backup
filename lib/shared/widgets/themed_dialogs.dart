@@ -11,6 +11,8 @@ import 'package:conduit/l10n/app_localizations.dart';
 import '../theme/conduit_input_styles.dart';
 import '../theme/theme_extensions.dart';
 import 'conduit_components.dart';
+import 'platform_ui/src/dialog_parts.dart';
+import 'platform_ui/src/hint_lines.dart';
 
 /// Centralized helper for building themed dialogs consistently.
 ///
@@ -21,15 +23,19 @@ import 'conduit_components.dart';
 class ThemedDialogs {
   ThemedDialogs._();
 
-  /// Build a base themed [AlertDialog] widget.
+  /// Build a base themed [AlertDialog] widget. Words and title scroll together where
+  /// they are too high, unless [content] scrolls by itself.
   static AlertDialog buildBase({
     required BuildContext context,
     required String title,
     Widget? content,
     List<Widget>? actions,
-    bool scrollable = false,
+    bool scrollable = true,
   }) {
     final theme = context.conduitTheme;
+    final parts = scrollable
+        ? dialogParts(context, content: content, actions: actions)
+        : (content: content, actions: actions);
     return AlertDialog(
       backgroundColor: theme.surfaces.popover,
       surfaceTintColor: Colors.transparent,
@@ -42,15 +48,20 @@ class ThemedDialogs {
           color: theme.textPrimary,
         ),
       ),
-      content: content != null
-          ? DefaultTextStyle(
-              style: AppTypography.bodyMediumStyle.copyWith(
-                color: theme.textSecondary,
+      // A list tile draws its colour on the Material around it: on the dialog's own it
+      // would stay in sight under the buttons, where its words are scrolled away.
+      content: parts.content != null
+          ? Material(
+              type: MaterialType.transparency,
+              child: DefaultTextStyle(
+                style: AppTypography.bodyMediumStyle.copyWith(
+                  color: theme.textSecondary,
+                ),
+                child: parts.content!,
               ),
-              child: content,
             )
           : null,
-      actions: actions,
+      actions: parts.actions,
       scrollable: scrollable,
     );
   }
@@ -287,7 +298,8 @@ class ThemedDialogs {
   /// On iOS uses [AdaptiveAlertDialog.inputShow] for native chrome.
   /// On Android renders a fully themed [AlertDialog] with [TextField].
   ///
-  /// Null for [initialValue] left as it was, unless it [takesUnchanged].
+  /// Null for [initialValue] left as it was, unless it [takesUnchanged], and for no
+  /// words at all, unless it [takesEmpty].
   static Future<String?> promptTextInput(
     BuildContext context, {
     required String title,
@@ -300,10 +312,11 @@ class ThemedDialogs {
     TextCapitalization textCapitalization = TextCapitalization.sentences,
     int? maxLength,
     bool takesUnchanged = false,
+    bool takesEmpty = false,
   }) async {
     String? entered(String text) {
       final trimmed = text.trim();
-      if (trimmed.isEmpty) return null;
+      if (trimmed.isEmpty && !takesEmpty) return null;
       return !takesUnchanged && trimmed == initialValue?.trim()
           ? null
           : trimmed;
@@ -439,13 +452,22 @@ class _TextInputDialogContentState extends State<_TextInputDialogContent> {
   @override
   Widget build(BuildContext context) {
     final theme = context.conduitTheme;
+    final lines = HintLines(
+      context,
+      hint: widget.hintText,
+      maxLines: 1,
+      keyboardType: widget.keyboardType,
+    );
     return ThemedDialogs.buildBase(
       context: context,
       title: widget.title,
       content: TextField(
         controller: _controller,
         autofocus: true,
-        keyboardType: widget.keyboardType,
+        maxLines: lines.maxLines,
+        minLines: lines.minLines,
+        keyboardType: lines.keyboardType,
+        inputFormatters: lines.inputFormatters,
         textCapitalization: widget.textCapitalization,
         maxLength: widget.maxLength,
         magnifierConfiguration: nativeIosTextMagnifierConfiguration,
@@ -453,6 +475,7 @@ class _TextInputDialogContentState extends State<_TextInputDialogContent> {
         decoration: context.conduitInputStyles
             .underline(hint: widget.hintText)
             .copyWith(
+              maintainHintSize: lines.maintainHintSize,
               counterStyle: AppTypography.labelSmallStyle.copyWith(
                 color: theme.textSecondary,
               ),

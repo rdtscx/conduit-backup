@@ -1,4 +1,5 @@
 import CryptoKit
+import Flutter
 import UIKit
 
 func nativeSheetColor(_ argb: Int64) -> UIColor {
@@ -263,10 +264,40 @@ protocol NativeSheetCloseGuarding: AnyObject {
     func dropUnsavedChanges()
 }
 
+extension NativeSheetCloseGuarding {
+    /// Runs [close] at once where it loses nothing, else when the user has chosen to
+    /// discard. Every way to close a sheet goes through here: its Close, and a swipe.
+    func askBeforeClosing(then close: @escaping () -> Void) {
+        guard let guarding = guardingClosePage else { return close() }
+        guarding.page.askBeforeLeaving(always: guarding.always) { [weak self] in
+            self?.dropUnsavedChanges()
+            close()
+        }
+    }
+}
+
+/// Which values of a result sheet are others than it opened with. Choosing what is
+/// chosen already changes nothing, nor does going back to it.
+struct NativeSheetChangedValues {
+    private var first: [String: Any?] = [:]
+    private var changed: Set<String> = []
+
+    var isEmpty: Bool { changed.isEmpty }
+
+    /// Value [id] is [value] now, and was [before] until now.
+    mutating func set(_ value: Any?, for id: String, over before: Any?) {
+        let first = self.first[id] ?? before
+        self.first[id] = .some(first)
+        let isFirst = (value as? NSObject) == (first as? NSObject)
+        if isFirst { changed.remove(id) } else { changed.insert(id) }
+    }
+}
+
 final class NativeSheetNavigationController: UINavigationController, UIGestureRecognizerDelegate, NativeSheetCloseGuarding {
-    /// Whether a value of a result sheet was changed: they go only with its
+    /// What was changed of a result sheet's values: they go only with its
     /// action.
-    var valuesEdited = false
+    var changedValues = NativeSheetChangedValues()
+    var valuesEdited: Bool { !changedValues.isEmpty }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -293,9 +324,13 @@ final class NativeSheetNavigationController: UINavigationController, UIGestureRe
     /// highest page that holds unsaved changes, or a form under pages of its
     /// own that hold text not yet done -- what a form's pages hold is the
     /// form's (an address's Advanced page, say). With `always`, the form
-    /// asks although it holds nothing unsaved itself.
+    /// asks although it holds nothing unsaved itself. So it does for a value of a
+    /// result sheet, which can have been chosen on a page that is gone again.
     var guardingClosePage: (page: NativeSheetLeaveGuarding, always: Bool)? {
-        nativeSheetGuardingPage(in: viewControllers)
+        if let guarding = nativeSheetGuardingPage(in: viewControllers) { return guarding }
+        guard valuesEdited else { return nil }
+        return viewControllers.lazy.compactMap { $0 as? NativeSheetLeaveGuarding }
+            .first(where: \.asksBeforeDiscarding).map { ($0, true) }
     }
 
     var openPages: [UIViewController] { viewControllers }
@@ -303,6 +338,7 @@ final class NativeSheetNavigationController: UINavigationController, UIGestureRe
     /// Chosen to close the sheet without saving: no page sends what it held
     /// as the sheet goes.
     func dropUnsavedChanges() {
+        changedValues = NativeSheetChangedValues()
         for controller in viewControllers {
             (controller as? NativeSheetLeaveGuarding)?.dropUnsavedChanges()
         }
@@ -444,6 +480,88 @@ extension UITableView {
 }
 
 private final class NativeSheetNoResultsLabel: UILabel {}
+
+// MARK: - VoiceOver
+
+extension UITableViewCell {
+    /// The row is one stop for VoiceOver, with a label and traits of its own.
+    func readsAsOne() {
+        accessibilityElements = nil
+        isAccessibilityElement = true
+    }
+
+    /// VoiceOver stops at [parts] of the row, in their order, and not at the row.
+    func readsAs(_ parts: [UIView]) {
+        isAccessibilityElement = false
+        accessibilityElements = parts
+    }
+
+    /// Its text fields are unavailable while the row takes no taps, as its menu button and its
+    /// slider say by themselves ([isInRestingRow]).
+    func fieldsSayWhetherItRests() {
+        for case let field as UIView in accessibilityElements ?? []
+        where field is UITextField || field is UITextView {
+            if field.isInRestingRow {
+                field.accessibilityTraits.insert(.notEnabled)
+            } else {
+                field.accessibilityTraits.remove(.notEnabled)
+            }
+        }
+    }
+}
+
+extension UIView {
+    /// The row around it takes no taps: it is unavailable, or its page is at work.
+    var isInRestingRow: Bool {
+        sequence(first: self, next: \.superview)
+            .first { $0 is UITableViewCell }
+            .map { !$0.isUserInteractionEnabled } ?? false
+    }
+}
+
+/// A row's button that opens a menu. In a row that takes no taps it says so, which UIKit
+/// does for the row alone.
+final class NativeSheetMenuButton: UIButton {
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { super.accessibilityTraits.union(isInRestingRow ? .notEnabled : .none) }
+        set { super.accessibilityTraits = newValue }
+    }
+}
+
+/// A slider whose steps by VoiceOver are its row's to take: UIKit's own move it as a
+/// finger does that is never lifted.
+final class NativeSheetSlider: UISlider {
+    var onStep: ((_ up: Bool) -> Void)?
+
+    override func accessibilityIncrement() { onStep?(true) }
+    override func accessibilityDecrement() { onStep?(false) }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { super.accessibilityTraits.union(isInRestingRow ? .notEnabled : .none) }
+        set { super.accessibilityTraits = newValue }
+    }
+}
+
+/// A row's switch, which stands for all of the row: a finger finds it on its words, too.
+final class NativeSheetSwitch: UISwitch {
+    override var accessibilityFrame: CGRect {
+        get {
+            let row = sequence(first: self as UIView, next: \.superview)
+                .first { $0 is UITableViewCell }
+            return row.map { UIAccessibility.convertToScreenCoordinates($0.bounds, in: $0) }
+                ?? super.accessibilityFrame
+        }
+        set { super.accessibilityFrame = newValue }
+    }
+
+    override var accessibilityActivationPoint: CGPoint {
+        get {
+            let own = UIAccessibility.convertToScreenCoordinates(bounds, in: self)
+            return CGPoint(x: own.midX, y: own.midY)
+        }
+        set { super.accessibilityActivationPoint = newValue }
+    }
+}
 
 enum NativeSheetSettingsStyle {
     static let defaultCellHeight: CGFloat = 48
@@ -740,6 +858,75 @@ func nativeSheetAvatarDataCacheKey(
     return NSString(
         string: "data:\(cacheIdentifier)#sha256=\(fingerprint)#px=\(targetPixelSize)"
     )
+}
+
+/// The profile that the sheets and their editors show.
+struct NativeSheetProfile {
+    let displayName: String
+    let email: String
+    let initials: String
+    let avatarUrl: String?
+    let avatarData: Data?
+    let avatarIsTemplate: Bool
+    let avatarHeaders: [String: String]
+    let bio: String
+    let gender: String
+    let dateOfBirth: String?
+    let savedProfileImageUrl: String?
+    /// What was typed in an editor and the server refused: it starts from that.
+    var refusedName: String?
+    var refusedBio: String?
+    var refusedGender: String?
+    var refusedDateOfBirth: String?
+}
+
+extension NativeSheetProfile {
+    init(payload profilePayload: [String: Any]) {
+        self.init(
+            displayName: (profilePayload["displayName"] as? String)
+                ?? nativeLocalized("native.user", "User"),
+            email: (profilePayload["email"] as? String)
+                ?? nativeLocalized("native.noEmail", "No email"),
+            initials: (profilePayload["initials"] as? String) ?? "U",
+            avatarUrl: profilePayload["avatarUrl"] as? String,
+            avatarData: (profilePayload["avatarBytes"] as? FlutterStandardTypedData)?.data,
+            avatarIsTemplate: (profilePayload["avatarIsTemplate"] as? Bool) ?? false,
+            avatarHeaders: (profilePayload["avatarHeaders"] as? [String: String]) ?? [:],
+            bio: (profilePayload["bio"] as? String) ?? "",
+            gender: (profilePayload["gender"] as? String) ?? "",
+            dateOfBirth: profilePayload["dateOfBirth"] as? String,
+            savedProfileImageUrl: profilePayload["profileImageUrl"] as? String,
+            refusedName: profilePayload["refusedName"] as? String,
+            refusedBio: profilePayload["refusedBio"] as? String,
+            refusedGender: profilePayload["refusedGender"] as? String,
+            refusedDateOfBirth: profilePayload["refusedDateOfBirth"] as? String
+        )
+    }
+
+    /// What of `typed` is sent from an editor that opened with this profile: the fields
+    /// that are others by then, and unchanged those that were refused. That can have been
+    /// while it was open, as the profile `now` tells. Typed back to what the server has,
+    /// refused words are sent too, which lets go of them.
+    func changes(_ typed: [String: String], now: NativeSheetProfile) -> [String: String] {
+        let held = [
+            "name": displayName,
+            "bio": bio,
+            "gender": gender.trimmingCharacters(in: .whitespacesAndNewlines),
+            "dateOfBirth": dateOfBirth?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+        ]
+        return typed.filter { field, value in
+            value != held[field] || refused[field] != nil || now.refused[field] != nil
+        }
+    }
+
+    private var refused: [String: String] {
+        [
+            "name": refusedName,
+            "bio": refusedBio,
+            "gender": refusedGender,
+            "dateOfBirth": refusedDateOfBirth,
+        ].compactMapValues { $0 }
+    }
 }
 
 /// Updates sent for a sheet that is asked for but not up yet. It is presented

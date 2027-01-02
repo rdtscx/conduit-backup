@@ -398,6 +398,7 @@ final class CallsService {
         modelMissedWords: snapshot.modelMissedWords,
         canStopWork: snapshot.canStopWork,
         workRequest: snapshot.canStopWork ? snapshot.workRequest : null,
+        waitsInChat: snapshot.showsWaiting,
         level: (snapshot.intensity / 10).clamp(0, 1).toDouble(),
         muted: snapshot.isMuted,
         holdToTalk: snapshot.holdToTalk,
@@ -569,6 +570,7 @@ final class CallsService {
     null => null,
     ChatVoiceModeNotice.transcriptionFailed => CallNotice.transcriptionFailed,
     ChatVoiceModeNotice.replyIncomplete => CallNotice.replyIncomplete,
+    ChatVoiceModeNotice.wordsWait => CallNotice.wordsWait,
     ChatVoiceModeNotice.transcriptNotSaved => CallNotice.transcriptNotSaved,
     ChatVoiceModeNotice.nothingHeard => CallNotice.nothingHeard,
     ChatVoiceModeNotice.holdTooLong => CallNotice.holdTooLong,
@@ -673,6 +675,10 @@ final class CallInputBridge implements VoiceModeInput {
   bool get isHoldingServerRecorderForResponse => false;
   @override
   bool get lastCompletedTranscriptSendable => _sendable;
+
+  /// The window says itself when it can't listen ([CallListenFailed]).
+  @override
+  Object? get lastListenFailure => null;
   @override
   Stream<int> get intensityStream => _intensity.stream;
   @override

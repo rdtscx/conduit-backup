@@ -226,6 +226,9 @@ struct PromptForm {
 struct Picker {
     search: Entity<InputState>,
     highlighted: usize,
+    scroll: gpui_kit::ScrollHandle,
+    /// The highlighted one that was last scrolled to.
+    in_view: std::cell::Cell<Option<usize>>,
     /// More Models: every model, past the featured ones.
     more: bool,
     /// Custom… under Reasoning Effort: the field a value is typed in.
@@ -261,6 +264,7 @@ mod picker;
 mod picker_menu;
 #[cfg(target_os = "macos")]
 mod plus_entries;
+mod popups;
 mod round_button;
 pub(crate) use given::Given;
 use round_button::RoundButton;
@@ -282,6 +286,10 @@ pub struct ChatComposer {
     picker: Option<Picker>,
     /// The picker just closed, drawn while it fades out.
     leaving_picker: Option<Picker>,
+    /// Whether it is drawn, also while it fades out.
+    picker_drawn: std::cell::Cell<bool>,
+    /// The Esc being dispatched was for something here ([`Self::takes_esc`]).
+    esc_taken: Rc<std::cell::Cell<bool>>,
     /// An answer is being written: Stop instead of Send.
     pub streaming: bool,
     /// A message went out from here, and Stop hasn't come for it yet.
@@ -387,6 +395,9 @@ pub struct ChatComposer {
     /// What the box would hold, since its window is closed.
     unseen: Option<String>,
     focus: FocusHandle,
+    /// Around the prompt's form, and around the panel.
+    form_focus: FocusHandle,
+    panel_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -644,6 +655,7 @@ impl ChatComposer {
                             return false;
                         }
                         c.cancel_dictation(window, cx);
+                        c.keep_key(key, cx);
                         true
                     });
                     if cancelled {
@@ -664,6 +676,7 @@ impl ChatComposer {
                         return false;
                     }
                     if c.menu_key(key, window, cx) {
+                        c.keep_key(key, cx);
                         return true;
                     }
                     // ↑ in the empty field edits the last message sent, as
@@ -695,13 +708,15 @@ impl ChatComposer {
         subscriptions.push(cx.observe_in(&this, window, |this, _, window, cx| {
             this.send_held(window, cx);
         }));
-        let focus = cx.focus_handle();
-        subscriptions.extend(keyboard::keyboard_back(
-            &focus,
-            |this: &mut Self, window, cx| this.take_keyboard_back(window, cx),
-            window,
-            cx,
-        ));
+        let [focus, form_focus, panel_focus] = std::array::from_fn(|_| cx.focus_handle());
+        for area in [&focus, &form_focus, &panel_focus] {
+            subscriptions.extend(keyboard::keyboard_back(
+                area,
+                |this: &mut Self, window, cx| this.take_keyboard_back(window, cx),
+                window,
+                cx,
+            ));
+        }
         Self {
             composer,
             input,
@@ -711,6 +726,8 @@ impl ChatComposer {
             prompt_request: 0,
             picker: None,
             leaving_picker: None,
+            picker_drawn: Default::default(),
+            esc_taken: Rc::default(),
             streaming: false,
             just_sent: false,
             stop_drawn: false,
@@ -754,6 +771,8 @@ impl ChatComposer {
             _dictation: vec![],
             unseen: None,
             focus,
+            form_focus,
+            panel_focus,
             _subscriptions: subscriptions,
         }
     }
@@ -1083,16 +1102,6 @@ impl ChatComposer {
             }
         })
         .detach();
-    }
-
-    /// A `/`, `@`, `#` or `$` menu, a prompt's form, a panel or the model
-    /// picker is open, or the editor is expanded (Esc closes that first).
-    pub fn has_popup(&self) -> bool {
-        self.menu.is_some()
-            || self.form.is_some()
-            || self.picker.is_some()
-            || self.panel.is_some()
-            || self.expanded
     }
 
     /// Esc: closes what is open over the composer, the innermost first.
@@ -2314,35 +2323,6 @@ impl ChatComposer {
         self.picker.is_some()
     }
 
-    /// The picker's rows as drawn ([`crate::stores::composer::picker_rows`]).
-    fn picker_rows(&self, cx: &App) -> Vec<crate::stores::composer::PickerRow> {
-        let Some(picker) = self.picker.as_ref().or(self.leaving_picker.as_ref()) else {
-            return vec![];
-        };
-        let query = picker.search.read(cx).value().to_string();
-        let Some(list) = self.composer.read(cx).picker_list() else {
-            return vec![];
-        };
-        crate::stores::composer::picker_rows(
-            list,
-            &query,
-            picker.more,
-            &cx.l10n().model_picker_coding_agents(),
-            cx.l10n(),
-        )
-    }
-
-    /// The models the arrows step through, in the order drawn.
-    fn picker_models(&self, cx: &App) -> Vec<ModelSummary> {
-        self.picker_rows(cx)
-            .into_iter()
-            .filter_map(|r| match r {
-                crate::stores::composer::PickerRow::Model(m) => Some(m),
-                crate::stores::composer::PickerRow::Heading(_) => None,
-            })
-            .collect()
-    }
-
     /// More Models, and back to the short list.
     pub fn toggle_more_models(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = &mut self.picker {
@@ -2582,6 +2562,7 @@ impl ChatComposer {
                     && let Some(p) = &mut this.picker
                 {
                     p.highlighted = 0;
+                    p.in_view.set(None);
                     cx.notify();
                 }
             }));
@@ -2589,6 +2570,8 @@ impl ChatComposer {
         self.picker = Some(Picker {
             search,
             highlighted: 0,
+            scroll: Default::default(),
+            in_view: Default::default(),
             more: false,
             custom: None,
         });
@@ -3935,7 +3918,7 @@ impl ChatComposer {
             .role(Role::Menu)
             .aria_label(SharedString::from(label.clone()))
             .w(px(WIDTH))
-            .max_h(px(340.))
+            .max_h(px(picker::menu_height(self.room_over(bottom), 340.)))
             .overflow_y_scroll()
             .track_scroll(&menu.scroll)
             .debug_selector(|| "composer-menu".into())
@@ -4180,6 +4163,7 @@ impl ChatComposer {
     /// Motion it only crossfades.
     pub fn picker_view(
         &self,
+        room: f32,
         t: &ConduitTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -4193,10 +4177,11 @@ impl ChatComposer {
             window,
             cx,
         );
+        self.picker_drawn.set(shown.visible);
         if !shown.visible {
             return None;
         }
-        let menu = self.picker_menu(t, cx)?;
+        let menu = self.picker_menu(picker::picker_height(room).0, t, window, cx)?;
         let drop = if self.inline_model { 4. } else { -4. };
         Some(
             div()
@@ -4255,6 +4240,9 @@ impl ChatComposer {
         div()
             .id(ElementId::Name(format!("model-{}", model.id).into()))
             .group(group.clone())
+            .when(hot, |d| {
+                d.debug_selector(|| format!("model-menu-lit-{}", model.id))
+            })
             .role(Role::ListBoxOption)
             .aria_label(SharedString::from(spoken))
             .aria_selected(hot)
@@ -4819,19 +4807,21 @@ impl Render for ChatComposer {
 
         let menu = self.menu_view(&t, cx);
         let picker = if self.inline_model {
-            self.picker_view(&t, window, cx).map(|p| {
+            let room = self.room_above();
+            self.picker_view(room, &t, window, cx).map(|p| {
                 div()
                     .absolute()
                     .bottom(gpui_kit::relative(1.))
                     .right_0()
-                    .mb(px(6.))
+                    .mb(px(6. - picker::picker_height(room).1))
                     .child(p)
                     .into_any_element()
             })
         } else {
             None
         };
-        let form = self.form_view(&t, window, cx);
+        let form = (self.form_view(&t, window, cx))
+            .map(|form| div().track_focus(&self.form_focus).child(form));
 
         // Quick pills, chosen in Settings: one-click switches for an Open
         // WebUI model, on or off, as the phone's. The daemon sends the ones
@@ -4998,7 +4988,8 @@ impl Render for ChatComposer {
             );
         }
 
-        let panel = self.panel_view(&t, window, cx);
+        let panel = (self.panel_view(&t, window, cx))
+            .map(|panel| div().track_focus(&self.panel_focus).child(panel));
         // ⇧⌘E: the larger editor, from the field's top corner once it holds
         // more than a line.
         let multiline = self.text(cx).contains('\n') || self.expanded;

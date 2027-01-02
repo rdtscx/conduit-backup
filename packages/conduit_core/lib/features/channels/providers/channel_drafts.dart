@@ -11,6 +11,7 @@ import '../../../providers/app_providers.dart';
 import '../../../utils/debug_logger.dart';
 import '../../chat/composer/composer_draft_context.dart';
 import '../../chat/composer/composer_draft_store.dart' show draftIsBlank;
+import 'channel_answer_gone.dart' show channelDeletedMessagesProvider;
 
 final channelDraftsProvider = Provider<ChannelDrafts>(ChannelDrafts.new);
 
@@ -82,19 +83,33 @@ class ChannelDrafts {
   Future<ChannelMessage?> stillThere(
     String channelId,
     ChannelMessage message,
+  ) async => switch (await ask(channelId, message.id)) {
+    (told: true, :final message) => message,
+    _ => message,
+  };
+
+  /// Message [id] as the server has it now, null once it is gone or may not be read
+  /// any more; or that the server has [told] nothing.
+  Future<({bool told, ChannelMessage? message})> ask(
+    String channelId,
+    String id,
   ) async {
+    const unknown = (told: false, message: null);
     final api = _ref.read(apiServiceProvider);
-    if (api == null) return message;
+    if (api == null) return unknown;
     try {
-      final json = await api.getChannelMessage(channelId, message.id);
-      return json == null ? null : ChannelMessage.fromJson(json);
+      final json = await api.getChannelMessage(channelId, id);
+      return (
+        told: true,
+        message: json == null ? null : ChannelMessage.fromJson(json),
+      );
     } on DioException catch (error) {
       return switch (error.response?.statusCode) {
-        403 || 404 => null,
-        _ => message,
+        403 || 404 => (told: true, message: null),
+        _ => unknown,
       };
     } catch (_) {
-      return message;
+      return unknown;
     }
   }
 
@@ -105,10 +120,13 @@ class ChannelDrafts {
   );
 
   /// Message [messageId] was deleted: what is written in its thread goes along.
-  Future<void> threadGone(String channelId, String messageId) => _inTurn(
-    'thread-words-not-deleted',
-    (drafts) => drafts.deleteDraft(channelDraftScope(channelId), messageId),
-  );
+  Future<void> threadGone(String channelId, String messageId) {
+    _ref.read(channelDeletedMessagesProvider.notifier).add(messageId);
+    return _inTurn(
+      'thread-words-not-deleted',
+      (drafts) => drafts.deleteDraft(channelDraftScope(channelId), messageId),
+    );
+  }
 
   /// After what the boxes stored by now, and before the database closes.
   Future<T?> _inTurn<T>(

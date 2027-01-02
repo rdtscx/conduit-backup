@@ -28,18 +28,18 @@ part 'conduit_button_row.dart';
 class FloatingAppBarPill extends StatelessWidget {
   final Widget child;
   final bool isCircular;
+  final double radius;
 
   const FloatingAppBarPill({
     super.key,
     required this.child,
     this.isCircular = false,
+    this.radius = AppBorderRadius.pill,
   });
 
   @override
   Widget build(BuildContext context) {
-    final borderRadius = isCircular
-        ? BorderRadius.circular(100)
-        : BorderRadius.circular(AppBorderRadius.pill);
+    final borderRadius = BorderRadius.circular(isCircular ? 100 : radius);
 
     final surfaceChild = isCircular
         ? SizedBox(width: 44, height: 44, child: Center(child: child))
@@ -334,6 +334,7 @@ class ConduitGlassSearchField extends StatelessWidget {
     required this.onClear,
     this.focusNode,
     this.nativeOnIOS26 = true,
+    this.wrapsHint = true,
   });
 
   final TextEditingController controller;
@@ -349,21 +350,50 @@ class ConduitGlassSearchField extends StatelessWidget {
   /// Whether iOS 26 and later may use the system search bar.
   final bool nativeOnIOS26;
 
+  /// Whether the field may grow for its hint. Not over a page that leaves [heightOf].
+  final bool wrapsHint;
+
+  /// How high a line of the field is: as its words need it at a large text size. In a
+  /// bar, which can't grow, clamp the text size with [barMaxTextScaleFactor].
+  static double heightOf(BuildContext context) {
+    final style = AppTypography.standard;
+    final line =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
+    return math.max(TouchTarget.minimum, line + 2 * Spacing.sm);
+  }
+
+  /// The largest text whose words [TouchTarget.minimum] holds.
+  static const barMaxTextScaleFactor = 1.3;
+
   @override
   Widget build(BuildContext context) {
+    if (!wrapsHint) return _oneLine(context, focusNode);
+    return AdaptiveWrappingSearchField(
+      controller: controller,
+      focusNode: focusNode,
+      hintText: hintText,
+      onChanged: onChanged,
+      onClear: onClear,
+      oneLine: _oneLine,
+      surface: (field) =>
+          FloatingAppBarPill(radius: AppBorderRadius.xl, child: field),
+    );
+  }
+
+  Widget _oneLine(BuildContext context, FocusNode? focusNode) {
     if (nativeOnIOS26 && PlatformUiCapabilities.usesNativeIOS26) {
       return AdaptiveNativeSearchBar(
         controller: controller,
         focusNode: focusNode,
         placeholder: hintText,
         onChanged: onChanged,
-        height: TouchTarget.minimum,
+        height: heightOf(context),
       );
     }
-    return _buildFlutterField(context);
+    return _buildFlutterField(context, focusNode);
   }
 
-  Widget _buildFlutterField(BuildContext context) {
+  Widget _buildFlutterField(BuildContext context, FocusNode? focusNode) {
     final textColor = context.conduitTheme.textPrimary;
     final hintColor = context.conduitTheme.iconSecondary;
 
@@ -389,7 +419,10 @@ class ConduitGlassSearchField extends StatelessWidget {
           // Equal left/right insets so icon and clear button are balanced.
           prefixInsets: const EdgeInsetsDirectional.fromSTEB(14, 0, 9, 0),
           suffixInsets: const EdgeInsetsDirectional.fromSTEB(0, 0, 10, 0),
-          suffixIcon: const Icon(CupertinoIcons.xmark_circle_fill),
+          suffixIcon: Icon(
+            CupertinoIcons.xmark_circle_fill,
+            semanticLabel: MaterialLocalizations.of(context).clearButtonTooltip,
+          ),
           suffixMode: OverlayVisibilityMode.editing,
           itemColor: hintColor,
           // Small bottom offset nudges text up to align with the prefix icon.
@@ -433,16 +466,17 @@ class ConduitGlassSearchField extends StatelessWidget {
           border: InputBorder.none,
           enabledBorder: InputBorder.none,
           focusedBorder: InputBorder.none,
+          // The words are centred; more than this would cut large ones.
           contentPadding: const EdgeInsets.symmetric(
             horizontal: Spacing.sm,
-            vertical: Spacing.sm,
+            vertical: Spacing.xs,
           ),
         ),
       );
     }
 
     return SizedBox(
-      height: TouchTarget.minimum,
+      height: heightOf(context),
       child: FloatingAppBarPill(child: searchField),
     );
   }
@@ -889,11 +923,13 @@ class ConduitInput extends StatelessWidget {
         if (label != null) ...[
           Row(
             children: [
-              Text(
-                label!,
-                style: AppTypography.standard.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: context.conduitTheme.textPrimary,
+              Flexible(
+                child: Text(
+                  label!,
+                  style: AppTypography.standard.copyWith(
+                    fontWeight: FontWeight.w500,
+                    color: context.conduitTheme.textPrimary,
+                  ),
                 ),
               ),
               if (isRequired) ...[

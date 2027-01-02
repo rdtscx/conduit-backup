@@ -12,8 +12,12 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final player = _Player();
+  // The manager takes its player as it is made and keeps it, in every file that
+  // shares this isolate. Others made there get the real one.
+  final realPlayer = AudioPlaybackPort.hostFactory;
   AudioPlaybackPort.hostFactory = () => player;
   final manager = TtsManager.instance;
+  AudioPlaybackPort.hostFactory = realPlayer;
   late _Device device;
 
   setUp(() async {
@@ -46,6 +50,8 @@ void main() {
           null,
         );
   });
+
+  tearDownAll(() => manager.debugSetNativeTtsService(null));
 
   test(
     'device read-aloud renders a seekable queue and jumps across chunks',

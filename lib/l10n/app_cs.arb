@@ -133,6 +133,7 @@
   "@errorMessage": {
     "description": "Generic error message for unexpected failures."
   },
+  "namedActionFailed": "„{action}“ se nepovedlo. Zkuste to znovu.",
   "closeButtonSemantic": "Zavřít",
   "@closeButtonSemantic": {
     "description": "Accessible label for a generic Close button."
@@ -3278,6 +3279,10 @@
   "@channelMessageDelete": {
     "description": "Context menu option to delete own message"
   },
+  "channelMessageDeleteTitle": "Smazat tuto zprávu?",
+  "channelMessageDeleteConfirm": "Smaže se všem v kanálu.",
+  "channelMessageDeleteConfirmThread": "Smaže se všem v kanálu, i se svým vláknem.",
+  "channelMessageDeleted": "Zpráva smazána",
   "channelLoadError": "Kanály se nepodařilo načíst",
   "@channelLoadError": {
     "description": "Error message when channels fail to load"
@@ -3470,6 +3475,7 @@
       }
     }
   },
+  "wordsNotSaved": "„{title}“: změna se neuložila. Váš text tam pořád je.",
   "modelSystemPromptEditorDescription": "Uloženo do Open WebUI model params.system.",
   "@modelSystemPromptEditorDescription": {
     "description": "Description for editable model system prompts."
@@ -4315,6 +4321,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "Zpráva, na kterou odpovídáte, byla smazána",
+  "replySentAlone": "Zpráva, na kterou jste odpověděli, byla smazána. Vaše byla odeslána samostatně.",
   "replyingToUser": "Odpovídáte uživateli {name}",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -4440,10 +4448,6 @@
   "slidingSidebarDescription": "Zobrazuje Poznámky, Terminál a Kanály nad vašimi chaty místo karet a na telefonu nechává část chatu viditelnou.",
   "settingsPrivacy": "Soukromí",
   "settingsData": "Data a připojení",
-  "settingsAccessibility": "Zpřístupnění",
-  "settingsReduceMotion": "Omezit pohyb",
-  "settingsAnimationSpeed": "Rychlost animací",
-  "settingsHighContrast": "Vysoký kontrast",
   "settingsTransportSignIn": "Chcete-li změnit režim připojení, přihlaste se do Open WebUI.",
   "settingsAppearance": "Vzhled",
   "settingsAppearanceSubtitle": "Motiv, paleta barev a jazyk",
@@ -5828,6 +5832,8 @@
   "hermesApprovalAlwaysSiteNote": "„Vždy povolit“ přidá tento web mezi povolené weby profilu. Hermes se na něj už v žádném chatu nezeptá.",
   "hermesApprovalAccessReadOnly": "Jen ke čtení",
   "hermesApprovalAccessReadWrite": "Čtení i zápis",
+  "hermesApprovalRestNotShown": "{count, plural, one{Přibližně 1 další znak tu není zobrazen.} few{Přibližně {count} další znaky tu nejsou zobrazeny.} other{Přibližně {count} dalších znaků tu není zobrazeno.}}",
+  "hermesApprovalPartHidden": "Část je skrytá, protože může obsahovat heslo nebo klíč.",
   "hermesClarificationTitle": "Hermes potřebuje upřesnění",
   "hermesSudoTitle": "Hermes potřebuje přístup sudo",
   "hermesSecretTitle": "Hermes potřebuje tajný klíč",
@@ -5871,6 +5877,7 @@
   "voiceCallHoldRelease": "Uvolněním odešlete",
   "voiceHoldRelease": "Uvolněním dokončíte",
   "voiceHoldBeside": "Uvolněním zahodíte",
+  "voiceCallChatWaits": "Podívejte se prosím do chatu: je tam něco ke schválení nebo zodpovězení. Počkám.",
   "voiceCallNoticeNothingHeard": "Nebyla slyšet žádná slova, takže se nic neodeslalo.",
   "voiceCallNoticeHoldTooLong": "Déle držet nelze.",
   "voiceBargeIn": "Skákat do řeči",
@@ -5985,6 +5992,7 @@
   ,"directMcpContentRequestFailed": "Tento obsah MCP se nepodařilo načíst. Zkuste to znovu."
   ,"directMcpContentUnsupported": "Tato položka je binární nebo nepodporovaná. Vyberte textový prompt nebo textový zdroj."
   ,"directMcpContentChanged": "Tato položka se na serveru změnila. Obnovte obsah a vyberte ji znovu."
+  ,"directMcpContentPromptRenewed": "Tento prompt se na serveru změnil. Zkontrolujte ho a pokračujte."
   ,"directMcpContentTooLarge": "Tento obsah je příliš velký na vložení."
   ,"directMcpContentComposerTooLarge": "Koncept a tento obsah dohromady překračují limit zprávy 256 KiB. Zkraťte koncept nebo obsah a zkuste to znovu."
   ,"directMcpContentLoading": "Načítání obsahu MCP…"

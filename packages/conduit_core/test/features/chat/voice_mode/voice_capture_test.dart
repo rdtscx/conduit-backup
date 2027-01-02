@@ -81,12 +81,12 @@ class _Speech extends Fake implements NativeSpeechPort {
 }
 
 class _ServerSpeech extends Fake implements ServerSpeechProvider {
-  _ServerSpeech(this.source);
+  _ServerSpeech(this.source, {this.canTranscribe = true});
 
   @override
   final ServerSpeechSource source;
   @override
-  bool get canTranscribe => true;
+  final bool canTranscribe;
 
   /// What the server hears, one for each request; a test completes them.
   final heard = <Completer<String>>[];
@@ -681,6 +681,8 @@ void main() {
     ('MLKIT_ERROR_30', 'in the background', general),
     ('MLKIT_ERROR_34', 'Power saving', powerSaving),
     ('MLKIT_ERROR_-101', 'AICore missing or too old', failed),
+    ('SPEECH_ANALYZER_ERROR', "iOS's analyzer stopped", failed),
+    ('IOS_SPEECH_FAILED', "iOS's recognizer or microphone failed", failed),
     // iOS reports silence this way too.
     ('SFSPEECH_ERROR', 'any iOS failure', general),
   ]) {
@@ -986,6 +988,47 @@ void main() {
     });
   }
 
+  for (final inCall in [true, false]) {
+    test('a recording without words ends ${inCall ? 'a call\'s listen with '
+        'nothing' : 'dictation with an error'}, and a failed request both',
+        () async {
+      for (final fails in [false, true]) {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final vad = _Vad();
+        final server = _ServerSpeech(ServerSpeechSource.direct);
+        final capture = container.read(
+          Provider((ref) => _Capture.hearing(ref, vad, server)),
+        )..updatePreference(SttPreference.serverOnly);
+        addTearDown(capture.dispose);
+        final owner = Object();
+        if (inCall) {
+          container
+              .read(recorderOwnershipProvider)
+              .acquire(RecorderUse.call, owner);
+        }
+        final said = <Object?>[];
+        final errors = <Object>[];
+        var over = false;
+        (inCall
+                ? await capture.beginListeningEvents()
+                : await capture.beginListening())
+            .listen(said.add, onError: errors.add, onDone: () => over = true);
+        await pumpEventQueue();
+        vad.speech.add(List.filled(512, 0.5));
+        await pumpEventQueue();
+        fails
+            ? server.heard.single.completeError(StateError('synthetic'))
+            : server.heard.single.complete(' ');
+        await pumpEventQueue();
+        expect(said, isEmpty);
+        expect(errors, hasLength(inCall && !fails ? 0 : 1));
+        expect(over, isTrue);
+        expect(capture.lastCompletedTranscriptSendable, isFalse);
+      }
+    });
+  }
+
   for (final (isFinal, last) in [(false, 'two herons'), (true, '')]) {
     test('a device listen finished for a mute gives its '
         '${isFinal ? 'finished words no second time' : 'unfinished words'}',
@@ -1027,6 +1070,66 @@ void main() {
     await ended.future;
     expect(capture.heardToTheEnd, isFalse);
   });
+
+  for (final (what, heard, transcribes, named) in [
+    ('', null, true, isA<VoiceInputDeviceFailedException>()),
+    (', also after words', 'two', true, isA<VoiceInputDeviceFailedException>()),
+    (
+      ', where it stood in for a Voice Provider that is not set up',
+      null,
+      false,
+      isA<VoiceProviderNotSetUpException>(),
+    ),
+    (
+      ', where it stood in and heard words',
+      'two',
+      false,
+      isA<VoiceProviderNotSetUpException>(),
+    ),
+  ]) {
+    test('a listen whose recognizer did not begin again says why$what',
+        () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final server = _ServerSpeech(
+        ServerSpeechSource.direct,
+        canTranscribe: transcribes,
+      );
+      final capture = container.read(
+        Provider((ref) => _Capture._(
+              ref,
+              _Speech(),
+              server: () => true,
+              serverSpeech: server,
+            )),
+      );
+      if (!transcribes) capture.updatePreference(SttPreference.serverOnly);
+      addTearDown(capture.dispose);
+      Future<void> listen(NativeSttEvent ends) async {
+        final errors = <Object>[];
+        (await capture.beginListeningEvents()).listen(
+          (_) {},
+          onError: errors.add,
+        );
+        if (heard != null) {
+          capture.speech.events.add(
+            NativeSttEvent(type: 'result', text: heard, isFinal: false),
+          );
+        }
+        capture.speech.events.add(ends);
+        await pumpEventQueue();
+        expect(errors, isEmpty);
+        expect(capture.isListening, isFalse);
+      }
+
+      await listen(
+        const NativeSttEvent(type: 'done', code: 'ANDROID_SPEECH_NOT_AGAIN'),
+      );
+      expect(capture.lastListenFailure, named);
+      await listen(const NativeSttEvent(type: 'done'));
+      expect(capture.lastListenFailure, isNull);
+    });
+  }
 
   test('a recognizer that heard words works, so its failure is another',
       () async {

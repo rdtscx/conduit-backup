@@ -495,11 +495,11 @@
       "intro": "Hoi! Antwoorden verschijnen nu woord voor woord in een gelijkmatig tempo, en de pagina blijft staan waar je leest, ook als een antwoord klaar is. Het meeste waar je op tikt, zie je meteen, ook bij een trage server. Wat je nog niet hebt verzonden, staat er na een herstart weer, met de bestanden erbij. Je kunt de microfoonknop ingedrukt houden terwijl je praat, en nieuwe chats kunnen naar een map van je keuze gaan.",
       "bullets": [
         {
-          "text": "Lees dit als je Hermes gebruikt: als je in 4.4.0 een Hermes-chat opende en terugging, ging het volgende bericht in de vorige chat naar Hermes, samen met het hele eerdere gesprek van die chat. Dat is opgelost, en elke chat heeft weer zijn eigen model.",
+          "text": "Lees dit als je Hermes gebruikt: als je in 4.4.0 een Hermes-chat opende en terugging, ging het volgende bericht in de vorige chat naar Hermes, samen met het hele eerdere gesprek van die chat. Dat is opgelost.",
           "icon": "hermes"
         },
         {
-          "text": "Anders dan eerst: het tabblad Notities heet Bibliotheek als je account artefacten mag gebruiken, en je notities staan er nog steeds in. Met Open WebUI 0.13.4 of nieuwer opent een chat met de terminal die hij in de browser had. Nieuwe chats beginnen met het Standaardmodel uit Instellingen, wat je ook koos toen je Conduit instelde. Staan meldingen aan in je account, dan kan Conduit één keer vragen of dit apparaat ze mag tonen.",
+          "text": "Anders dan eerst: een chat gaat verder met het model dat je er het laatst in gebruikte, ook na een herstart. Dat kan Hermes zijn of een verbinding die geld kost, dus kijk bovenaan de chat voordat je verstuurt. Het tabblad Notities heet Bibliotheek als je account artefacten mag gebruiken, en je notities staan er nog steeds in. Met Open WebUI 0.13.4 of nieuwer opent een chat met de terminal die hij in de browser had. Nieuwe chats beginnen met het Standaardmodel uit Instellingen, wat je ook koos toen je Conduit instelde. Staan meldingen aan in je account, dan kan Conduit één keer vragen of dit apparaat ze mag tonen.",
           "icon": "polish"
         },
         {

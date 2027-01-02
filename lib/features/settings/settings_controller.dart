@@ -16,6 +16,8 @@ import 'package:conduit_core/features/push/models/push_target.dart'
 import 'package:conduit_core/features/push/providers/push_providers.dart';
 import 'package:conduit_core/navigation/routes.dart';
 import 'package:conduit_core/providers/app_providers.dart';
+import 'package:conduit_core/providers/primary_account_providers.dart'
+    show chatRefusalOwnerProvider;
 import 'package:conduit_core/providers/demo_mode.dart' show switchDemo;
 import 'package:conduit_core/providers/openwebui_accounts_controller.dart'
     show OpenWebUiAccountChangeResult;
@@ -50,6 +52,7 @@ import '../push/widgets/push_target_actions.dart'
 import 'account_choices.dart';
 import 'memory_pages.dart';
 import 'settings_page_module.dart';
+import 'pages/core_settings_pages.dart' show CoreSettingsPages;
 import 'pages/hermes_settings_pages.dart' show HermesSettingsPages;
 import 'pages/push_page_ids.dart' show pushTargetSignInActionId;
 import 'pages/server_address_settings_pages.dart'
@@ -99,7 +102,7 @@ class SettingsController {
   late final _accountChoices = AccountChoices(
     ref: () => ref,
     owner: _controlOwner,
-    sayFailed: () => _sayFailed((l10n) => l10n.errorMessage),
+    sayFailed: _sayFailed,
   );
 
   late final _memoryPages = MemoryPages(
@@ -161,6 +164,10 @@ class SettingsController {
     ref.read(apiServiceProvider)?.serverConfig.id,
   );
 
+  /// The row that asks now or asked last, and who was in charge as it did: it acts only
+  /// for the account it was asked for.
+  ({String id, Object owner})? _question;
+
   void _forgetPages() {
     _nativeSheetDraftValues.clear();
     _passwordVisit++;
@@ -202,7 +209,15 @@ class SettingsController {
     SettingsEventSource source = SettingsEventSource.nativeSheet,
   }) {
     if (!_attached) return;
+    if (event case NativeSheetControlChanged(:final id)
+        when id == _question?.id) {
+      final askedOf = _question!.owner;
+      _question = null;
+      if (askedOf != ref.read(chatRefusalOwnerProvider)) return;
+    }
     switch (event) {
+      case NativeSheetQuestionShown(:final id):
+        _question = (id: id, owner: ref.read(chatRefusalOwnerProvider));
       case NativeSheetLogoutRequested():
         unawaited(_handleNativeSheetLogoutRequested());
       case NativeSheetDetailLeft(:final detailId):
@@ -236,6 +251,11 @@ class SettingsController {
         final memoryVisit = _memoryPages.visit;
         final sequence = ++_controlsQueued;
         _accountChoices.asked(sequence, event.id, event.value);
+        final corePages = ref
+            .read(settingsPageModulesProvider)
+            .whereType<CoreSettingsPages>()
+            .firstOrNull;
+        corePages?.changeQueued(sequence, event.id, event.value);
         // Marked as it is pressed, not once its turn comes.
         final hermesPressed = ref.read(
           hermesConnectionPressedProvider.notifier,
@@ -268,6 +288,7 @@ class SettingsController {
             );
           } finally {
             if (hermesPress != null) hermesPressed.over(hermesPress);
+            corePages?.changeOver(sequence);
             _controlHandled = null;
             _controlsSettled++;
           }
@@ -546,11 +567,15 @@ class SettingsController {
         case nativeAccountAutoSendId || nativeDeviceAutoSendId:
         case nativeAccountReadFinishedId || nativeDeviceReadFinishedId:
           if (value is! bool) return;
-          await setNativeVoiceSwitch(
-            ref.read,
-            event.id,
-            value,
-          ).onError((_, _) => _sayFailed((l10n) => l10n.errorMessage));
+          await setNativeVoiceSwitch(ref.read, event.id, value).onError(
+            (_, _) => _sayFailed(
+              (l10n) => l10n.namedActionFailed(switch (event.id) {
+                nativeAccountAutoSendId ||
+                nativeDeviceAutoSendId => l10n.voiceAutoSend,
+                _ => l10n.readFinishedAnswers,
+              }),
+            ),
+          );
           await _refreshNativeVoiceDetail();
         case 'tts-speed':
           final speed = double.tryParse('$value');
@@ -992,7 +1017,7 @@ class SettingsController {
         // As the Flutter switch did: a switch that did not go through says
         // so.
         if (message == 'native-push-toggle-failed') {
-          _sayFailed((l10n) => l10n.errorMessage);
+          _sayFailed((l10n) => l10n.namedActionFailed(l10n.pushEnabledTitle));
         }
       },
     );
@@ -1032,7 +1057,7 @@ class SettingsController {
                 error: error,
                 stackTrace: stack,
               );
-              _sayFailed((l10n) => l10n.errorMessage);
+              _sayFailed((l10n) => l10n.namedActionFailed(l10n.pushResetKeys));
             })
             .whenComplete(() async {
               await hydration.hydrateDetail(
@@ -1073,7 +1098,7 @@ class SettingsController {
       );
       // The page is drawn again with whatever choice stands; it says the
       // one asked for did not go through.
-      _sayFailed((l10n) => l10n.errorMessage);
+      _sayFailed((l10n) => l10n.namedActionFailed(l10n.pushDeliveryTitle));
     }
     await hydration.hydrateDetail(NativeSheetRoutes.notificationSettings);
     return true;

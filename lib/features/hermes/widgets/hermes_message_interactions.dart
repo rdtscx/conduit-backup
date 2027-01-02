@@ -17,6 +17,9 @@ import 'package:conduit_core/features/chat/providers/chat_providers.dart'
         hermesCardIsOpenChats,
         pendingHermesApprovalOf,
         resolveHermesApproval;
+import 'package:conduit_core/features/hermes/models/hermes_clarify_form.dart'
+    show HermesClarifyDraft, kHermesSingleClarifyQuestionId;
+import 'package:conduit_core/features/hermes/providers/hermes_answers_aside.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_sessions_on_screen.dart'
     show hermesConnectionIdentityInUseProvider;
@@ -26,7 +29,6 @@ import 'package:conduit_core/features/tailscale/services/tailscale_route_refused
 
 import '../../../shared/utils/ui_utils.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../../shared/theme/theme_extensions.dart';
 import '../../chat/services/tailscale_held_answer.dart';
 import 'hermes_approval_card.dart';
 import 'hermes_clarify_form_card.dart';
@@ -110,30 +112,6 @@ class _HermesComposerPromptOverlayState
     _ => null,
   };
 
-  /// [card], over why its answer was held back, if it was.
-  Widget _withHeld(String id, Widget card) {
-    final kept = KeyedSubtree(key: _card, child: card);
-    final why = _whyHeld(id);
-    if (why == null) return kept;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        kept,
-        const SizedBox(height: Spacing.xs),
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            why,
-            style: AppTypography.bodySmallStyle.copyWith(
-              color: context.conduitTheme.error,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     _expiryTimer?.cancel();
@@ -200,17 +178,22 @@ class _HermesComposerPromptOverlayState
     }
 
     final card = HermesApprovalCard(
+      // Another approval in its place begins at its top.
+      key: ValueKey(approval.promptKey),
       state: approval.resolving
           ? HermesApprovalState.resolving
           : approval.unsure
           ? HermesApprovalState.unsure
           : HermesApprovalState.pending,
       given: approval.given,
+      held: _whyHeld(approval.promptKey),
       onSendAgain: switch (approval.given) {
         final given? when approval.takesOnce => () => answer(given),
         _ => null,
       },
       summary: approval.summary,
+      summaryHidden: approval.summaryHidden,
+      summaryPartHidden: approval.summaryPartHidden,
       kind: approval.kind,
       access: approval.access,
       cost: approval.cost,
@@ -218,7 +201,7 @@ class _HermesComposerPromptOverlayState
       onChoice: answer,
       onDecision: (approved) => answer(approved ? 'once' : 'deny'),
     );
-    return _withHeld(approval.promptKey, card);
+    return KeyedSubtree(key: _card, child: card);
   }
 
   Widget? _buildDecisionCard(ChatMessage message) {
@@ -232,11 +215,22 @@ class _HermesComposerPromptOverlayState
     final key = ValueKey(
       '${pending.runtimeId}\u0000${pending.requestId}\u0000${pending.isForm ? 'clarify' : pending.kind.name}',
     );
+    final aside = ref.read(hermesAnswersAsideProvider);
+    final answers = aside.of(owner, pending);
+    void over(HermesDecisionAnswerOutcome outcome) {
+      if (outcome == HermesDecisionAnswerOutcome.answered ||
+          outcome == HermesDecisionAnswerOutcome.settled) {
+        aside.forget(owner, pending);
+      }
+    }
+
     if (pending.isForm) {
       return HermesClarifyFormCard(
         key: key,
         questions: pending.questions,
         held: _whyHeld(pending.promptKey),
+        answers: answers,
+        onAnswers: (answers) => aside.keep(owner, pending, answers),
         onSubmit: (answers) async {
           final again = _unsure.contains(pending.promptKey);
           final outcome = await _send(
@@ -250,6 +244,7 @@ class _HermesComposerPromptOverlayState
             ),
             says: false,
           );
+          over(outcome);
           _sayLate(outcome, again: again);
           return outcome;
         },
@@ -263,6 +258,14 @@ class _HermesComposerPromptOverlayState
       mcpAction: pending.mcpAction,
       choices: pending.choices,
       multiSelect: pending.multiSelect,
+      answer:
+          answers[kHermesSingleClarifyQuestionId] ?? const HermesClarifyDraft(),
+      onAnswer: pending.sensitive
+          ? null
+          : (answer) => aside.keep(owner, pending, {
+              kHermesSingleClarifyQuestionId: answer,
+            }),
+      held: _whyHeld(pending.promptKey),
       onSubmit: (value) async {
         final again = _unsure.contains(pending.promptKey);
         final outcome = await _send(
@@ -275,11 +278,12 @@ class _HermesComposerPromptOverlayState
             isCurrent: () => mounted,
           ),
         );
+        over(outcome);
         _sayLate(outcome, again: again);
         return outcome;
       },
     );
-    return _withHeld(pending.promptKey, card);
+    return KeyedSubtree(key: _card, child: card);
   }
 
   @override

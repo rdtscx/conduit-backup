@@ -68,7 +68,7 @@ use super::CitationTarget;
 use super::rows::{RowFlags, RowHost, RowView, parts::room_between};
 use super::time_line::{TimeLines, under_its_time};
 use crate::l10n::ActiveL10n as _;
-use crate::stores::chat::{ChatStore, ChatStoreEvent, Role as ChatRole, Row};
+use crate::stores::chat::{AnswerGroup, ChatStore, ChatStoreEvent, Role as ChatRole, Row};
 use crate::stores::hermes_admin::HermesAdminStore;
 use crate::views::hermes_sign_in;
 
@@ -1288,7 +1288,10 @@ impl Transcript {
         // The row's key, not its message's id: a regenerate's answer is the
         // same row (and view) from the regenerate to the stored copy.
         let key = store.row_key(row);
-        let goes_on = (store.blocks_above(row)).map(|above| room_between(above, &item.blocks));
+        let ends = !matches!(item.group, AnswerGroup::Part { .. });
+        let goes_on = store
+            .blocks_above(row)
+            .map(|above| room_between(above, &item.blocks, ends, cx.conduit().metrics.body));
         let flags = self.flags(cx);
         let view = match self.rows.get(&key) {
             Some(view) if view.set(item.clone(), flags.clone(), cx) => view.clone(),
@@ -1345,8 +1348,9 @@ impl Transcript {
                 .iter()
                 .flat_map(|f| f.searched_rows().cloned())
                 .collect();
-            self.rows
-                .retain(|k, _| drawn.contains(k) || found.contains(k) || editing.contains(k));
+            self.rows.retain(|k, row| {
+                drawn.contains(k) || found.contains(k) || editing.contains(k) || row.has_ticks(cx)
+            });
         }
     }
 
@@ -2111,7 +2115,12 @@ mod tests {
             composer: None,
         };
         let transcript = cx.new(|cx| Transcript::new(store.clone(), host, cx));
-        (store, transcript, cx.add_empty_window(), daemon)
+        let cx = cx.add_empty_window();
+        // As the kit's root, which the app's windows have.
+        cx.update(|window, cx| {
+            window.set_rem_size(gpui_kit::component::Theme::global(cx).font_size)
+        });
+        (store, transcript, cx, daemon)
     }
 
     /// [`open_with`], with what the window hears of the chat before that is read, as in the
@@ -2143,7 +2152,11 @@ mod tests {
             store.update(cx, |s, cx| s.on_event(event, cx));
         }
         cx.run_until_parked();
-        (store, transcript, cx.add_empty_window(), daemon)
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            window.set_rem_size(gpui_kit::component::Theme::global(cx).font_size)
+        });
+        (store, transcript, cx, daemon)
     }
 
     /// The chat `c1` holding `messages`, as the daemon answers it.

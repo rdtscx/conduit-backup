@@ -33,6 +33,7 @@ import 'package:test/test.dart';
 
 import 'support/core.dart';
 import 'support/scripted_openai.dart';
+import 'support/step_clock.dart';
 import 'support/window.dart';
 
 /// `turns.*` over the core's chat library, against a direct connection to a
@@ -133,11 +134,14 @@ void main() {
     events = EventBus();
     ui = UiRequestsService(events);
     prompts = ChatPromptsService(events);
+    final clock = StepClock.running();
     turns = TurnsService(
       runtime.container,
       events,
       uiRequests: ui,
       chatPrompts: prompts,
+      now: clock.now,
+      pause: clock.pause,
     );
     chats = ChatsService(runtime.container, events: events);
   });

@@ -170,6 +170,135 @@ final class RealtimePlaybackQueue {
     }
 }
 
+/// Starts a realtime call's engine again when its input changes, as when a car or a
+/// headset takes the call over, for as long as the recognizers' microphone does
+/// (`NativeSpeechCapture`). One that runs on after a change is left alone while it gives
+/// audio. Only on the main thread.
+final class RealtimeInputWatch {
+    /// An input that is moving can have no format yet.
+    private static let retryDelays: [TimeInterval] = [0.25, 0.5, 1]
+
+    /// How long an engine may give nothing after a change, each in a row longer.
+    private static let deafAfter: [TimeInterval] = [1, 2, 4, 4]
+
+    private let isRunning: () -> Bool
+    private let startAgain: () throws -> Void
+    private let onFailure: () -> Void
+    private let later: (TimeInterval, @escaping () -> Void) -> Void
+
+    /// Which change is being dealt with; what was planned for another is dropped.
+    private var change = 0
+    private var deafInARow = 0
+    private var awaitsAudio = false
+    private var stopped = false
+
+    init(
+        isRunning: @escaping () -> Bool,
+        startAgain: @escaping () throws -> Void,
+        onFailure: @escaping () -> Void,
+        later: @escaping (TimeInterval, @escaping () -> Void) -> Void = {
+            DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
+        }
+    ) {
+        self.isRunning = isRunning
+        self.startAgain = startAgain
+        self.onFailure = onFailure
+        self.later = later
+    }
+
+    func stop() {
+        stopped = true
+    }
+
+    /// The engine's input gave audio.
+    func heard() {
+        guard awaitsAudio else { return }
+        awaitsAudio = false
+        deafInARow = 0
+        change += 1
+    }
+
+    func inputChanged() {
+        guard !stopped else { return }
+        guard isRunning() else { return tryAgain() }
+        // More changes meanwhile don't begin the wait again.
+        if !awaitsAudio { awaitAudio() }
+    }
+
+    private func tryAgain(attempt: Int = 0) {
+        change += 1
+        awaitsAudio = false
+        do {
+            try startAgain()
+            awaitAudio()
+        } catch {
+            guard attempt < Self.retryDelays.count else { return fail() }
+            plan(Self.retryDelays[attempt]) { $0.tryAgain(attempt: attempt + 1) }
+        }
+    }
+
+    private func awaitAudio() {
+        change += 1
+        awaitsAudio = true
+        plan(Self.deafAfter[deafInARow]) {
+            $0.deafInARow += 1
+            guard $0.deafInARow < Self.deafAfter.count else { return $0.fail() }
+            $0.tryAgain()
+        }
+    }
+
+    private func plan(_ delay: TimeInterval, _ work: @escaping (RealtimeInputWatch) -> Void) {
+        let change = change
+        later(delay) { [weak self] in
+            guard let self, !self.stopped, change == self.change else { return }
+            work(self)
+        }
+    }
+
+    private func fail() {
+        stopped = true
+        onFailure()
+    }
+}
+
+/// The microphone's audio as 24 kHz PCM16, in whatever format each buffer comes: a new
+/// route can bring another one from one buffer to the next. Only one tap calls [samples],
+/// one buffer after another.
+final class RealtimeInputConverter {
+    private let output: AVAudioFormat
+    private var converter: AVAudioConverter?
+
+    init(to output: AVAudioFormat) {
+        self.output = output
+    }
+
+    /// Nil where [buffer] can't be converted.
+    func samples(of buffer: AVAudioPCMBuffer) -> [Int16]? {
+        guard buffer.format.sampleRate > 0 else { return nil }
+        if converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: output)
+        }
+        let ratio = output.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+        guard let converter,
+            let converted = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: capacity)
+        else { return nil }
+        var consumed = false
+        var error: NSError?
+        converter.convert(to: converted, error: &error) { _, status in
+            if consumed {
+                status.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, let channel = converted.int16ChannelData?[0] else { return nil }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(converted.frameLength)))
+    }
+}
+
 /// Captures the microphone and plays a realtime voice on one voice-processing
 /// engine at 24 kHz, so the system cancels the voice's echo from what the
 /// microphone hears. The audio session's category and mode belong to the
@@ -186,8 +315,8 @@ final class RealtimeAudioBridge: NSObject, ConduitBridge, FlutterStreamHandler {
 
     private var engine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
-    private var converter: AVAudioConverter?
     private var configurationObserver: NSObjectProtocol?
+    private var inputWatch: RealtimeInputWatch?
     private var reportTimer: Timer?
     private let playback = RealtimePlaybackQueue()
     private let captureFormat = AVAudioFormat(
@@ -323,13 +452,23 @@ final class RealtimeAudioBridge: NSObject, ConduitBridge, FlutterStreamHandler {
             object: engine,
             queue: .main
         ) { [weak self] _ in
-            self?.restartAfterConfigurationChange()
+            self?.inputWatch?.inputChanged()
         }
 
         engine.prepare()
         try engine.start()
         self.engine = engine
         sourceNode = source
+        inputWatch = RealtimeInputWatch(
+            isRunning: { [weak engine] in engine?.isRunning == true },
+            startAgain: { [weak self] in try self?.startAgain() },
+            onFailure: { [weak self] in
+                self?.send([
+                    "type": "failure",
+                    "message": "The call audio stopped after an audio route change.",
+                ])
+            }
+        )
         reportTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) {
             [weak self] _ in
             self?.sendReport()
@@ -343,6 +482,8 @@ final class RealtimeAudioBridge: NSObject, ConduitBridge, FlutterStreamHandler {
             NotificationCenter.default.removeObserver(observer)
         }
         configurationObserver = nil
+        inputWatch?.stop()
+        inputWatch = nil
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -350,7 +491,6 @@ final class RealtimeAudioBridge: NSObject, ConduitBridge, FlutterStreamHandler {
         }
         engine = nil
         sourceNode = nil
-        converter = nil
         captureEnabled = false
         pendingCapture.removeAll()
         inputEnergy = 0
@@ -358,72 +498,39 @@ final class RealtimeAudioBridge: NSObject, ConduitBridge, FlutterStreamHandler {
         playback.reset()
     }
 
-    /// Taps the microphone in its current format, converted to 24 kHz PCM16.
+    /// Taps the microphone, converted to 24 kHz PCM16.
     private func installCapture(on engine: AVAudioEngine) throws {
         let input = engine.inputNode
         input.removeTap(onBus: 0)
         let inputFormat = input.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
-            let converter = AVAudioConverter(from: inputFormat, to: captureFormat)
-        else {
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw NSError(
                 domain: "RealtimeAudio",
                 code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "The microphone is unavailable."]
             )
         }
-        self.converter = converter
-        input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) {
-            [weak self] buffer, _ in
-            self?.captured(buffer)
+        let converter = RealtimeInputConverter(to: captureFormat)
+        // No format: one that the input has left by now would be refused.
+        try input.tap(format: nil) { [weak self] buffer, _ in
+            guard let samples = converter.samples(of: buffer) else { return }
+            DispatchQueue.main.async { self?.deliver(samples) }
         }
     }
 
-    /// A route change stops the engine; it is started again on the new route,
-    /// whose microphone can have another format.
-    private func restartAfterConfigurationChange() {
-        guard let engine, !engine.isRunning else { return }
-        do {
-            try installCapture(on: engine)
-            engine.prepare()
-            try engine.start()
-        } catch {
-            send([
-                "type": "failure",
-                "message": "The call audio stopped after an audio route change.",
-            ])
-        }
-    }
-
-    /// Runs on the audio thread: converts to 24 kHz PCM16 and hands it over.
-    private func captured(_ buffer: AVAudioPCMBuffer) {
-        guard let converter else { return }
-        let ratio = Self.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
-        guard let converted = AVAudioPCMBuffer(pcmFormat: captureFormat, frameCapacity: capacity)
-        else { return }
-        var consumed = false
-        var error: NSError?
-        converter.convert(to: converted, error: &error) { _, status in
-            if consumed {
-                status.pointee = .noDataNow
-                return nil
-            }
-            consumed = true
-            status.pointee = .haveData
-            return buffer
-        }
-        guard error == nil, let channel = converted.int16ChannelData?[0] else { return }
-        let samples = Array(
-            UnsafeBufferPointer(start: channel, count: Int(converted.frameLength))
-        )
-        DispatchQueue.main.async { [weak self] in
-            self?.deliver(samples)
-        }
+    /// On the new route, whose microphone can have another format.
+    private func startAgain() throws {
+        guard let engine else { return }
+        if engine.isRunning { engine.stop() }
+        try installCapture(on: engine)
+        engine.prepare()
+        try engine.start()
     }
 
     private func deliver(_ samples: [Int16]) {
-        guard engine != nil, captureEnabled else { return }
+        guard engine != nil else { return }
+        inputWatch?.heard()
+        guard captureEnabled else { return }
         for sample in samples {
             let value = Float(sample) / 32768
             inputEnergy += value * value

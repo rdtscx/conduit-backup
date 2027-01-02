@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:conduit_core/services/performance_profiler.dart';
 
 import '../../../core/services/haptic_service.dart';
+import '../../../shared/services/navigation_service.dart';
 import '../../../shared/theme/theme_extensions.dart';
 import '../../../shared/widgets/horizontal_gesture_ownership.dart';
 import '../../../shared/widgets/drawer_slot.dart';
@@ -275,7 +276,19 @@ class ResponsiveDrawerLayoutState extends State<ResponsiveDrawerLayout>
     _lastSettledEndpoint = _settledEndpointForValue(_controller.value);
     _controller.addListener(_onControllerValueChanged);
     _controller.addStatusListener(_onControllerStatusChanged);
+    AdaptiveSnackBar.overPushedPage = _overPushedPage;
   }
+
+  /// Where a notice can be seen while the sidebar is open, or opens, over the page;
+  /// null while the page shows it, as beside a docked sidebar or on a page over both.
+  BuildContext? _overPushedPage() =>
+      mounted &&
+          !_isTablet(context) &&
+          (_pendingSettledEndpoint ?? _lastSettledEndpoint) ==
+              _DrawerSettleEndpoint.open &&
+          NavigationService.isShowing(context)
+      ? context
+      : null;
 
   @override
   void didChangeDependencies() {
@@ -283,6 +296,12 @@ class ResponsiveDrawerLayoutState extends State<ResponsiveDrawerLayout>
     final wasTablet = _cachedIsTablet;
     final isTablet = _isTablet(context);
     if (wasTablet == isTablet) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _cachedIsTablet
+          ? AdaptiveSnackBar.pageIsBack()
+          : AdaptiveSnackBar.pageIsAside();
+    });
 
     final shouldComposeTabletChrome =
         !widget.tabletDismissible || _isTabletDocked;
@@ -407,6 +426,9 @@ class ResponsiveDrawerLayoutState extends State<ResponsiveDrawerLayout>
   void _settle(_DrawerSettleEndpoint endpoint) {
     _pendingSettledEndpoint = null;
     _lastSettledEndpoint = endpoint;
+    endpoint == _DrawerSettleEndpoint.closed
+        ? AdaptiveSnackBar.pageIsBack()
+        : AdaptiveSnackBar.pageIsAside();
     if (widget.settleHaptics) unawaited(ConduitHaptics.lightImpact());
   }
 
@@ -437,6 +459,7 @@ class ResponsiveDrawerLayoutState extends State<ResponsiveDrawerLayout>
     _pendingSettledEndpoint = _lastSettledEndpoint == _DrawerSettleEndpoint.open
         ? null
         : _DrawerSettleEndpoint.open;
+    AdaptiveSnackBar.pageIsAside();
     _setComposeMobileDrawerChrome(true);
 
     try {
@@ -499,6 +522,11 @@ class ResponsiveDrawerLayoutState extends State<ResponsiveDrawerLayout>
   void _closeOwnPanel({double velocity = 0.0}) {
     releaseSidebarSearchFocus();
     if (_controller.isDismissed) {
+      // Asked to open in the middle of a drag that then ended here.
+      if (_pendingSettledEndpoint == _DrawerSettleEndpoint.open) {
+        _pendingSettledEndpoint = null;
+        AdaptiveSnackBar.pageIsBack();
+      }
       _setComposeMobileDrawerChrome(false);
       return;
     }
@@ -506,6 +534,7 @@ class ResponsiveDrawerLayoutState extends State<ResponsiveDrawerLayout>
         _lastSettledEndpoint == _DrawerSettleEndpoint.closed
         ? null
         : _DrawerSettleEndpoint.closed;
+    AdaptiveSnackBar.pageIsBack();
 
     _springTo(0.0, velocity: -velocity.abs());
   }
@@ -1015,6 +1044,9 @@ class ResponsiveDrawerLayoutState extends State<ResponsiveDrawerLayout>
 
   @override
   void dispose() {
+    if (AdaptiveSnackBar.overPushedPage == _overPushedPage) {
+      AdaptiveSnackBar.overPushedPage = null;
+    }
     _controller.removeListener(_onControllerValueChanged);
     _controller.removeStatusListener(_onControllerStatusChanged);
     _controller.dispose();

@@ -76,7 +76,7 @@ mod skills_left_out;
 mod terminal_skills;
 mod whose;
 pub use aside::RequestTicket;
-pub use draft_words::DraftWords;
+pub use draft_words::{DraftWords, wire_text};
 pub use event::ComposerEvent;
 pub use lasting::{Copies, NoCopy};
 pub use mcp_rest::McpRest;
@@ -5087,6 +5087,9 @@ impl ComposerStore {
         }
         cx.emit(ComposerEvent::DraftSwitched);
         self.looks_for_model = !opened;
+        if !opened {
+            self.ask_default_again(cx);
+        }
         // The chat's coding agents, whether it is one's (Regenerate and
         // Edit follow it) and the agent it was saved with are the new
         // chat's. Asked even while the first list is on its way: that one
@@ -5398,6 +5401,7 @@ impl ComposerStore {
         self.end_page();
         self.follow_chat(None, cx);
         self.follow_model_options(cx);
+        self.ask_default_again(cx);
     }
 
     /// [`Self::clear_message`] for a message that goes unsent: the daemon
@@ -6045,6 +6049,7 @@ mod tests {
     fn summary(id: &str, pinned: bool) -> ModelSummary {
         ModelSummary {
             from_device: false,
+            other_service: false,
             comparable: false,
             id: id.into(),
             name: id.into(),
@@ -6456,6 +6461,7 @@ mod tests {
     pub(super) fn model(id: &str, name: &str) -> ModelSummary {
         ModelSummary {
             from_device: false,
+            other_service: false,
             comparable: false,
             id: id.into(),
             name: name.into(),
@@ -6650,6 +6656,7 @@ mod tests {
         };
         let model = |id: &str, name: &str| conduit_protocol::ModelSummary {
             from_device: false,
+            other_service: false,
             comparable: false,
             id: id.into(),
             name: name.into(),

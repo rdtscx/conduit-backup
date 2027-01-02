@@ -46,18 +46,25 @@ import 'package:conduit_core/features/channels/providers/channel_app_replies.dar
 import 'package:conduit_core/features/auth/providers/unified_auth_providers.dart';
 import 'package:conduit_core/features/channels/providers/channel_changes.dart';
 import 'package:conduit_core/features/channels/providers/channel_members_providers.dart';
+import 'package:conduit_core/features/channels/providers/channel_answer_gone.dart';
 import 'package:conduit_core/features/channels/providers/channel_drafts.dart';
 import 'package:conduit_core/features/channels/providers/channel_providers.dart';
 import 'package:conduit_core/features/channels/providers/channel_sends.dart';
 import 'package:conduit_core/features/channels/utils/channel_actions.dart';
 import 'package:conduit_core/features/channels/utils/channel_reactions.dart';
 import 'package:conduit_core/features/channels/utils/channel_refusal.dart';
+import 'package:conduit_core/features/chat/composer/composer_draft_context.dart'
+    show ComposerDraftContext, channelDraftContext;
+import 'package:conduit_core/features/chat/providers/chat_providers.dart'
+    show composerAutofocusEnabledProvider;
+import 'package:conduit_core/features/chat/providers/open_edits.dart';
 import 'package:conduit_core/utils/debug_logger.dart';
 
 import '../providers/channel_socket_handler.dart';
 import '../utils/channel_attachments.dart';
 import '../utils/channel_request_owner.dart';
 import '../utils/mention_utils.dart';
+import '../utils/refused_channel_edit.dart';
 import '../widgets/channel_app_content.dart';
 import '../widgets/channel_composer.dart';
 import '../widgets/channel_sender_line.dart';
@@ -110,12 +117,15 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   double _composerHeight = 0;
   bool _isSending = false;
   bool _isLoadingMore = false;
-  String? _editingMessageId;
-  final TextEditingController _editController = TextEditingController();
+
+  /// The editors open in the channel, by message. What is typed in them is kept
+  /// ([openEditsProvider]), for one that closes with the page.
+  final _edits = <String, _OpenEditor>{};
   Timer? _typingTimer;
   ChannelMessage? _replyToMessage;
   ChannelMessage? _threadParent;
   late final ChannelSocketHandler _socketHandler;
+  late final ChannelSends _sends;
   int _channelLoadGeneration = 0;
   AsyncValue<void> _details = const AsyncLoading();
   int _threadTargetGeneration = 0;
@@ -158,8 +168,9 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
     String what,
     Object error,
     StackTrace stackTrace,
-    (ApiService, Object, String, int) operation,
-  ) {
+    (ApiService, Object, String, int) operation, {
+    RefusedChannelEdit? edit,
+  }) {
     // The error itself can hold the server's address.
     DebugLogger.error(
       what,
@@ -173,6 +184,7 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
         !_isChannelShown(channelId)) {
       return;
     }
+    if (edit != null) return edit.say(context, error);
     final l10n = AppLocalizations.of(context)!;
     AdaptiveSnackBar.show(
       context,
@@ -184,22 +196,28 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   /// How often the message to answer was chosen, or taken back.
   int _replyChoices = 0;
 
-  /// Whether a [_replyToMessage] that was kept is still there, while that is asked.
-  Future<bool>? _replyIsThere;
+  final _composerKey = GlobalKey();
 
-  void _setReplyTo(ChannelMessage message) => _chooseReply(message);
+  void _writeReplyTo(ChannelMessage message) {
+    if (!mounted || _replyToMessage?.id != message.id) return;
+    ref.read(composerAutofocusEnabledProvider.notifier).set(true);
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        final composer = _composerKey.currentContext;
+        if (composer != null) writeInMessageBox(composer);
+      })
+      ..ensureVisualUpdate();
+  }
 
   void _clearReplyTo() => _chooseReply(null);
 
   void _chooseReply(ChannelMessage? message) {
     _replyChoices += 1;
-    _replyIsThere = null;
     setState(() => _replyToMessage = message);
     unawaited(ref.read(channelDraftsProvider).answer(widget.channelId, message));
   }
 
-  /// The words kept for the channel answer the message they did. One that is gone by
-  /// now leaves them as an ordinary message.
+  /// The words kept for the channel answer the message they did.
   Future<void> _bringReply() async {
     final (channelId, choices, operation) = (
       widget.channelId,
@@ -211,16 +229,26 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
         widget.channelId == channelId &&
         _replyChoices == choices &&
         _operationGeneration == operation;
-    final drafts = ref.read(channelDraftsProvider);
-    final kept = await drafts.answered(channelId);
+    final kept = await ref.read(channelDraftsProvider).answered(channelId);
     if (kept == null || !isOurs()) return;
-    final asked = drafts.stillThere(channelId, kept);
-    _replyIsThere = asked.then((now) => now != null);
     setState(() => _replyToMessage = kept);
-    final now = await asked;
-    if (!isOurs()) return;
-    _replyIsThere = null;
-    now == null ? _clearReplyTo() : setState(() => _replyToMessage = now);
+  }
+
+  /// Whether the message to answer is gone, which its line above the box says.
+  NotifierProvider<ChannelAnswerGone, bool> _goneOf(ChannelMessage reply) =>
+      channelAnswerGoneProvider((
+        channelId: widget.channelId,
+        messageId: reply.id,
+      ));
+
+  /// What a message sent now answers, [reply] being chosen: nothing that is gone.
+  ({ChannelMessage? message, Future<bool>? isThere}) _answers(
+    ChannelMessage? reply,
+  ) {
+    if (reply == null || ref.read(_goneOf(reply))) {
+      return (message: null, isThere: null);
+    }
+    return (message: reply, isThere: ref.read(_goneOf(reply).notifier).asked);
   }
 
   void _showThreadParent(ChannelMessage message) =>
@@ -242,9 +270,7 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
     void reset() {
       _threadParent = null;
       _replyToMessage = null;
-      _replyIsThere = null;
-      _editingMessageId = null;
-      _editController.clear();
+      _closeEditors();
       _isSending = false;
       _isLoadingMore = false;
     }
@@ -265,6 +291,7 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
       final nextChannelId = widget.channelId;
       _clearTransientChannelState(previousChannelId, invalidateThread: false);
       unawaited(_bringReply());
+      unawaited(_bringEdits());
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (previousThreadParentId != null) {
@@ -292,11 +319,14 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   void initState() {
     super.initState();
     _socketHandler = ref.read(channelSocketHandlerProvider.notifier);
+    _sends = ref.read(channelSendsProvider.notifier);
+    _sends.sentAlone.add(_saySentAlone);
     _channelOwnerApi = ref.read(apiServiceProvider);
     _channelOwnerAuthSessionEpoch = ref.read(openWebUiAuthSessionEpochProvider);
     _scrollController.addListener(_onScroll);
     _loadChannel();
     unawaited(_bringReply());
+    unawaited(_bringEdits());
     if (widget.openThreadId case final parentId?) {
       unawaited(_openThreadOnArrival(parentId));
     }
@@ -315,6 +345,7 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
       if (!mounted) return;
       _clearTransientChannelState(widget.channelId, notify: true);
       unawaited(_bringReply());
+      unawaited(_bringEdits());
       ref.read(activeChannelProvider.notifier).clear();
       unawaited(_loadChannel());
     });
@@ -324,7 +355,8 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   void dispose() {
     _channelLoadGeneration += 1;
     _typingTimer?.cancel();
-    _editController.dispose();
+    _closeEditors();
+    _sends.sentAlone.remove(_saySentAlone);
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
@@ -416,10 +448,11 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   Future<bool> _sendMessage(String text) async {
     final content = text.trim();
     if (content.isEmpty || ref.read(apiServiceProvider) == null) return false;
+    final answers = _answers(_replyToMessage);
     _send(
       content: content,
-      replyTo: _replyToMessage,
-      replyToIsThere: _replyIsThere,
+      replyTo: answers.message,
+      replyToIsThere: answers.isThere,
     );
     if (_replyToMessage != null) _clearReplyTo();
     return true;
@@ -461,6 +494,16 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
         shown: () => mounted && widget.channelId == channelId,
         say: _sayWhyUnsent,
       ),
+    );
+  }
+
+  /// The message that [send] was to answer was deleted before it got there.
+  void _saySentAlone(ChannelSend send, String replyToId) {
+    if (!mounted || send.channelId != widget.channelId) return;
+    AdaptiveSnackBar.show(
+      context,
+      message: AppLocalizations.of(context)!.replySentAlone,
+      type: AdaptiveSnackBarType.info,
     );
   }
 
@@ -686,9 +729,11 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
 
       if (files.isEmpty) return;
 
+      final answers = _answers(replyTo);
       _send(
         content: '',
-        replyTo: replyTo,
+        replyTo: answers.message,
+        replyToIsThere: answers.isThere,
         parentId: parentMessageId,
         files: files,
       );
@@ -763,12 +808,16 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   }
 
   Future<void> _deleteMessage(ChannelMessage message) async {
+    if (!await _confirmsDelete(message)) return;
+    final (box, typed) = (_box, ref.read(openEditsProvider.notifier));
     final gone = await _change(
       'delete-message-failed',
       (changes) => changes.delete(widget.channelId, message.id),
     );
+    if (!gone) return;
+    typed.forget(box, message.id);
     // Its thread went with it.
-    if (gone && mounted && _threadParent?.id == message.id) {
+    if (mounted && _threadParent?.id == message.id) {
       setState(() => _threadParent = null);
     }
   }
@@ -777,44 +826,108 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   // Message editing
   // ---------------------------------------------------------------------------
 
+  ComposerDraftContext get _box =>
+      channelDraftContext(ref.read, channelId: widget.channelId);
+
   void _startEditingMessage(ChannelMessage message) {
+    if (!mounted || _edits.containsKey(message.id)) return;
     setState(() {
-      _editingMessageId = message.id;
-      _editController.text = message.content;
+      // One that nothing was typed in makes way.
+      final typed = ref.read(openEditsProvider.notifier).of(_box);
+      _edits.removeWhere((id, edit) {
+        final untouched = !typed.containsKey(id);
+        if (untouched) edit.closeSoon();
+        return untouched;
+      });
+      _openEditor(message.id, message.content);
     });
   }
 
-  void _cancelEditing() {
+  void _openEditor(String id, String words, {bool focused = false}) {
+    final box = _box;
+    final typed = ref.read(openEditsProvider.notifier);
+    _edits[id] = _OpenEditor(
+      words,
+      onTyped: (words) => typed.type(box, id, words),
+    );
+    if (focused) _focusEditor(id);
+  }
+
+  void _focusEditor(String id) {
+    final edit = _edits[id];
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (identical(_edits[id], edit)) edit?.focus.requestFocus();
+      })
+      ..ensureVisualUpdate();
+  }
+
+  void _closeEditors() {
+    for (final edit in _edits.values) {
+      edit.closeSoon();
+    }
+    _edits.clear();
+  }
+
+  void _closeEditor(String id) =>
+      setState(() => _edits.remove(id)?.closeSoon());
+
+  /// What was typed here before is in its editors again.
+  Future<void> _bringEdits() async {
+    final (channelId, operation, box) = (
+      widget.channelId,
+      _operationGeneration,
+      _box,
+    );
+    final typed = ref.read(openEditsProvider.notifier);
+    await typed.bring(box);
+    if (!mounted ||
+        widget.channelId != channelId ||
+        _operationGeneration != operation) {
+      return;
+    }
     setState(() {
-      _editingMessageId = null;
-      _editController.clear();
+      for (final MapEntry(key: id, value: edit) in typed.of(box).entries) {
+        if (!edit.saving && !_edits.containsKey(id)) {
+          _openEditor(id, edit.words);
+        }
+      }
     });
+  }
+
+  void _cancelEditing(String id) {
+    ref.read(openEditsProvider.notifier).forget(_box, id);
+    _closeEditor(id);
   }
 
   Future<void> _submitEdit(ChannelMessage message) async {
-    final newContent = _editController.text.trim();
+    final id = message.id;
+    final newContent = _edits[id]?.controller.text.trim() ?? '';
     if (newContent.isEmpty || newContent == message.content) {
-      _cancelEditing();
+      _cancelEditing(id);
       return;
     }
 
-    final generation = _operationGeneration;
-    _cancelEditing();
+    final (generation, box) = (_operationGeneration, _box);
+    final typed = ref.read(openEditsProvider.notifier)
+      ..saving(box, id, newContent);
+    _closeEditor(id);
     final taken = await _change(
       'edit-message-failed',
-      (changes) => changes.edit(widget.channelId, message.id, newContent),
+      (changes) => changes.edit(widget.channelId, id, newContent),
     );
-    // The words typed stay, unless another edit has begun since.
-    if (taken ||
-        !mounted ||
-        generation != _operationGeneration ||
-        _editingMessageId != null) {
+    if (taken) {
+      typed.taken(box, id);
       return;
     }
-    setState(() {
-      _editingMessageId = message.id;
-      _editController.text = newContent;
-    });
+    // The words typed stay, unless another edit of it has begun since.
+    typed.refused(box, id);
+    if (!mounted ||
+        generation != _operationGeneration ||
+        _edits.containsKey(id)) {
+      return;
+    }
+    setState(() => _openEditor(id, newContent, focused: _edits.isEmpty));
   }
 
   // ---------------------------------------------------------------------------
@@ -830,69 +943,6 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   // ---------------------------------------------------------------------------
   // Message actions
   // ---------------------------------------------------------------------------
-
-  List<ConduitContextMenuAction> _buildMessageActions(ChannelMessage message) {
-    final l10n = AppLocalizations.of(context)!;
-    final currentUserId = ref.read(currentUserProvider).value?.id;
-    // An app message has no user id, so it must not match a user that is
-    // still loading.
-    final isOwn = currentUserId != null && message.userId == currentUserId;
-
-    return [
-      ConduitContextMenuAction(
-        cupertinoIcon: CupertinoIcons.smiley,
-        sfSymbol: 'face.smiling',
-        materialIcon: Icons.emoji_emotions_outlined,
-        label: l10n.channelMessageReact,
-        onSelected: () async => _showEmojiPicker(message),
-      ),
-      // As the composer decides: only while posting is allowed.
-      if (channelAcceptsPostsHere(ref.read, widget.channelId) ??
-          _details.hasError)
-        ConduitContextMenuAction(
-          cupertinoIcon: CupertinoIcons.reply,
-          sfSymbol: 'arrowshape.turn.up.left',
-          materialIcon: Icons.reply_outlined,
-          label: l10n.channelMessageReply,
-          onSelected: () async => _setReplyTo(message),
-        ),
-      if (message.parentId == null)
-        ConduitContextMenuAction(
-          cupertinoIcon: CupertinoIcons.bubble_left_bubble_right,
-          sfSymbol: 'bubble.left.and.bubble.right',
-          materialIcon: Icons.forum_outlined,
-          label: message.replyCount > 0
-              ? l10n.threadWithCount(message.replyCount)
-              : l10n.thread,
-          onSelected: () async => _openThread(message),
-        ),
-      ConduitContextMenuAction(
-        cupertinoIcon: message.isPinned
-            ? CupertinoIcons.pin_slash
-            : CupertinoIcons.pin,
-        sfSymbol: message.isPinned ? 'pin.slash' : 'pin',
-        materialIcon: Icons.push_pin_outlined,
-        label: message.isPinned ? l10n.unpin : l10n.pin,
-        onSelected: () async => _togglePin(message),
-      ),
-      if (isOwn)
-        ConduitContextMenuAction(
-          cupertinoIcon: CupertinoIcons.pencil,
-          sfSymbol: 'pencil',
-          materialIcon: Icons.edit_outlined,
-          label: l10n.channelMessageEdit,
-          onSelected: () async => _startEditingMessage(message),
-        ),
-      ConduitContextMenuAction(
-        cupertinoIcon: CupertinoIcons.delete,
-        sfSymbol: 'trash',
-        materialIcon: Icons.delete_outline,
-        label: l10n.channelMessageDelete,
-        destructive: true,
-        onSelected: () async => _deleteMessage(message),
-      ),
-    ];
-  }
 
   void _showEmojiPicker(ChannelMessage message) async {
     final api = ref.read(apiServiceProvider);
@@ -993,14 +1043,22 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
     try {
       await ref
           .read(channelsListProvider.notifier)
-          .edit(channel, name: result.name, description: result.description);
+          .edit(
+            channel,
+            name: result.name,
+            description: result.description,
+            isPrivate: result.isPrivate,
+          );
     } catch (e, s) {
-      _sayRefused('edit-channel-failed', e, s, (
-        api,
-        authSessionEpoch,
-        channelId,
-        operationGeneration,
-      ));
+      _sayRefused(
+        'edit-channel-failed',
+        e,
+        s,
+        (api, authSessionEpoch, channelId, operationGeneration),
+        edit: mounted
+            ? RefusedChannelEdit(context, channel, includePrivacyToggle: false)
+            : null,
+      );
     }
   }
 
@@ -1038,7 +1096,11 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
       }
       AdaptiveSnackBar.show(
         context,
-        message: l10n.errorMessage,
+        message: l10n.namedActionFailed(
+          muted
+              ? l10n.channelNotifyMentionsOnly
+              : l10n.channelNotifyAllMessages,
+        ),
         type: AdaptiveSnackBarType.error,
       );
     }
@@ -1540,10 +1602,15 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
   }) {
     if (messages.isEmpty) {
       return Center(
-        child: Text(
-          l10n?.channelNoMessages ?? 'No messages yet. Start the conversation!',
-          style: AppTypography.bodyMediumStyle.copyWith(
-            color: theme.textSecondary,
+        child: Padding(
+          padding: const EdgeInsets.all(Spacing.lg),
+          child: Text(
+            l10n?.channelNoMessages ??
+                'No messages yet. Start the conversation!',
+            textAlign: TextAlign.center,
+            style: AppTypography.bodyMediumStyle.copyWith(
+              color: theme.textSecondary,
+            ),
           ),
         ),
       );
@@ -1621,10 +1688,9 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
               avatarUrl: avatarUrl,
               showProfile: showProfile,
               currentUserId: currentUserId,
-              isEditing: _editingMessageId == message.id,
-              editController: _editController,
+              edit: _edits[message.id],
               onSubmitEdit: () => _submitEdit(message),
-              onCancelEdit: _cancelEditing,
+              onCancelEdit: () => _cancelEditing(message.id),
               send: send,
               onRetry: () => _sendAgain(send!),
               contextMenuActions: send == null
@@ -1632,10 +1698,9 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
                   : unsentMessageActions(
                       l10n!,
                       failed: send.failed,
-                      text: send.message.content,
+                      text: stripMentions(send.message.content),
                       onRetry: () => _sendAgain(send),
-                      onDrop: () =>
-                          ref.read(channelSendsProvider.notifier).drop(send.id),
+                      onDrop: () => dropChannelSend(context, ref, send),
                     ),
               onReactionTap: (emoji) => _toggleReaction(message, emoji),
               onThreadTap: message.parentId == null && send == null
@@ -1713,12 +1778,17 @@ class _ChannelPageState extends ConsumerState<ChannelPage>
             children: [
               const ChannelTypingLine(),
               ChannelComposer(
+                key: _composerKey,
                 channelId: widget.channelId,
                 onSendMessage: _sendMessage,
                 placeholder: l10n.channelInputPlaceholder,
                 overflowButtonBuilder: _buildAttachmentButton,
                 lookupFailed: _details.hasError,
                 replyTo: _replyToMessage,
+                replyIsGone: switch (_replyToMessage) {
+                  final reply? => ref.watch(_goneOf(reply)),
+                  null => false,
+                },
                 onClearReply: _clearReplyTo,
               ),
             ],

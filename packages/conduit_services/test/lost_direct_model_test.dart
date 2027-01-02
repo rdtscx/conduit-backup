@@ -523,6 +523,8 @@ void main() {
         appDatabaseProvider.overrideWithValue(db),
         openWebUiAccountAvailableProvider.overrideWithValue(true),
         hermesConfigProvider.overrideWith(_TwoAgents.new),
+        // Its keys were read: a message box waits for them.
+        hermesSecretsLoadingProvider.overrideWithBuild((_, _) => false),
         modelsProvider.overrideWith(() => _Listed([own, agent])),
         directModelDiscoveryProvider.overrideWith(() => _Discovery()),
         defaultModelProvider.overrideWith((ref) async => own),

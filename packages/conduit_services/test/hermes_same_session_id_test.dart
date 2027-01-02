@@ -24,6 +24,7 @@ import 'package:test/test.dart';
 
 import 'support/core.dart';
 import 'support/fake_hermes_gateway.dart';
+import 'support/step_clock.dart';
 import 'support/window.dart';
 import 'support/window_client.dart';
 
@@ -160,11 +161,14 @@ final class _Bench {
     final broker = UiRequestsService(events);
     runtime.window.uiRequests.attach(broker);
     final hermes = HermesService(container, events: events);
+    final clock = StepClock.running();
     final turns = TurnsService(
       container,
       events,
       uiRequests: broker,
       hermes: hermes,
+      now: clock.now,
+      pause: clock.pause,
     );
     addTearDown(turns.dispose);
     final admin = HermesAdminService(container, hermes: hermes);

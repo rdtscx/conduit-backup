@@ -473,8 +473,6 @@ enum class PlatformNativeChatTemporaryAction(val raw: Int) {
 }
 
 /**
- * What the native chat page shows of the app's open chat: what Flutter's
- * top bar works out, and how the page looks.
  * What Flutter's composer knows of the draft it names
  * ([PlatformNativeChatPageState.draftChatId]).
  */
@@ -4561,7 +4559,11 @@ data class PlatformNativeChatTrayItem (
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * What the native chat page shows of the app's open chat, and how it looks.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 data class PlatformNativeChatPageState (
   /**
    * The app's open chat, as the protocol's `chats.list` names it; null on
@@ -6978,7 +6980,9 @@ interface NativeDropdownHostApi {
   fun show(request: PlatformDropdownRequest, callback: (Result<String?>) -> Unit)
   /** Prepares native menu presentation and reports availability. */
   fun initializeContextMenu(): Boolean
-  fun showContextMenu(requestId: Long, request: PlatformDropdownRequest, previewPng: ByteArray, callback: (Result<String?>) -> Unit)
+  fun showContextMenu(id: Long, menu: PlatformDropdownRequest, png: ByteArray, callback: (Result<String?>) -> Unit)
+  /** Answers as that menu starts to close, or with [gone] once it is gone. */
+  fun contextMenuCloses(id: Long, gone: Boolean, callback: (Result<Unit>) -> Unit)
   fun cancelContextMenu(requestId: Long)
 
   companion object {
@@ -7030,16 +7034,36 @@ interface NativeDropdownHostApi {
         if (api != null) {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
-            val requestIdArg = args[0] as Long
-            val requestArg = args[1] as PlatformDropdownRequest
-            val previewPngArg = args[2] as ByteArray
-            api.showContextMenu(requestIdArg, requestArg, previewPngArg) { result: Result<String?> ->
+            val idArg = args[0] as Long
+            val menuArg = args[1] as PlatformDropdownRequest
+            val pngArg = args[2] as ByteArray
+            api.showContextMenu(idArg, menuArg, pngArg) { result: Result<String?> ->
               val error = result.exceptionOrNull()
               if (error != null) {
                 reply.reply(ConduitPlatformApisPigeonUtils.wrapError(error))
               } else {
                 val data = result.getOrNull()
                 reply.reply(ConduitPlatformApisPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.conduit.NativeDropdownHostApi.contextMenuCloses$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val idArg = args[0] as Long
+            val goneArg = args[1] as Boolean
+            api.contextMenuCloses(idArg, goneArg) { result: Result<Unit> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(ConduitPlatformApisPigeonUtils.wrapError(error))
+              } else {
+                reply.reply(ConduitPlatformApisPigeonUtils.wrapResult(null))
               }
             }
           }
@@ -8237,6 +8261,23 @@ class NativeSheetFlutterApi(private val binaryMessenger: BinaryMessenger, privat
     val channelName = "dev.flutter.pigeon.conduit.NativeSheetFlutterApi.onControlChanged$separatedMessageChannelSuffix"
     val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
     channel.send(listOf(eventArg)) {
+      if (it is List<*>) {
+        if (it.size > 1) {
+          callback(Result.failure(FlutterError(it[0] as String, it[1] as? String, it[2])))
+        } else {
+          callback(Result.success(Unit))
+        }
+      } else {
+        callback(Result.failure(ConduitPlatformApisPigeonUtils.createConnectionError(channelName)))
+      }
+    }
+  }
+  fun onQuestionShown(idArg: String, callback: (Result<Unit>) -> Unit)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    val channelName = "dev.flutter.pigeon.conduit.NativeSheetFlutterApi.onQuestionShown$separatedMessageChannelSuffix"
+    val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+    channel.send(listOf(idArg)) {
       if (it is List<*>) {
         if (it.size > 1) {
           callback(Result.failure(FlutterError(it[0] as String, it[1] as? String, it[2])))

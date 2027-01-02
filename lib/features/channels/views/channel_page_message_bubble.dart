@@ -1,5 +1,129 @@
 part of 'channel_page.dart';
 
+/// An editor of a message, for as long as it is open.
+final class _OpenEditor {
+  _OpenEditor(this._known, {required this.onTyped})
+    : controller = TextEditingController.fromValue(
+        TextEditingValue(
+          text: _known,
+          selection: TextSelection.collapsed(offset: _known.length),
+        ),
+      ) {
+    controller.addListener(() {
+      if (controller.text == _known) return;
+      _known = controller.text;
+      onTyped(_known);
+    });
+  }
+
+  final TextEditingController controller;
+  final focus = FocusNode();
+  final ValueChanged<String> onTyped;
+  String _known;
+
+  /// Once its field is off the screen.
+  void closeSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    controller.dispose();
+    focus.dispose();
+  });
+}
+
+extension _ChannelMessageActions on _ChannelPageState {
+  List<ConduitContextMenuAction> _buildMessageActions(ChannelMessage message) {
+    final l10n = AppLocalizations.of(context)!;
+    final me = ref.read(currentUserProvider).value;
+    final channel = ref.read(activeChannelProvider);
+    final may = channelMessageActions(
+      message,
+      channel: channel?.id == widget.channelId ? channel : null,
+      userId: me?.id,
+      admin: me?.role == 'admin',
+    );
+
+    return [
+      ConduitContextMenuAction(
+        cupertinoIcon: CupertinoIcons.smiley,
+        sfSymbol: 'face.smiling',
+        materialIcon: Icons.emoji_emotions_outlined,
+        label: l10n.channelMessageReact,
+        onSelected: () async => _showEmojiPicker(message),
+      ),
+      // As the composer decides: only while posting is allowed.
+      if (channelAcceptsPostsHere(ref.read, widget.channelId) ??
+          _details.hasError)
+        ConduitContextMenuAction(
+          cupertinoIcon: CupertinoIcons.reply,
+          sfSymbol: 'arrowshape.turn.up.left',
+          materialIcon: Icons.reply_outlined,
+          label: l10n.channelMessageReply,
+          takeKeyboard: () => _writeReplyTo(message),
+          onSelected: () async {
+            if (mounted) _chooseReply(message);
+          },
+        ),
+      if (message.parentId == null)
+        ConduitContextMenuAction(
+          cupertinoIcon: CupertinoIcons.bubble_left_bubble_right,
+          sfSymbol: 'bubble.left.and.bubble.right',
+          materialIcon: Icons.forum_outlined,
+          label: message.replyCount > 0
+              ? l10n.threadWithCount(message.replyCount)
+              : l10n.thread,
+          onSelected: () async => _openThread(message),
+        ),
+      ConduitContextMenuAction(
+        cupertinoIcon: message.isPinned
+            ? CupertinoIcons.pin_slash
+            : CupertinoIcons.pin,
+        sfSymbol: message.isPinned ? 'pin.slash' : 'pin',
+        materialIcon: Icons.push_pin_outlined,
+        label: message.isPinned ? l10n.unpin : l10n.pin,
+        onSelected: () async => _togglePin(message),
+      ),
+      if (may.edit)
+        ConduitContextMenuAction(
+          cupertinoIcon: CupertinoIcons.pencil,
+          sfSymbol: 'pencil',
+          materialIcon: Icons.edit_outlined,
+          label: l10n.channelMessageEdit,
+          takeKeyboard: () => _focusEditor(message.id),
+          inPlace: true,
+          onSelected: () async => _startEditingMessage(message),
+        ),
+      if (may.delete)
+        ConduitContextMenuAction(
+          cupertinoIcon: CupertinoIcons.delete,
+          sfSymbol: 'trash',
+          materialIcon: Icons.delete_outline,
+          label: l10n.channelMessageDelete,
+          destructive: true,
+          onSelected: () async => _deleteMessage(message),
+        ),
+    ];
+  }
+
+  /// Asks before [message] goes, for everybody and for good. A yes counts only for the
+  /// channel and the session it was asked in.
+  Future<bool> _confirmsDelete(ChannelMessage message) async {
+    final api = ref.read(apiServiceProvider);
+    if (api == null) return false;
+    final session = ref.read(openWebUiAuthSessionEpochProvider);
+    final (channelId, operation) = (widget.channelId, _operationGeneration);
+    final l10n = AppLocalizations.of(context)!;
+    final confirmed = await ThemedDialogs.confirm(
+      context,
+      title: l10n.channelMessageDeleteTitle,
+      message: message.replyCount > 0
+          ? l10n.channelMessageDeleteConfirmThread
+          : l10n.channelMessageDeleteConfirm,
+      confirmText: l10n.channelMessageDelete,
+      isDestructive: true,
+    );
+    return confirmed &&
+        _ownsChannelOperation(api, session, channelId, operation);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Message bubble
 // ---------------------------------------------------------------------------
@@ -16,8 +140,7 @@ class _MessageBubble extends StatelessWidget {
     this.avatarUrl,
     this.showProfile = true,
     required this.currentUserId,
-    required this.isEditing,
-    this.editController,
+    this.edit,
     this.onSubmitEdit,
     this.onCancelEdit,
     required this.contextMenuActions,
@@ -40,8 +163,9 @@ class _MessageBubble extends StatelessWidget {
   /// ([channelPostHasHeading]).
   final bool showProfile;
   final String? currentUserId;
-  final bool isEditing;
-  final TextEditingController? editController;
+
+  /// The message's editor, while it is open.
+  final _OpenEditor? edit;
   final VoidCallback? onSubmitEdit;
   final VoidCallback? onCancelEdit;
   final List<ConduitContextMenuAction> contextMenuActions;
@@ -154,13 +278,13 @@ class _MessageBubble extends StatelessWidget {
                         ],
                       ),
                     ),
-                  if (isEditing)
+                  if (edit case final edit?)
                     Row(
                       children: [
                         Expanded(
                           child: TextField(
-                            controller: editController,
-                            autofocus: true,
+                            controller: edit.controller,
+                            focusNode: edit.focus,
                             style: AppTypography.chatMessageStyle.copyWith(
                               color: theme.textPrimary,
                             ),

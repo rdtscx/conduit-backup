@@ -274,13 +274,11 @@ final class GptLiveCallEngine implements RealtimeCallEngine {
         final reason = event['reason'];
         if (!_ended) {
           unawaited(
-            reason == 'close_requested' || reason == 'remote_hangup'
-                ? end()
-                : _fail(
-                    reason == 'expired'
-                        ? 'The call reached its time limit. Start a new call.'
-                        : 'The voice call ended.',
-                  ),
+            _fail(
+              reason == 'expired'
+                  ? 'The call reached its time limit. Start a new call.'
+                  : 'The voice call ended.',
+            ),
           );
         }
       case 'error':
@@ -522,6 +520,9 @@ final class GptLiveCallEngine implements RealtimeCallEngine {
   void _onTurnChanged(_Delegation delegation) {
     final turn = delegation.turn;
     if (turn == null || delegation.settled) return;
+    if (turn.state == DelegatedTurnState.working) {
+      delegation.askedForApproval = false;
+    }
     switch (turn.state) {
       case DelegatedTurnState.approval:
         if (!delegation.askedForApproval) {

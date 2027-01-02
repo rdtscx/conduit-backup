@@ -133,6 +133,7 @@
   "@errorMessage": {
     "description": "Generic error message for unexpected failures."
   },
+  "namedActionFailed": "「{action}」はうまくいきませんでした。もう一度お試しください。",
   "closeButtonSemantic": "閉じる",
   "@closeButtonSemantic": {
     "description": "Accessible label for a generic Close button."
@@ -3278,6 +3279,10 @@
   "@channelMessageDelete": {
     "description": "Context menu option to delete own message"
   },
+  "channelMessageDeleteTitle": "このメッセージを削除しますか？",
+  "channelMessageDeleteConfirm": "チャンネルの全員から削除されます。",
+  "channelMessageDeleteConfirmThread": "チャンネルの全員から削除され、スレッドも削除されます。",
+  "channelMessageDeleted": "メッセージを削除しました",
   "channelLoadError": "チャンネルの読み込みに失敗しました",
   "@channelLoadError": {
     "description": "Error message when channels fail to load"
@@ -3470,6 +3475,7 @@
       }
     }
   },
+  "wordsNotSaved": "「{title}」は保存されませんでした。入力した内容は残っています。",
   "modelSystemPromptEditorDescription": "Open WebUI モデルの params.system に保存されます。",
   "@modelSystemPromptEditorDescription": {
     "description": "Description for editable model system prompts."
@@ -3959,6 +3965,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "返信先のメッセージは削除されました",
+  "replySentAlone": "返信先のメッセージが削除されたため、通常のメッセージとして送信しました",
   "replyingToUser": "{name} に返信中",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -4134,10 +4142,6 @@
   "slidingSidebarDescription": "ノート、ターミナル、チャンネルをタブではなくチャット一覧の上に表示し、スマートフォンではチャットの一部が見えたままになります。",
   "settingsPrivacy": "プライバシー",
   "settingsData": "データと接続",
-  "settingsAccessibility": "アクセシビリティ",
-  "settingsReduceMotion": "視差効果を減らす",
-  "settingsAnimationSpeed": "アニメーション速度",
-  "settingsHighContrast": "コントラストを上げる",
   "settingsTransportSignIn": "接続モードを変更するには、Open WebUI にサインインしてください。",
   "settingsAppearance": "外観",
   "settingsAppearanceSubtitle": "テーマ、カラーパレット、言語",
@@ -5522,6 +5526,8 @@
   "hermesApprovalAlwaysSiteNote": "「常に許可」を選ぶと、このサイトがプロファイルの許可済みサイトに追加されます。Hermes はどのチャットでも再び確認しません。",
   "hermesApprovalAccessReadOnly": "読み取りのみ",
   "hermesApprovalAccessReadWrite": "読み取りと書き込み",
+  "hermesApprovalRestNotShown": "残りの約 {count} 文字はここに表示されていません。",
+  "hermesApprovalPartHidden": "パスワードやキーを含む可能性があるため、一部を非表示にしています。",
   "hermesClarificationTitle": "Hermes が確認を求めています",
   "hermesSudoTitle": "Hermes が sudo アクセスを必要としています",
   "hermesSecretTitle": "Hermes がシークレットを必要としています",
@@ -5565,6 +5571,7 @@
   "voiceCallHoldRelease": "離すと送信",
   "voiceHoldRelease": "離すと終了",
   "voiceHoldBeside": "離すと破棄",
+  "voiceCallChatWaits": "チャットを確認してください。承認または回答が必要なものがあります。お待ちしています。",
   "voiceCallNoticeNothingHeard": "言葉が聞き取れなかったため、何も送信されませんでした。",
   "voiceCallNoticeHoldTooLong": "これ以上長くは押し続けられません。",
   "voiceBargeIn": "割り込み",
@@ -5679,6 +5686,7 @@
   ,"directMcpContentRequestFailed": "この MCP コンテンツを読み込めませんでした。もう一度お試しください。"
   ,"directMcpContentUnsupported": "この項目はバイナリか、サポートされていません。テキストのプロンプトまたはリソースを選択してください。"
   ,"directMcpContentChanged": "この項目はサーバー上で変更されました。更新してから、もう一度選択してください。"
+  ,"directMcpContentPromptRenewed": "このプロンプトはサーバー上で変更されました。内容を確認して続けてください。"
   ,"directMcpContentTooLarge": "このコンテンツは大きすぎるため挿入できません。"
   ,"directMcpContentComposerTooLarge": "下書きとこのコンテンツの合計が、メッセージの上限 256 KiB を超えています。下書きまたはコンテンツを短くして、もう一度お試しください。"
   ,"directMcpContentLoading": "MCP コンテンツを読み込んでいます…"

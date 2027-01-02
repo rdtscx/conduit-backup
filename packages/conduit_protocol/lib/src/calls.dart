@@ -53,6 +53,10 @@ enum CallNotice {
 
   /// It was held as long as it can be: what was said by then went.
   holdTooLong,
+
+  /// What was said over an answer didn't go out, and waits unsent in the
+  /// call's chat.
+  wordsWait,
 }
 
 /// What the end of a press on the microphone, by its button or its key, means:
@@ -144,6 +148,11 @@ abstract class CallState with _$CallState {
 
     /// The request [canStopWork] is about ([CallStopWork.request]).
     int? workRequest,
+
+    /// Whether the answer waits for an approval or an answer, which the
+    /// person gives in the chat. The state line says so in place of [phase],
+    /// and opens the chat.
+    @Default(false) bool waitsInChat,
 
     /// The meter, 0 to 1: the microphone while listening, the voice while
     /// it speaks (realtime).

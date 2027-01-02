@@ -13,11 +13,14 @@ import 'package:conduit_core/sync/sync_engine.dart' show syncEngineProvider;
 import 'package:conduit_protocol/conduit_protocol.dart';
 import 'package:conduit_services/conduit_services.dart';
 import 'package:conduit_services/src/queued_completions_service.dart';
+import 'package:drift/drift.dart' show QueryExecutor, QueryInterceptor;
 import 'package:test/test.dart';
 
+import 'support/connected.dart';
 import 'support/core.dart';
 import 'support/fake_owui_auth_server.dart';
 import 'support/step_clock.dart';
+import 'support/until.dart';
 import 'support/window.dart';
 
 /// A message Open WebUI holds until a reply running in its chat ends never
@@ -31,13 +34,16 @@ void main() {
   late TurnsService turns;
   late QueuedCompletionsService queued;
   late StepClock clock;
+  late _HeldReads reads;
 
   setUp(() async {
+    reads = _HeldReads();
     final temporary = Directory.systemTemp.createTempSync('turns-held');
     addTearDown(() => temporary.deleteSync(recursive: true));
     runtime = await startTestCore(
       temporary,
       outboxDrainGate: drainsInTurn(() => runtime),
+      interceptDatabase: (_) => reads,
     );
     addTearDown(runtime.dispose);
     owui =
@@ -84,6 +90,7 @@ void main() {
     );
     addTearDown(watch.close);
     await bound.future;
+    await runtime.container.connected();
     clock = StepClock();
     queued = QueuedCompletionsService(runtime.container, events);
     addTearDown(queued.dispose);
@@ -102,20 +109,8 @@ void main() {
 
   /// Completes once [ok] holds: checked now, and after each event the
   /// daemon sends, with the clock moving meanwhile.
-  Future<void> until(bool Function() ok) {
-    if (ok()) return Future<void>.value();
-    final done = Completer<void>();
-    late final void Function() untap;
-    untap = events.tap((_, _, _) => scheduleMicrotask(() {
-      // Not in the tap itself: the window gets the event after it.
-      if (done.isCompleted || !ok()) return;
-      // The check can publish an event itself, whose tap completed [done].
-      if (done.isCompleted) return;
-      done.complete();
-      untap();
-    }));
-    return clock.during(done.future);
-  }
+  Future<void> until(bool Function() ok) =>
+      clock.during(untilPublished(events, ok));
 
   const chatId = 'chat-tea-caddy';
   late List<EventEnvelope> window;
@@ -389,22 +384,34 @@ void main() {
     final ends = askedElsewhere();
     await until(() => heard(ConduitEvents.turnStarted).isNotEmpty);
 
-    final held = owui.chats.holdChatReads = Completer<void>();
-    owui.chats.chatReadAsked = Completer<void>();
+    await clock.during(
+      runtime.container.read(syncEngineProvider.notifier).pullChatNow(chatId),
+    );
     runtime.container.invalidate(loadConversationProvider(chatId));
+    final held = reads.holdNext(chatId);
+    addTearDown(() {
+      if (!held.goOn.isCompleted) held.goOn.complete();
+    });
     final read = chats.get(chatId);
-    await clock.during(owui.chats.chatReadAsked.future);
+    await clock.during(held.asked.future);
     // The server still makes a title under the answer's task, and is slow to say so.
     final tasks = owui.chats.holdTaskLists = Completer<void>();
     ends.complete();
     await pumpEventQueue();
     owui.chats.say(chatId, answerId(), {'content': 'Eggs, flour.', 'done': true});
     await until(() => heard(ConduitEvents.turnCompleted).isNotEmpty);
+    // The windows hear of the end a moment before this device has stored it.
+    await clock.during(
+      runtime.container
+          .read(appDatabaseProvider)!
+          .messagesDao
+          .watchForChat(chatId)
+          .firstWhere((rows) => rows.any((row) => row.content == 'Eggs, flour.')),
+    );
+    held.goOn.complete();
     final answer = (await clock.during(read))!.messages.last;
     expect((answer.content, answer.streaming), ('Eggs, flour.', false));
-    for (final it in [held, tasks]) {
-      it.complete();
-    }
+    tasks.complete();
   });
 
   // The copy names who asked. A Conduit that asks stores its answer as running.
@@ -476,6 +483,8 @@ void main() {
       ..chatReadAsked = Completer<void>()
       ..holdChatReads = read;
     final ends = askedElsewhere();
+    // As above: a sync can read the chat before the news is here.
+    await answering();
     await clock.during(owui.chats.chatReadAsked.future);
     owui.chats.holdChatReads = null;
     final queued = turns.queueAddStored(
@@ -506,6 +515,8 @@ void main() {
       final ends = owui.chats.runElsewhere(chatId);
       if (!runs) stored()['done'] = true;
       owui.chats.chatActive(chatId, active: true);
+      // As above: a sync can read the chat before the news is here.
+      await answering();
       await clock.during(owui.chats.chatReadAsked.future);
       owui.chats.holdChatReads = null;
 
@@ -917,3 +928,34 @@ void main() {
 }
 
 enum _Before { shown, nothing, answered }
+
+/// The device's store, where one open of a chat waits with what it has read.
+final class _HeldReads extends QueryInterceptor {
+  ({String chatId, Completer<void> asked, Completer<void> goOn})? _next;
+
+  ({String chatId, Completer<void> asked, Completer<void> goOn}) holdNext(
+    String chatId,
+  ) => _next = (
+    chatId: chatId,
+    asked: Completer<void>(),
+    goOn: Completer<void>(),
+  );
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final rows = await executor.runSelect(statement, args);
+    if (_next case final held?
+        // An open alone asks how long the chat is, once it has its messages. A sync
+        // that waited here would keep the chat's lock, and no answer be stored.
+        when statement.contains('SUM(LENGTH(') && args.contains(held.chatId)) {
+      _next = null;
+      held.asked.complete();
+      await held.goOn.future;
+    }
+    return rows;
+  }
+}

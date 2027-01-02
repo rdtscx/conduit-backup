@@ -681,14 +681,21 @@ class SheetCloseButton extends StatelessWidget {
   }
 }
 
-/// A sheet's title, on one line. Large text makes it two, and smaller where they
+/// A sheet's title, on up to [lines]. Large text makes it two, and smaller where they
 /// don't hold it, as iOS does with the titles of its bars, rather than cut it.
 class SheetTitle extends StatelessWidget {
-  const SheetTitle(this.title, {super.key, this.style, this.textAlign});
+  const SheetTitle(
+    this.title, {
+    super.key,
+    this.style,
+    this.textAlign,
+    this.lines = 1,
+  });
 
   final String title;
   final TextStyle? style;
   final TextAlign? textAlign;
+  final int lines;
 
   @override
   Widget build(BuildContext context) {
@@ -697,7 +704,7 @@ class SheetTitle extends StatelessWidget {
       title,
       style: style,
       textAlign: textAlign,
-      maxLines: large ? 2 : 1,
+      maxLines: large ? 2 : lines,
       overflow: TextOverflow.ellipsis,
     );
     return Semantics(

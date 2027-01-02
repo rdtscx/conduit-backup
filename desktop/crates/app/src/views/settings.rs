@@ -45,6 +45,7 @@ pub mod hermes_agent;
 pub mod hermes_fallbacks;
 pub mod hermes_model;
 pub mod hermes_tasks;
+mod in_view;
 pub mod interface;
 pub mod librechat_memories;
 pub mod librechat_server;
@@ -99,11 +100,13 @@ use crate::prefs::{
 use crate::shell::sheet::{SheetSpec, present_sheet};
 use crate::stores::Stores;
 use crate::stores::connection::ConnectionStore;
+use crate::stores::prompts::AnotherPerson;
 use crate::stores::settings::{RecordMessage, SettingsStore};
 use crate::stores::shell::{HotkeyState, LoginState};
+use crate::stores::unsaved::Typist;
 use crate::views::accounts::{
     accounts_sections, kept_only_here, leaving_all_sheet, remove_account, sign_out_message,
-    sign_outs,
+    sign_outs, signed_out_of_all,
 };
 use crate::views::add_account::{self, AddAccountSheet};
 use crate::views::direct::pane::DirectPane;
@@ -646,7 +649,7 @@ pub struct SettingsView {
     pub about_info: Option<conduit_protocol::AboutInfo>,
     /// The account the panes above were made for: another one starts them
     /// over, so nothing of the last account's is shown or saved to it.
-    account: Option<String>,
+    typist: Typist,
     /// About's last fetch failed: asked again when About shows next.
     about_failed: bool,
     /// Bumped per account: an About answer for the last one is dropped.
@@ -662,10 +665,6 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// The sidebar's search field: what it holds filters the categories.
     pub search: Entity<InputState>,
-    /// The key being dispatched is Esc itself (set before its bindings
-    /// run): only then is Stop Generating, which the app binds Esc to, the
-    /// window's Esc; from the Chat menu or a rebound shortcut it isn't.
-    esc_key: Rc<std::cell::Cell<bool>>,
     /// About's developer details (core, protocol, folders) are shown.
     /// Add Account's sheet, while it is down.
     pub add_sheet: Option<AddSheet>,
@@ -690,12 +689,20 @@ impl SettingsView {
             // The account in charge of the chats: an Open WebUI account, or
             // a LibreChat one while the Open WebUI account stays parked.
             cx.observe(&stores.accounts, |this: &mut Self, accounts, cx| {
-                if accounts.read(cx).is_another(&this.account) {
-                    this.account = accounts.read(cx).scope_key();
+                let now = Typist::now(accounts.read(cx), cx);
+                if this.typist.is_another(&now) {
                     this.forget_account(cx);
                 }
+                this.typist = now;
                 cx.notify()
             }),
+            cx.subscribe(
+                &stores.profile,
+                |this: &mut Self, _, _: &AnotherPerson, cx| {
+                    this.forget_account(cx);
+                    cx.notify()
+                },
+            ),
             cx.observe(&stores.session, |_, _, cx| cx.notify()),
             cx.observe(&stores.app_settings, |_, _, cx| cx.notify()),
             cx.observe(&stores.interface, |_, _, cx| cx.notify()),
@@ -727,27 +734,14 @@ impl SettingsView {
                 .hermes_admin
                 .update(cx, |a, cx| a.refresh_connections(cx));
         }
-        let account = stores.accounts.read(cx).scope_key();
+        in_view::told(&stores, tab, cx);
+        let typist = Typist::now(stores.accounts.read(cx), cx);
         // The system's answers may have changed since (System Settings).
         crate::desktop::refresh_statuses(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(cx.l10n().desktop_search()));
-        // As the sidebar's search does: an interceptor runs before every
-        // binding, so it can tell Esc from Stop Generating's other ways in.
-        let esc_key = Rc::new(std::cell::Cell::new(false));
-        subscriptions.push(cx.intercept_keystrokes({
-            let esc_key = esc_key.clone();
-            move |ev, _, cx| {
-                if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
-                    esc_key.set(true);
-                    // Until this key's dispatch is over.
-                    let esc_key = esc_key.clone();
-                    cx.defer(move |_| esc_key.set(false));
-                }
-            }
-        }));
         subscriptions.push(cx.subscribe_in(
             &search,
             window,
@@ -773,7 +767,7 @@ impl SettingsView {
             personal_connections: None,
             tailscale: None,
             about_info: None,
-            account,
+            typist,
             about_failed: false,
             about_round: 0,
             tab,
@@ -782,7 +776,6 @@ impl SettingsView {
             scroll: Default::default(),
             focus,
             search,
-            esc_key,
             add_sheet: None,
             _add_sheet: None,
             #[cfg(target_os = "macos")]
@@ -791,7 +784,7 @@ impl SettingsView {
         }
     }
 
-    /// Another account is active: the panes holding the last one's profile,
+    /// Another account is active, or another person's: the panes holding the last one's profile,
     /// prompt, memories, chats, voices and data counts start over, and
     /// About asks its server again.
     fn forget_account(&mut self, cx: &mut Context<Self>) {
@@ -892,7 +885,8 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn go_to(&mut self, tab: Tab) {
+    fn go_to(&mut self, tab: Tab, cx: &mut App) {
+        in_view::told(&self.stores, tab, cx);
         if tab != self.tab {
             self.scroll.open(self.tab, tab);
             self.tab = tab;
@@ -928,7 +922,7 @@ impl SettingsView {
             } else {
                 0
             };
-            self.go_to(tab);
+            self.go_to(tab, cx);
             self.switched = Some(cx.background_executor().now());
             // The account's Interface settings, as the web or the phone
             // may have changed them since: read each time a pane showing
@@ -1096,7 +1090,7 @@ impl SettingsView {
 
     /// A saved Open WebUI server's sheet: its accounts and addresses.
     pub fn open_server(&mut self, server_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_to(Tab::Accounts);
+        self.go_to(Tab::Accounts, cx);
         cx.notify();
         // A LibreChat server is known by an account on it.
         if self.stores.accounts.read(cx).is_libre_chat(server_id) {
@@ -1126,7 +1120,7 @@ impl SettingsView {
             .clone()
     }
 
-    fn personalization_pane(
+    pub(crate) fn personalization_pane(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2502,7 +2496,7 @@ impl SettingsView {
                     let l10n = cx.l10n().clone();
                     let spec = SheetSpec::new(
                         l10n.desktop_sign_out_all_title(),
-                        sign_out_message(&found, sign_out_all_message(&l10n), &l10n),
+                        sign_out_message(&found, None, sign_out_all_message(&l10n), cx),
                         l10n.accounts_sign_out_all(),
                         l10n.cancel(),
                     )
@@ -2540,9 +2534,7 @@ impl SettingsView {
                         }
                         Ok(r) => {
                             let left = r.accounts;
-                            let _ = cx.update(|_, cx| {
-                                accounts.update(cx, |a, cx| a.signed_out_of_all(left, cx))
-                            });
+                            let _ = cx.update(|_, cx| signed_out_of_all(&accounts, left, cx));
                             break;
                         }
                         Err(e) => {
@@ -3065,7 +3057,7 @@ impl Render for SettingsView {
         // A pane that went away (signed out, Advanced turned off) gives the
         // window back to General.
         if !visible.contains(&self.tab) {
-            self.go_to(Tab::FIRST);
+            self.go_to(Tab::FIRST, cx);
         }
         let query = self.search.read(cx).value().to_string();
         let searching = !query.trim().is_empty();
@@ -3244,23 +3236,16 @@ impl Render for SettingsView {
             }))
             // ⌘[ (Go › Back) and Esc leave a deep page for its parent; Esc
             // in the search field empties it first.
-            .on_action(cx.listener(|this, _: &crate::actions::GoBack, _, cx| {
-                if this.go_back(cx) {
-                    this.switched = None;
-                }
-            }))
-            // Esc: the app binds it to Stop Generating, which takes the key
-            // before any key-down listener (and before a field's own
-            // Escape), so it is taken here as that action. In the search
-            // field it empties it; on a deep page it goes back; otherwise it
-            // goes on as before.
-            .capture_action(
-                cx.listener(|this, _: &crate::actions::StopGenerating, window, cx| {
-                    if this.esc_key.get() && this.escape(window, cx) {
-                        cx.stop_propagation();
+            .when(self.tab.parent().is_some(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::actions::GoBack, _, cx| {
+                    if this.go_back(cx) {
+                        this.switched = None;
                     }
-                }),
-            )
+                }))
+            })
+            // Esc in the search field empties it; on a deep page it goes back;
+            // otherwise it goes on as before. A field's own Escape would take it
+            // first, and is taken here instead.
             .capture_action(cx.listener(
                 |this, _: &gpui_kit::component::input::Escape, window, cx| {
                     if this.escape(window, cx) {
@@ -3268,8 +3253,8 @@ impl Render for SettingsView {
                     }
                 },
             ))
-            // Esc bound to nothing (Stop Generating rebound elsewhere)
-            // reaches the window as a plain key.
+            // Without a field it is a plain key: it is bound to Stop Generating,
+            // which nobody takes here.
             .on_key_down(
                 cx.listener(|this, ev: &gpui_kit::KeyDownEvent, window, cx| {
                     if ev.keystroke.key == "escape"
@@ -4135,6 +4120,8 @@ mod language_tests {
 
 #[cfg(test)]
 mod redesign_tests {
+    mod quiet_keys;
+
     mod page_scroll;
 
     use super::*;
@@ -4525,8 +4512,22 @@ mod redesign_tests {
                 gpui_kit::KeyBinding::new("escape", crate::actions::StopGenerating, None),
                 gpui_kit::KeyBinding::new("cmd-.", crate::actions::StopGenerating, None),
             ]);
-            cx.on_action(|_: &crate::actions::StopGenerating, _| {});
         });
+    }
+
+    /// The menu bar offers what works here, and nothing of the chat behind.
+    #[gpui_kit::test]
+    fn the_menu_bar_offers_only_what_works_in_settings(cx: &mut TestAppContext) {
+        for (tab, back) in [(Tab::Connections, false), (Tab::Direct, true)] {
+            let (_view, vcx) = open(tab, cx);
+            let window = vcx.update(|window, _| window.window_handle());
+            let mut expected = vec!["Zoom In", "Zoom Out"];
+            if back {
+                expected.push("Back");
+            }
+            let offered = crate::menus::tests::offered_in(window, &mut vcx.cx);
+            assert_eq!(offered, expected, "{tab:?}");
+        }
     }
 
     /// Stop Generating from the Chat menu or a rebound shortcut is not Esc:
@@ -4831,7 +4832,6 @@ mod redesign_tests {
                 crate::actions::StopGenerating,
                 None,
             )]);
-            cx.on_action(|_: &crate::actions::StopGenerating, _| {});
         });
         let (view, vcx) = open(Tab::Direct, cx);
         vcx.simulate_keystrokes("escape");

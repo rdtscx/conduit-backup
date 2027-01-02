@@ -152,6 +152,7 @@ import '../../../platform/conduit_platform_apis.g.dart'
     show PlatformKeyboardAttachmentActionConfig, PlatformNativeChatDictation;
 import 'composer_keys.dart';
 import 'composer_notice_area.dart' show composerSystemInset;
+import 'composer_under_card.dart';
 import 'composer_overflow_items.dart';
 import 'composer_overflow_menu.dart';
 import 'mention_text_controller.dart';
@@ -226,6 +227,9 @@ class ModernChatInput extends ConsumerStatefulWidget {
   final Widget Function(double size)? overflowButtonBuilder;
   final Widget? attachedOverlay;
 
+  /// What the message has beside its words, over the box and a card.
+  final Widget? attached;
+
   final Function()? onVoiceInput;
   final Function()? onVoiceCall;
   final Function()? onFileAttachment;
@@ -263,6 +267,7 @@ class ModernChatInput extends ConsumerStatefulWidget {
     this.placeholder,
     this.overflowButtonBuilder,
     this.attachedOverlay,
+    this.attached,
     this.onVoiceInput,
     this.onVoiceCall,
     this.onFileAttachment,
@@ -1672,7 +1677,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
       if (mounted) {
         AdaptiveSnackBar.show(
           context,
-          message: AppLocalizations.of(context)!.errorMessage,
+          message: AppLocalizations.of(context)!.channelSendError,
           type: AdaptiveSnackBarType.error,
         );
       }
@@ -2759,7 +2764,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
 
     // Create the processor with system variable context
     final systemResolver = SystemVariableResolver(
-      userName: user?.name ?? user?.email,
+      userName: user?.name,
       userLanguage: locale.languageCode,
       userLocation: userLocation,
       clipboard: ref.read(clipboardPortProvider),
@@ -2911,7 +2916,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     if (ref.read(knowledgeCacheProvider).bases.isEmpty) {
       final l10n = AppLocalizations.of(context)!;
       _showComposerNotice(
-        basesRead ? l10n.noItemsToDisplay : l10n.errorMessage,
+        basesRead ? l10n.noItemsToDisplay : l10n.workspaceModelKnowledgeUnread,
         type: basesRead
             ? AdaptiveSnackBarType.info
             : AdaptiveSnackBarType.warning,
@@ -4449,19 +4454,21 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
                                 (Spacing.xs * 3)
                           : 0,
                     ),
-                    child: _buildComposerTextField(
-                      brightness: brightness,
-                      sendOnEnter: sendOnEnter,
-                      voiceAvailable: voiceAvailable,
-                      isGenerating: isGenerating,
-                      allUploadsComplete: allUploadsComplete,
-                      placeholderBase: placeholderBase,
-                      placeholderFocused: placeholderFocused,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: Spacing.sm,
-                        vertical: Spacing.xs,
+                    child: ComposerDraftField(
+                      child: _buildComposerTextField(
+                        brightness: brightness,
+                        sendOnEnter: sendOnEnter,
+                        voiceAvailable: voiceAvailable,
+                        isGenerating: isGenerating,
+                        allUploadsComplete: allUploadsComplete,
+                        placeholderBase: placeholderBase,
+                        placeholderFocused: placeholderFocused,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: Spacing.sm,
+                          vertical: Spacing.xs,
+                        ),
+                        isActive: isActive,
                       ),
-                      isActive: isActive,
                     ),
                   ),
                   if (_showExpandButton && !_expandModalOpen && !_posting)
@@ -4548,7 +4555,9 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
         key: const ValueKey('expanded-composer-shell'),
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.4,
+            maxHeight:
+                MediaQuery.of(context).size.height *
+                ComposerUnderCard.mostOfScreen,
           ),
           // Keep text-entry height changes direct. AnimatedSize here runs on
           // each new or removed line, making the composer trail the user's
@@ -4673,26 +4682,19 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
     // Wrap with padding for floating effect, accounting for safe area
     final bottomPadding = _composerBottomPadding(context);
     final composer = Padding(
-      padding: EdgeInsets.fromLTRB(
-        Spacing.screenPadding,
-        0,
-        Spacing.screenPadding,
-        bottomPadding,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.attachedOverlay != null)
-            DockedByItself(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: Spacing.xs),
-                child: widget.attachedOverlay!,
-              ),
-            ),
+      padding: EdgeInsets.only(bottom: bottomPadding),
+      child: ComposerUnderCard(
+        attached: widget.attached,
+        card: widget.attachedOverlay,
+        between: [
           ?compactPromptOverlay,
           const DockedByItself(child: ChatDraftQueueRow()),
-          shell,
         ],
+        box: shell,
+        isOneRow: showCompactComposer,
+        panel: _isFallbackAttachmentPanelVisible
+            ? _fallbackAttachmentPanelHeight
+            : 0,
       ),
     );
     final sideInsets = MediaQuery.paddingOf(context);
@@ -5090,7 +5092,10 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
                 return CupertinoTextField(
                   controller: _controller,
                   focusNode: _focusNode,
-                  placeholder: placeholderClearOfCaret(inputPlaceholder),
+                  placeholder: placeholderClearOfCaret(
+                    inputPlaceholder,
+                    textScaler: MediaQuery.textScalerOf(context),
+                  ),
                   placeholderStyle: baseChatStyle.copyWith(
                     color: animatedPlaceholder,
                   ),
@@ -6295,7 +6300,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
       if (!mounted || generation != _voiceStartGeneration) return;
       if (!ok) {
         _showVoiceUnavailable(
-          AppLocalizations.of(context)?.errorMessage ??
+          AppLocalizations.of(context)?.voiceInputUnavailable ??
               'Voice input unavailable',
         );
         return;
@@ -6365,7 +6370,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
               if (why != null || !saved) {
                 unawaited(
                   _showVoiceRefused(
-                    why ?? l10n.errorMessage,
+                    why ?? l10n.namedActionFailed(l10n.voiceInput),
                     run: run,
                     duration: Duration(seconds: why == null ? 2 : 6),
                   ),
@@ -6395,8 +6400,7 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
       if (!mounted) return;
       unawaited(
         _showVoiceRefused(
-          AppLocalizations.of(context)?.errorMessage ??
-              'Failed to start voice input',
+          _voiceInputFailed(context) ?? 'Failed to start voice input',
           run: run,
         ),
       );
@@ -6614,15 +6618,12 @@ class _ModernChatInputState extends ConsumerState<ModernChatInput>
 
     if (note == null) {
       ConduitHaptics.error();
-      if (widget.nativePage?.composerNotice(
-            AppLocalizations.of(context)!.errorMessage,
-          ) ??
-          false) {
-        return;
-      }
+      final l10n = AppLocalizations.of(context)!;
+      final failed = l10n.namedActionFailed(l10n.composerSaveDraftAsNote);
+      if (widget.nativePage?.composerNotice(failed) ?? false) return;
       AdaptiveSnackBar.show(
         context,
-        message: AppLocalizations.of(context)!.errorMessage,
+        message: failed,
         type: AdaptiveSnackBarType.error,
         duration: const Duration(seconds: 2),
       );
@@ -6722,4 +6723,9 @@ final class _NativeComposer implements NativeComposerPort {
 
   @override
   bool get holdsMentions => _input._controller.hasMentions;
+}
+
+String? _voiceInputFailed(BuildContext context) {
+  final l10n = AppLocalizations.of(context);
+  return l10n?.namedActionFailed(l10n.voiceInput);
 }

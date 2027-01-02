@@ -1171,6 +1171,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "vision"
   ],
   "fromDevice": false,
+  "otherService": false,
   "comparable": false
 }''',
 
@@ -1183,6 +1184,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "pinned": false,
       "capabilities": [],
       "fromDevice": false,
+      "otherService": false,
       "comparable": false
     },
     {
@@ -1192,6 +1194,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "capabilities": [],
       "connection": "Home Ollama",
       "fromDevice": false,
+      "otherService": false,
       "ollama": {
         "profileId": "home",
         "remoteModelId": "llama3"
@@ -1205,6 +1208,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "pinned": false,
       "capabilities": [],
       "fromDevice": false,
+      "otherService": false,
       "device": "Studio Mac · Garage lab",
       "comparable": false
     }
@@ -3418,6 +3422,19 @@ const Map<String, String> protocolGoldens = <String, String>{
   'channelFocus': r'''
 {
   "id": "c1"
+}''',
+
+  'channelAnswering': r'''
+{
+  "channelId": "c1",
+  "messageId": "m1"
+}''',
+
+  'channelAnswerChanged': r'''
+{
+  "channelId": "c1",
+  "messageId": "m1",
+  "gone": true
 }''',
 
   'channelLinkRef': r'''
@@ -11478,6 +11495,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "pinned": true,
       "capabilities": [],
       "fromDevice": false,
+      "otherService": false,
       "comparable": false
     }
   ],
@@ -11515,7 +11533,8 @@ const Map<String, String> protocolGoldens = <String, String>{
   'refreshModels': r'''
 {
   "asked": true,
-  "wait": true
+  "wait": true,
+  "newChat": false
 }''',
 
   'setModelPinned': r'''
@@ -11675,6 +11694,7 @@ const Map<String, String> protocolGoldens = <String, String>{
     "fake-model",
     "other-model"
   ],
+  "fromAccount": false,
   "missing": false,
   "compare": true,
   "comparisonFallback": true
@@ -11684,6 +11704,7 @@ const Map<String, String> protocolGoldens = <String, String>{
 {
   "folderId": "folder-1",
   "modelIds": [],
+  "fromAccount": false,
   "missing": true,
   "compare": false,
   "comparisonFallback": false
@@ -11787,7 +11808,8 @@ const Map<String, String> protocolGoldens = <String, String>{
       "High",
       "Low"
     ],
-    "danger": true
+    "danger": true,
+    "several": true
   }
 }''',
 
@@ -11797,7 +11819,8 @@ const Map<String, String> protocolGoldens = <String, String>{
     "High",
     "Low"
   ],
-  "danger": true
+  "danger": true,
+  "several": true
 }''',
 
   'chatMessageCompared': r'''
@@ -11827,7 +11850,8 @@ const Map<String, String> protocolGoldens = <String, String>{
         "High",
         "Low"
       ],
-      "danger": true
+      "danger": true,
+      "several": true
     }
   },
   "openWebUiLinks": true,
@@ -13577,6 +13601,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "answeredByVoice": false,
   "modelMissedWords": false,
   "canStopWork": false,
+  "waitsInChat": false,
   "level": 0.5,
   "muted": false,
   "holdToTalk": false,
@@ -13599,6 +13624,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "answeredByVoice": false,
   "modelMissedWords": false,
   "canStopWork": false,
+  "waitsInChat": false,
   "level": 0.0,
   "muted": false,
   "holdToTalk": true,
@@ -13627,6 +13653,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "answeredByVoice": true,
   "modelMissedWords": false,
   "canStopWork": false,
+  "waitsInChat": false,
   "level": 0.0,
   "muted": false,
   "holdToTalk": false,
@@ -13650,6 +13677,30 @@ const Map<String, String> protocolGoldens = <String, String>{
   "modelMissedWords": true,
   "canStopWork": true,
   "workRequest": 3,
+  "waitsInChat": false,
+  "level": 0.0,
+  "muted": false,
+  "holdToTalk": false,
+  "held": false,
+  "canPause": true,
+  "canResume": false,
+  "noticeCount": 0
+}''',
+
+  'callStateWaitsInChat': r'''
+{
+  "phase": "sending",
+  "call": 4,
+  "mode": "standard",
+  "chatId": "chat-harbour",
+  "modelId": "fake-model",
+  "modelName": "Kestrel 8B",
+  "transcript": "Move the meeting to noon",
+  "reply": "",
+  "answeredByVoice": false,
+  "modelMissedWords": false,
+  "canStopWork": false,
+  "waitsInChat": true,
   "level": 0.0,
   "muted": false,
   "holdToTalk": false,
@@ -13668,6 +13719,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "answeredByVoice": false,
   "modelMissedWords": false,
   "canStopWork": false,
+  "waitsInChat": false,
   "level": 0.0,
   "muted": false,
   "holdToTalk": false,
@@ -13689,6 +13741,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "answeredByVoice": false,
   "modelMissedWords": false,
   "canStopWork": false,
+  "waitsInChat": false,
   "level": 0.0,
   "muted": false,
   "holdToTalk": false,
@@ -13709,6 +13762,7 @@ const Map<String, String> protocolGoldens = <String, String>{
   "answeredByVoice": false,
   "modelMissedWords": false,
   "canStopWork": false,
+  "waitsInChat": false,
   "level": 0.0,
   "muted": false,
   "holdToTalk": false,
@@ -15142,6 +15196,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "pinned": false,
       "capabilities": [],
       "fromDevice": false,
+      "otherService": false,
       "comparable": false
     }
   ],
@@ -15159,6 +15214,7 @@ const Map<String, String> protocolGoldens = <String, String>{
       "pinned": false,
       "capabilities": [],
       "fromDevice": false,
+      "otherService": false,
       "agent": {
         "terminalId": "buildbox",
         "terminalName": "Build box",

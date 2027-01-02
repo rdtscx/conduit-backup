@@ -473,6 +473,10 @@ final class RemoteDeviceSpeech implements DeviceSpeechEngine {
   @override
   Future<bool> resume() => _simple(SpeechCommandKind.deviceResume);
 
+  /// The window has no command for it.
+  @override
+  Future<bool?> isSpeaking() async => null;
+
   Future<bool> _simple(SpeechCommandKind kind) async {
     final report = await _bridge.command(
       (id) => SpeechCommand(id: id, kind: kind, utterance: _utterance),
@@ -541,6 +545,10 @@ final class RemoteAudioPlayback implements AudioPlaybackPort {
     if (!_playing || _state != AudioProcessingState.ready) return _position;
     return _position + _since.elapsed * _speed;
   }
+
+  /// The window tells it four times a second while it plays.
+  @override
+  Duration get reachedPosition => _position;
 
   @override
   AudioProcessingState get processingState => _state;

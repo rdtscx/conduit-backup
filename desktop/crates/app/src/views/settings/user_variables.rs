@@ -9,7 +9,7 @@
 //! is not known, the rows are read back from the server, locked until that
 //! read lands. Rows typed and not saved stay while the pane does (leaving
 //! the tab), as the details do, and go with it (another account, Settings
-//! closed). Values are never logged.
+//! closed), but for those of a save that was refused. Values are never logged.
 
 use std::rc::Rc;
 
@@ -28,9 +28,10 @@ use gpui_kit::{
 };
 
 use crate::l10n::{ActiveL10n as _, L10n};
+use crate::stores::profile::Details;
 use crate::views::forms;
 
-use super::profile::{ProfileNote, ProfilePane, Target};
+use super::profile::{ProfileNote, ProfilePane};
 
 /// One row: the variable's name and its value (several lines allowed).
 pub struct VariableRow {
@@ -194,12 +195,12 @@ impl ProfilePane {
                                 .into_iter()
                                 .map(|v| (v.name, v.value))
                                 .collect();
-                            s.variables.rows = kept
-                                .iter()
+                            s.variables.rows = (kept.iter())
                                 .map(|(name, value)| Self::variable_row(name, value, window, cx))
                                 .collect();
                             s.variables.kept = Some(kept);
                             s.variables.load_failed = false;
+                            s.show_asked_variables(window, cx);
                         }
                         Err(e) => {
                             log::warn!("profile.variables: {}", e.code.as_str());
@@ -214,6 +215,24 @@ impl ProfilePane {
         .detach();
     }
 
+    /// Those of a save pressed on a page that is gone since, or before it was known that
+    /// the same person is back, in place of what the server has. Nothing typed goes.
+    pub(super) fn show_asked_variables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.typed_variables(cx);
+        if self.variables.busy || self.variables.kept.as_ref() != Some(&typed) {
+            return;
+        }
+        let store = self.stores.profile.read(cx);
+        let Some(asked) = store.rows(cx).cloned() else {
+            return;
+        };
+        self.variables.save_failed = store.rows_refused(cx);
+        self.variables.rows = (asked.iter())
+            .map(|(name, value)| Self::variable_row(name, value, window, cx))
+            .collect();
+        cx.notify();
+    }
+
     /// Try Again after a failed read: the failure stays shown until it
     /// lands.
     pub fn retry_variables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -225,17 +244,14 @@ impl ProfilePane {
     /// Save Profile with the rows: when they differ from what the server
     /// holds, they are saved first, for the account in charge; a row at
     /// fault stops the save, nothing sent. Then the details, as the web
-    /// saves both (unless the account changed meanwhile); without `edit` none
+    /// saves both (unless the account changed meanwhile); without `details` none
     /// of them were changed, and the rows are all there is to save.
     pub(super) fn save_with_variables(
         &mut self,
-        edit: Option<ProfileEdit>,
+        details: Option<(ProfileEdit, Details)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // One snapshot of the details for the whole save: what was on screen
-        // when Save was pressed is what the answer may replace.
-        let sent = self.typed(cx);
         let typed = self.typed_variables(cx);
         let changed = !self.variables.busy
             && self
@@ -245,13 +261,15 @@ impl ProfilePane {
                 .is_some_and(|kept| *kept != typed);
         let account_id = self.stores.accounts.read(cx).in_charge_id();
         let (true, Some(account_id)) = (changed, account_id) else {
-            let Some(edit) = edit else {
-                self.details_note = None;
-                cx.notify();
-                return;
-            };
-            let call = self.rpc(cx).call::<methods::ProfileUpdate>(&edit);
-            self.run(call, Target::Details, sent, window, cx);
+            self.details_note = None;
+            if !self.variables.busy && self.variables.kept.as_ref() == Some(&typed) {
+                self.stores.profile.update(cx, |p, _| p.let_go_rows());
+                self.variables.save_failed = false;
+            }
+            if let Some(details) = details {
+                self.send_details(details, None, cx);
+            }
+            cx.notify();
             return;
         };
         let call = self
@@ -275,8 +293,14 @@ impl ProfilePane {
                         .collect()
                 }),
             });
-        self.busy = true;
+        let alone = details.is_none();
+        let (go, after) = futures::channel::oneshot::channel();
         self.details_note = None;
+        if let Some(details) = details {
+            self.send_details(details, Some(after), cx);
+        }
+        let store = self.stores.profile.clone();
+        let asked = store.update(cx, |s, cx| s.ask_rows(typed.clone(), cx));
         let v = &mut self.variables;
         v.busy = true;
         v.problem = None;
@@ -287,7 +311,6 @@ impl ProfilePane {
         // whether or not the pane is still there when an answer comes: a
         // Save pressed is finished, as the details alone always were. The
         // pane, while it exists, only shows what came of it.
-        let rpc = self.rpc(cx);
         cx.spawn_in(
             window,
             async move |this: WeakEntity<Self>, cx: &mut AsyncWindowContext| {
@@ -307,11 +330,18 @@ impl ProfilePane {
                         .as_ref()
                         .err()
                         .is_some_and(|e| e.code == ErrorCode::SessionExpired);
-                let _ = this.update_in(cx, |s, window, cx| {
+                let shown = this.update_in(cx, |s, window, cx| {
+                    let refused = result.is_err() && !unknown;
+                    let away = s.stores.profile.update(cx, |p, cx| {
+                        match result.as_ref().err() {
+                            Some(e) if refused && p.away => p.rows_answered(asked, Some(e), cx),
+                            _ => p.rows_shown(asked, refused),
+                        }
+                        p.away
+                    });
                     if let Some(problem) = problem {
-                        s.busy = false;
                         s.variables.busy = false;
-                        s.show_variable_problem(problem, window, cx);
+                        s.show_variable_problem(problem, !away, window, cx);
                         return;
                     }
                     match &result {
@@ -324,28 +354,18 @@ impl ProfilePane {
                             log::warn!("profile.variables.update: {}", e.code.as_str());
                             s.variables.busy = false;
                             s.variables.save_failed = true;
-                            if stop {
-                                s.busy = false;
-                            }
                         }
+                    }
+                    if alone && result.is_ok() {
+                        s.details_note = Some(ProfileNote::Saved);
                     }
                     cx.notify();
                 });
-                if stop {
-                    return;
+                if shown.is_err() {
+                    let error = result.as_ref().err();
+                    store.update(cx, |p, cx| p.rows_answered(asked, error, cx));
                 }
-                let Some(edit) = edit else {
-                    let _ = this.update(cx, |s, cx| {
-                        s.busy = false;
-                        s.details_note = result.is_ok().then_some(ProfileNote::Saved);
-                        cx.notify();
-                    });
-                    return;
-                };
-                let details = rpc.call::<methods::ProfileUpdate>(&edit).await;
-                let _ = this.update_in(cx, |s, window, cx| {
-                    s.show_result(details, Target::Details, &sent, window, cx)
-                });
+                let _ = go.send(!stop);
             },
         )
         .detach();
@@ -369,10 +389,12 @@ impl ProfilePane {
     fn show_variable_problem(
         &mut self,
         problem: VariableProblem,
+        focuses: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(row) = problem.row().and_then(|i| self.variables.rows.get(i)) {
+        let row = problem.row().filter(|_| focuses);
+        if let Some(row) = row.and_then(|i| self.variables.rows.get(i)) {
             match problem {
                 VariableProblem::TooLong(..) => {
                     let value = row.value.clone();

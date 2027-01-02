@@ -270,4 +270,57 @@ void _stoppedHereCases(
       check(last().error?.turnMayHaveRun).equals(arrived ? null : true);
     });
   }
+
+  for (final refused in [false, true]) {
+    test('words of a call over an answer begun elsewhere wait in the chat where '
+        'Hermes ${refused ? 'refuses' : 'does not hear'} the stop', () async {
+      final gateway = now().gateway;
+      runs([startedRow('adm-1', 'Tidy the boat shed list.')]);
+      now().rows.addAll([
+        row(13, 'user', 'Tidy the boat shed list.'),
+        row(14, 'assistant', 'I will look at it first.'),
+      ]);
+      await open();
+      await event(ConduitEvents.turnStarted);
+      final hold = await now().turns.holdForCall(chatId: _chat);
+      addTearDown(hold.release);
+      final scope = hold.scope.container;
+      final heard = Completer<void>();
+      final hears = Completer<Object?>();
+      addTearDown(() => hears.complete(const {'status': 'ok'}));
+      gateway.answers['session.interrupt'] = (_) {
+        if (!heard.isCompleted) heard.complete();
+        return refused ? const FakeRpcRefusal(5000, 'busy') : hears.future;
+      };
+      final due = <void Function()>[];
+      final said = runZoned(
+        () => scope.read(chatVoiceSendProvider)(
+          scope,
+          'And the oars.',
+          isVoiceMode: true,
+        ),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, work) {
+            if (duration != const Duration(seconds: 5)) {
+              return parent.createTimer(zone, duration, work);
+            }
+            due.add(() => zone.run(work));
+            return parent.createTimer(zone, const Duration(hours: 1), () {});
+          },
+        ),
+      );
+      final told = check(said).throws<VoiceWordsNotSent>(
+        (it) => it.has((words) => words.kept, 'kept').isTrue(),
+      );
+      await heard.future;
+      if (!refused) due.first();
+      await told;
+      check(now().turns.isRunning(_chat)).isTrue();
+      check([
+        for (final queue in scope.read(chatDraftQueueProvider))
+          for (final draft in queue.drafts) (queue.chatId, draft.text),
+      ]).deepEquals([(_chat, 'And the oars.')]);
+      check(gateway.paramsOf('prompt.submit')).isEmpty();
+    });
+  }
 }

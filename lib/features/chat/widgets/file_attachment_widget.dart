@@ -10,11 +10,13 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:io' show File, Platform;
 
 import 'package:conduit/l10n/app_localizations.dart';
 
 import '../services/file_attachment_service.dart';
+import 'attachment_chip.dart';
 import '../../../platform/share_receiver_service.dart';
 import '../../../core/services/media_upload_controller.dart';
 import '../../../shared/services/raster_media_policy.dart';
@@ -44,18 +46,24 @@ const double _fileAttachmentPreviewHeight =
 
 const double _fileAttachmentFailureMaxHeight = 120;
 
+/// How many shared files are still being read, for the message box.
+int sharedFilesToCome(WidgetRef ref) {
+  final status = ref.watch(sharedAttachmentImportStatusProvider);
+  return status.hasPlaceholders
+      ? math.max(
+          0,
+          status.expectedFileCount - ref.watch(boxFilesProvider).length,
+        )
+      : 0;
+}
+
 class FileAttachmentWidget extends ConsumerWidget {
   const FileAttachmentWidget({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final attachedFiles = ref.watch(boxFilesProvider);
-    final importStatus = ref.watch(sharedAttachmentImportStatusProvider);
-    final placeholderCount = importStatus.hasPlaceholders
-        ? (importStatus.expectedFileCount - attachedFiles.length)
-              .clamp(0, importStatus.expectedFileCount)
-              .toInt()
-        : 0;
+    final placeholderCount = sharedFilesToCome(ref);
 
     if (attachedFiles.isEmpty && placeholderCount == 0) {
       return const SizedBox.shrink();
@@ -101,6 +109,80 @@ class FileAttachmentWidget extends ConsumerWidget {
   }
 }
 
+Widget _statusIcon(BuildContext context, FileUploadState fileState) {
+  switch (fileState.status) {
+    case FileUploadStatus.pending:
+      return Icon(
+        Platform.isIOS ? CupertinoIcons.clock : Icons.schedule,
+        size: IconSize.sm,
+        color: context.conduitTheme.iconSecondary,
+      );
+    case FileUploadStatus.uploading:
+      return ConduitLoading.inline(
+        size: IconSize.sm,
+        color: context.conduitTheme.iconSecondary,
+      );
+    case FileUploadStatus.completed:
+      return Icon(
+        Platform.isIOS
+            ? CupertinoIcons.checkmark_circle_fill
+            : Icons.check_circle,
+        size: IconSize.sm,
+        color: context.conduitTheme.success,
+      );
+    case FileUploadStatus.failed:
+      return Icon(
+        Platform.isIOS
+            ? CupertinoIcons.exclamationmark_circle_fill
+            : Icons.error,
+        size: IconSize.sm,
+        color: context.conduitTheme.error,
+      );
+  }
+}
+
+void _removeAttachment(WidgetRef ref, FileUploadState fileState) {
+  // Controller removes the UI state synchronously, then retires any local
+  // queue/staging owner behind its durable and same-path generation fences.
+  unawaited(
+    ref
+        .read(mediaUploadControllerProvider)
+        .removeAttachment(fileState.file.path)
+        .catchError((Object error, StackTrace stackTrace) {
+          DebugLogger.error(
+            'cancel-upload-failed',
+            scope: 'chat/attachment',
+            stackTrace: stackTrace,
+            data: {
+              'fileName': fileState.fileName,
+              'errorType': error.runtimeType.toString(),
+            },
+          );
+        }),
+  );
+}
+
+/// A file in one line, where there is no room for its tile. Why it failed is only
+/// spoken; its tile shows it.
+class FileAttachmentChip extends ConsumerWidget {
+  const FileAttachmentChip({super.key, required this.fileState});
+
+  final FileUploadState fileState;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final failure = fileState.status == FileUploadStatus.failed
+        ? failedFileWords(AppLocalizations.of(context)!, fileState).words
+        : null;
+    return AttachmentChip(
+      leading: _statusIcon(context, fileState),
+      label: fileState.fileName,
+      semanticLabel: failure == null ? null : '${fileState.fileName}, $failure',
+      onDeleted: () => _removeAttachment(ref, fileState),
+    );
+  }
+}
+
 class _FileAttachmentCard extends ConsumerWidget {
   final FileUploadState fileState;
 
@@ -131,7 +213,7 @@ class _FileAttachmentCard extends ConsumerWidget {
           ] else ...[
             Row(
               children: [
-                _buildStatusIcon(context),
+                _statusIcon(context, fileState),
                 const Spacer(),
                 removeButton,
               ],
@@ -236,38 +318,6 @@ class _FileAttachmentCard extends ConsumerWidget {
         .catchError((Object _) {}),
   );
 
-  Widget _buildStatusIcon(BuildContext context) {
-    switch (fileState.status) {
-      case FileUploadStatus.pending:
-        return Icon(
-          Platform.isIOS ? CupertinoIcons.clock : Icons.schedule,
-          size: IconSize.sm,
-          color: context.conduitTheme.iconSecondary,
-        );
-      case FileUploadStatus.uploading:
-        return ConduitLoading.inline(
-          size: IconSize.sm,
-          color: context.conduitTheme.iconSecondary,
-        );
-      case FileUploadStatus.completed:
-        return Icon(
-          Platform.isIOS
-              ? CupertinoIcons.checkmark_circle_fill
-              : Icons.check_circle,
-          size: IconSize.sm,
-          color: context.conduitTheme.success,
-        );
-      case FileUploadStatus.failed:
-        return Icon(
-          Platform.isIOS
-              ? CupertinoIcons.exclamationmark_circle_fill
-              : Icons.error,
-          size: IconSize.sm,
-          color: context.conduitTheme.error,
-        );
-    }
-  }
-
   Widget _buildRemoveButton(BuildContext context, WidgetRef ref) {
     final String tooltip = MaterialLocalizations.of(context)
         .deleteButtonTooltip;
@@ -278,7 +328,7 @@ class _FileAttachmentCard extends ConsumerWidget {
         label: tooltip,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => _removeAttachment(ref),
+          onTap: () => _removeAttachment(ref, fileState),
           child: Container(
             width: 28,
             height: 28,
@@ -301,27 +351,6 @@ class _FileAttachmentCard extends ConsumerWidget {
           ),
         ),
       ),
-    );
-  }
-
-  void _removeAttachment(WidgetRef ref) {
-    // Controller removes the UI state synchronously, then retires any local
-    // queue/staging owner behind its durable and same-path generation fences.
-    unawaited(
-      ref
-          .read(mediaUploadControllerProvider)
-          .removeAttachment(fileState.file.path)
-          .catchError((Object error, StackTrace stackTrace) {
-            DebugLogger.error(
-              'cancel-upload-failed',
-              scope: 'chat/attachment',
-              stackTrace: stackTrace,
-              data: {
-                'fileName': fileState.fileName,
-                'errorType': error.runtimeType.toString(),
-              },
-            );
-          }),
     );
   }
 
@@ -416,7 +445,7 @@ class _FileAttachmentCard extends ConsumerWidget {
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(4),
-                    child: _buildStatusIcon(context),
+                    child: _statusIcon(context, fileState),
                   ),
                 ),
               ),

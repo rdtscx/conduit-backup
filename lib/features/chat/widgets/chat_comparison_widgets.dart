@@ -506,17 +506,7 @@ class _ComparisonSheetHeader extends StatelessWidget {
     final theme = context.conduitTheme;
     return Row(
       children: [
-        Expanded(
-          child: Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: theme.headingSmall,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ),
+        Expanded(child: SheetTitle(title, style: theme.headingSmall, lines: 2)),
         const SizedBox(width: Spacing.sm),
         SheetCloseButton(
           tooltip: l10n.close,

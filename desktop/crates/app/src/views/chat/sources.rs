@@ -142,6 +142,7 @@ pub fn open_sheet(sources: Vec<ChatSourceDto>, window: &mut Window, cx: &mut App
             return;
         }
     };
+    crate::views::sheet::belongs_to_account(view.entity_id(), cx);
     crate::views::sheet::adopt(handle, view.into_any(), cx);
     crate::views::sheet::begin(window, handle, cx);
 }
@@ -349,14 +350,6 @@ impl Render for SourcesSheet {
             .aria_label(SharedString::from(title.clone()))
             .key_context("ConduitSheet")
             .track_focus(&self.focus)
-            // Esc: the app's (Stop Generating, bound with no context) would
-            // take the key first; the capture phase reaches the sheet first.
-            .capture_action(
-                cx.listener(|this, _: &crate::actions::StopGenerating, window, cx| {
-                    this.done(window, cx);
-                    cx.stop_propagation();
-                }),
-            )
             .size_full()
             .overflow_y_scroll()
             .font_family(ui_font())

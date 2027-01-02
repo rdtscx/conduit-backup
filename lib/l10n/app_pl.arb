@@ -83,10 +83,6 @@
   "slidingSidebarDescription": "Pokazuje Notatki, Terminal i Kanały nad listą czatów zamiast jako karty, a na telefonie zostawia część czatu na widoku.",
   "settingsPrivacy": "Prywatność",
   "settingsData": "Dane i połączenie",
-  "settingsAccessibility": "Dostępność",
-  "settingsReduceMotion": "Ogranicz ruch",
-  "settingsAnimationSpeed": "Szybkość animacji",
-  "settingsHighContrast": "Wysoki kontrast",
   "settingsTransportSignIn": "Zaloguj się do Open WebUI, aby zmienić tryb połączenia.",
   "settingsAppearance": "Wygląd",
   "@settingsAppearance": {
@@ -295,6 +291,13 @@
   "errorMessage": "Coś poszło nie tak. Spróbuj ponownie.",
   "@errorMessage": {
     "description": "Generic error message for unexpected failures."
+  },
+  "namedActionFailed": "„{action}”: nie udało się. Spróbuj ponownie.",
+  "@namedActionFailed": {
+    "description": "Something didn't work, said where it can't be seen what that was: a notice after its menu, sheet or page is gone. {action} is the name of what was pressed, as its button or row has it, such as “Group by Project” or “Delete Memory”.",
+    "placeholders": {
+      "action": {"type": "String"}
+    }
   },
   "closeButtonSemantic": "Zamknij",
   "@closeButtonSemantic": {
@@ -3756,6 +3759,10 @@
   "@channelMessageDelete": {
     "description": "Context menu option to delete own message"
   },
+  "channelMessageDeleteTitle": "Usunąć tę wiadomość?",
+  "channelMessageDeleteConfirm": "Zostanie usunięta dla wszystkich na kanale.",
+  "channelMessageDeleteConfirmThread": "Zostanie usunięta dla wszystkich na kanale razem ze swoim wątkiem.",
+  "channelMessageDeleted": "Usunięto wiadomość",
   "channelLoadError": "Nie udało się wczytać kanałów",
   "@channelLoadError": {
     "description": "Error message when channels fail to load"
@@ -3973,6 +3980,13 @@
         "type": "String",
         "example": "GPT-4"
       }
+    }
+  },
+  "wordsNotSaved": "„{title}”: zmiana nie została zapisana. Twój tekst nadal tam jest.",
+  "@wordsNotSaved": {
+    "description": "The server refused what was typed on a page of Settings. Said there, or as a notice where that was left: the words are in their field again. {title} is the page's title, such as “GPT-4 System Prompt”, “System Prompt” for one's own, or “Profile”.",
+    "placeholders": {
+      "title": {"type": "String"}
     }
   },
   "modelSystemPromptEditorDescription": "Zapisywane w parametrze params.system modelu Open WebUI.",
@@ -4863,6 +4877,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "Wiadomość, na którą odpowiadasz, została usunięta",
+  "replySentAlone": "Wiadomość, na którą odpowiadasz, została usunięta. Twoja została wysłana jako osobna wiadomość.",
   "replyingToUser": "Odpowiadasz użytkownikowi {name}",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -7669,6 +7685,9 @@
   "hermesApprovalAlwaysSiteNote": "„Zawsze zezwalaj” dodaje tę witrynę do dozwolonych witryn profilu. Hermes nie zapyta o nią ponownie w żadnym czacie.",
   "hermesApprovalAccessReadOnly": "Tylko odczyt",
   "hermesApprovalAccessReadWrite": "Odczyt i zapis",
+  "hermesApprovalRestNotShown": "{count, plural, one{Około 1 dalszy znak nie jest tu pokazany.} few{Około {count} dalsze znaki nie są tu pokazane.} many{Około {count} dalszych znaków nie jest tu pokazanych.} other{Około {count} dalszego znaku nie jest tu pokazane.}}",
+  "@hermesApprovalRestNotShown": {"description": "On a Hermes approval whose command or text is too long for the card: how much of it is left out, above the buttons that allow or deny it.", "placeholders": {"count": {"type": "int"}}},
+  "hermesApprovalPartHidden": "Część jest ukryta, bo może zawierać hasło lub klucz.",
   "hermesClarificationTitle": "Hermes potrzebuje doprecyzowania",
   "hermesSudoTitle": "Hermes potrzebuje dostępu sudo",
   "hermesSecretTitle": "Hermes potrzebuje sekretu",
@@ -7729,6 +7748,7 @@
   "voiceCallHoldRelease": "Puść, aby wysłać",
   "voiceHoldRelease": "Puść, aby zakończyć",
   "voiceHoldBeside": "Puść, aby odrzucić",
+  "voiceCallChatWaits": "Sprawdź, proszę, czat: jest tam coś do zatwierdzenia lub odpowiedzi. Poczekam.",
   "voiceCallNoticeNothingHeard": "Nie usłyszano żadnych słów, więc nic nie wysłano.",
   "voiceCallNoticeHoldTooLong": "Dłużej nie można przytrzymać.",
   "voiceBargeIn": "Przerywanie",
@@ -7778,6 +7798,7 @@
   ,"directMcpContentRequestFailed": "Nie udało się wczytać tej zawartości MCP. Spróbuj ponownie."
   ,"directMcpContentUnsupported": "Ten element jest binarny lub nieobsługiwany. Wybierz prompt tekstowy lub zasób tekstowy."
   ,"directMcpContentChanged": "Ten element zmienił się na serwerze. Odśwież i wybierz go ponownie."
+  ,"directMcpContentPromptRenewed": "Ten prompt zmienił się na serwerze. Sprawdź go i kontynuuj."
   ,"directMcpContentTooLarge": "Ta zawartość jest za duża, aby ją wstawić."
   ,"directMcpContentComposerTooLarge": "Szkic i ta zawartość przekraczają limit wiadomości 256 KiB. Skróć szkic lub zawartość i spróbuj ponownie."
   ,"directMcpContentLoading": "Wczytywanie zawartości MCP…"

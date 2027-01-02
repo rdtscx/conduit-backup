@@ -401,6 +401,7 @@ void main() {
     await continuing;
     firstWord.complete();
     check(await otherEnded).equals('completed');
+    await turns.settled(chatId);
     check(owui.chats.completions).length.equals(1);
     check((await shownAnswer()).content).equals('Brush it on thin.');
   });

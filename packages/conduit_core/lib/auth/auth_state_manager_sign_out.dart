@@ -508,7 +508,7 @@ extension _SignOut on AuthStateManager {
               ? AuthStatus.unauthenticated
               : current.status,
           error: current.isAuthenticated
-              ? 'Session expired - please sign in again'
+              ? sessionExpiredMessage
               : current.error,
           clearToken: true,
           clearUser: true,

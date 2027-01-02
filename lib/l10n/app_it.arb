@@ -50,6 +50,7 @@
   "searchModels": "Cerca modelli...",
   "searchFiles": "Cerca file...",
   "errorMessage": "Qualcosa è andato storto. Riprova.",
+  "namedActionFailed": "“{action}” non ha funzionato. Riprova.",
   "closeButtonSemantic": "Chiudi",
   "loadingContent": "Caricamento contenuto",
   "noItems": "Nessun elemento",
@@ -1491,6 +1492,10 @@
   "channelMessageReact": "Reagisci",
   "channelMessageEdit": "Modifica",
   "channelMessageDelete": "Elimina",
+  "channelMessageDeleteTitle": "Eliminare questo messaggio?",
+  "channelMessageDeleteConfirm": "Viene eliminato per tutti nel canale.",
+  "channelMessageDeleteConfirmThread": "Viene eliminato per tutti nel canale, insieme al suo thread.",
+  "channelMessageDeleted": "Messaggio eliminato",
   "channelLoadError": "Impossibile caricare i canali",
   "channelSendError": "Impossibile inviare il messaggio",
   "channelDeleted": "Questo canale è stato eliminato",
@@ -1581,6 +1586,7 @@
   "globalSystemPromptEditorDescription": "Salvato nelle impostazioni utente Open WebUI e usato come prompt di sistema predefinito della chat.",
   "modelNoEditableServerRecord": "Questo modello non ha un record server modificabile.",
   "modelSystemPromptTitle": "Prompt di sistema di {modelName}",
+  "wordsNotSaved": "“{title}” non è stato salvato. Il tuo testo è ancora lì.",
   "modelSystemPromptEditorDescription": "Salvato in Open WebUI in params.system del modello.",
   "modelNoWriteAccessDescription": "Non hai accesso in scrittura a questo modello.",
   "unableToLoadFolder": "Impossibile caricare questa cartella.",
@@ -2037,6 +2043,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "Il messaggio a cui rispondi è stato eliminato",
+  "replySentAlone": "Il messaggio a cui hai risposto è stato eliminato. Il tuo è stato inviato come messaggio a sé.",
   "replyingToUser": "Risposta a {name}",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -2291,10 +2299,6 @@
   "slidingSidebarDescription": "Mostra Note, Terminale e Canali sopra le tue chat invece che come schede e, su un telefono, lascia visibile parte della chat.",
   "settingsPrivacy": "Privacy",
   "settingsData": "Dati e connessione",
-  "settingsAccessibility": "Accessibilità",
-  "settingsReduceMotion": "Riduci movimento",
-  "settingsAnimationSpeed": "Velocità delle animazioni",
-  "settingsHighContrast": "Contrasto elevato",
   "settingsTransportSignIn": "Accedi a Open WebUI per cambiare la modalità di connessione.",
   "settingsAppearance": "Aspetto",
   "settingsAppearanceSubtitle": "Tema, tavolozza colori e lingua",
@@ -3679,6 +3683,8 @@
   "hermesApprovalAlwaysSiteNote": "«Consenti sempre» aggiunge questo sito ai siti consentiti del profilo. Hermes non lo chiederà più in nessuna chat.",
   "hermesApprovalAccessReadOnly": "Sola lettura",
   "hermesApprovalAccessReadWrite": "Lettura e scrittura",
+  "hermesApprovalRestNotShown": "{count, plural, =1{Circa 1 altro carattere non è mostrato qui.} other{Circa altri {count} caratteri non sono mostrati qui.}}",
+  "hermesApprovalPartHidden": "Una parte è nascosta perché può contenere una password o una chiave.",
   "hermesClarificationTitle": "Hermes ha bisogno di un chiarimento",
   "hermesSudoTitle": "Hermes ha bisogno dell'accesso sudo",
   "hermesSecretTitle": "Hermes ha bisogno di un segreto",
@@ -3722,6 +3728,7 @@
   "voiceCallHoldRelease": "Rilascia per inviare",
   "voiceHoldRelease": "Rilascia per terminare",
   "voiceHoldBeside": "Rilascia per annullare",
+  "voiceCallChatWaits": "Guarda la chat, per favore: c'è qualcosa da approvare o a cui rispondere. Aspetto.",
   "voiceCallNoticeNothingHeard": "Non è stata sentita alcuna parola, quindi non è stato inviato nulla.",
   "voiceCallNoticeHoldTooLong": "Non puoi tenere premuto più a lungo.",
   "voiceBargeIn": "Interrompi",
@@ -3836,6 +3843,7 @@
   ,"directMcpContentRequestFailed": "Impossibile caricare questo contenuto MCP. Riprova."
   ,"directMcpContentUnsupported": "Questo elemento è binario o non è supportato. Scegli un prompt o una risorsa di testo."
   ,"directMcpContentChanged": "Questo elemento è cambiato sul server. Aggiorna e sceglilo di nuovo."
+  ,"directMcpContentPromptRenewed": "Questo prompt è cambiato sul server. Controllalo e continua."
   ,"directMcpContentTooLarge": "Questo contenuto è troppo grande per essere inserito."
   ,"directMcpContentComposerTooLarge": "La bozza e questo contenuto superano il limite di 256 KiB per messaggio. Accorcia la bozza o il contenuto e riprova."
   ,"directMcpContentLoading": "Caricamento dei contenuti MCP…"

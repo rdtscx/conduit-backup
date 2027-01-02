@@ -495,11 +495,11 @@
       "intro": "Hi! Answers now appear word by word at a steady pace, and the page stays where you are reading, also once an answer has ended. Most of what you press shows at once, even with a slow server. What you haven't sent yet is there again after a restart, with its files. You can hold the microphone button while you speak, and new chats can go to a folder of your choice.",
       "bullets": [
         {
-          "text": "Please read if you use Hermes: in 4.4.0, after you opened a Hermes chat and went back, the next message in the chat you had left went to Hermes, and that chat's whole earlier conversation went along with it. This is fixed, and each chat is on its own model again.",
+          "text": "Please read if you use Hermes: in 4.4.0, after you opened a Hermes chat and went back, the next message in the chat you had left went to Hermes, and that chat's whole earlier conversation went along with it. This is fixed.",
           "icon": "hermes"
         },
         {
-          "text": "Different from before: the Notes tab is called Library if your account may use artifacts, and your notes are still in it. With Open WebUI 0.13.4 or newer, a chat opens on the terminal it was left on in the browser. New chats start on the Default Model you set in Settings, whatever you chose when you set Conduit up. If notifications are on in your account, Conduit may ask once whether this device may show them.",
+          "text": "Different from before: a chat goes on with the model you last used in it, also after a restart. That can be Hermes or a connection that costs money, so look at the top of the chat before you send. The Notes tab is called Library if your account may use artifacts, and your notes are still in it. With Open WebUI 0.13.4 or newer, a chat opens on the terminal it was left on in the browser. New chats start on the Default Model you set in Settings, whatever you chose when you set Conduit up. If notifications are on in your account, Conduit may ask once whether this device may show them.",
           "icon": "polish"
         },
         {

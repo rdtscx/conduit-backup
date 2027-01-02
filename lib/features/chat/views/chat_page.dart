@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:conduit/features/chat/providers/message_box_providers.dart';
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
+import 'package:conduit/shared/widgets/platform_ui/src/label_over.dart';
 import 'package:conduit/l10n/app_localizations.dart';
 
 import '../../../shared/theme/conduit_input_styles.dart';
@@ -157,6 +157,7 @@ import '../widgets/chat_send_flight.dart';
 import '../widgets/context_compaction_line.dart';
 import '../widgets/server_written_rows.dart';
 import '../widgets/user_message_bubble.dart';
+import '../widgets/answer_parts.dart';
 import '../widgets/assistant_message_widget.dart' as assistant;
 import '../widgets/new_chat_folder_menu.dart';
 import '../widgets/composer_notice_area.dart';
@@ -2616,6 +2617,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             return ThemedDialogs.buildBase(
               context: innerContext,
               title: l10n.webPage,
+              scrollable: true,
               content: SizedBox(
                 width: 400,
                 child: Column(
@@ -2627,20 +2629,24 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       style: Theme.of(innerContext).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 12),
-                    AdaptiveTextField(
-                      placeholder: 'https://example.com/article',
-                      decoration: innerContext.conduitInputStyles
-                          .standard(
-                            hint: 'https://example.com/article',
-                            error: errorText,
-                          )
-                          .copyWith(labelText: l10n.webpageUrlLabel),
-                      onChanged: (value) {
-                        url = value;
-                        if (errorText != null) setError(null);
-                      },
-                      autofocus: true,
-                      keyboardType: TextInputType.url,
+                    LabelOver(
+                      label: l10n.webpageUrlLabel,
+                      onIOS: false,
+                      builder: (label) => AdaptiveTextField(
+                        placeholder: 'https://example.com/article',
+                        decoration: innerContext.conduitInputStyles
+                            .standard(
+                              hint: 'https://example.com/article',
+                              error: errorText,
+                            )
+                            .copyWith(labelText: label),
+                        onChanged: (value) {
+                          url = value;
+                          if (errorText != null) setError(null);
+                        },
+                        autofocus: true,
+                        keyboardType: TextInputType.url,
+                      ),
                     ),
                   ],
                 ),
@@ -4387,11 +4393,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final readOnly =
         rowRef.watch(activeConversationReadOnlyProvider) ||
         rowRef.watch(activeHermesSessionReadOnlyProvider);
-    final displayedMessage = groupIds.length > 1
-        ? _messageWithGroupedHermesToolStatuses(rowRef, latestMessage, groupIds)
-        : latestMessage;
-    if (displayedMessage.statusHistory.length <
-            latestMessage.statusHistory.length &&
+    final displayedMessage = partOfAnswer(rowRef, latestMessage, groupIds);
+    if (!identical(displayedMessage, latestMessage) &&
         canCollapseGroupedAssistantRow(
           displayedMessage,
           showModelHeader: rowMetadata.showModelHeader,
@@ -4417,7 +4420,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       modelIconUrl: rowMetadata.modelIconUrl,
       showModelHeader: rowMetadata.showModelHeader,
       showActionBar: rowMetadata.showActionBar,
-      answerIds: rowMetadata.showActionBar ? groupIds : const [],
+      answerIds: groupIds,
       versionModelNames: rowMetadata.versionModelNames,
       versionModelIconUrls: rowMetadata.versionModelIconUrls,
       suppressStreamingHaptics: suppressStreamingHaptics,
@@ -4475,26 +4478,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
         ),
       );
 
-  ChatMessage _messageWithGroupedHermesToolStatuses(
-    WidgetRef rowRef,
-    ChatMessage message,
-    List<String> groupIds,
-  ) {
-    final histories = <List<ChatStatusUpdate>>[];
-    for (final id in groupIds) {
-      histories.add(
-        rowRef.watch(chatMessageByIdProvider(id))?.statusHistory ??
-            const <ChatStatusUpdate>[],
-      );
-    }
-    final grouped = groupHermesToolStatuses(histories);
-    final index = groupIds.indexOf(message.id);
-    if (index < 0 || identical(grouped[index], message.statusHistory)) {
-      return message;
-    }
-    return message.copyWith(statusHistory: grouped[index]);
-  }
-
   /// Current text of every row in a grouped response, in display order.
   ///
   /// Read on demand rather than cached with the layout metadata, whose
@@ -4537,11 +4520,25 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 
     for (final index in candidateIndices) {
       final message = messages[index];
-      final content = _shown(message).content.trim();
-      rawContents.add(content);
-      signatureParts.add(
-        '$index:${message.id}:${_cheapMarkdownPrewarmContentSignature(content)}',
+      final shown = readPartOfAnswer(
+        ref,
+        message,
+        layoutMetadata.rows[index].groupMessageIds,
       );
+      final texts =
+          stepsToDraw(
+            ref,
+            shown,
+            layoutMetadata.rows[index].groupMessageIds,
+          ) ??
+          [_shown(shown).content];
+      for (final text in texts) {
+        final content = text.trim();
+        rawContents.add(content);
+        signatureParts.add(
+          '$index:${message.id}:${_cheapMarkdownPrewarmContentSignature(content)}',
+        );
+      }
     }
 
     if (rawContents.isEmpty) {
@@ -4602,7 +4599,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     if (outcome != ChatMessageDeleteOutcome.persistFailed || !mounted) return;
     AdaptiveSnackBar.show(
       context,
-      message: AppLocalizations.of(context)!.errorMessage,
+      message: l10n.namedActionFailed(l10n.delete),
       type: AdaptiveSnackBarType.error,
     );
   }
@@ -4902,18 +4899,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   Widget _buildComposerSection(BuildContext context) {
-    final hasAttachments =
-        ref.watch(boxFilesProvider.select((files) => files.isNotEmpty)) ||
-        ref.watch(
-          boxContextProvider.select((attachments) => attachments.isNotEmpty),
-        );
     return DockedHeightsScope(
       heights: _docked,
-      child: _measuredComposer(context, hasAttachments),
+      child: _measuredComposer(context),
     );
   }
 
-  Widget _measuredComposer(BuildContext context, bool hasAttachments) {
+  Widget _measuredComposer(BuildContext context) {
     return RepaintBoundary(
       child: MeasureSize(
         onChange: (size) {
@@ -4938,8 +4930,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 ),
               ),
               const NewChatFolderMenu(),
-              const ComposerAttachments(),
-              if (hasAttachments) const SizedBox(height: Spacing.sm),
               Consumer(
                 builder: (context, composerRef, _) {
                   final isLoadingConversation = composerRef.watch(
@@ -5096,6 +5086,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                     ),
                   );
                   return ModernChatInput(
+                    attached: const ComposerAttachments(gap: Spacing.sm),
                     placeholder: showModelName
                         ? chatComposerPlaceholder(
                             AppLocalizations.of(context)!,
@@ -5349,11 +5340,13 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 bottom: 0,
                 child: _buildComposerScrollEdge(context),
               ),
-              Positioned(
+              ScrollToLatestPlace(
+                top:
+                    MediaQuery.viewPaddingOf(context).top +
+                    conduitAdaptiveToolbarHeightOf(context),
                 bottom: _composerTopInset(context),
-                left: 0,
-                right: 0,
-                child: ThemedSheets.hideNativeChromeWhileCovered(
+                dimension: _kScrollToLatestButtonSize,
+                builder: (hasRoom) => ThemedSheets.hideNativeChromeWhileCovered(
                   child: Consumer(
                     builder: (context, scrollButtonRef, _) {
                       final hasMessages = scrollButtonRef.watch(
@@ -5366,10 +5359,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       );
                       return ChatScrollToLatestButton(
                         key: const ValueKey('scroll_to_bottom'),
-                        visible: visible,
+                        visible: visible && hasRoom,
                         // Sending: gone in a blink, before the message
                         // rises past it.
-                        quickExit: _wantsPinToTop && !_pinnedTurnPlaced,
+                        quickExit:
+                            !hasRoom || _wantsPinToTop && !_pinnedTurnPlaced,
                         dimension: _kScrollToLatestButtonSize,
                         child: AdaptiveTooltip(
                           message: l10n.scrollToBottom,

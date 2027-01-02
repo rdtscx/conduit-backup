@@ -187,13 +187,15 @@ bool _queueableRoute(dynamic read) {
       !hermesTakesBusyMessages(read, model as Model, active);
 }
 
-/// Whether the visible queue's batch could go now. An Open WebUI chat still
+/// Whether the visible queue's batch could go now, which in a Hermes Desktop
+/// Gateway's own chat is what was left there to be sent by the user, as by a
+/// call: a quiet chat takes it as any other message. An Open WebUI chat still
 /// being made has a `local:` id, and its send would make another chat: it
 /// waits for the remap to give it its server id. A temporary chat's `local:`
 /// id is its own.
 bool _canDrainRoute(dynamic read) {
   final active = read(activeConversationProvider) as Conversation?;
-  if (active == null || !_queueableRoute(read)) return false;
+  if (active == null || read(selectedModelProvider) == null) return false;
   return _chatOf(active) != ChatDraftQueueChat.openWebUi ||
       !isTemporaryChat(active.id) ||
       isUnstoredChat(active);
@@ -525,7 +527,7 @@ class ChatDraftQueueController extends Notifier<List<ChatDraftQueue>>
     if (active != null) from = _asItIsNow(from, active);
     if (active == null ||
         active.id != from.chatId ||
-        !_queueableRoute(ref.read) ||
+        ref.read(selectedModelProvider) == null ||
         _chatOf(active) != from.kind ||
         chatDraftQueueAccount(ref.read, from.kind) != from.account) {
       return false;

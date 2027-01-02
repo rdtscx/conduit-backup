@@ -50,6 +50,7 @@
   "searchModels": "Rechercher des modèles...",
   "searchFiles": "Rechercher des fichiers...",
   "errorMessage": "Une erreur s'est produite. Veuillez réessayer.",
+  "namedActionFailed": "« {action} » n'a pas fonctionné. Réessayez.",
   "closeButtonSemantic": "Fermer",
   "loadingContent": "Chargement du contenu",
   "noItems": "Aucun élément",
@@ -1491,6 +1492,10 @@
   "channelMessageReact": "Réagir",
   "channelMessageEdit": "Modifier",
   "channelMessageDelete": "Supprimer",
+  "channelMessageDeleteTitle": "Supprimer ce message ?",
+  "channelMessageDeleteConfirm": "Il est supprimé pour tous les membres du canal.",
+  "channelMessageDeleteConfirmThread": "Il est supprimé pour tous les membres du canal, ainsi que son fil.",
+  "channelMessageDeleted": "Message supprimé",
   "channelLoadError": "Impossible de charger les canaux",
   "channelSendError": "Impossible d'envoyer le message",
   "channelDeleted": "Ce canal a été supprimé",
@@ -1581,6 +1586,7 @@
   "globalSystemPromptEditorDescription": "Enregistré dans vos paramètres utilisateur Open WebUI et utilisé comme prompt système par défaut du chat.",
   "modelNoEditableServerRecord": "Ce modèle n’a aucun enregistrement serveur modifiable.",
   "modelSystemPromptTitle": "Prompt système de {modelName}",
+  "wordsNotSaved": "« {title} » n'a pas été enregistré. Votre texte est toujours là.",
   "modelSystemPromptEditorDescription": "Enregistré dans params.system du modèle Open WebUI.",
   "modelNoWriteAccessDescription": "Vous n’avez pas d’accès en écriture à ce modèle.",
   "unableToLoadFolder": "Impossible de charger ce dossier.",
@@ -2037,6 +2043,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "Le message auquel vous répondez a été supprimé",
+  "replySentAlone": "Le message auquel vous avez répondu a été supprimé. Le vôtre a été envoyé seul.",
   "replyingToUser": "Réponse à {name}",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -2291,10 +2299,6 @@
   "slidingSidebarDescription": "Affiche Notes, Terminal et Canaux au-dessus de vos discussions plutôt que sous forme d’onglets et, sur un téléphone, laisse une partie de la discussion visible.",
   "settingsPrivacy": "Confidentialité",
   "settingsData": "Données et connexion",
-  "settingsAccessibility": "Accessibilité",
-  "settingsReduceMotion": "Réduire les animations",
-  "settingsAnimationSpeed": "Vitesse des animations",
-  "settingsHighContrast": "Contraste élevé",
   "settingsTransportSignIn": "Connectez-vous à Open WebUI pour modifier le mode de connexion.",
   "settingsAppearance": "Apparence",
   "settingsAppearanceSubtitle": "Thème, palette de couleurs et langue",
@@ -3679,6 +3683,8 @@
   "hermesApprovalAlwaysSiteNote": "« Toujours autoriser » ajoute ce site aux sites autorisés du profil. Hermes ne le redemandera dans aucune discussion.",
   "hermesApprovalAccessReadOnly": "Lecture seule",
   "hermesApprovalAccessReadWrite": "Lecture et écriture",
+  "hermesApprovalRestNotShown": "{count, plural, =1{Environ 1 caractère de plus n'est pas affiché ici.} other{Environ {count} caractères de plus ne sont pas affichés ici.}}",
+  "hermesApprovalPartHidden": "Une partie est masquée, car elle peut contenir un mot de passe ou une clé.",
   "hermesClarificationTitle": "Hermes a besoin d'une clarification",
   "hermesSudoTitle": "Hermes a besoin d'un accès sudo",
   "hermesSecretTitle": "Hermes a besoin d'un secret",
@@ -3722,6 +3728,7 @@
   "voiceCallHoldRelease": "Relâchez pour envoyer",
   "voiceHoldRelease": "Relâchez pour terminer",
   "voiceHoldBeside": "Relâchez pour abandonner",
+  "voiceCallChatWaits": "Veuillez regarder le chat : il y a quelque chose à approuver ou à quoi répondre. J'attends.",
   "voiceCallNoticeNothingHeard": "Aucun mot n'a été entendu, rien n'a donc été envoyé.",
   "voiceCallNoticeHoldTooLong": "C'est la durée maximale.",
   "voiceBargeIn": "Interruption",
@@ -3836,6 +3843,7 @@
   ,"directMcpContentRequestFailed": "Impossible de charger ce contenu MCP. Réessayez."
   ,"directMcpContentUnsupported": "Cet élément est binaire ou non pris en charge. Choisissez un prompt ou une ressource texte."
   ,"directMcpContentChanged": "Cet élément a changé sur le serveur. Actualisez, puis choisissez-le à nouveau."
+  ,"directMcpContentPromptRenewed": "Ce prompt a changé sur le serveur. Vérifiez-le, puis continuez."
   ,"directMcpContentTooLarge": "Ce contenu est trop volumineux pour être inséré."
   ,"directMcpContentComposerTooLarge": "Le brouillon et ce contenu dépassent la limite de 256 Kio par message. Raccourcissez le brouillon ou le contenu, puis réessayez."
   ,"directMcpContentLoading": "Chargement du contenu MCP…"

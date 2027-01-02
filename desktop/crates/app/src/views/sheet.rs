@@ -141,6 +141,8 @@ struct PendingQuit {
 #[derive(Default)]
 struct OpenSheet {
     current: Option<(AnyWindowHandle, AnyEntity)>,
+    /// The window it hangs from.
+    parent: Option<AnyWindowHandle>,
     after: Option<AfterDismiss>,
     unsaved: Option<Unsaved>,
     quit: Option<PendingQuit>,
@@ -362,6 +364,7 @@ pub fn adopt(handle: AnyWindowHandle, body: AnyEntity, cx: &mut App) {
 /// Hangs the sheet window `handle` from `parent` with `beginSheet:`, once
 /// `parent` has no other sheet sliding away.
 pub fn begin(parent: &Window, handle: AnyWindowHandle, cx: &mut App) {
+    cx.default_global::<OpenSheet>().parent = Some(parent.window_handle());
     #[cfg(target_os = "macos")]
     {
         let parent = crate::shell::macos::ns_window(parent);
@@ -388,6 +391,9 @@ pub fn begin(parent: &Window, handle: AnyWindowHandle, cx: &mut App) {
                 if cx.update(|cx| current_window(cx)) != Some(handle) {
                     return;
                 }
+                // AppKit would refuse the Dock's Quit and a shutdown before they could be
+                // asked about here (`quitting::may_end`).
+                sheet.setPreventsApplicationTerminationWhenModal(false);
                 crate::shell::macos::begin_sheet(&parent, &sheet)
             })
             .detach();
@@ -426,6 +432,7 @@ pub fn forget(handle: AnyWindowHandle, cx: &mut App) {
         .try_global::<OpenSheet>()
         .and_then(|o| o.current.as_ref().map(|(h, _)| *h));
     if current == Some(handle) {
+        typed::goes_with_its_window(cx);
         let open = cx.global_mut::<OpenSheet>();
         open.current = None;
         open.after = None;
@@ -520,6 +527,14 @@ pub(crate) fn quit_with(cx: &mut App, then: Rc<dyn Fn(&mut App)>) {
         cx.defer(move |cx| ask(ticket, cx));
         return;
     }
+    quit_discarding(cx, then);
+}
+
+/// [`quit_with`], with what the sheet down now holds.
+pub(crate) fn quit_discarding(cx: &mut App, then: Rc<dyn Fn(&mut App)>) {
+    if !is_open(cx) {
+        return after_saves(cx, then);
+    }
     cx.default_global::<OpenSheet>().after = None;
     dismiss(cx);
     quit_once_gone(cx, then);
@@ -531,8 +546,9 @@ pub(crate) fn quit_with(cx: &mut App, then: Rc<dyn Fn(&mut App)>) {
 /// (busy, asking something, or holding unsaved edits) comes forward and the
 /// answer is no, so the install waits for the user; otherwise the saves
 /// Quit waits for run first, and the answer is yes once they've landed (or
-/// after [`SAVES_BEFORE_QUIT`]).
-pub fn ready_for_installer(cx: &mut App) -> Task<bool> {
+/// after [`SAVES_BEFORE_QUIT`]). With unsaved edits in the workspace it is the
+/// user's, and `asks` runs as they are asked.
+pub fn ready_for_installer(asks: impl FnOnce() + 'static, cx: &mut App) -> Task<bool> {
     if let Some(sheet) = holding_sheet(cx) {
         let _ = sheet.update(cx, |_, window, cx| {
             conduit_components::chrome::activate(window, cx)
@@ -540,13 +556,19 @@ pub fn ready_for_installer(cx: &mut App) -> Task<bool> {
         crate::shell::sheet::beep(cx);
         return Task::ready(false);
     }
-    let saves = cx.default_global::<BeforeQuit>().0.clone();
-    let pending: Vec<_> = saves.iter().filter_map(|save| save(cx)).collect();
+    let saves = saves(cx);
     cx.spawn(async move |cx| {
-        let timer = cx.background_executor().timer(SAVES_BEFORE_QUIT);
-        let _ = futures::future::select(futures::future::join_all(pending), Box::pin(timer)).await;
+        if let Some(saves) = saves {
+            saves.await;
+        }
         // A sheet that opened while the saves ran holds the install too.
-        cx.update(|cx| holding_sheet(cx).is_none())
+        let may = cx.update(|cx| match holding_sheet(cx) {
+            Some(_) => Some(Task::ready(false)),
+            None => super::workspace::kept::asks(cx),
+        });
+        let Some(may) = may else { return true };
+        asks();
+        may.await
     })
 }
 
@@ -676,18 +698,13 @@ pub fn save_before_quit(
     cx.default_global::<BeforeQuit>().0.push(Rc::new(save));
 }
 
-/// Runs the saves Quit waits for, then `then` once they have landed (or
-/// after [`SAVES_BEFORE_QUIT`]).
+/// Runs [`saves`], then `then`.
 fn after_saves(cx: &mut App, then: Rc<dyn Fn(&mut App)>) {
-    let saves = cx.default_global::<BeforeQuit>().0.clone();
-    let pending: Vec<_> = saves.iter().filter_map(|save| save(cx)).collect();
-    if pending.is_empty() {
-        then(cx);
-        return;
-    }
+    let Some(saves) = saves(cx) else {
+        return then(cx);
+    };
     cx.spawn(async move |cx| {
-        let timer = cx.background_executor().timer(SAVES_BEFORE_QUIT);
-        let _ = futures::future::select(futures::future::join_all(pending), Box::pin(timer)).await;
+        saves.await;
         // A sheet opened while the saves ran: Quit comes in again for it.
         cx.update(|cx| {
             if is_open(cx) {
@@ -778,6 +795,8 @@ fn end_sheet(cx: &mut App, ending: Ending) {
     let Some((handle, _)) = open.current.take() else {
         return;
     };
+    typed::ended(cx);
+    let open = cx.default_global::<OpenSheet>();
     open.unsaved = None;
     let quit = open
         .quit
@@ -926,7 +945,7 @@ impl<V: SheetBody> Render for SheetHost<V> {
         .size_full();
         let body = self.body.clone();
         let cancel_body = self.body.clone();
-        let (esc_body, stop_body) = (self.body.clone(), self.body.clone());
+        let esc_body = self.body.clone();
         let choice_body = self.body.clone();
         div()
             .id("sheet")
@@ -936,15 +955,11 @@ impl<V: SheetBody> Render for SheetHost<V> {
             .aria_label(label)
             .key_context("ConduitSheet")
             .track_focus(&self.focus)
-            // Esc: a field's Escape, and the app's (Stop Generating, bound
-            // with no context and answered app-wide), would take the key
-            // first; the capture phase reaches the sheet before either.
+            // Esc: a field's Escape would take the key first; the capture
+            // phase reaches the sheet before it. Stop Generating, which Esc
+            // is bound to as well, is the main window's: nobody takes it here.
             .capture_action(move |_: &gpui_kit::component::input::Escape, window, cx| {
                 esc_body.update(cx, |b, cx| b.cancel(window, cx));
-                cx.stop_propagation();
-            })
-            .capture_action(move |_: &crate::actions::StopGenerating, window, cx| {
-                stop_body.update(cx, |b, cx| b.cancel(window, cx));
                 cx.stop_propagation();
             })
             .size_full()
@@ -1154,7 +1169,7 @@ mod tests {
         vcx.update(|window, cx| open(window, 400., cx, move |_, _| Probe(probe, question)))
             .expect("the sheet opens");
         vcx.run_until_parked();
-        let mut ready = vcx.update(|_, cx| ready_for_installer(cx));
+        let mut ready = vcx.update(|_, cx| ready_for_installer(|| {}, cx));
         vcx.run_until_parked();
         assert_eq!(futures::FutureExt::now_or_never(&mut ready), Some(false));
         assert!(vcx.update(|_, cx| is_open(cx)), "the sheet closed");
@@ -1184,7 +1199,7 @@ mod tests {
                 }))
             })
         });
-        let mut ready = vcx.update(|_, cx| ready_for_installer(cx));
+        let mut ready = vcx.update(|_, cx| ready_for_installer(|| {}, cx));
         vcx.run_until_parked();
         assert_eq!(ran.get(), 1, "the save didn't run");
         assert_eq!(
@@ -1243,24 +1258,24 @@ mod tests {
         (cancels, sheet)
     }
 
-    /// Esc cancels a sheet, its field focused or nothing, though the app's
-    /// Esc (Stop Generating, bound with no context and answered app-wide)
-    /// would take the key first.
+    /// Esc cancels a sheet, its field focused or nothing, though it is Stop
+    /// Generating's key (bound with no context); the menu's Stop Generating
+    /// doesn't.
     #[gpui_kit::test]
     fn esc_cancels_a_sheet_over_the_apps_esc(cx: &mut gpui_kit::TestAppContext) {
         let (_daemon, _stores, vcx) = bench::bench(cx);
-        let stops = Rc::new(Cell::new(0));
-        let seen = stops.clone();
         vcx.update(|_, cx| {
             cx.bind_keys([gpui_kit::KeyBinding::new(
                 "escape",
                 crate::actions::StopGenerating,
                 None,
             )]);
-            cx.on_action(move |_: &crate::actions::StopGenerating, _| seen.set(seen.get() + 1));
         });
         for field in [true, false] {
             let (cancels, sheet) = open_closer(vcx, field);
+            vcx.cx
+                .dispatch_action(sheet, crate::actions::StopGenerating);
+            assert_eq!(cancels.get(), 0, "field {field}: the menu's Stop");
             vcx.cx.simulate_keystrokes(sheet, "escape");
             vcx.run_until_parked();
             assert_eq!(
@@ -1270,11 +1285,15 @@ mod tests {
             );
             assert!(!vcx.update(|_, cx| is_open(cx)), "field {field}");
         }
-        assert_eq!(
-            stops.get(),
-            0,
-            "Esc reached Stop Generating behind the sheet"
-        );
+    }
+
+    /// Nor does the menu bar offer anything of the window under it.
+    #[gpui_kit::test]
+    fn the_menu_bar_offers_nothing_for_a_sheet(cx: &mut gpui_kit::TestAppContext) {
+        let (_daemon, _stores, vcx) = bench::bench(cx);
+        let (_cancels, sheet) = open_closer(vcx, false);
+        let offered = crate::menus::tests::offered_in(sheet, &mut vcx.cx);
+        assert!(offered.is_empty(), "{offered:?}");
     }
 
     /// A control that goes while it has focus (a footer button turned off
@@ -1454,14 +1473,18 @@ mod tests {
 mod answers;
 mod on_their_way;
 mod scroll;
+mod typed;
 mod with_account;
 
 pub(crate) use answers::{
     answer_place, asked, field_place, field_refused, show_answers, show_answers_of,
 };
+pub(crate) use on_their_way::saves;
 pub use on_their_way::{hold_quit, holds_quit, make_way, quit_waits};
 pub use scroll::{reveal, scroll_to};
-pub use with_account::{close_with_account, close_with_open_web_ui};
+pub(crate) use typed::{holds_still, keep_with_account, leave, quit_asks};
+pub(crate) use with_account::{account_changed, goes_before, session_ended};
+pub use with_account::{belongs_to_account, close_with_account, close_with_open_web_ui};
 
 /// A main window with stores for sheet tests, an account signed in.
 #[cfg(test)]

@@ -495,11 +495,11 @@
       "intro": "Bonjour ! Les réponses s'affichent maintenant mot à mot à un rythme régulier, et la page reste là où vous lisez, même une fois la réponse terminée. Presque tout ce que vous touchez se voit aussitôt, même avec un serveur lent. Ce que vous n'avez pas encore envoyé est toujours là après un redémarrage, avec ses fichiers. Vous pouvez maintenir le bouton du micro pendant que vous parlez, et les nouveaux chats peuvent aller dans un dossier de votre choix.",
       "bullets": [
         {
-          "text": "À lire si vous utilisez Hermes : dans la version 4.4.0, après l'ouverture d'un chat Hermes puis un retour en arrière, le message suivant du chat précédent partait à Hermes, avec toute la conversation antérieure de ce chat. C'est corrigé, et chaque chat a retrouvé son propre modèle.",
+          "text": "À lire si vous utilisez Hermes : dans la version 4.4.0, après l'ouverture d'un chat Hermes puis un retour en arrière, le message suivant du chat précédent partait à Hermes, avec toute la conversation antérieure de ce chat. C'est corrigé.",
           "icon": "hermes"
         },
         {
-          "text": "Ce qui change : l'onglet Notes s'appelle Bibliothèque si votre compte peut utiliser les artefacts, et vos notes y sont toujours. Avec Open WebUI 0.13.4 ou plus récent, un chat s'ouvre avec le terminal qu'il avait dans le navigateur. Les nouveaux chats commencent avec le Modèle par défaut des Réglages, quel que soit votre choix lors de la configuration de Conduit. Si les notifications sont activées dans votre compte, Conduit peut demander une fois si cet appareil peut les afficher.",
+          "text": "Ce qui change : un chat continue avec le dernier modèle que vous y avez utilisé, même après un redémarrage. Ce peut être Hermes ou une connexion payante : regardez en haut du chat avant d'envoyer. L'onglet Notes s'appelle Bibliothèque si votre compte peut utiliser les artefacts, et vos notes y sont toujours. Avec Open WebUI 0.13.4 ou plus récent, un chat s'ouvre avec le terminal qu'il avait dans le navigateur. Les nouveaux chats commencent avec le Modèle par défaut des Réglages, quel que soit votre choix lors de la configuration de Conduit. Si les notifications sont activées dans votre compte, Conduit peut demander une fois si cet appareil peut les afficher.",
           "icon": "polish"
         },
         {

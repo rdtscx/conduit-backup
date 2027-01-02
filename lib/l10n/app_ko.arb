@@ -46,6 +46,7 @@
   "searchModels": "모델 검색...",
   "searchFiles": "파일 검색...",
   "errorMessage": "문제가 발생했습니다. 다시 시도해주세요.",
+  "namedActionFailed": "“{action}” 작업을 하지 못했습니다. 다시 시도하세요.",
   "closeButtonSemantic": "닫기",
   "loadingContent": "콘텐츠 로딩 중",
   "loadingShort": "로딩 중",
@@ -1263,6 +1264,10 @@
   "channelMessageReact": "반응",
   "channelMessageEdit": "편집",
   "channelMessageDelete": "삭제",
+  "channelMessageDeleteTitle": "이 메시지를 삭제할까요?",
+  "channelMessageDeleteConfirm": "채널의 모든 사람에게서 삭제됩니다.",
+  "channelMessageDeleteConfirmThread": "채널의 모든 사람에게서 삭제되며, 스레드도 함께 삭제됩니다.",
+  "channelMessageDeleted": "메시지를 삭제했습니다",
   "channelLoadError": "채널을 불러올 수 없습니다",
   "channelSendError": "메시지를 보내지 못했습니다",
   "channelDeleted": "이 채널이 삭제되었습니다",
@@ -1353,6 +1358,7 @@
   "globalSystemPromptEditorDescription": "Open WebUI 사용자 설정에 저장되며 기본 채팅 시스템 프롬프트로 사용됩니다.",
   "modelNoEditableServerRecord": "이 모델에는 편집 가능한 서버 기록이 없습니다.",
   "modelSystemPromptTitle": "{modelName} 시스템 프롬프트",
+  "wordsNotSaved": "“{title}”이(가) 저장되지 않았습니다. 입력한 내용은 그대로 남아 있습니다.",
   "modelSystemPromptEditorDescription": "Open WebUI 모델 params.system에 저장됩니다.",
   "modelNoWriteAccessDescription": "이 모델에 대한 쓰기 권한이 없습니다.",
   "unableToLoadFolder": "이 폴더를 불러올 수 없습니다.",
@@ -1809,6 +1815,8 @@
   "@editPhoto": {
     "description": "Action to edit the profile photo."
   },
+  "replyMessageDeleted": "답장하려는 메시지가 삭제되었습니다",
+  "replySentAlone": "답장한 메시지가 삭제되어 일반 메시지로 보냈습니다",
   "replyingToUser": "{name}님에게 답장 중",
   "@replyingToUser": {
     "description": "Label shown above the channel composer when replying to a user.",
@@ -2063,10 +2071,6 @@
   "slidingSidebarDescription": "노트, 터미널, 채널을 탭 대신 채팅 목록 위에 표시하고, 휴대폰에서는 채팅 일부가 계속 보이게 합니다.",
   "settingsPrivacy": "개인정보 보호",
   "settingsData": "데이터 및 연결",
-  "settingsAccessibility": "손쉬운 사용",
-  "settingsReduceMotion": "동작 줄이기",
-  "settingsAnimationSpeed": "애니메이션 속도",
-  "settingsHighContrast": "고대비",
   "settingsTransportSignIn": "연결 모드를 변경하려면 Open WebUI에 로그인하세요.",
   "settingsAppearance": "모양",
   "settingsAppearanceSubtitle": "테마, 색상 팔레트 및 언어",
@@ -3451,6 +3455,8 @@
   "hermesApprovalAlwaysSiteNote": "“항상 허용”을 선택하면 이 사이트가 프로필의 허용된 사이트에 추가됩니다. Hermes는 어떤 채팅에서도 다시 묻지 않습니다.",
   "hermesApprovalAccessReadOnly": "읽기 전용",
   "hermesApprovalAccessReadWrite": "읽기 및 쓰기",
+  "hermesApprovalRestNotShown": "나머지 약 {count}자는 여기에 표시되지 않습니다.",
+  "hermesApprovalPartHidden": "비밀번호나 키가 포함되었을 수 있어 일부를 숨겼습니다.",
   "hermesClarificationTitle": "Hermes에 설명이 필요합니다",
   "hermesSudoTitle": "Hermes에 sudo 액세스가 필요합니다",
   "hermesSecretTitle": "Hermes에 시크릿이 필요합니다",
@@ -3494,6 +3500,7 @@
   "voiceCallHoldRelease": "놓으면 전송",
   "voiceHoldRelease": "놓으면 완료",
   "voiceHoldBeside": "놓으면 취소",
+  "voiceCallChatWaits": "채팅을 확인해 주세요. 승인하거나 답변할 내용이 있습니다. 기다리겠습니다.",
   "voiceCallNoticeNothingHeard": "들린 말이 없어 아무것도 보내지 않았습니다.",
   "voiceCallNoticeHoldTooLong": "더 오래 누르고 있을 수 없습니다.",
   "voiceBargeIn": "끼어들기",
@@ -3608,6 +3615,7 @@
   ,"directMcpContentRequestFailed": "이 MCP 콘텐츠를 불러올 수 없습니다. 다시 시도하세요."
   ,"directMcpContentUnsupported": "이 항목은 바이너리이거나 지원되지 않습니다. 텍스트 프롬프트나 텍스트 리소스를 선택하세요."
   ,"directMcpContentChanged": "이 항목이 서버에서 변경되었습니다. 새로 고친 후 다시 선택하세요."
+  ,"directMcpContentPromptRenewed": "이 프롬프트가 서버에서 변경되었습니다. 확인한 후 계속하세요."
   ,"directMcpContentTooLarge": "이 콘텐츠는 너무 커서 삽입할 수 없습니다."
   ,"directMcpContentComposerTooLarge": "초안과 이 콘텐츠가 메시지 한도인 256KiB를 초과합니다. 초안이나 콘텐츠를 줄인 후 다시 시도하세요."
   ,"directMcpContentLoading": "MCP 콘텐츠를 불러오는 중…"

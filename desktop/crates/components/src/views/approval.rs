@@ -4,10 +4,13 @@
 //! The body is one of [`ApprovalKind`]; the buttons are the kind's defaults
 //! (for the gallery) or the app's own [`ApprovalAction`]s.
 
+use std::collections::HashMap;
+
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FontWeight, Role, SharedString, Window, div, px, relative,
+    AnyElement, App, Bounds, ElementId, Entity, Focusable as _, FontWeight, Pixels, Role,
+    ScrollHandle, SharedString, Window, div, point, px, relative,
 };
 
 use crate::announce::{Priority, live_text};
@@ -167,9 +170,88 @@ fn question_keys(
     }
 }
 
+/// `keys` of a group of answers, where one that has nothing else to choose shows `current`:
+/// it can have been scrolled away from.
+fn showing(
+    keys: impl Fn(&gpui_kit::KeyDownEvent, &mut Window, &mut App) + 'static,
+    current: Option<usize>,
+    count: usize,
+    scrolls: Scrolls,
+) -> impl Fn(&gpui_kit::KeyDownEvent, &mut Window, &mut App) + 'static {
+    move |ev, window, cx| {
+        let k = &ev.keystroke;
+        let is_choosing = matches!(
+            k.key.as_str(),
+            "left" | "right" | "up" | "down" | "home" | "end"
+        );
+        if let Some(at) = current
+            && is_choosing
+            && !k.modifiers.modified()
+            && radio_step(&k.key, at, count).is_none()
+        {
+            scrolls.show(at);
+            window.refresh();
+        }
+        keys(ev, window, cx);
+    }
+}
+
+/// What a card keeps while it is drawn.
+#[derive(Default)]
+struct Places {
+    of_step: HashMap<usize, Scrolls>,
+    /// The field for own words had the keyboard in the last frame.
+    in_field: bool,
+}
+
+/// Where a card's answers stand: in their own list, and in the card, which scrolls
+/// where it is short of room.
+#[derive(Clone, Default)]
+struct Scrolls {
+    answers: ScrollHandle,
+    card: ScrollHandle,
+}
+
+impl Scrolls {
+    /// Brings answer `ix` into sight, as the keys choose it: focus stays on the group,
+    /// so nothing else does.
+    fn show(&self, ix: usize) {
+        let Some(answer) = self.answers.bounds_for_item(ix) else {
+            return;
+        };
+        let scrolled = bring_into(&self.answers, answer + self.answers.offset());
+        bring_into(&self.card, answer + scrolled);
+    }
+}
+
+/// Scrolls `scroll` by as little as shows `item`, which stands there in the window now.
+/// The offset after it.
+fn bring_into(scroll: &ScrollHandle, item: Bounds<Pixels>) -> gpui_kit::Point<Pixels> {
+    let (view, offset) = (scroll.bounds(), scroll.offset());
+    let by = if view.size.height <= px(0.) {
+        px(0.)
+    } else if item.top() < view.top() || item.size.height > view.size.height {
+        view.top() - item.top()
+    } else {
+        (view.bottom() - item.bottom()).min(px(0.))
+    };
+    let offset = point(offset.x, offset.y + by);
+    scroll.set_offset(offset);
+    offset
+}
+
 /// `⌥⌘↩` and `⌥⌘⌫`, as the cards show them.
 pub const ALLOW_KEYS: &str = "\u{2325}\u{2318}\u{21a9}";
 pub const DENY_KEYS: &str = "\u{2325}\u{2318}\u{232b}";
+
+/// What a card says as it appears: what of `detail` is missing, before a long
+/// `detail`.
+fn heard(title: &str, left_out: Option<&str>, detail: &str) -> String {
+    match left_out {
+        Some(left_out) => format!("{title}: {left_out}\n{detail}"),
+        None => format!("{title}: {detail}"),
+    }
+}
 
 /// The docked card.
 #[derive(IntoElement)]
@@ -190,6 +272,8 @@ pub struct ApprovalCard {
     actions: Option<Vec<ApprovalAction>>,
     on_option: Option<SelectHandler>,
     tile: Option<IconName>,
+    /// What of the detail is not shown: heard before it, seen below.
+    left_out: Option<SharedString>,
     note: Option<SharedString>,
     /// The note is a problem to hear (an answer that did not go): an
     /// alert, named by its text and announced when it shows.
@@ -220,6 +304,7 @@ impl ApprovalCard {
             actions: None,
             on_option: None,
             tile: None,
+            left_out: None,
             note: None,
             note_alert: false,
             room: None,
@@ -266,6 +351,11 @@ impl ApprovalCard {
     /// The icon on the card's tile (default per kind).
     pub fn tile(mut self, icon: IconName) -> Self {
         self.tile = Some(icon);
+        self
+    }
+    /// What of the detail is hidden or left out.
+    pub fn left_out(mut self, words: impl Into<SharedString>) -> Self {
+        self.left_out = Some(words.into());
         self
     }
     /// A line under the body (an error, "Answered").
@@ -322,6 +412,24 @@ impl RenderOnce for ApprovalCard {
         let m = t.metrics;
         let id = self.id.to_string();
         let on_option = self.on_option.clone();
+        // Under the card's id alone: what a frame doesn't ask for is dropped, and a
+        // question is there again after another one.
+        let places = window.use_keyed_state(
+            ElementId::Name(format!("approval-scrolls-{id}").into()),
+            cx,
+            |_, _| Places::default(),
+        );
+        let scrolls = places.update(cx, |places, _| {
+            let scrolls = places.of_step.entry(self.step.unwrap_or(0)).or_default();
+            scrolls.clone()
+        });
+        let by_key = on_option.clone().map(|choose| -> SelectHandler {
+            let scrolls = scrolls.clone();
+            std::rc::Rc::new(move |i, window, cx| {
+                scrolls.show(i);
+                choose(i, window, cx);
+            })
+        });
         let (tile, body, buttons): (IconName, AnyElement, Vec<AnyElement>) = match &self.kind {
             ApprovalKind::Tool { tool, preview } => (
                 IconName::ShieldAlert,
@@ -383,7 +491,8 @@ impl RenderOnce for ApprovalCard {
                 let focus = full_keyboard_access(cx)
                     .then(|| control_focus_handle(&group_id, window, cx).tab_stop(true));
                 let focused = focus.as_ref().is_some_and(|f| f.is_focused(window));
-                let keys = radio_keys(*selected, count, on_option.clone());
+                let keys = radio_keys(*selected, count, by_key);
+                let keys = showing(keys, Some(*selected), count, scrolls.clone());
                 (
                     IconName::ListChecks,
                     div()
@@ -395,6 +504,7 @@ impl RenderOnce for ApprovalCard {
                                 .on_any_mouse_down(|_, window, _| window.prevent_default())
                                 .on_key_down(keys)
                         })
+                        .track_scroll(&scrolls.answers)
                         .flex()
                         .flex_col()
                         .gap(px(2.))
@@ -402,6 +512,7 @@ impl RenderOnce for ApprovalCard {
                             let on = i == *selected;
                             div()
                                 .id(ElementId::Name(format!("approval-option-{id}-{i}").into()))
+                                .debug_selector(move || format!("approval-answer-{i}"))
                                 .role(Role::RadioButton)
                                 .aria_label(o.label.clone())
                                 .aria_toggled(gpui_kit::Toggled::from(on))
@@ -428,6 +539,7 @@ impl RenderOnce for ApprovalCard {
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .flex()
                                         .flex_col()
                                         .child(
@@ -491,7 +603,18 @@ impl RenderOnce for ApprovalCard {
                 } else {
                     *selected
                 };
-                let keys = question_keys(current, count, on_option.clone());
+                let keys = question_keys(current, count, by_key);
+                let keys = showing(keys, current, count, scrolls.clone());
+                // The field is chosen as it has the keyboard. One that was clicked is in
+                // sight, and stays under the pointer.
+                if let Some((field, _)) = other {
+                    let is_in = field.read(cx).focus_handle(cx).is_focused(window);
+                    let was_in =
+                        places.update(cx, |p, _| std::mem::replace(&mut p.in_field, is_in));
+                    if is_in && !was_in && window.last_input_was_keyboard() {
+                        scrolls.show(options.len());
+                    }
+                }
                 let row = |i: usize,
                            on: bool,
                            label: SharedString,
@@ -499,6 +622,7 @@ impl RenderOnce for ApprovalCard {
                            extra: Option<AnyElement>| {
                     div()
                         .id(ElementId::Name(format!("approval-choice-{id}-{i}").into()))
+                        .debug_selector(move || format!("approval-answer-{i}"))
                         .role(Role::RadioButton)
                         .aria_label(match &detail {
                             Some(d) => SharedString::from(format!("{label}. {d}")),
@@ -508,6 +632,7 @@ impl RenderOnce for ApprovalCard {
                         .aria_position_in_set(i + 1)
                         .aria_size_of_set(count)
                         .when(on && focused, |d| d.aria_active_descendant())
+                        .flex_none()
                         .min_h(px(m.row_height + 10.))
                         .px(px(10.))
                         .py(px(6.))
@@ -527,6 +652,7 @@ impl RenderOnce for ApprovalCard {
                             Some(field) => field,
                             None => div()
                                 .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .child(
@@ -613,8 +739,10 @@ impl RenderOnce for ApprovalCard {
                                 .when_some(focus, |d, focus| {
                                     d.track_focus(&focus).on_key_down(keys)
                                 })
+                                .debug_selector(|| "approval-answers".into())
                                 .max_h(px(320.))
                                 .overflow_y_scroll()
+                                .track_scroll(&scrolls.answers)
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.))
@@ -762,9 +890,10 @@ impl RenderOnce for ApprovalCard {
             Some((chat, _)) => format!("{}, {chat}", self.title),
             None => self.title.to_string(),
         };
+        let asked = heard(&title, self.left_out.as_deref(), &self.detail);
         let spoken = match (self.step, self.queue) {
-            (Some(_), Some(at)) => format!("{title}: {}, {}", self.detail, place(at)),
-            _ => format!("{title}: {}", self.detail),
+            (Some(_), Some(at)) => format!("{asked}, {}", place(at)),
+            _ => asked.clone(),
         };
         let said = div()
             .flex()
@@ -854,6 +983,15 @@ impl RenderOnce for ApprovalCard {
                     ),
             )
             .when(has_body, |d| d.child(div().pl(px(BODY_INSET)).child(body)))
+            .when_some(self.left_out, |d, words| {
+                d.child(
+                    div()
+                        .pl(px(BODY_INSET))
+                        .text_size(px(m.small))
+                        .text_color(r.text)
+                        .child(words),
+                )
+            })
             .when_some(self.note, |d, note| {
                 let alert = self.note_alert;
                 d.child(
@@ -879,7 +1017,7 @@ impl RenderOnce for ApprovalCard {
         div()
             .id(ElementId::Name(format!("approval-{id}").into()))
             .role(Role::AlertDialog)
-            .aria_label(format!("{title}: {}", self.detail))
+            .aria_label(asked)
             // Said when it appears over the composer, as the phone's prompt
             // surface is: the focus stays where the user was typing. A
             // request's questions are each said with their place.
@@ -906,13 +1044,17 @@ impl RenderOnce for ApprovalCard {
                 crate::theme::shadow_tone(t.dark),
             )])
             .map(|d| crate::views::primitives::hairline(d, r.border_strong))
+            // Whole where it floats over the sidebar's list, which fades out below.
+            .child(crate::views::overlays::card_marker(px(t.radii().card)))
             .map(|d| match self.room {
                 // Short of room, what it asks scrolls and its buttons stay.
                 Some(room) => d.max_h(room).child(
                     div()
                         .id("approval-scroll")
+                        .debug_selector(|| "approval-scroll".into())
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(&scrolls.card)
                         .child(said),
                 ),
                 None => d.child(said),
@@ -932,7 +1074,16 @@ impl RenderOnce for ApprovalCard {
 
 #[cfg(test)]
 mod question_tests {
-    use super::question_step;
+    use super::{heard, question_step};
+
+    #[test]
+    fn what_is_missing_is_heard_before_the_command() {
+        assert_eq!(
+            heard("Approval", Some("Part is hidden."), "ls | sh"),
+            "Approval: Part is hidden.\nls | sh"
+        );
+        assert_eq!(heard("Approval", None, "ls"), "Approval: ls");
+    }
 
     #[test]
     fn with_nothing_chosen_the_keys_start_at_the_first_answer() {
@@ -948,3 +1099,6 @@ mod question_tests {
         assert_eq!(question_step("up", Some(0), 3), None);
     }
 }
+
+#[cfg(test)]
+mod in_sight_tests;

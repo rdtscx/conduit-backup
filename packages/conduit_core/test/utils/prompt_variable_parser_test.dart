@@ -1,9 +1,53 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:checks/checks.dart';
+import 'package:clock/clock.dart';
 import 'package:conduit_core/utils/prompt_variable_parser.dart';
 import 'package:test/test.dart';
 
 void main() {
   const parser = PromptVariableParser();
+  const processor = PromptProcessor(
+    parser: parser,
+    systemResolver: SystemVariableResolver(),
+  );
+
+  // What Open WebUI's `extractInputVariables` makes of each, but for those that say
+  // why they differ (`ours`).
+  final cases = jsonDecode(
+    File('test/fixtures/openwebui_prompt_variables.json').readAsStringSync(),
+  ) as List;
+  for (final one in cases.cast<Map<String, dynamic>>()) {
+    test('Open WebUI: ${one['what']}', () async {
+      final asked = await processor.process(one['prompt'] as String);
+      check([
+        for (final field in asked.userInputVariables)
+          {
+            'name': field.name,
+            'type': field.type.name,
+            'label': ?field.label,
+            'placeholder': ?field.placeholder,
+            'default': ?field.defaultValue,
+            if (field.isRequired) 'required': true,
+            'min': ?field.min,
+            'max': ?field.max,
+            'step': ?field.step,
+            if (field.options.isNotEmpty) 'options': field.options,
+          },
+      ]).deepEquals((one['fields'] as List).cast<Map<String, dynamic>>());
+    });
+  }
+
+  test('a variable used twice is asked for once and filled in each time', () async {
+    final asked = await processor.process(
+      'Water {{bed}} at dawn, then {{bed | text:label="Which bed"}} at dusk.',
+    );
+    check(asked.userInputVariables).length.equals(1);
+    check(asked.userInputVariables.single.displayLabel).equals('Which bed');
+    check(processor.applyUserValues(asked.content, {'bed': 'the north one'}))
+        .equals('Water the north one at dawn, then the north one at dusk.');
+  });
 
   group('parse', () {
     test('empty string returns empty list', () {
@@ -171,12 +215,42 @@ void main() {
     });
   });
 
-  group('PromptProcessor.applyUserValues', () {
-    const processor = PromptProcessor(
-      parser: PromptVariableParser(),
-      systemResolver: SystemVariableResolver(),
+  test('system variables have the words that system prompts get', () async {
+    final now = DateTime(2027, 3, 9, 14, 5, 7);
+    Future<String> filled(String content, [String? name]) => withClock(
+      Clock.fixed(now),
+      () async => (await PromptProcessor(
+        parser: parser,
+        systemResolver: SystemVariableResolver(
+          userName: name,
+          userLanguage: 'pt-BR',
+        ),
+      ).process(content)).content,
     );
+    check(
+      await filled(
+        '{{CURRENT_DATE}}, {{CURRENT_TIME}}, {{CURRENT_DATETIME}}, '
+        '{{CURRENT_WEEKDAY}}, {{CURRENT_TIMEZONE}}, {{USER_LANGUAGE}}',
+      ),
+    ).equals(
+      '2027-03-09, 14:05:07, 2027-03-09 14:05:07, Tuesday, '
+      '${now.timeZoneName}, pt-BR',
+    );
+    check(await filled('{{USER_NAME}}', 'Wren')).equals('Wren');
+    check(await filled('{{USER_NAME}}')).equals('User');
+    check(await filled('{{USER_NAME}}', ' ')).equals('User');
+  });
 
+  // It would send the model something new: they are asked for.
+  test('what else the account knows of the person is asked for', () async {
+    final asked = await processor.process(
+      '{{USER_EMAIL}} {{USER_ROLE}} {{USER_BIO}} {{USER_GENDER}} '
+      '{{USER_BIRTH_DATE}} {{USER_AGE}}',
+    );
+    check(asked.userInputVariables).length.equals(6);
+  });
+
+  group('PromptProcessor.applyUserValues', () {
     test('replaces matching variables', () {
       final result = processor.applyUserValues('Hello {{name}}, age {{age}}', {
         'name': 'Alice',

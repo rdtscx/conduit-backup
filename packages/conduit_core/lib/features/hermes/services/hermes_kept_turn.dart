@@ -1,6 +1,7 @@
 import 'package:collection/collection.dart';
 
 import '../../../models/chat_message.dart';
+import '../models/hermes_inline_diff.dart';
 import 'hermes_answer_text.dart';
 import 'hermes_message_mapper.dart';
 import 'hermes_tool_details.dart';
@@ -588,9 +589,9 @@ List<ChatMessage> _withKept(
         ...last.statusHistory,
       ],
       metadata: {
-        // The places of its thoughts are those in the text of all rows.
+        // The places of its thoughts and steps are those in the text of all rows.
         ...?rows.length > 1
-            ? withHermesThoughts(answer.metadata, const [])
+            ? withHermesPlacesOf(answer.metadata, null)
             : answer.metadata,
         ...?last.metadata,
       }..remove(kHermesRestoredDesktopRunningMetadataKey),
@@ -630,8 +631,15 @@ ChatStatusUpdate _withDetails(
       HermesToolDetail.of(item) == HermesToolDetail.error
       ? HermesToolDetail.result.title
       : item.title;
-  final own = first?.items ?? tool.items;
   final others = first == null ? more!.items : tool.items;
+  // A stored edit may only name its files, where its stream had their lines.
+  final hasLines = others.any(
+    (item) => isHermesInlineDiffItem(item) && !isHermesChangedPathsItem(item),
+  );
+  final own = [
+    for (final item in first?.items ?? tool.items)
+      if (!hasLines || !isHermesChangedPathsItem(item)) item,
+  ];
   final kinds = own.map(kind).toSet();
   return tool.copyWith(
     items: [

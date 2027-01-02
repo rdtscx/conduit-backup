@@ -92,6 +92,9 @@ final class _Api implements ApiService {
     };
   }
 
+  /// Whether its pages can't be read.
+  var isUnreadable = false;
+
   final posts = <String>[];
   final _arrivals = StreamController<String>.broadcast(sync: true);
   var refuses = false;
@@ -158,7 +161,9 @@ final class _Api implements ApiService {
     String channelId, {
     int skip = 0,
     int limit = 50,
-  }) => _page(channelId, null, skip, limit);
+  }) => isUnreadable
+      ? Future.error(_lost)
+      : _page(channelId, null, skip, limit);
 
   @override
   Future<List<Map<String, dynamic>>> getMessageThread(
@@ -536,8 +541,11 @@ void main() {
 
       run = start()..api.answers = (take) async => take();
       await run.open();
+      final alone = <String>[];
+      run.sends.sentAlone.add((_, replyToId) => alone.add(replyToId));
       await run.sends.again(run.app.read(channelSendsProvider).single.id);
       await run.sends.stored('c');
+      check(alone).deepEquals([if (!arrived && !isThere) hello.id]);
       check(run.app.read(channelSendsProvider)).isEmpty();
       check(run.api.posts).deepEquals([if (!arrived) 'Yes']);
       final row = server.rows.singleWhere((row) => row['content'] == 'Yes');
@@ -560,7 +568,71 @@ void main() {
           .equals(id);
     }
     check(run.sends.unsent('c', content: 'Yes', replyToId: 'm99')).isNull();
+
+    // Sent at last, which is told once.
+    final alone = <String>[];
+    run.sends.sentAlone.add((_, replyToId) => alone.add(replyToId));
+    run.api.answers = (take) async => take();
+    await run.sends.again(id);
+    check(alone).deepEquals([hello.id]);
   });
+
+  // It got there without an answer to its post.
+  for (final way in ['the socket', 'a page', 'a page read while it was out']) {
+    for (final asReply in [false, true]) {
+      test('one that $way brings is told of ${asReply ? 'never where it '
+          'answers still' : 'once where it went out as an ordinary one'}', () async {
+        final run = start()..api.answers = fails;
+        await run.open();
+        final hello = run.messages().last;
+        await run.send('Yes', replyTo: hello);
+        server.rows.removeWhere((row) => row['id'] == hello.id);
+        final alone = <String>[];
+        run.sends.sentAlone.add((_, replyToId) => alone.add(replyToId));
+        final id = run.app.read(channelSendsProvider).single.id;
+        final answer = Completer<void>();
+        run.api
+          ..posts.clear()
+          ..answers = (_) async {
+            await answer.future;
+            throw _lost;
+          };
+        final over = run.sends.again(id).then((_) {}, onError: (_) {});
+        await run.api.arrival('Yes');
+        Map<String, dynamic> arrives() => server.store(
+          'Yes',
+          by: 'ada',
+          replyToId: asReply ? hello.id : null,
+        );
+        Future<void> readPage() async {
+          run.app.invalidate(channelMessagesProvider('c'));
+          await run.open();
+        }
+
+        if (way == 'a page read while it was out') {
+          arrives();
+          await readPage();
+          check(run.app.read(channelSendsProvider).single.foundAs).isNotNull();
+          run.api.isUnreadable = true;
+          answer.complete();
+          await over;
+        } else {
+          answer.complete();
+          await over;
+          check(run.app.read(channelSendsProvider).single.failed).isTrue();
+          check(alone).isEmpty();
+          final row = arrives();
+          way == 'the socket'
+              ? run.sends.heard(id, ChannelMessage.fromJson(row))
+              : await readPage();
+        }
+        run.api.isUnreadable = false;
+        await readPage();
+        check(run.app.read(channelSendsProvider)).isEmpty();
+        check(alone).deepEquals([if (!asReply) hello.id]);
+      });
+    }
+  }
 
   test('one that went out as an ordinary one is found as that', () async {
     var run = start()..api.answers = fails;
@@ -682,6 +754,97 @@ void main() {
     run = start();
     await run.open();
     check(run.shown()).deepEquals(['Hello', 'Ahoy', 'Two!']);
+  });
+
+  group('one that is let go of', () {
+    final file = {'type': 'file', 'id': 'f1', 'url': 'f1', 'name': 'tides.pdf'};
+
+    /// Three that weren't sent, the second an answer with a file, and let go of.
+    Future<(_Run, String)> dropped() async {
+      final run = start()..api.answers = fails;
+      await run.open();
+      await run.send('One');
+      await run.send('Two', replyTo: run.messages().last, files: [file]);
+      await run.send('Three');
+      final id = run.app.read(channelSendsProvider)[1].id;
+      check(await run.sends.drop(id)).isTrue();
+      check(run.shown()).deepEquals(['Hello', 'Ahoy', 'One!', 'Three!']);
+      return (run, id);
+    }
+
+    test('is there again as it was, also after the next start', () async {
+      var (run, id) = await dropped();
+      check(await run.sends.restore(id)).isTrue();
+      void isBack() {
+        check(run.shown())
+            .deepEquals(['Hello', 'Ahoy', 'One!', 'Two!', 'Three!']);
+        final two = run.messages().singleWhere((it) => it.content == 'Two');
+        check(two.data).isNotNull().deepEquals({
+          'files': [file],
+        });
+        check(two.replyToId).equals('m11');
+      }
+
+      isBack();
+      check(await run.sends.restore(id)).isFalse();
+      run.end();
+      run = start();
+      await run.open();
+      isBack();
+    });
+
+    test('is there again though the device still deletes it', () async {
+      final run = start()..api.answers = fails;
+      await run.open();
+      await run.send('One');
+      final id = run.app.read(channelSendsProvider).single.id;
+      final drops = run.sends.drop(id);
+      check(await run.sends.restore(id)).isTrue();
+      check(await drops).isTrue();
+      run.end();
+      final next = start();
+      await next.open();
+      check(next.shown()).deepEquals(['Hello', 'Ahoy', 'One!']);
+    });
+
+    for (final (what, goes) in <(String, Future<void> Function(_Run, String))>[
+      (
+        'another was let go of since',
+        (run, _) =>
+            run.sends.drop(run.app.read(channelSendsProvider).first.id),
+      ),
+      ('its channel is left', (run, _) => run.sends.forget('c')),
+      (
+        'the socket brought it',
+        (run, id) async => run.sends.heard(
+          id,
+          ChannelMessage.fromJson(server.store('Two', by: 'ada')),
+        ),
+      ),
+      (
+        'the account changed',
+        (run, _) async => run.app.read(_session.notifier).next(),
+      ),
+    ]) {
+      test('stays away once $what', () async {
+        final (run, id) = await dropped();
+        // As the notice holds it: after a change of account nobody has asked anew.
+        final sends = run.sends;
+        await goes(run, id);
+        check(await sends.restore(id)).isFalse();
+        check(run.app.read(channelSendsProvider).map((it) => it.id))
+            .not((it) => it.contains(id));
+      });
+    }
+
+    test('is not there twice where the server had it', () async {
+      final (run, id) = await dropped();
+      server.store('Two', by: 'ada', replyToId: 'm11', files: [file]);
+      run.app.invalidate(channelMessagesProvider('c'));
+      await run.open();
+      check(await run.sends.restore(id)).isFalse();
+      check(run.shown()).deepEquals(['Hello', 'Ahoy', 'One!', 'Three!', 'Two']);
+    });
   });
 
   // The account is changed while it is out, and is back later.
@@ -1121,6 +1284,28 @@ void main() {
       check(run.shown()).length.equals(shown.length);
     });
   }
+
+  test('one that is let go of can be back though the one before could not be '
+      'deleted', () async {
+    final slow = _Slow();
+    final device = AppDatabase(NativeDatabase.memory().interceptWith(slow));
+    addTearDown(device.close);
+    final run = start(on: device)..api.answers = fails;
+    await run.open();
+    await run.send('One');
+    await run.send('Two');
+    final [one, two] = [
+      for (final send in run.app.read(channelSendsProvider)) send.id,
+    ];
+    final held = slow.held = Completer();
+    slow.refuses = 1;
+    final drops = [run.sends.drop(one), run.sends.drop(two)];
+    slow.held = null;
+    held.complete();
+    check(await Future.wait(drops)).deepEquals([false, true]);
+    check(await run.sends.restore(two)).isTrue();
+    check(run.shown()).deepEquals(['Hello', 'Ahoy', 'One!', 'Two!']);
+  });
 
   for (final backwards in [false, true]) {
     test('two that could not be deleted are back in their order, the '

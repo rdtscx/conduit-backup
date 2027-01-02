@@ -351,8 +351,6 @@ enum PlatformNativeChatTemporaryAction: Int, CaseIterable {
   case save = 2
 }
 
-/// What the native chat page shows of the app's open chat: what Flutter's
-/// top bar works out, and how the page looks.
 /// What Flutter's composer knows of the draft it names
 /// ([PlatformNativeChatPageState.draftChatId]).
 enum PlatformNativeChatDraftRead: Int, CaseIterable {
@@ -4496,6 +4494,8 @@ struct PlatformNativeChatTrayItem: Hashable, CustomStringConvertible {
   }
 }
 
+/// What the native chat page shows of the app's open chat, and how it looks.
+///
 /// Generated class from Pigeon that represents data sent in messages.
 struct PlatformNativeChatPageState: Hashable, CustomStringConvertible {
   /// The app's open chat, as the protocol's `chats.list` names it; null on
@@ -6636,7 +6636,9 @@ protocol NativeDropdownHostApi {
   func show(request: PlatformDropdownRequest, completion: @escaping (Result<String?, Error>) -> Void)
   /// Prepares native menu presentation and reports availability.
   func initializeContextMenu() throws -> Bool
-  func showContextMenu(requestId: Int64, request: PlatformDropdownRequest, previewPng: FlutterStandardTypedData, completion: @escaping (Result<String?, Error>) -> Void)
+  func showContextMenu(id: Int64, menu: PlatformDropdownRequest, png: FlutterStandardTypedData, completion: @escaping (Result<String?, Error>) -> Void)
+  /// Answers as that menu starts to close, or with [gone] once it is gone.
+  func contextMenuCloses(id: Int64, gone: Bool, completion: @escaping (Result<Void, Error>) -> Void)
   func cancelContextMenu(requestId: Int64) throws
 }
 
@@ -6681,10 +6683,10 @@ class NativeDropdownHostApiSetup {
     if let api = api {
       showContextMenuChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let requestIdArg = args[0] as! Int64
-        let requestArg = args[1] as! PlatformDropdownRequest
-        let previewPngArg = args[2] as! FlutterStandardTypedData
-        api.showContextMenu(requestId: requestIdArg, request: requestArg, previewPng: previewPngArg) { result in
+        let idArg = args[0] as! Int64
+        let menuArg = args[1] as! PlatformDropdownRequest
+        let pngArg = args[2] as! FlutterStandardTypedData
+        api.showContextMenu(id: idArg, menu: menuArg, png: pngArg) { result in
           switch result {
           case .success(let res):
             reply(wrapResult(res))
@@ -6695,6 +6697,25 @@ class NativeDropdownHostApiSetup {
       }
     } else {
       showContextMenuChannel.setMessageHandler(nil)
+    }
+    /// Answers as that menu starts to close, or with [gone] once it is gone.
+    let contextMenuClosesChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.conduit.NativeDropdownHostApi.contextMenuCloses\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      contextMenuClosesChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let idArg = args[0] as! Int64
+        let goneArg = args[1] as! Bool
+        api.contextMenuCloses(id: idArg, gone: goneArg) { result in
+          switch result {
+          case .success:
+            reply(wrapResult(nil))
+          case .failure(let error):
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      contextMenuClosesChannel.setMessageHandler(nil)
     }
     let cancelContextMenuChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.conduit.NativeDropdownHostApi.cancelContextMenu\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
@@ -7754,6 +7775,7 @@ protocol NativeSheetFlutterApiProtocol {
   func onDismissed(completion: @escaping (Result<Void, PigeonError>) -> Void)
   func onLogoutRequested(completion: @escaping (Result<Void, PigeonError>) -> Void)
   func onControlChanged(event eventArg: PlatformNativeSheetControlChangedEvent, completion: @escaping (Result<Void, PigeonError>) -> Void)
+  func onQuestionShown(id idArg: String, completion: @escaping (Result<Void, PigeonError>) -> Void)
   func onDetailAppeared(event eventArg: PlatformNativeSheetDetailAppearedEvent, completion: @escaping (Result<Void, PigeonError>) -> Void)
   /// Page [event]'s detail is gone: popped, or its sheet closed.
   func onDetailLeft(event eventArg: PlatformNativeSheetDetailAppearedEvent, completion: @escaping (Result<Void, PigeonError>) -> Void)
@@ -7818,6 +7840,24 @@ class NativeSheetFlutterApi: NativeSheetFlutterApiProtocol {
     let channelName: String = "dev.flutter.pigeon.conduit.NativeSheetFlutterApi.onControlChanged\(messageChannelSuffix)"
     let channel = FlutterBasicMessageChannel(name: channelName, binaryMessenger: binaryMessenger, codec: codec)
     channel.sendMessage([eventArg] as [Any?]) { response in
+      guard let listResponse = response as? [Any?] else {
+        completion(.failure(createConnectionError(withChannelName: channelName)))
+        return
+      }
+      if listResponse.count > 1 {
+        let code: String = listResponse[0] as! String
+        let message: String? = nilOrValue(listResponse[1])
+        let details: String? = nilOrValue(listResponse[2])
+        completion(.failure(PigeonError(code: code, message: message, details: details)))
+      } else {
+        completion(.success(()))
+      }
+    }
+  }
+  func onQuestionShown(id idArg: String, completion: @escaping (Result<Void, PigeonError>) -> Void) {
+    let channelName: String = "dev.flutter.pigeon.conduit.NativeSheetFlutterApi.onQuestionShown\(messageChannelSuffix)"
+    let channel = FlutterBasicMessageChannel(name: channelName, binaryMessenger: binaryMessenger, codec: codec)
+    channel.sendMessage([idArg] as [Any?]) { response in
       guard let listResponse = response as? [Any?] else {
         completion(.failure(createConnectionError(withChannelName: channelName)))
         return

@@ -118,6 +118,9 @@ const String signInTimedOutMessage = 'Sign-in request timed out';
 /// The message the manager gives an Open WebUI session the server ended.
 const String openWebUiSessionEndedMessage = 'openWebUiSessionEnded';
 
+/// The message the manager gives a session that can't go on.
+const String sessionExpiredMessage = 'Session expired - please sign in again';
+
 /// The message the manager gives a sign-in Open WebUI refused because it
 /// lets no app keep a session.
 const String openWebUiAppSessionsDisabledMessage =
@@ -167,7 +170,8 @@ SignInFailure classifySignInFailure(String error) {
   if (error.contains('browserSignInSessionExpired')) {
     return SignInFailure.browserSignInSessionExpired;
   }
-  if (error.contains(openWebUiSessionEndedMessage)) {
+  if (error.contains(openWebUiSessionEndedMessage) ||
+      error.contains(sessionExpiredMessage)) {
     return SignInFailure.openWebUiSessionEnded;
   }
   if (error.contains(openWebUiAppSessionsDisabledMessage)) {

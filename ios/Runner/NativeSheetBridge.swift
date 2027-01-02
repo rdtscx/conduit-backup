@@ -55,40 +55,6 @@ func applyNativeAvatarImage(
     initialsLabel.isHidden = true
 }
 
-private struct NativeSheetProfile {
-    let displayName: String
-    let email: String
-    let initials: String
-    let avatarUrl: String?
-    let avatarData: Data?
-    let avatarIsTemplate: Bool
-    let avatarHeaders: [String: String]
-    let bio: String
-    let gender: String
-    let dateOfBirth: String?
-    let savedProfileImageUrl: String?
-}
-
-private extension NativeSheetProfile {
-    init(payload profilePayload: [String: Any]) {
-        self.init(
-            displayName: (profilePayload["displayName"] as? String)
-                ?? nativeLocalized("native.user", "User"),
-            email: (profilePayload["email"] as? String)
-                ?? nativeLocalized("native.noEmail", "No email"),
-            initials: (profilePayload["initials"] as? String) ?? "U",
-            avatarUrl: profilePayload["avatarUrl"] as? String,
-            avatarData: (profilePayload["avatarBytes"] as? FlutterStandardTypedData)?.data,
-            avatarIsTemplate: (profilePayload["avatarIsTemplate"] as? Bool) ?? false,
-            avatarHeaders: (profilePayload["avatarHeaders"] as? [String: String]) ?? [:],
-            bio: (profilePayload["bio"] as? String) ?? "",
-            gender: (profilePayload["gender"] as? String) ?? "",
-            dateOfBirth: profilePayload["dateOfBirth"] as? String,
-            savedProfileImageUrl: profilePayload["profileImageUrl"] as? String
-        )
-    }
-}
-
 private struct NativeEditProfileSheetCopy {
     let title: String
     let saveLabel: String
@@ -2174,6 +2140,21 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
         ) { _ in }
     }
 
+    /// Tells that row `id` asks before it acts: who is in charge is noted for the answer.
+    private func sendQuestionShown(id: String) {
+        guard activeSheetMode == .profileMenu else { return }
+        flutterApi?.onQuestionShown(id: id) { _ in }
+    }
+
+    /// Sends what an editor that was `opened` with a profile holds as it is saved.
+    private func sendEditProfileCommitted(
+        _ typed: [String: String],
+        openedWith opened: NativeSheetProfile
+    ) {
+        let now = configuration?.profile ?? opened
+        sendEditProfileCommitted(opened.changes(typed, now: now))
+    }
+
     /// What an editor changed, and only that: the sheet's copy of the rest can be
     /// older than what the server has.
     private func sendEditProfileCommitted(_ changes: [String: String]) {
@@ -2336,12 +2317,9 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
         case .profileMenu:
             sendControlChanged(id: item.id, value: value)
         case .resultSheet:
-            (activeController as? NativeSheetNavigationController)?.valuesEdited = true
-            if let value {
-                resultSheetValues[item.id] = value
-            } else {
-                resultSheetValues.removeValue(forKey: item.id)
-            }
+            let sheet = activeController as? NativeSheetNavigationController
+            sheet?.changedValues.set(value, for: item.id, over: resultSheetValues[item.id])
+            resultSheetValues[item.id] = value
         }
     }
 
@@ -2515,8 +2493,8 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
         let controller = NativeProfileNameEditorViewController(
             profile: configuration.profile,
             copy: configuration.editProfileSheet,
-            onCommit: { [weak self] payload in
-                self?.sendEditProfileCommitted(payload)
+            onCommit: { [weak self, opened = configuration.profile] typed in
+                self?.sendEditProfileCommitted(typed, openedWith: opened)
             }
         )
         let navigation = NativeSheetNavigationController(rootViewController: controller)
@@ -2532,8 +2510,8 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
         let controller = NativeProfileAboutEditorViewController(
             profile: configuration.profile,
             copy: configuration.editProfileSheet,
-            onCommit: { [weak self] payload in
-                self?.sendEditProfileCommitted(payload)
+            onCommit: { [weak self, opened = configuration.profile] typed in
+                self?.sendEditProfileCommitted(typed, openedWith: opened)
             }
         )
         let navigation = NativeSheetNavigationController(rootViewController: controller)
@@ -2549,8 +2527,8 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
         let controller = NativeProfileDetailsEditorViewController(
             profile: configuration.profile,
             copy: configuration.editProfileSheet,
-            onCommit: { [weak self] payload in
-                self?.sendEditProfileCommitted(payload)
+            onCommit: { [weak self, opened = configuration.profile] typed in
+                self?.sendEditProfileCommitted(typed, openedWith: opened)
             }
         )
         let navigation = NativeSheetNavigationController(rootViewController: controller)
@@ -2578,14 +2556,8 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
                     .guardingClosePage == nil
             },
             onAttemptToDismiss: { [weak self] in
-                guard let navigation = self?.activeController
-                    as? NativeSheetCloseGuarding,
-                    let guarding = navigation.guardingClosePage
-                else { return }
-                guarding.page.askBeforeLeaving(always: guarding.always) { [weak self] in
-                    navigation.dropUnsavedChanges()
-                    self?.dismissActive()
-                }
+                (self?.activeController as? NativeSheetCloseGuarding)?
+                    .askBeforeClosing { [weak self] in self?.closeActiveSheet() }
             },
             onDismiss: { [weak self] in
                 if let pending = self?.pendingModelSelectorResult {
@@ -3077,6 +3049,7 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
             title: item.title,
             style: item.destructive ? .destructive : .default
         ) { _ in onConfirm() })
+        sendQuestionShown(id: (item.actionId?.isEmpty == false ? item.actionId : nil) ?? item.id)
         presenter.present(alert, animated: true)
     }
 
@@ -3112,6 +3085,7 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
             sheet.prefersGrabberVisible = true
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
         }
+        sendQuestionShown(id: item.id)
         presenter.present(navigation, animated: true)
     }
 
@@ -3149,6 +3123,7 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
                 )
             }
         })
+        sendQuestionShown(id: item.id)
         presenter.present(alert, animated: true)
     }
 
@@ -3160,16 +3135,11 @@ final class NativeSheetBridge: ConduitBridge, NativeSheetHostApi {
     /// Settings's own Close: beside a page holding unsaved changes (two
     /// columns), that page asks first, as a swipe down does.
     private func closeSettingsAsking() {
-        guard let sheet = activeController as? NativeSheetCloseGuarding,
-              let guarding = sheet.guardingClosePage
-        else {
+        guard let sheet = activeController as? NativeSheetCloseGuarding else {
             dismissActive()
             return
         }
-        guarding.page.askBeforeLeaving(always: guarding.always) { [weak self] in
-            sheet.dropUnsavedChanges()
-            self?.dismissActive()
-        }
+        sheet.askBeforeClosing { [weak self] in self?.dismissActive() }
     }
 
     private func dismissActive(
@@ -3724,7 +3694,7 @@ private final class NativeProfileNameEditorViewController: UIViewController, Nat
         )
 
         let row = inputContainer(caption: copy.nameLabel, field: textField)
-        textField.text = profile.displayName
+        textField.text = profile.refusedName ?? profile.displayName
         textField.placeholder = copy.nameLabel
         textField.returnKeyType = .done
         textField.addAction(UIAction { [weak self] _ in self?.saveTapped() }, for: .primaryActionTriggered)
@@ -3748,7 +3718,7 @@ private final class NativeProfileNameEditorViewController: UIViewController, Nat
             return
         }
         NativeSheetHaptics.success()
-        onCommit(name == profile.displayName ? [:] : ["name": name])
+        onCommit(["name": name])
         dismiss(animated: true)
     }
 }
@@ -3795,7 +3765,7 @@ private final class NativeProfileAboutEditorViewController: UIViewController, Na
         caption.textColor = NativeSheetTheme.shared.secondaryForeground
         caption.adjustsFontForContentSizeCategory = true
 
-        textView.text = profile.bio
+        textView.text = profile.refusedBio ?? profile.bio
         textView.font = .preferredFont(forTextStyle: .body)
         textView.adjustsFontForContentSizeCategory = true
         textView.backgroundColor = NativeSheetTheme.shared.surface
@@ -3821,8 +3791,7 @@ private final class NativeProfileAboutEditorViewController: UIViewController, Na
 
     @objc private func saveTapped() {
         NativeSheetHaptics.success()
-        let bio = textView.text ?? ""
-        onCommit(bio == profile.bio ? [:] : ["bio": bio])
+        onCommit(["bio": textView.text ?? ""])
         dismiss(animated: true)
     }
 }
@@ -3847,7 +3816,8 @@ private final class NativeProfileDetailsEditorViewController: UIViewController, 
         self.profile = profile
         self.copy = copy
         self.onCommit = onCommit
-        self.birthIso = profile.dateOfBirth?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.birthIso = (profile.refusedDateOfBirth ?? profile.dateOfBirth)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         super.init(nibName: nil, bundle: nil)
         applyGenderSelectionFromProfile()
     }
@@ -3916,7 +3886,8 @@ private final class NativeProfileDetailsEditorViewController: UIViewController, 
     }
 
     private func applyGenderSelectionFromProfile() {
-        let gender = profile.gender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let gender = (profile.refusedGender ?? profile.gender)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if gender.isEmpty {
             selectedGenderKey = ""
             customGenderField.text = ""
@@ -4012,16 +3983,10 @@ private final class NativeProfileDetailsEditorViewController: UIViewController, 
             return
         }
         NativeSheetHaptics.success()
-        var changes: [String: String] = [:]
-        let gender = resolvedGenderPayload()
-        if gender != profile.gender.trimmingCharacters(in: .whitespacesAndNewlines) {
-            changes["gender"] = gender
-        }
-        let birth = birthIso.trimmingCharacters(in: .whitespacesAndNewlines)
-        if birth != profile.dateOfBirth?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" {
-            changes["dateOfBirth"] = birth
-        }
-        onCommit(changes)
+        onCommit([
+            "gender": resolvedGenderPayload(),
+            "dateOfBirth": birthIso.trimmingCharacters(in: .whitespacesAndNewlines),
+        ])
         dismiss(animated: true)
     }
 }
@@ -4833,8 +4798,10 @@ private final class NativeProfileMenuTableViewController: UITableViewController 
         configureNavigationCell(
             cell,
             item: item,
-            showsDisclosure: shouldShowDisclosure(for: item)
+            showsDisclosure: shouldShowDisclosure(for: item),
+            valueBelow: traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         )
+        cell.readsAsOne()
         return cell
     }
 
@@ -4864,6 +4831,11 @@ private final class NativeProfileMenuTableViewController: UITableViewController 
         cell.accessoryType = .disclosureIndicator
         cell.selectionStyle = .default
         NativeSheetSettingsStyle.applyCellStyle(cell)
+        // Without the picture's initials.
+        cell.readsAsOne()
+        cell.accessibilityLabel = [item.title, item.subtitle]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        cell.accessibilityTraits = .button
 
         let avatar = NativeAvatarView(
             profile: configuration.profile,
@@ -4950,7 +4922,12 @@ private final class NativeSheetChoiceMenuTableViewCell: UITableViewCell {
     private let titleRow = UIView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let valueButton = UIButton(type: .system)
+    private let valueButton = NativeSheetMenuButton(type: .system)
+    /// The value where it stands under the title, on as many lines as it takes.
+    /// The button lies over the row then, without words of its own.
+    private let valueLabel = UILabel()
+    private var valueBeside: [NSLayoutConstraint] = []
+    private var valueBelow: [NSLayoutConstraint] = []
     private var valueChanged: ((String) -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -4998,7 +4975,13 @@ private final class NativeSheetChoiceMenuTableViewCell: UITableViewCell {
         // Beside the title, outside the stack: its tap padding reaches above
         // and below the title's line without pushing the description down.
         contentView.addSubview(valueButton)
+        valueLabel.font = .preferredFont(forTextStyle: .body)
+        valueLabel.adjustsFontForContentSizeCategory = true
+        valueLabel.numberOfLines = 0
+        valueLabel.isAccessibilityElement = false
+        valueLabel.isHidden = true
         textStack.addArrangedSubview(titleRow)
+        textStack.addArrangedSubview(valueLabel)
         textStack.addArrangedSubview(subtitleLabel)
         titleRow.addSubview(titleLabel)
         // VoiceOver stops on the row once, on its button: the title names
@@ -5031,6 +5014,8 @@ private final class NativeSheetChoiceMenuTableViewCell: UITableViewCell {
             titleLabel.topAnchor.constraint(equalTo: titleRow.topAnchor),
             titleLabel.bottomAnchor.constraint(equalTo: titleRow.bottomAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleRow.trailingAnchor),
+        ])
+        valueBeside = [
             titleLabel.trailingAnchor.constraint(
                 lessThanOrEqualTo: valueButton.leadingAnchor,
                 constant: -8
@@ -5039,7 +5024,30 @@ private final class NativeSheetChoiceMenuTableViewCell: UITableViewCell {
             valueButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             valueButton.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor),
             valueButton.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor),
-        ])
+        ]
+        valueBelow = [
+            valueButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            valueButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            valueButton.topAnchor.constraint(equalTo: contentView.topAnchor),
+            valueButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(valueBeside)
+    }
+
+    /// Puts the value under the title, or beside it.
+    private func place(below: Bool) {
+        valueLabel.isHidden = !below
+        NSLayoutConstraint.deactivate(below ? valueBeside : valueBelow)
+        NSLayoutConstraint.activate(below ? valueBelow : valueBeside)
+        // Over the row, the button takes its size and gives it none.
+        valueButton.setContentCompressionResistancePriority(
+            below ? .fittingSizeLevel : .defaultHigh,
+            for: .vertical
+        )
+        valueButton.setContentHuggingPriority(
+            below ? .fittingSizeLevel : .required,
+            for: .horizontal
+        )
     }
 
     /// The height of a one-line value row in the inset-grouped lists.
@@ -5058,14 +5066,17 @@ private final class NativeSheetChoiceMenuTableViewCell: UITableViewCell {
     func configure(
         item: NativeSheetItem,
         selectedId chosenId: String?,
+        valueBelow below: Bool,
         onValueChanged: @escaping (String) -> Void
     ) {
         // Re-read the theme on every bind: reused cells otherwise keep the
         // palette that was active when they were first created.
         NativeSheetSettingsStyle.applyCellStyle(self)
         let theme = NativeSheetTheme.shared
+        place(below: below)
         titleLabel.textColor = theme.foreground
         subtitleLabel.textColor = theme.secondaryForeground
+        valueLabel.textColor = theme.secondaryForeground
         // The symbol at the size, weight and tint of every row's, unless the
         // row has a colour of its own (a calendar's, say).
         iconView.tintColor = item.symbolColor
@@ -5087,7 +5098,7 @@ private final class NativeSheetChoiceMenuTableViewCell: UITableViewCell {
         let selectedId = chosenId
             ?? (item.value as? String).flatMap { id in options.contains { $0.id == id } ? id : nil }
             ?? options.first?.id
-        valueButton.configuration = Self.buttonConfiguration(theme: theme)
+        valueButton.configuration = Self.buttonConfiguration(theme: theme, wordless: below)
         valueButton.menu = UIMenu(children: options.map { option in
             UIAction(
                 title: option.label,
@@ -5107,6 +5118,7 @@ private final class NativeSheetChoiceMenuTableViewCell: UITableViewCell {
     }
 
     private func updateAccessibility(title: String, subtitle: String, value: String) {
+        valueLabel.attributedText = Self.popUpText(value, font: valueLabel.font)
         valueButton.accessibilityLabel = title
         valueButton.accessibilityValue = value
         valueButton.accessibilityHint = subtitle.isEmpty ? nil : subtitle
@@ -5116,18 +5128,101 @@ private final class NativeSheetChoiceMenuTableViewCell: UITableViewCell {
     /// the pop-up chevrons UIKit adds after it, and no padding at the
     /// trailing edge, so the value ends on the row's margin as other values
     /// do. The padding above and below makes the target as tall as the row.
-    private static func buttonConfiguration(theme: NativeSheetTheme) -> UIButton.Configuration {
+    private static func buttonConfiguration(
+        theme: NativeSheetTheme,
+        wordless: Bool
+    ) -> UIButton.Configuration {
         var configuration = UIButton.Configuration.plain()
-        configuration.baseForegroundColor = theme.secondaryForeground
+        configuration.baseForegroundColor = wordless ? .clear : theme.secondaryForeground
         configuration.titleLineBreakMode = .byTruncatingTail
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = .preferredFont(forTextStyle: .body)
             return outgoing
         }
-        configuration.indicator = .popup
+        configuration.indicator = wordless ? .none : .popup
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 0)
         return configuration
+    }
+
+    /// [value] with the chevrons of a pop-up button behind its last word.
+    private static func popUpText(_ value: String, font: UIFont) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: value + "\u{00A0}")
+        let chevrons = UIImage(
+            systemName: "chevron.up.chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
+        )?.withRenderingMode(.alwaysTemplate)
+        if let chevrons {
+            text.append(NSAttributedString(attachment: NSTextAttachment(image: chevrons)))
+        }
+        return text
+    }
+}
+
+/// A row's words with its control under them, as iOS's Settings lays a date or a
+/// time out at the accessibility text sizes, where a row has no room for both.
+private struct NativeSheetControlBelowConfiguration: UIContentConfiguration {
+    var words: UIListContentConfiguration
+    let control: UIView
+
+    func makeContentView() -> UIView & UIContentView {
+        NativeSheetControlBelowView(self)
+    }
+
+    func updated(for state: UIConfigurationState) -> NativeSheetControlBelowConfiguration {
+        var updated = self
+        updated.words = words.updated(for: state)
+        return updated
+    }
+}
+
+private final class NativeSheetControlBelowView: UIView, UIContentView {
+    var configuration: UIContentConfiguration {
+        didSet { apply() }
+    }
+
+    private let words: UIListContentView
+    private var control: UIView?
+
+    init(_ configuration: NativeSheetControlBelowConfiguration) {
+        self.configuration = configuration
+        words = UIListContentView(configuration: configuration.words)
+        super.init(frame: .zero)
+        preservesSuperviewLayoutMargins = true
+        words.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(words)
+        NSLayoutConstraint.activate([
+            words.topAnchor.constraint(equalTo: topAnchor),
+            words.leadingAnchor.constraint(equalTo: leadingAnchor),
+            words.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        apply()
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    private func apply() {
+        guard let configuration = configuration as? NativeSheetControlBelowConfiguration
+        else { return }
+        words.configuration = configuration.words
+        let next = configuration.control
+        guard next !== control else { return }
+        control?.removeFromSuperview()
+        control = next
+        next.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(next)
+        // No wider than its pill, which is what it takes when asked for the least.
+        let least = next.widthAnchor.constraint(equalToConstant: 0)
+        least.priority = .fittingSizeLevel
+        NSLayoutConstraint.activate([
+            next.topAnchor.constraint(equalTo: words.bottomAnchor),
+            next.leadingAnchor.constraint(equalTo: layoutMarginsGuide.leadingAnchor),
+            next.trailingAnchor.constraint(lessThanOrEqualTo: layoutMarginsGuide.trailingAnchor),
+            next.bottomAnchor.constraint(equalTo: layoutMarginsGuide.bottomAnchor),
+            least,
+        ])
     }
 }
 
@@ -5268,6 +5363,15 @@ private final class NativeSheetAppearanceTile: UIControl {
         nil
     }
 
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            var traits: UIAccessibilityTraits = isChosen ? [.button, .selected] : .button
+            if !isEnabled || isInRestingRow { traits.insert(.notEnabled) }
+            return traits
+        }
+        set { super.accessibilityTraits = newValue }
+    }
+
     func configure(option: NativeSheetOption, isSelected: Bool) {
         titleLabel.text = option.label
         titleLabel.textColor = NativeSheetTheme.shared.foreground
@@ -5281,7 +5385,6 @@ private final class NativeSheetAppearanceTile: UIControl {
     func setChosen(_ chosen: Bool, animated: Bool) {
         let changed = chosen != isChosen || markView.image == nil
         isChosen = chosen
-        accessibilityTraits = chosen ? [.button, .selected] : .button
         guard changed else {
             applyMarkTint()
             return
@@ -5455,7 +5558,7 @@ private final class NativeSheetDropdownTableViewCell: UITableViewCell {
     private let textStack = UIStackView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let button = UIButton(type: .system)
+    private let button = NativeSheetMenuButton(type: .system)
     private var boundOptions: [NativeSheetOption] = []
     private var valueChanged: ((String) -> Void)?
 
@@ -5547,6 +5650,10 @@ private final class NativeSheetDropdownTableViewCell: UITableViewCell {
 
         boundOptions = item.options
         valueChanged = onValueChanged
+        // One stop, as the other rows with a menu are: its button.
+        readsAs([button])
+        button.accessibilityLabel = item.title
+        button.accessibilityHint = item.subtitle
         let selectedId = (item.value as? String) ?? item.options.first?.id
         setSelectedTitle(Self.optionLabel(selectedId: selectedId, options: item.options))
         button.menu = UIMenu(children: item.options.map { option in
@@ -5568,6 +5675,7 @@ private final class NativeSheetDropdownTableViewCell: UITableViewCell {
         configuration.baseForegroundColor = NativeSheetTheme.shared.foreground
         configuration.cornerStyle = .medium
         button.configuration = configuration
+        button.accessibilityValue = title
     }
 
     private static func optionLabel(
@@ -5642,6 +5750,8 @@ private final class NativeSheetMultilineTextTableViewCell: UITableViewCell, UITe
         captionLabel.text = item.title
         textView.text = value
         textView.accessibilityLabel = item.title
+        textView.isEditable = !item.disabled
+        readsAs([textView])
         onChange = onTextChanged
     }
 
@@ -5790,6 +5900,9 @@ private final class NativeSheetTextFieldTableViewCell: UITableViewCell {
             break
         }
         textField.accessibilityLabel = item.title
+        textField.isEnabled = !item.disabled
+        // The field has the title as its name; what is said of it comes after.
+        readsAs(subtitleLabel.isHidden ? [textField] : [textField, subtitleLabel])
         onChange = onTextChanged
         onDone = onReturn
     }
@@ -6092,7 +6205,7 @@ private final class NativeSheetSliderTableViewCell: UITableViewCell {
     private let stack = UIStackView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let slider = UISlider()
+    private let slider = NativeSheetSlider()
     private let valueLabel = UILabel()
     private var boundItem: NativeSheetItem?
     private var onCommit: ((Double) -> Void)?
@@ -6114,6 +6227,7 @@ private final class NativeSheetSliderTableViewCell: UITableViewCell {
         valueLabel.textAlignment = .natural
         slider.addTarget(self, action: #selector(sliderEditingChanged), for: .valueChanged)
         slider.addTarget(self, action: #selector(sliderReleased), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        slider.onStep = { [weak self] up in self?.step(up: up) }
         contentView.addSubview(stack)
         stack.addArrangedSubview(titleLabel)
         stack.addArrangedSubview(subtitleLabel)
@@ -6167,6 +6281,20 @@ private final class NativeSheetSliderTableViewCell: UITableViewCell {
         slider.value = Float(current)
         refreshValueLabel(for: item, value: current)
         valueLabel.textAlignment = .right
+        slider.accessibilityLabel = item.title
+        slider.accessibilityHint = item.subtitle
+        readsAs([slider])
+    }
+
+    /// A step by VoiceOver, kept at once as when a finger is lifted: one of the
+    /// slider's own, or a tenth of the way.
+    private func step(up: Bool) {
+        guard let item = boundItem, !slider.isInRestingRow else { return }
+        let length = Double(slider.maximumValue - slider.minimumValue)
+        let steps = item.sliderDivisions.map { Double($0) } ?? 0
+        let size = length / (steps > 0 ? steps : 10)
+        slider.value += Float(up ? size : -size)
+        sliderReleased()
     }
 
     private func refreshValueLabel(for item: NativeSheetItem, value: Double) {
@@ -6176,6 +6304,7 @@ private final class NativeSheetSliderTableViewCell: UITableViewCell {
         default:
             valueLabel.text = String(format: "%.2f", value)
         }
+        slider.accessibilityValue = valueLabel.text
     }
 
     @objc private func sliderEditingChanged() {
@@ -6640,12 +6769,42 @@ private final class NativeSheetStatusTableViewCell: UITableViewCell {
 /// A Settings page drawn from [payload], acting on nothing, for tests.
 func makeNativeDetailPageForTesting(
     _ payload: [String: Any],
-    onControlChanged: @escaping (String, Any?) -> Void = { _, _ in }
+    onControlChanged: @escaping (String, Any?) -> Void = { _, _ in },
+    onClose: @escaping () -> Void = {}
 ) -> UITableViewController? {
     NativeDetailTableViewController.makeForTesting(
         payload,
-        onControlChanged: onControlChanged
+        onControlChanged: onControlChanged,
+        onClose: onClose
     )
+}
+
+/// The model list drawn from [payload], for tests.
+func makeNativeModelListForTesting(
+    _ payload: [String: Any],
+    onTogglePin: @escaping (String) -> Void = { _ in }
+) -> UITableViewController? {
+    NativeModelSelectorConfiguration(payload).map { configuration in
+        NativeModelSelectorTableViewController(
+            configuration: configuration,
+            onSelect: { _ in },
+            onTogglePin: onTogglePin,
+            onEffortChanged: { _ in },
+            onModelControlChanged: { _, _ in },
+            onClose: {}
+        )
+    }
+}
+
+/// Settings' first page drawn from [payload], for tests.
+func makeNativeSettingsRootForTesting(_ payload: [String: Any]) -> UITableViewController? {
+    NativeSheetConfiguration(payload).map { configuration in
+        NativeProfileMenuTableViewController(
+            configuration: configuration,
+            onSelect: { _ in },
+            onClose: {}
+        )
+    }
 }
 
 /// Gives [page] (made by [makeNativeDetailPageForTesting]) the page
@@ -6935,7 +7094,8 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
 
     fileprivate static func makeForTesting(
         _ payload: [String: Any],
-        onControlChanged: @escaping (String, Any?) -> Void
+        onControlChanged: @escaping (String, Any?) -> Void,
+        onClose: @escaping () -> Void
     ) -> UITableViewController? {
         guard let detail = NativeSheetDetail(payload) else { return nil }
         let controller = NativeDetailTableViewController(
@@ -6945,7 +7105,7 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
             onControlChanged: { item, value in onControlChanged(item.id, value) },
             onReorder: { _, _ in },
             onConfirmAction: { _ in },
-            onClose: {}
+            onClose: onClose
         )
         controller.loadViewIfNeeded()
         return controller
@@ -7317,6 +7477,10 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
             != traitCollection.preferredContentSizeCategory {
             layoutCalendarHeader(force: true)
         }
+        if let before = previousTraitCollection?.preferredContentSizeCategory,
+           before.isAccessibilityCategory != valuesBelow {
+            tableView.reloadData()
+        }
     }
 
     /// Sends [query] as the page's search, as a change of its search id.
@@ -7471,6 +7635,8 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
         configureCalendar(previous: nil)
         showNotice()
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "controlBelowCell")
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "reorderCell")
         tableView.register(
             NativeSheetChoiceMenuTableViewCell.self,
             forCellReuseIdentifier: NativeSheetChoiceMenuTableViewCell.reuseId
@@ -7661,6 +7827,10 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
         } else {
             cell.accessibilityTraits.remove(.notEnabled)
         }
+        cell.fieldsSayWhetherItRests()
+        // A page with handles offers no swipe, which UIKit tells VoiceOver of.
+        cell.accessibilityCustomActions = tableView.isEditing && !item.disabled && !detail.busy
+            ? accessibilityActions(of: item) : nil
         return cell
     }
 
@@ -7753,7 +7923,8 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
             ) as! NativeSheetChoiceMenuTableViewCell
             cell.configure(
                 item: item,
-                selectedId: chosenOptionValues[item.id]
+                selectedId: chosenOptionValues[item.id],
+                valueBelow: valuesBelow
             ) { [weak self] newValue in
                 self?.chosenOptionValues[item.id] = newValue
                 self?.onControlChanged(item, newValue)
@@ -7845,6 +8016,13 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
                 UIApplication.shared.open(url)
             }
             return cell
+        case "date" where valuesBelow, "time" where valuesBelow:
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: "controlBelowCell",
+                for: indexPath
+            )
+            configureControlBelowCell(cell, item: item, picker: datePicker(for: item))
+            return cell
         case "slider":
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: NativeSheetSliderTableViewCell.reuseId,
@@ -7855,9 +8033,15 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
             }
             return cell
         default:
-            let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
+            let reorders = tableSections[indexPath.section].reorderActionId != nil
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: reorders ? "reorderCell" : "cell",
+                for: indexPath
+            )
             configureCell(cell, item: item)
-            cell.showsReorderControl = tableSections[indexPath.section].reorderActionId != nil
+            cell.showsReorderControl = reorders
+            // UIKit's own elements stay where a row has a handle: it is one of them.
+            if !reorders { setVoiceOverStops(of: cell, item: item) }
             return cell
         }
     }
@@ -7918,6 +8102,82 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
         }
     }
 
+    /// Whether a row's value or control goes under its words, as in iOS's
+    /// Settings at the accessibility text sizes.
+    private var valuesBelow: Bool {
+        traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    }
+
+    private func datePicker(for item: NativeSheetItem) -> UIDatePicker {
+        let picker = UIDatePicker()
+        picker.preferredDatePickerStyle = .compact
+        picker.datePickerMode = item.kind == "time" ? .time : .date
+        picker.minimumDate = item.sliderMin.map {
+            Date(timeIntervalSince1970: $0 / 1000)
+        }
+        picker.maximumDate = item.sliderMax.map {
+            Date(timeIntervalSince1970: $0 / 1000)
+        }
+        picker.date = NativeSheetDateValue.date(
+            from: chosenDateValues[item.id] ?? item.value
+        ) ?? Date()
+        picker.isEnabled = !item.disabled && !detail.busy
+        picker.accessibilityLabel = item.title
+        picker.addAction(UIAction { [weak self, weak picker] _ in
+            guard let picker else { return }
+            let value = NativeSheetDateValue.string(from: picker.date)
+            self?.chosenDateValues[item.id] = value
+            self?.onControlChanged(item, value)
+        }, for: .valueChanged)
+        return picker
+    }
+
+    private func configureControlBelowCell(
+        _ cell: UITableViewCell,
+        item: NativeSheetItem,
+        picker: UIDatePicker
+    ) {
+        configureNavigationCell(cell, item: item, showsDisclosure: false, valueBelow: true)
+        guard var words = cell.contentConfiguration as? UIListContentConfiguration else { return }
+        words.textProperties.numberOfLines = 0
+        words.secondaryTextProperties.numberOfLines = 0
+        cell.contentConfiguration = NativeSheetControlBelowConfiguration(
+            words: words,
+            control: picker
+        )
+        cell.selectionStyle = .none
+        // VoiceOver stops on the picker, which has the row's name.
+        cell.isAccessibilityElement = false
+        cell.accessibilityElements = [picker]
+        picker.accessibilityHint = item.subtitle
+        // The line to the next row starts where the wrapped words and the picker do.
+        let margin = NativeSheetSettingsStyle.horizontalMargin
+        cell.separatorInset = UIEdgeInsets(top: 0, left: margin, bottom: 0, right: margin)
+    }
+
+    /// One stop for a row: its switch or date where it has one, else the row.
+    private func setVoiceOverStops(of cell: UITableViewCell, item: NativeSheetItem) {
+        guard let control = cell.accessoryView as? UIControl else {
+            cell.readsAsOne()
+            return
+        }
+        control.accessibilityHint = item.subtitle
+        // The row's own are out of reach behind it.
+        control.accessibilityCustomActions = item.disabled || detail.busy
+            ? nil : accessibilityActions(of: item)
+        cell.readsAs([control])
+    }
+
+    /// What a row offers on a swipe or a long press, as VoiceOver's actions.
+    private func accessibilityActions(of item: NativeSheetItem) -> [UIAccessibilityCustomAction]? {
+        item.rowActions.isEmpty ? nil : item.rowActions.map { action in
+            UIAccessibilityCustomAction(name: action.label) { [weak self] _ in
+                self?.performRowAction(action)
+                return true
+            }
+        }
+    }
+
     /// Resets reused accessories and keeps toggles available while reorder handles are visible.
     private func configureCell(_ cell: UITableViewCell, item: NativeSheetItem) {
         cell.accessoryView = nil
@@ -7927,12 +8187,13 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
 
         switch item.kind {
         case "info":
-            configureNavigationCell(cell, item: item, showsDisclosure: false)
+            configureNavigationCell(cell, item: item, showsDisclosure: false, valueBelow: valuesBelow)
             cell.selectionStyle = .none
 
         case "toggle":
-            configureNavigationCell(cell, item: item, showsDisclosure: false)
-            let toggle = UISwitch()
+            configureNavigationCell(cell, item: item, showsDisclosure: false, valueBelow: valuesBelow)
+            let toggle = NativeSheetSwitch()
+            toggle.accessibilityLabel = item.title
             toggle.isOn = item.value as? Bool ?? false
             toggle.isEnabled = !item.disabled && !detail.busy
             toggle.addAction(UIAction { [weak self, weak toggle] _ in
@@ -7943,31 +8204,12 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
             cell.selectionStyle = .none
 
         case "searchablePicker":
-            configureNavigationCell(cell, item: item, showsDisclosure: true)
+            configureNavigationCell(cell, item: item, showsDisclosure: true, valueBelow: valuesBelow)
 
         case "date", "time":
             // The system's compact pill, as a form's date and time rows have.
-            configureNavigationCell(cell, item: item, showsDisclosure: false)
-            let picker = UIDatePicker()
-            picker.preferredDatePickerStyle = .compact
-            picker.datePickerMode = item.kind == "time" ? .time : .date
-            picker.minimumDate = item.sliderMin.map {
-                Date(timeIntervalSince1970: $0 / 1000)
-            }
-            picker.maximumDate = item.sliderMax.map {
-                Date(timeIntervalSince1970: $0 / 1000)
-            }
-            picker.date = NativeSheetDateValue.date(
-                from: chosenDateValues[item.id] ?? item.value
-            ) ?? Date()
-            picker.isEnabled = !item.disabled && !detail.busy
-            picker.accessibilityLabel = item.title
-            picker.addAction(UIAction { [weak self, weak picker] _ in
-                guard let picker else { return }
-                let value = NativeSheetDateValue.string(from: picker.date)
-                self?.chosenDateValues[item.id] = value
-                self?.onControlChanged(item, value)
-            }, for: .valueChanged)
+            configureNavigationCell(cell, item: item, showsDisclosure: false, valueBelow: valuesBelow)
+            let picker = datePicker(for: item)
             picker.sizeToFit()
             // A compact picker sizes itself far wider than its pill, which
             // squeezes the row's title onto two lines ("Start Time"). The
@@ -7994,7 +8236,8 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
                 cell,
                 item: item,
                 showsDisclosure: item.showsDisclosure
-                    ?? (item.url != nil || item.dismissOnSelect || canNavigate(item))
+                    ?? (item.url != nil || item.dismissOnSelect || canNavigate(item)),
+                valueBelow: valuesBelow
             )
         }
         // A row whose action is running shows it turning, in place of its
@@ -8010,7 +8253,14 @@ private final class NativeDetailTableViewController: UITableViewController, Nati
     private func closeButton() -> UIBarButtonItem {
         iconBarButton(
             systemName: "xmark",
-            action: UIAction { [weak self] _ in self?.onClose() }
+            action: UIAction { [weak self] _ in
+                guard let self else { return }
+                guard let sheet = self.navigationController as? NativeSheetCloseGuarding else {
+                    self.onClose()
+                    return
+                }
+                sheet.askBeforeClosing { [weak self] in self?.onClose() }
+            }
         )
     }
 
@@ -8374,6 +8624,9 @@ private final class NativeModelSelectorTableViewController: UITableViewControlle
                 isPinned: pinnedModelIdSet.contains(model.id),
                 avatarCacheIdentifier: "\(configuration.presentationId):\(model.id)"
             )
+            cell.offersPin(configuration.allowsPinning ? pinActionTitle(of: model.id) : nil) {
+                [weak self] in self?.pinTapped(model.id)
+            }
             return cell
         }
 
@@ -8399,6 +8652,8 @@ private final class NativeModelSelectorTableViewController: UITableViewControlle
         content.imageProperties.tintColor = NativeSheetTheme.shared.icon
         cell.contentConfiguration = content
         applyTextAccessibilityLabel(to: cell, from: content)
+        cell.readsAsOne()
+        cell.accessibilityTraits = .button
         return cell
     }
 
@@ -8448,19 +8703,25 @@ private final class NativeModelSelectorTableViewController: UITableViewControlle
         guard sections[indexPath.section] == .models else { return nil }
         let model = visibleModels[indexPath.row]
         let isPinned = pinnedModelIdSet.contains(model.id)
-        let title = isPinned ? configuration.unpinTitle : configuration.pinTitle
+        let title = pinActionTitle(of: model.id)
         let image = UIImage(systemName: isPinned ? "pin.slash" : "pin")
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             let action = UIAction(
                 title: title,
                 image: image
-            ) { [weak self] _ in
-                NativeSheetHaptics.selection()
-                self?.togglePinnedModel(model.id)
-                self?.onTogglePin(model.id)
-            }
+            ) { [weak self] _ in self?.pinTapped(model.id) }
             return UIMenu(children: [action])
         }
+    }
+
+    private func pinActionTitle(of modelId: String) -> String {
+        pinnedModelIdSet.contains(modelId) ? configuration.unpinTitle : configuration.pinTitle
+    }
+
+    private func pinTapped(_ modelId: String) {
+        NativeSheetHaptics.selection()
+        togglePinnedModel(modelId)
+        onTogglePin(modelId)
     }
 
     private func closeButton() -> UIBarButtonItem {
@@ -8819,6 +9080,9 @@ private final class NativeMoreModelsTableViewController: UITableViewController, 
             isPinned: pinnedModelIds.contains(model.id),
             avatarCacheIdentifier: "\(presentationId):\(model.id)"
         )
+        cell.offersPin(allowsPinning ? pinActionTitle(of: model.id) : nil) {
+            [weak self] in self?.pinTapped(model.id)
+        }
         return cell
     }
 
@@ -8836,19 +9100,27 @@ private final class NativeMoreModelsTableViewController: UITableViewController, 
         guard allowsPinning else { return nil }
         let model = filteredModels[indexPath.row]
         let pinned = pinnedModelIds.contains(model.id)
+        let title = pinActionTitle(of: model.id)
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             let action = UIAction(
-                title: pinned ? self?.unpinTitle ?? "Unpin" : self?.pinTitle ?? "Pin",
+                title: title,
                 image: UIImage(systemName: pinned ? "pin.slash" : "pin")
-            ) { [weak self] _ in
-                NativeSheetHaptics.selection()
-                if pinned { self?.pinnedModelIds.remove(model.id) }
-                else { self?.pinnedModelIds.insert(model.id) }
-                self?.tableView.reloadRows(at: [indexPath], with: .none)
-                self?.onTogglePin(model.id)
-            }
+            ) { [weak self] _ in self?.pinTapped(model.id) }
             return UIMenu(children: [action])
         }
+    }
+
+    private func pinActionTitle(of modelId: String) -> String {
+        pinnedModelIds.contains(modelId) ? unpinTitle : pinTitle
+    }
+
+    private func pinTapped(_ modelId: String) {
+        NativeSheetHaptics.selection()
+        if pinnedModelIds.remove(modelId) == nil { pinnedModelIds.insert(modelId) }
+        if let row = filteredModels.firstIndex(where: { $0.id == modelId }) {
+            tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
+        }
+        onTogglePin(modelId)
     }
 
     func updateModels(_ updated: [NativeModelSelectorOption], all: [NativeModelSelectorOption]) {
@@ -8977,6 +9249,26 @@ private final class NativeModelSelectorTableViewCell: UITableViewCell {
         selectionStyle = .default
         isUserInteractionEnabled = true
         NativeSheetSettingsStyle.applyCellStyle(self)
+
+        // All of its tags, without the picture's initials and the pin's symbol.
+        readsAsOne()
+        let tags = model.tags.sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+        let pinned = isPinned ? [nativeLocalized("native.sheet.pinned", "Pinned")] : []
+        accessibilityLabel = ([model.name, subtitle] + tags + pinned)
+            .filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityTraits = isSelected ? [.button, .selected] : .button
+    }
+
+    /// Pinning is a long press; VoiceOver has it among the row's actions as [title].
+    func offersPin(_ title: String?, perform: @escaping () -> Void) {
+        accessibilityCustomActions = title.map { title in
+            [UIAccessibilityCustomAction(name: title) { _ in
+                perform()
+                return true
+            }]
+        }
     }
 
     private func configureTags(_ tags: [String]) {
@@ -9425,11 +9717,12 @@ private final class NativeDatePickerViewController: UIViewController, NativeShee
 private func configureNavigationCell(
     _ cell: UITableViewCell,
     item: NativeSheetItem,
-    showsDisclosure: Bool = true
+    showsDisclosure: Bool = true,
+    valueBelow: Bool
 ) {
     // A picker shows what is chosen on the right, as Settings does
     // ("Language   English >"), and drops below the title only when the two
-    // do not fit side by side.
+    // do not fit side by side, or with [valueBelow].
     // A read-only fact ("Version   4.3.0") reads the same way. A person or
     // a checked choice keeps its detail under its name.
     let isFact = item.kind == "info" && !showsDisclosure && !item.checked
@@ -9487,8 +9780,8 @@ private func configureNavigationCell(
     }
     if showsValue {
         content.secondaryTextProperties.font = .preferredFont(forTextStyle: .body)
-        content.secondaryTextProperties.numberOfLines = 1
-        content.prefersSideBySideTextAndSecondaryText = true
+        content.secondaryTextProperties.numberOfLines = valueBelow ? 0 : 1
+        content.prefersSideBySideTextAndSecondaryText = !valueBelow
     }
     if item.kind == "toggle" {
         // A switch's explanation is never cut short.
@@ -9520,14 +9813,16 @@ private func configureNavigationCell(
     if let swatchedValue {
         cell.accessibilityLabel = [item.title, swatchedValue].joined(separator: ", ")
     }
+    // A statement is nothing to press.
+    var traits: UIAccessibilityTraits = item.kind == "info" ? .none : .button
     if item.checked {
         // The check takes the accent the sheet tints its views with.
         cell.accessoryType = .checkmark
-        cell.accessibilityTraits.insert(.selected)
+        traits.insert(.selected)
     } else {
         cell.accessoryType = showsDisclosure ? .disclosureIndicator : .none
-        cell.accessibilityTraits.remove(.selected)
     }
+    cell.accessibilityTraits = traits
     NativeSheetSettingsStyle.applyCellStyle(cell)
 }
 

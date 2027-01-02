@@ -32,6 +32,8 @@ export 'package:conduit_core/voice/voice_events.dart'
 
 export 'tts_config.dart';
 
+part 'tts_speech_watch.dart';
+
 // =============================================================================
 // TTS Events live in conduit_core (voice/voice_events.dart), so the core
 // voice-mode controller can read them; re-exported above.
@@ -177,6 +179,7 @@ class TtsManager {
   bool _deviceEngineAvailable = false;
   bool _voiceConfigured = false;
   bool _voiceCallActive = false;
+  late final _SpeechWatch _watch = _SpeechWatch(this);
 
   // Session management
   int _sessionCounter = 0;
@@ -233,6 +236,9 @@ class TtsManager {
   bool _deviceWaitingForStreamingChunk = false;
   int _serverLastFetchScheduledIndex = -1;
   final Set<int> _serverFetchingIndices = <int>{};
+
+  /// Which chunks are no part of the reply ([TtsAside.sayAside]).
+  final _asides = <int>[];
   final List<File> _serverTempFiles = <File>[];
   final List<(TtsClipStore, Uri)> _storedClips = <(TtsClipStore, Uri)>[];
   String? _serverBackgroundLeaseId;
@@ -462,7 +468,7 @@ class TtsManager {
           return;
         }
         _serverCurrentIndex = index;
-        _emitEvent(TtsChunkStarted(index));
+        _emitEvent(TtsChunkStarted(_inReply(index)));
       });
       await _player.setSpeed(_config.speed);
       _playerConfigured = true;
@@ -608,6 +614,7 @@ class TtsManager {
     );
     _activeSession = session;
     _isStreamingSession = true;
+    _watch.begin();
     _streamingFinalized = false;
     _streamingFedChunkCount = 0;
     _streamingSpokenText = '';
@@ -951,6 +958,7 @@ class TtsManager {
 
   /// Pauses the current playback.
   Future<void> pause() async {
+    _watch.held = true;
     _playbackRequested = false;
     final session = _activeSession;
     if (session == null) return;
@@ -1017,6 +1025,7 @@ class TtsManager {
 
   /// Resumes paused playback.
   Future<void> resume() async {
+    _watch.held = false;
     _playbackRequested = true;
     final session = _activeSession;
     if (session == null) return;
@@ -1254,32 +1263,6 @@ class TtsManager {
     ]);
   }
 
-  List<Map<String, dynamic>> _mergeDeviceVoices(
-    List<List<Map<String, dynamic>>> groups,
-  ) {
-    final merged = <String, Map<String, dynamic>>{};
-    for (final group in groups) {
-      for (final voice in group) {
-        final key = _voiceDedupeKey(voice);
-        if (key == null || merged.containsKey(key)) {
-          continue;
-        }
-        merged[key] = voice;
-      }
-    }
-    return merged.values.toList(growable: false);
-  }
-
-  String? _voiceDedupeKey(Map<String, dynamic> voice) {
-    for (final key in const ['identifier', 'id', 'voiceIdentifier', 'name']) {
-      final value = voice[key]?.toString().trim();
-      if (value != null && value.isNotEmpty) {
-        return value.toLowerCase();
-      }
-    }
-    return null;
-  }
-
   String _normalizeSplitOn(String? splitOn) {
     return switch (splitOn?.trim()) {
       splitOnParagraphs => splitOnParagraphs,
@@ -1319,6 +1302,8 @@ class TtsManager {
     required bool finalized,
   }) {
     _streamingFeedsPending++;
+    // Only a call that may speak feeds its reply.
+    _watch.held = false;
     final queued = _streamingFeedSerial
         .then(
           (_) => _feedStreamingChunks(
@@ -1381,7 +1366,7 @@ class TtsManager {
 
     if (_currentChunkIndex < 0) {
       _currentChunkIndex = 0;
-      _emitEvent(const TtsChunkStarted(0));
+      _emitEvent(TtsChunkStarted(_inReply(0)));
       try {
         await _speakDeviceChunk(chunk);
       } catch (error) {
@@ -1420,7 +1405,8 @@ class TtsManager {
         // A fetch for a session that is over has nobody to report to, and the
         // listeners are all watching whatever is playing now.
         if (_activeSession?.id == session.id) {
-          _emitEvent(TtsError(error.toString()));
+          // The sentences before it must not play on into the next listen.
+          _failAudioSession(session, error);
         }
       } finally {
         // The set was emptied when this session ended, so a fetch that outlived
@@ -1482,6 +1468,7 @@ class TtsManager {
     if (session == null || session.usesAudioPlayer) {
       return;
     }
+    _watch.heard();
 
     switch (event.type) {
       case 'start':
@@ -1493,9 +1480,10 @@ class TtsManager {
         // Told of the reading before: iOS answers a stop first. This one, if
         // it doesn't start, fails in [DeviceSpeechEngine.speak].
         if (!_deviceStarted) return;
+        final inCall = _isStreamingSession;
         _activeSession = null;
         _resetPlaybackState();
-        _emitEvent(const TtsCancelled());
+        _emitEvent(TtsCancelled(unasked: inCall));
       // An engine that replaces what it says is paused and resumed by
       // [pause] and [resume] alone, which say so: its own reports can come
       // after the reading moved on, or not at all.
@@ -1575,7 +1563,7 @@ class TtsManager {
 
     // Play next chunk
     _currentChunkIndex = nextIndex;
-    _emitEvent(TtsChunkStarted(nextIndex));
+    _emitEvent(TtsChunkStarted(_inReply(nextIndex)));
 
     // Paused as the sentence ended: the next one is said on resuming, as a
     // move made while paused is.
@@ -1591,6 +1579,7 @@ class TtsManager {
   }
 
   Future<void> _speakDeviceChunk(String chunk, {int from = 0}) async {
+    _watch.asked();
     _deviceWordBase = from;
     _deviceWordStart = from;
     _deviceResumeAt = null;
@@ -2092,6 +2081,8 @@ class TtsManager {
       (_config.preferServer || !_deviceEngineAvailable);
 
   void _resetPlaybackState() {
+    _watch.end();
+    _asides.clear();
     _currentChunkIndex = -1;
     _deviceWordBase = 0;
     _deviceWordStart = 0;

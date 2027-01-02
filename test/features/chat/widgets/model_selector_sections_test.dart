@@ -4,6 +4,7 @@ import 'package:conduit/l10n/conduit_localizations.dart';
 import 'package:conduit/platform/touch_exploration.dart';
 import 'package:conduit/shared/theme/app_theme.dart';
 import 'package:conduit/shared/theme/tweakcn_themes.dart';
+import 'package:conduit/shared/widgets/modal_safe_area.dart';
 import 'package:conduit/shared/widgets/model_list_tile.dart';
 import 'package:conduit_core/database/app_database.dart';
 import 'package:conduit_core/database/database_provider.dart';
@@ -17,6 +18,7 @@ import 'package:conduit_core/models/model.dart';
 import 'package:conduit_core/models/server_user_settings.dart';
 import 'package:conduit_core/providers/app_providers.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +44,18 @@ class _FailedOnce extends PersonalizationSettings {
   @override
   Future<ServerUserSettings> build() async =>
       reads++ == 0 ? throw StateError('away') : const ServerUserSettings();
+}
+
+class _Pinning extends _FixedPersonalization {
+  _Pinning(this.asked);
+
+  final List<String> asked;
+
+  @override
+  Future<ServerUserSettings> togglePinnedModel(String modelId) async {
+    asked.add(modelId);
+    return const ServerUserSettings();
+  }
 }
 
 class _FixedSelected extends SelectedModel {
@@ -74,8 +88,10 @@ void main() {
     List<Model> models, {
     Model? selected,
     List<String> pinned = const [],
+    bool canPin = true,
     PersonalizationSettings Function() settings = _FixedPersonalization.new,
     Future<void> Function(ProviderContainer container)? before,
+    Size size = const Size(1200, 2400),
   }) async {
     final container = ProviderContainer(
       overrides: [
@@ -87,12 +103,13 @@ void main() {
         directConnectionProfilesProvider.overrideWith(_NoProfiles.new),
         isAuthenticatedProvider2.overrideWithValue(false),
         effectivePinnedModelIdsProvider.overrideWithValue(pinned),
+        canTogglePinnedModelsProvider.overrideWithValue(canPin),
       ],
     );
     addTearDown(container.dispose);
     await before?.call(container);
     // Tall enough for the whole picker, with more models in view.
-    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -132,6 +149,48 @@ void main() {
     await tester.tap(find.text('More Models'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text(shown), findsOneWidget);
+  }
+
+  for (final size in const [Size(402, 874), Size(667, 375)]) {
+    testWidgets(
+      'at a large text size more models are reached in ${size.width} x '
+      '${size.height}, also with the sheet at its lowest',
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpSheet(tester, [
+          for (var i = 0; i < 20; i++) Model(id: 'm$i', name: 'Model $i'),
+        ], size: size);
+        Future<void> drag(Offset from, double dy) async {
+          await tester.dragFrom(from, Offset(0, dy));
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(tester.takeException(), isNull);
+        }
+
+        Future<void> reach(Finder finder) async {
+          for (var i = 0; i < 60 && finder.evaluate().isEmpty; i++) {
+            final sheet = tester.getRect(find.byType(ModalSheetSafeArea));
+            await drag(sheet.bottomCenter - const Offset(0, 40), -60);
+          }
+          expect(finder, findsOneWidget);
+        }
+
+        final more = find.text('More Models').hitTestable();
+        await reach(more);
+        await tester.tap(more);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(tester.takeException(), isNull);
+        // First to the top of what scrolls, then lower.
+        Rect sheet() => tester.getRect(find.byType(ModalSheetSafeArea));
+        for (var i = 0; i < 40 && sheet().height > 0.5 * size.height; i++) {
+          await drag(sheet().bottomCenter - const Offset(0, 100), 90);
+        }
+        expect(sheet().height, lessThan(0.5 * size.height));
+        await reach(find.text('Model 19').hitTestable());
+      },
+    );
   }
 
   testWidgets('a screen reader hears a section title as one button it can '
@@ -195,6 +254,62 @@ void main() {
     expect(await screenReaderNextPage(tester), greaterThan(0));
     semantics.dispose();
   });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('a screen reader hears that a model is pinned, and pins one from '
+        'the actions of its row', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final asked = <String>[];
+      await pumpSheet(
+        tester,
+        const [
+          Model(id: 'wren', name: 'Wren'),
+          Model(id: 'kite', name: 'Kite'),
+        ],
+        // Else it is among More Models.
+        selected: const Model(id: 'kite', name: 'Kite'),
+        pinned: ['wren'],
+        settings: () => _Pinning(asked),
+      );
+      SemanticsData row(String name) => screenReaderStops(tester)
+          .singleWhere((stop) => stop.label.startsWith(name));
+      List<String?> actions(String name) => [
+        for (final id in row(name).customSemanticsActionIds ?? const <int>[])
+          CustomSemanticsAction.getAction(id)?.label,
+      ];
+      expect(row('Wren').label, endsWith('Pinned'));
+      expect(row('Kite').label, isNot(contains('Pinned')));
+      expect(actions('Wren'), ['Unpin']);
+      expect(actions('Kite'), ['Pin']);
+
+      tester.semantics.customAction(
+        find.semantics.byLabel(RegExp('^Kite')),
+        const CustomSemanticsAction(label: 'Pin'),
+      );
+      await tester.pump();
+      expect(asked, ['kite']);
+      semantics.dispose();
+    }, variant: TargetPlatformVariant.only(platform));
+
+    testWidgets('a screen reader meets no button without words in the search for '
+        'models, and hears that nothing was found', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await openMoreModels(tester);
+      await tester.enterText(find.byType(EditableText), 'heron');
+      await tester.pump(const Duration(milliseconds: 400));
+      final stops = screenReaderStops(tester);
+      expect([
+        for (final stop in stops)
+          if (stop.flagsCollection.isButton &&
+              stop.label.isEmpty &&
+              stop.tooltip.isEmpty)
+            stop,
+      ], isEmpty);
+      final none = stops.singleWhere((stop) => stop.label == 'No results');
+      expect(none.flagsCollection.isLiveRegion, isTrue);
+      semantics.dispose();
+    }, variant: TargetPlatformVariant.only(platform));
+  }
 
   testWidgets("opened after the account's settings couldn't be read, it asks "
       'for them again', (tester) async {

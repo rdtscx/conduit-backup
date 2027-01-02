@@ -13,6 +13,9 @@ import 'package:conduit_core/models/chat_message.dart' show ChatMessage;
 import 'package:conduit_core/providers/app_providers.dart' show modelsProvider;
 import 'package:conduit_core/features/chat/providers/chat_providers.dart'
     show chatMessagesProvider;
+import 'package:conduit_core/features/chat/services/chat_draft_queue.dart'
+    show chatDraftQueueProvider;
+import 'package:conduit_core/features/chat/voice_mode/chat_voice_send.dart';
 import 'package:conduit_core/features/hermes/providers/hermes_providers.dart'
     show hermesApiServiceProvider;
 import 'package:conduit_core/features/hermes/services/hermes_desktop_api_service.dart'

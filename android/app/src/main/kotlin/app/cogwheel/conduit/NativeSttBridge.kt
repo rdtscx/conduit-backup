@@ -61,6 +61,12 @@ class NativeSttBridge internal constructor(
     private var platformCaptionJob: kotlinx.coroutines.Job? = null
     // Until the recognizer has opened the microphone.
     private var platformOpeningJob: kotlinx.coroutines.Job? = null
+
+    /** Waits for a sign of a recognizer that was started again. */
+    private var platformReopeningJob: kotlinx.coroutines.Job? = null
+
+    /** Not every recognizer says when it is ready; one that did says so each time. */
+    private var platformSaysReady = false
     private var platformListener: PlatformListener? = null
     // The one whose turn ended on its caption, until it can be destroyed.
     private var endedPlatformRecognizer: AndroidSpeechRecognizer? = null
@@ -740,6 +746,7 @@ class NativeSttBridge internal constructor(
             "android_speech_auto"
         }
         platformCommittedText = ""
+        platformSaysReady = false
         // Listen on the recognizer that answered the support check. Destroying
         // it and binding a fresh one makes system_server drop the recognition
         // service connection, so the new recognizer fails with
@@ -762,6 +769,8 @@ class NativeSttBridge internal constructor(
      * speak then, and what is said before is lost.
      */
     private fun platformHears() {
+        platformReopeningJob?.cancel()
+        platformReopeningJob = null
         val opening = platformOpeningJob ?: return
         platformOpeningJob = null
         opening.cancel()
@@ -815,6 +824,7 @@ class NativeSttBridge internal constructor(
 
         override fun onReadyForSpeech(params: Bundle?) {
             if (over) return
+            platformSaysReady = true
             platformHears()
         }
 
@@ -934,14 +944,28 @@ class NativeSttBridge internal constructor(
     }
 
     private fun finishPlatformError(error: Int) {
-        platformStopRequested = true
-        platformOpeningJob?.cancel()
-        platformOpeningJob = null
-        platformRestartJob?.cancel()
-        platformRestartJob = null
         val code = platformErrorCode(error, platformAllowOnlineFallback)
         emitError(code, platformSpeechErrorMessage(error), platformEngineName)
-        emitDone(platformEngineName)
+        finishPlatformListen()
+    }
+
+    /**
+     * Ends the listen with what it heard. A call begins another one then, with
+     * a new recognizer, and says so if that one does not start.
+     */
+    private fun finishPlatformListen(code: String? = null) {
+        platformStopRequested = true
+        cancelPlatformJobs()
+        emitDone(platformEngineName, code)
+    }
+
+    private fun cancelPlatformJobs() {
+        platformOpeningJob?.cancel()
+        platformOpeningJob = null
+        platformReopeningJob?.cancel()
+        platformReopeningJob = null
+        platformRestartJob?.cancel()
+        platformRestartJob = null
     }
 
     /** [error]'s code, or Power saving's while that may be what stopped an on-device recognizer. */
@@ -1013,6 +1037,14 @@ class NativeSttBridge internal constructor(
             return
         }
 
+        // Not begun anew by a recognizer that says each time that it is busy.
+        if (platformSaysReady && platformReopeningJob == null) {
+            platformReopeningJob = scope.launch {
+                delay(MICROPHONE_OPENS_WITHIN_MS)
+                Log.w(TAG, "The Android recognizer did not listen again")
+                finishPlatformListen(NOT_AGAIN)
+            }
+        }
         platformRestartJob?.cancel()
         platformRestartJob = scope.launch {
             if (delayMs > 0) {
@@ -1021,7 +1053,12 @@ class NativeSttBridge internal constructor(
             if (platformStopRequested || activePlatformRecognizer !== recognizer) {
                 return@launch
             }
-            runCatching { recognizer.startListening(platformRecognizerIntent()) }
+            try {
+                recognizer.startListening(platformRecognizerIntent())
+            } catch (error: Throwable) {
+                Log.w(TAG, "Unable to start the Android recognizer again", error)
+                finishPlatformListen(NOT_AGAIN)
+            }
         }
     }
 
@@ -1219,8 +1256,6 @@ class NativeSttBridge internal constructor(
         // Before the microphone is waited for: a stopped call sends nothing.
         platformEndsStillCaptions = false
         forgetPlatformCaption()
-        platformOpeningJob?.cancel()
-        platformOpeningJob = null
         val source = pcmSource
         source?.stop()
         val platformRecognizer = activePlatformRecognizer
@@ -1228,8 +1263,7 @@ class NativeSttBridge internal constructor(
         activePlatformRecognizer = null
         endedPlatformRecognizer = null
         platformStopRequested = true
-        platformRestartJob?.cancel()
-        platformRestartJob = null
+        cancelPlatformJobs()
         withContext(Dispatchers.Main.immediate) {
             if (platformRecognizer != null) {
                 runCatching { platformRecognizer.cancel() }
@@ -1438,8 +1472,8 @@ class NativeSttBridge internal constructor(
         emit(mapOf("type" to "error", "code" to code, "message" to message, "engine" to engine))
     }
 
-    private fun emitDone(engine: String) {
-        emit(mapOf("type" to "done", "engine" to engine))
+    private fun emitDone(engine: String, code: String? = null) {
+        emit(mapOf("type" to "done", "engine" to engine, "code" to code))
     }
 
     private fun emit(event: Map<String, Any?>) {
@@ -1450,6 +1484,7 @@ class NativeSttBridge internal constructor(
 
     companion object {
         private const val TAG = "NativeSttBridge"
+        private const val NOT_AGAIN = "ANDROID_SPEECH_NOT_AGAIN"
         private const val METHOD_CHANNEL = "app.cogwheel.conduit/native_stt"
         private const val EVENT_CHANNEL = "app.cogwheel.conduit/native_stt/events"
         private const val STOP_GRACE_PERIOD_MS = 1500L

@@ -16,6 +16,7 @@ import 'package:test/test.dart';
 import 'support/call_window.dart';
 import 'support/core.dart';
 import 'support/fake_hermes_server.dart';
+import 'support/step_clock.dart';
 
 /// A Hermes chat of the connection Harbour, still open after the user
 /// switched to Orchard: whatever goes on in it offers to switch back. Kept,
@@ -77,11 +78,14 @@ final class _Bench {
     final broker = UiRequestsService(events);
     runtime.window.uiRequests.attach(broker);
     final hermes = HermesService(container, events: events);
+    final clock = StepClock.running();
     final turns = TurnsService(
       container,
       events,
       uiRequests: broker,
       hermes: hermes,
+      now: clock.now,
+      pause: clock.pause,
     );
     addTearDown(turns.dispose);
     final admin = HermesAdminService(container, hermes: hermes);

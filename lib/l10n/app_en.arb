@@ -98,22 +98,6 @@
   "@settingsData": {
     "description": "Title of the data and connection preferences page."
   },
-  "settingsAccessibility": "Accessibility",
-  "@settingsAccessibility": {
-    "description": "Title of the accessibility preferences page."
-  },
-  "settingsReduceMotion": "Reduce Motion",
-  "@settingsReduceMotion": {
-    "description": "Switch for reducing motion in the interface."
-  },
-  "settingsAnimationSpeed": "Animation Speed",
-  "@settingsAnimationSpeed": {
-    "description": "Slider for the animation speed multiplier."
-  },
-  "settingsHighContrast": "High Contrast",
-  "@settingsHighContrast": {
-    "description": "Switch for increasing contrast in the interface."
-  },
   "settingsTransportSignIn": "Sign in to Open WebUI to change the connection mode.",
   "@settingsTransportSignIn": {
     "description": "Explains why socket transport settings are unavailable without an Open WebUI account."
@@ -340,6 +324,13 @@
   "errorMessage": "Something went wrong. Please try again.",
   "@errorMessage": {
     "description": "Generic error message for unexpected failures."
+  },
+  "namedActionFailed": "“{action}” didn't work. Try again.",
+  "@namedActionFailed": {
+    "description": "Something didn't work, said where it can't be seen what that was: a notice after its menu, sheet or page is gone. {action} is the name of what was pressed, as its button or row has it, such as “Group by Project” or “Delete Memory”.",
+    "placeholders": {
+      "action": {"type": "String"}
+    }
   },
   "closeButtonSemantic": "Close",
   "@closeButtonSemantic": {
@@ -4229,6 +4220,22 @@
   "@channelMessageDelete": {
     "description": "Context menu option to delete own message"
   },
+  "channelMessageDeleteTitle": "Delete this message?",
+  "@channelMessageDeleteTitle": {
+    "description": "Title of the question before a channel message is deleted"
+  },
+  "channelMessageDeleteConfirm": "It's deleted for everyone in the channel.",
+  "@channelMessageDeleteConfirm": {
+    "description": "What deleting a channel message does, in the question before it"
+  },
+  "channelMessageDeleteConfirmThread": "It's deleted for everyone in the channel, and its thread goes, too.",
+  "@channelMessageDeleteConfirmThread": {
+    "description": "As channelMessageDeleteConfirm, where the message has replies in a thread"
+  },
+  "channelMessageDeleted": "Message deleted",
+  "@channelMessageDeleted": {
+    "description": "Said, beside Undo, once a channel message that wasn't sent was deleted"
+  },
   "channelLoadError": "Failed to load channels",
   "@channelLoadError": {
     "description": "Error message when channels fail to load"
@@ -4442,6 +4449,13 @@
         "type": "String",
         "example": "GPT-4"
       }
+    }
+  },
+  "wordsNotSaved": "“{title}” wasn't saved. Your words are still there.",
+  "@wordsNotSaved": {
+    "description": "The server refused what was typed on a page of Settings. Said there, or as a notice where that was left: the words are in their field again. {title} is the page's title, such as “GPT-4 System Prompt”, “System Prompt” for one's own, or “Profile”.",
+    "placeholders": {
+      "title": {"type": "String"}
     }
   },
   "modelSystemPromptEditorDescription": "Saved to Open WebUI model params.system.",
@@ -5350,6 +5364,14 @@
   "editPhoto": "Edit Photo",
   "@editPhoto": {
     "description": "Action to edit the profile photo."
+  },
+  "replyMessageDeleted": "The message you're replying to was deleted",
+  "@replyMessageDeleted": {
+    "description": "Shown above a channel's message box in place of 'Replying to ...' once the message being answered was deleted. What is written is then sent as an ordinary message."
+  },
+  "replySentAlone": "The message you replied to was deleted, so yours was sent on its own.",
+  "@replySentAlone": {
+    "description": "A short notice in a channel, right after sending: the message being answered had been deleted, so what was written went out as an ordinary message."
   },
   "replyingToUser": "Replying to {name}",
   "@replyingToUser": {
@@ -8197,6 +8219,19 @@
   "@hermesApprovalAccessReadWrite": {
     "description": "On a Hermes approval for a folder: the access asked for is to read and change its files."
   },
+  "hermesApprovalRestNotShown": "{count, plural, =1{About 1 more character isn't shown here.} other{About {count} more characters aren't shown here.}}",
+  "@hermesApprovalRestNotShown": {
+    "description": "On a Hermes approval whose command or text is too long for the card: how much of it is left out, above the buttons that allow or deny it.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hermesApprovalPartHidden": "Part of this is hidden, as it may hold a password or a key.",
+  "@hermesApprovalPartHidden": {
+    "description": "On a Hermes approval, above the buttons that allow or deny it: a part of the command or text is replaced by [REDACTED]."
+  },
   "hermesClarificationTitle": "Hermes Needs Clarification",
   "@hermesClarificationTitle": {
     "description": "Title of a Hermes card asking the user to clarify a request."
@@ -8347,6 +8382,8 @@
   "@voiceHoldRelease": {"description":"Hint while the dictation button is held: letting go ends the dictation."},
   "voiceHoldBeside": "Let go to discard",
   "@voiceHoldBeside": {"description":"Said while the finger that holds the microphone button is beside it: letting go there throws away what was said."},
+  "voiceCallChatWaits": "Please check the chat: there is something to approve or answer there. I will wait.",
+  "@voiceCallChatWaits": {"description":"Said aloud once by the voice of a voice call, when the answer waits in the chat for an approval or for an answer from the person. Written to be heard, not read."},
   "voiceCallNoticeNothingHeard": "No words were heard, so nothing was sent.",
   "@voiceCallNoticeNothingHeard": {"description":"Notice in a voice call: the microphone button was held, and no words were heard."},
   "voiceCallNoticeHoldTooLong": "That's the longest you can hold.",
@@ -8513,6 +8550,8 @@
   "@directMcpContentUnsupported": {"description":"Error shown when MCP content cannot be inserted as text."},
   "directMcpContentChanged": "This item changed on the server. Refresh and choose it again.",
   "@directMcpContentChanged": {"description":"Error shown when the selected MCP inventory item changed before retrieval."},
+  "directMcpContentPromptRenewed": "This prompt changed on the server. Check it, then continue.",
+  "@directMcpContentPromptRenewed": {"description":"Shown above the form for an MCP prompt's arguments, which shows the prompt as its server has it now. Continue is the form's button."},
   "directMcpContentTooLarge": "This content is too large to insert.",
   "@directMcpContentTooLarge": {"description":"Error shown when fetched MCP content exceeds fixed insertion limits."},
   "directMcpContentComposerTooLarge": "The draft and this content exceed the 256 KiB message limit. Shorten the draft or content and try again.",

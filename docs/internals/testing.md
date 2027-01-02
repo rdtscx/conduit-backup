@@ -62,10 +62,16 @@ and files in one entrypoint share an isolate. A test must pass alone
 - Set up the preferences, statics, and singletons the test relies on; do not
   count on another file having set them, or on a fresh process.
 - Put back what the test changed in `addTearDown` or `tearDown`.
-- A file that installs a custom test binding or opens real sockets gets an
-  isolate of its own. The runner detects both; keep the code it looks for
-  (`extends ...TestWidgetsFlutterBinding`, `HttpServer.bind`, and the rest of
-  the list at the top of the runner) in the test file itself, not in a helper.
+- A file that installs a custom test binding gets an isolate of its own. Files
+  that open real sockets share one apart from the others, or another if they have
+  no test binding, and files that replace the web view's platform share a third.
+  The runner detects them; keep the code it
+  looks for (`extends ...TestWidgetsFlutterBinding`, `HttpServer.bind`, and the
+  rest of the list at the top of the runner) in the test file itself, not in a
+  helper.
+- A file that leaves something behind shows it in a file after it: that one
+  passes alone and fails in its shard, often with a pending timer. Look at the
+  files before it in the shard, not at the one that fails.
 
 ## Running
 
@@ -94,3 +100,8 @@ test only once they have finished.
 
 Tests use `flutter_test` or `package:test`, `package:checks` for assertions,
 and `mocktail` for mocks.
+
+In `verify` and `when`, name a parameter that has a default if the app passes
+it. Left out, it is `null` in place of the default when the file is the first
+one compiled in a run, a fault of Dart's compiler. The test then fails on GitHub
+now and then, and here only with `.dart_tool/test` empty.

@@ -1296,11 +1296,11 @@ abstract class NativeDropdownHostApi {
   bool initializeContextMenu();
 
   @async
-  String? showContextMenu(
-    int requestId,
-    PlatformDropdownRequest request,
-    Uint8List previewPng,
-  );
+  String? showContextMenu(int id, PlatformDropdownRequest menu, Uint8List png);
+
+  /// Answers as that menu starts to close, or with [gone] once it is gone.
+  @async
+  void contextMenuCloses(int id, bool gone);
 
   void cancelContextMenu(int requestId);
 }
@@ -1576,8 +1576,6 @@ enum PlatformNativeChatTemporaryAction {
   save,
 }
 
-/// What the native chat page shows of the app's open chat: what Flutter's
-/// top bar works out, and how the page looks.
 /// What Flutter's composer knows of the draft it names
 /// ([PlatformNativeChatPageState.draftChatId]).
 enum PlatformNativeChatDraftRead {
@@ -1669,6 +1667,7 @@ class PlatformNativeChatTrayItem {
   String? thumbnailPath;
 }
 
+/// What the native chat page shows of the app's open chat, and how it looks.
 class PlatformNativeChatPageState {
   PlatformNativeChatPageState({
     this.chatId,
@@ -2133,6 +2132,7 @@ abstract class NativeSheetFlutterApi {
   void onDismissed();
   void onLogoutRequested();
   void onControlChanged(PlatformNativeSheetControlChangedEvent event);
+  void onQuestionShown(String id);
   void onDetailAppeared(PlatformNativeSheetDetailAppearedEvent event);
 
   /// Page [event]'s detail is gone: popped, or its sheet closed.

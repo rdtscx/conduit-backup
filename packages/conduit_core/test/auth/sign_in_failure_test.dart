@@ -212,6 +212,8 @@ void main() {
         .equals(SignInFailure.openWebUiAppSessionsDisabled);
     check(classifySignInFailure(openWebUiSessionEndedMessage))
         .equals(SignInFailure.openWebUiSessionEnded);
+    check(classifySignInFailure(sessionExpiredMessage))
+        .equals(SignInFailure.openWebUiSessionEnded);
   });
 
   // Open WebUI refuses to open a session for a request it takes for a

@@ -34,6 +34,7 @@ import 'package:conduit_core/services/connectivity_service.dart';
 import 'package:conduit_core/testing.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:test/test.dart';
 
@@ -78,6 +79,9 @@ void main() {
   /// What a turn waited between two tries.
   late List<int> waits;
 
+  /// Whether it takes as long, for a test on fake time.
+  late bool realWaits;
+
   setUpAll(() {
     warned = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -95,6 +99,7 @@ void main() {
     resumeState = {};
     lostAtStream = false;
     waits = [];
+    realWaits = false;
     streams = [];
     following = Completer<void>();
     screen = StreamController<bool>();
@@ -166,7 +171,7 @@ void main() {
         apiServiceProvider.overrideWithValue(null),
         libreChatTurnSleepProvider.overrideWithValue((wait) {
           waits.add(wait.inSeconds);
-          return Future<void>.delayed(Duration.zero);
+          return Future<void>.delayed(realWaits ? wait : Duration.zero);
         }),
         libreChatStopFallbackProvider.overrideWith((_) => stopWait),
         chatWakelockToggleProvider.overrideWithValue(({
@@ -200,6 +205,127 @@ void main() {
     final catalog = await container.read(libreChatModelCatalogProvider.future);
     container.read(selectedModelProvider.notifier).set(catalog.single);
   });
+
+  for (final (moment, status) in [
+    ('the server puts its start off', 503),
+    ('the server refuses it', 403),
+    ('the server doesn\'t answer', null),
+  ]) {
+    test('a message that is stopped as $moment goes out no more, and stands in the '
+        'chat to be sent again', () async {
+      stopWait = status == null ? Duration.zero : const Duration(seconds: 8);
+      fake
+        ..addConversation(
+          'c1',
+          messageList: [
+            {
+              'messageId': 'u1',
+              'parentMessageId': '00000000-0000-0000-0000-000000000000',
+              'isCreatedByUser': true,
+              'text': 'Which bird?',
+              'createdAt': '2026-10-18T10:00:00.000Z',
+            },
+            {
+              'messageId': 'a1',
+              'parentMessageId': 'u1',
+              'isCreatedByUser': false,
+              'text': 'A heron.',
+              'createdAt': '2026-10-18T10:00:01.000Z',
+            },
+          ],
+        )
+        ..on('GET', '/api/agents/chat/status/c1', (_, _) => _json({'active': false}));
+      final open = container.read(activeConversationProvider.notifier);
+      open.set(await container.read(loadConversationProvider('c1').future));
+      await pumpEventQueue();
+      var starts = 0;
+      fake.on('POST', '/api/agents/chat/([^/]+)', (request, match) {
+        // The Stop asks there, too.
+        if (match.group(1) == 'abort') return _json({'success': false}, 404);
+        starts++;
+        container.read(stopGenerationProvider)();
+        return status == null
+            ? Completer<FakeLibreChatResponse>().future
+            : _json({'message': 'Not now.'}, status);
+      });
+      late ChatSendPlaceholderHandle sent;
+      await durableSend(
+        container,
+        'And its nest?',
+        null,
+        onAssistantPlaceholderCreated: (handle) => sent = handle,
+      );
+      await pumpEventQueue();
+      check(starts).equals(1);
+      // Nobody has it: its words are not let go of.
+      check((sent.accepted, sent.isInChat)).equals((false, true));
+      for (final again in [false, true]) {
+        if (again) {
+          open.set(await container.refresh(loadConversationProvider('c1').future));
+          await pumpEventQueue();
+        }
+        check([
+          for (final it in container.read(chatMessagesProvider))
+            (it.content, it.isStreaming, it.error),
+        ]).deepEquals([
+          ('Which bird?', false, null),
+          ('A heron.', false, null),
+          ('And its nest?', false, null),
+          ('', false, null),
+        ]);
+      }
+    });
+  }
+
+  for (final onItsWay in [true, false]) {
+    test('a message that the server puts off is over at the press of Stop, '
+        '${onItsWay ? 'pressed before its answer' : 'in the wait before it is tried again'}',
+        () {
+      stopWait = const Duration(seconds: 8);
+      realWaits = true;
+      fakeAsync((async) {
+        final said = <bool?>[];
+        void stop() => unawaited(
+          // As a call's cancel, which is told what came of it.
+          container
+              .read(stopOneAnswerProvider)(
+                container.read(chatMessagesProvider).last.id,
+              )
+              .then(said.add),
+        );
+        var starts = 0;
+        fake.on('POST', '/api/agents/chat/([^/]+)', (request, match) {
+          starts++;
+          if (onItsWay) stop();
+          return FakeLibreChatResponse(
+            503,
+            body: jsonEncode({'code': 'SERVER_NOT_READY'}),
+            headers: {'retry-after': '20'},
+          );
+        });
+        var over = false;
+        sendMessageWithContainer(
+          container,
+          'Herons?',
+          null,
+        ).then((_) => over = true).ignore();
+        async.elapse(const Duration(seconds: 1));
+        if (!onItsWay) {
+          check(waits).deepEquals([20]);
+          check(over).isFalse();
+          stop();
+          async.elapse(Duration.zero);
+        }
+        check(over).isTrue();
+        // The server never had it, so nobody writes it.
+        check(said).deepEquals([true]);
+        check(container.read(chatMessagesProvider).last.isStreaming).isFalse();
+        check(waits).length.equals(onItsWay ? 0 : 1);
+        async.elapse(const Duration(hours: 1));
+        check(starts).equals(1);
+      });
+    });
+  }
 
   /// What the screen is told next: to stay awake, or that it may sleep.
   Future<bool> told() async {

@@ -495,11 +495,11 @@
       "intro": "Ahoj! Odpovede teraz pribúdajú slovo za slovom stálym tempom a stránka zostáva tam, kde čítaš, aj keď sa odpoveď skončí. Väčšina toho, čo stlačíš, sa ukáže hneď, aj s pomalým serverom. Čo ešte nebolo odoslané, nájdeš po reštarte zase na mieste aj so súbormi. Pri hovorení môžeš držať tlačidlo mikrofónu a nové chaty môžu chodiť do priečinka, ktorý si vyberieš.",
       "bullets": [
         {
-          "text": "Prečítaj si, ak používaš Hermes: vo verzii 4.4.0 po otvorení chatu Hermes a návrate späť odišla ďalšia správa v predchádzajúcom chate do Hermes a s ňou aj celá dovtedajšia konverzácia toho chatu. Je to opravené a každý chat má zase svoj vlastný model.",
+          "text": "Prečítaj si, ak používaš Hermes: vo verzii 4.4.0 po otvorení chatu Hermes a návrate späť odišla ďalšia správa v predchádzajúcom chate do Hermes a s ňou aj celá dovtedajšia konverzácia toho chatu. Je to opravené.",
           "icon": "hermes"
         },
         {
-          "text": "Inak ako doteraz: karta Poznámky sa volá Knižnica, ak tvoj účet môže používať artefakty, a tvoje poznámky sú stále v nej. S Open WebUI 0.13.4 alebo novším sa chat otvorí s terminálom, ktorý mal naposledy v prehliadači. Nové chaty sa začínajú s Predvoleným modelom z Nastavení, nech si pri nastavovaní Conduitu vybral čokoľvek. Ak sú v tvojom účte zapnuté upozornenia, Conduit sa môže raz opýtať, či ich toto zariadenie smie zobrazovať.",
+          "text": "Inak ako doteraz: chat pokračuje s modelom, ktorý si v ňom použil naposledy, aj po reštarte. Môže to byť Hermes alebo platené pripojenie, preto sa pred odoslaním pozri na horný okraj chatu. Karta Poznámky sa volá Knižnica, ak tvoj účet môže používať artefakty, a tvoje poznámky sú stále v nej. S Open WebUI 0.13.4 alebo novším sa chat otvorí s terminálom, ktorý mal naposledy v prehliadači. Nové chaty sa začínajú s Predvoleným modelom z Nastavení, nech si pri nastavovaní Conduitu vybral čokoľvek. Ak sú v tvojom účte zapnuté upozornenia, Conduit sa môže raz opýtať, či ich toto zariadenie smie zobrazovať.",
           "icon": "polish"
         },
         {

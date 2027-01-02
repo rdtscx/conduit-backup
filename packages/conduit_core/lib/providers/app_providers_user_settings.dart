@@ -883,6 +883,34 @@ class UserMemories extends _$UserMemories
   }
 }
 
+/// The photo of an edit of the profile on its way, and the [AccountProfile.session] it
+/// is for: shown for the account's until the server has answered.
+final accountPhotoOnItsWayProvider =
+    NotifierProvider<AccountPhotoOnItsWay, ((String?, String?, String?), String)?>(
+      AccountPhotoOnItsWay.new,
+    );
+
+class AccountPhotoOnItsWay
+    extends Notifier<((String?, String?, String?), String)?> {
+  @override
+  ((String?, String?, String?), String)? build() => null;
+
+  void _is(((String?, String?, String?), String)? photo) => state = photo;
+}
+
+/// The signed-in account's photo as it is shown: one on its way, else the user's.
+final accountPhotoProvider = Provider<String?>((ref) {
+  final sent = ref.watch(accountPhotoOnItsWayProvider);
+  final signedIn = ref.watch(currentUserProvider2);
+  final user = ref
+      .watch(currentUserProvider)
+      .maybeWhen(data: (user) => user ?? signedIn, orElse: () => signedIn);
+  return sent != null &&
+          sent.$1 == ref.read(accountProfileProvider.notifier).session
+      ? sent.$2
+      : deriveUserProfileImage(user);
+});
+
 @Riverpod(keepAlive: true)
 class AccountProfile extends _$AccountProfile {
   /// The server the profile held was read from, and for which of the people
@@ -948,6 +976,13 @@ class AccountProfile extends _$AccountProfile {
   /// The edits not answered yet, each with the [session] it was made in.
   final List<((String?, String?, String?), AccountProfileChange)> _sent = [];
 
+  void _tellPhoto() => ref
+      .read(accountPhotoOnItsWayProvider.notifier)
+      ._is([
+        for (final (owner, change) in _sent)
+          if (change.profileImageUrl case final photo?) (owner, photo),
+      ].lastOrNull);
+
   /// Whether an edit of this [session] is on its way.
   bool get saving => _sent.any((sent) => sent.$1 == session);
 
@@ -958,6 +993,36 @@ class AccountProfile extends _$AccountProfile {
       if (owner == session) change,
   ].fold(profile, (profile, change) => change.on(profile));
 
+  /// What was typed last of each field and refused, and the [session] it was typed in.
+  ((String?, String?, String?), AccountProfileChange)? _refused;
+
+  /// What this [session] typed and the server didn't take, until its field is changed
+  /// once more or [letGo]: its editor starts from that. Null where there is nothing.
+  AccountProfileChange? get refused => switch (_refused) {
+    (final owner, final change) when owner == session => change,
+    _ => null,
+  };
+
+  void _refuse(
+    (String?, String?, String?) owner,
+    AccountProfileChange? change,
+  ) => _refused = change == null || change.isEmpty ? null : (owner, change);
+
+  /// The refused words of the fields that [change] has are wanted no more.
+  void letGo(AccountProfileChange change) {
+    if (refused case final words?) _refuse(session, words.typedWithout(change));
+  }
+
+  /// Lets go of the refused words that [change] types back to what the server has.
+  /// Whether that is all it does, and nothing is left to save.
+  bool typedBack(AccountProfileChange change) {
+    final held = profileOn(session.$3 ?? '');
+    if (held == null || refused == null) return false;
+    final same = change.typedAsOn(withEdits(held));
+    letGo(same);
+    return change.profileImageUrl == null && change.typedWithout(same).isEmpty;
+  }
+
   /// The last edit: each waits for the one before, so it reads what that saved.
   Future<void> _edits = Future<void>.value();
 
@@ -967,7 +1032,9 @@ class AccountProfile extends _$AccountProfile {
   Future<AccountMetadata> edit(AccountProfileChange change) {
     final asked = session;
     final sent = (asked, change);
+    letGo(change);
     _sent.add(sent);
+    _tellPhoto();
     final edited = _edits.then((_) async {
       ApiService mine() {
         final api = ref.read(apiServiceProvider);
@@ -987,8 +1054,21 @@ class AccountProfile extends _$AccountProfile {
           gender: next.gender,
           dateOfBirth: next.dateOfBirth,
         );
+      } catch (_) {
+        // A field asked for once more since ends as that edit does.
+        final words = [
+          for (final (owner, newer) in _sent.skip(_sent.indexOf(sent) + 1))
+            if (owner == asked) newer,
+        ].fold(
+          change.typedWithout(const AccountProfileChange()),
+          (words, newer) => words.typedWithout(newer),
+        );
+        final before = _refused?.$1 == asked ? _refused!.$2 : null;
+        _refuse(asked, before?.then(words) ?? words);
+        rethrow;
       } finally {
         _sent.remove(sent);
+        if (ref.mounted) _tellPhoto();
       }
     });
     _edits = edited.then<void>((_) {}, onError: (Object _) {});
@@ -1007,6 +1087,7 @@ class AccountProfile extends _$AccountProfile {
     if (api == null) {
       throw StateError('No API service available');
     }
+    final signIn = ref.read(authStateManagerProvider.notifier).signInNow;
 
     final updated = await api.updateAccountMetadata(
       name: name,
@@ -1031,6 +1112,15 @@ class AccountProfile extends _$AccountProfile {
     _refreshes++;
     state = AsyncData(updated);
     try {
+      await ref
+          .read(authStateManagerProvider.notifier)
+          .profileSaved(
+            updated.id,
+            signIn: signIn,
+            name: updated.name,
+            photo: updated.profileImageUrl,
+          );
+      if (!ref.mounted) return updated;
       await ref.read(authActionsProvider).refresh();
     } catch (error) {
       // It is saved all the same.

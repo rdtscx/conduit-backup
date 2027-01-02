@@ -270,8 +270,6 @@ enum PlatformNativeChatTemporaryAction {
   save,
 }
 
-/// What the native chat page shows of the app's open chat: what Flutter's
-/// top bar works out, and how the page looks.
 /// What Flutter's composer knows of the draft it names
 /// ([PlatformNativeChatPageState.draftChatId]).
 enum PlatformNativeChatDraftRead {
@@ -5075,6 +5073,7 @@ class PlatformNativeChatTrayItem {
   }
 }
 
+/// What the native chat page shows of the app's open chat, and how it looks.
 class PlatformNativeChatPageState {
   PlatformNativeChatPageState({
     this.chatId,
@@ -7354,14 +7353,14 @@ class NativeDropdownHostApi {
     return pigeonVar_replyValue! as bool;
   }
 
-  Future<String?> showContextMenu(int requestId, PlatformDropdownRequest request, Uint8List previewPng) async {
+  Future<String?> showContextMenu(int id, PlatformDropdownRequest menu, Uint8List png) async {
     final pigeonVar_channelName = 'dev.flutter.pigeon.conduit.NativeDropdownHostApi.showContextMenu$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[requestId, request, previewPng]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[id, menu, png]);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
@@ -7371,6 +7370,25 @@ class NativeDropdownHostApi {
     )
     ;
     return pigeonVar_replyValue as String?;
+  }
+
+  /// Answers as that menu starts to close, or with [gone] once it is gone.
+  Future<void> contextMenuCloses(int id, bool gone) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.conduit.NativeDropdownHostApi.contextMenuCloses$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[id, gone]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
   }
 
   Future<void> cancelContextMenu(int requestId) async {
@@ -8456,6 +8474,8 @@ abstract class NativeSheetFlutterApi {
 
   void onControlChanged(PlatformNativeSheetControlChangedEvent event);
 
+  void onQuestionShown(String id);
+
   void onDetailAppeared(PlatformNativeSheetDetailAppearedEvent event);
 
   /// Page [event]'s detail is gone: popped, or its sheet closed.
@@ -8530,6 +8550,27 @@ abstract class NativeSheetFlutterApi {
           final PlatformNativeSheetControlChangedEvent arg_event = args[0]! as PlatformNativeSheetControlChangedEvent;
           try {
             api.onControlChanged(arg_event);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.conduit.NativeSheetFlutterApi.onQuestionShown$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_id = args[0]! as String;
+          try {
+            api.onQuestionShown(arg_id);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

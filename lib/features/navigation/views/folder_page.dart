@@ -5,12 +5,15 @@ import 'dart:math' as math;
 import 'package:conduit/features/chat/widgets/chat_send_flight.dart';
 import 'package:conduit/shared/utils/chat_title_text.dart';
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
+import 'package:conduit/shared/widgets/platform_ui/src/label_over.dart';
+import 'package:conduit/shared/widgets/platform_ui/src/hint_lines.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:conduit_core/services/api_service.dart' show ApiService;
 import 'package:conduit_core/features/direct_connections/providers/direct_mcp_rest.dart';
 import 'package:conduit_core/auth/messages_on_their_way.dart';
 import 'package:conduit_core/features/chat/services/chat_backend_readiness.dart';
@@ -28,6 +31,7 @@ import 'package:conduit_core/providers/app_providers.dart';
 
 import '../../../core/services/haptic_service.dart';
 import '../../../core/services/native_sheet_bridge.dart';
+import '../../../core/utils/native_sheet_utils.dart' show nativeDiscardPrompt;
 import '../../../core/services/native_sheet_hydration_service.dart';
 import '../../../shared/services/navigation_service.dart';
 
@@ -60,6 +64,7 @@ import '../../../shared/widgets/adaptive_toolbar_components.dart';
 import '../../../shared/widgets/chrome_gradient_fade.dart';
 import '../../../shared/widgets/conduit_components.dart';
 import '../../../shared/widgets/conduit_loading.dart';
+import '../../../shared/widgets/discard_changes.dart';
 import '../../../shared/widgets/measure_size.dart';
 import '../../../shared/widgets/middle_ellipsis_text.dart';
 import '../../../shared/widgets/sidebar_layout_contract.dart';
@@ -1167,6 +1172,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
             return ThemedDialogs.buildBase(
               context: innerContext,
               title: l10n.webPage,
+              scrollable: true,
               content: SizedBox(
                 width: 400,
                 child: Column(
@@ -1178,22 +1184,26 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
                       style: Theme.of(innerContext).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 12),
-                    AdaptiveTextField(
-                      placeholder: 'https://example.com/article',
-                      decoration: innerContext.conduitInputStyles
-                          .standard(
-                            hint: 'https://example.com/article',
-                            error: errorText,
-                          )
-                          .copyWith(labelText: l10n.webpageUrlLabel),
-                      onChanged: (value) {
-                        url = value;
-                        if (errorText != null) {
-                          setError(null);
-                        }
-                      },
-                      autofocus: true,
-                      keyboardType: TextInputType.url,
+                    LabelOver(
+                      label: l10n.webpageUrlLabel,
+                      onIOS: false,
+                      builder: (label) => AdaptiveTextField(
+                        placeholder: 'https://example.com/article',
+                        decoration: innerContext.conduitInputStyles
+                            .standard(
+                              hint: 'https://example.com/article',
+                              error: errorText,
+                            )
+                            .copyWith(labelText: label),
+                        onChanged: (value) {
+                          url = value;
+                          if (errorText != null) {
+                            setError(null);
+                          }
+                        },
+                        autofocus: true,
+                        keyboardType: TextInputType.url,
+                      ),
                     ),
                   ],
                 ),
@@ -1268,90 +1278,7 @@ class _FolderPageState extends ConsumerState<FolderPage> with UncoveredPage {
   }
 
   Future<void> _showSystemPromptSheet(Folder folder) async {
-    if (Platform.isIOS) {
-      final l10n = AppLocalizations.of(context)!;
-      final api = ref.read(apiServiceProvider);
-      var latestFolder = folder;
-      if (api != null) {
-        try {
-          final detail = await api.getFolderById(folder.id);
-          if (detail != null) {
-            latestFolder = Folder.fromJson(detail);
-          }
-        } catch (_) {}
-      }
-
-      try {
-        final result = await NativeSheetBridge.instance.presentSheet(
-          root: NativeSheetDetailConfig(
-            id: 'folder-system-prompt-sheet',
-            title: l10n.folderSystemPromptTitle(latestFolder.name),
-            subtitle: l10n.folderSystemPromptEditorDescription,
-            confirmActionId: 'save-folder-system-prompt',
-            items: [
-              NativeSheetItemConfig(
-                id: 'folder-system-prompt-value',
-                title: l10n.systemPrompt,
-                subtitle: l10n.enterSystemPrompt,
-                sfSymbol: 'text.bubble',
-                kind: NativeSheetItemKind.multilineTextField,
-                value: _extractFolderSystemPrompt(latestFolder),
-                placeholder: l10n.enterSystemPrompt,
-              ),
-            ],
-          ),
-          rethrowErrors: true,
-        );
-        if (result?.actionId != 'save-folder-system-prompt') {
-          return;
-        }
-        if (!mounted) {
-          return;
-        }
-        if (api == null) {
-          UiUtils.showMessage(
-            context,
-            l10n.unableToConnectServer,
-            isError: true,
-          );
-          return;
-        }
-        final nextData = Map<String, dynamic>.from(
-          latestFolder.data ?? const {},
-        );
-        nextData['system_prompt'] =
-            (result?.values['folder-system-prompt-value'] as String? ?? '')
-                .trim();
-        try {
-          await api.updateFolder(latestFolder.id, data: nextData);
-          final detail = await api.getFolderById(latestFolder.id);
-          final updatedFolder = detail == null
-              ? latestFolder.copyWith(data: nextData, updatedAt: DateTime.now())
-              : Folder.fromJson(detail);
-          ref
-              .read(foldersProvider.notifier)
-              .upsertFolderFromRemote(updatedFolder);
-          if (!mounted) return;
-          UiUtils.showMessage(context, l10n.saved);
-        } catch (error) {
-          if (!mounted) return;
-          UiUtils.showMessage(
-            context,
-            failedOrNotReached(l10n, error, l10n.errorMessage),
-            isError: true,
-          );
-        }
-        return;
-      } catch (_) {
-        if (!mounted) {
-          return;
-        }
-      }
-    }
-
-    if (!mounted) {
-      return;
-    }
+    if (await _NativeFolderPrompt(this, folder).open() || !mounted) return;
 
     final updatedFolder = await ThemedSheets.showCustom<Folder>(
       context: context,
@@ -1809,7 +1736,7 @@ String _extractFolderSystemPrompt(Folder folder) {
 
 InputDecoration _buildFolderFieldDecoration({
   required BuildContext context,
-  required String label,
+  required String? label,
   String? hint,
 }) {
   final theme = context.conduitTheme;
@@ -1831,19 +1758,24 @@ InputDecoration _buildFolderFieldDecoration({
   );
 }
 
+/// A folder's form. It asks before what [isEdited] is thrown away.
 class _FolderSheetFrame extends StatelessWidget {
   const _FolderSheetFrame({
     required this.title,
     required this.description,
     required this.isBusy,
-    required this.onClose,
+    required this.words,
+    required this.isEdited,
     required this.child,
   });
 
   final String title;
   final String description;
   final bool isBusy;
-  final VoidCallback onClose;
+
+  /// What is typed in it.
+  final Listenable words;
+  final bool Function() isEdited;
   final Widget child;
 
   @override
@@ -1858,7 +1790,7 @@ class _FolderSheetFrame extends StatelessWidget {
       color: theme.sidebarForeground.withValues(alpha: 0.72),
     );
 
-    return AnimatedPadding(
+    final sheet = AnimatedPadding(
       duration: AnimationDuration.microInteraction,
       curve: AnimationCurves.microInteraction,
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -1888,7 +1820,9 @@ class _FolderSheetFrame extends StatelessWidget {
                   children: [
                     Expanded(child: Text(title, style: titleStyle)),
                     SheetCloseButton(
-                      onPressed: isBusy ? null : onClose,
+                      onPressed: isBusy
+                          ? null
+                          : () => Navigator.of(context).maybePop(),
                       color: theme.iconPrimary,
                     ),
                   ],
@@ -1902,8 +1836,25 @@ class _FolderSheetFrame extends StatelessWidget {
         ),
       ),
     );
+    return ListenableBuilder(
+      listenable: words,
+      builder: (context, sheet) {
+        final edited = isEdited();
+        return DiscardChangesScope(
+          dirty: edited,
+          busy: isBusy,
+          child: SheetDismissGuard(guarded: edited || isBusy, child: sheet!),
+        );
+      },
+      child: sheet,
+    );
   }
 }
+
+TextEditingValue _atItsEnd(String text) => TextEditingValue(
+  text: text,
+  selection: TextSelection.collapsed(offset: text.length),
+);
 
 class _FolderEditSheet extends ConsumerStatefulWidget {
   const _FolderEditSheet({required this.folder, this.typed});
@@ -1957,14 +1908,16 @@ class _FolderEditSheetState extends ConsumerState<_FolderEditSheet> {
       }
 
       final latestFolder = Folder.fromJson(detail);
+      String? iconOf(Folder folder) =>
+          normalizeFolderIconAlias(folder.meta?['icon']?.toString());
+      // Not over what was typed or chosen meanwhile.
+      if (_nameController.text == _folder.name) {
+        _nameController.value = _atItsEnd(latestFolder.name);
+      }
+      if (_selectedIconAlias == iconOf(_folder)) {
+        _selectedIconAlias = iconOf(latestFolder);
+      }
       _folder = latestFolder;
-      _nameController.text = latestFolder.name;
-      _nameController.selection = TextSelection.collapsed(
-        offset: _nameController.text.length,
-      );
-      _selectedIconAlias = normalizeFolderIconAlias(
-        latestFolder.meta?['icon']?.toString(),
-      );
     } catch (_) {
       if (!mounted) {
         return;
@@ -2020,11 +1973,15 @@ class _FolderEditSheetState extends ConsumerState<_FolderEditSheet> {
       color: theme.sidebarForeground,
       fontWeight: FontWeight.w700,
     );
+    final nameLines = HintLines(context, hint: l10n.folderName, maxLines: 1);
     return _FolderSheetFrame(
       title: l10n.editFolder,
       description: l10n.editFolderDescription,
       isBusy: false,
-      onClose: () => Navigator.of(context).pop(),
+      words: _nameController,
+      isEdited: () =>
+          _nameController.text.trim() != _folder.name.trim() ||
+          (_selectedIconAlias ?? '') != _iconOf(_folder),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2051,23 +2008,31 @@ class _FolderEditSheetState extends ConsumerState<_FolderEditSheet> {
               ),
               const SizedBox(width: Spacing.md),
               Expanded(
-                child: TextField(
-                  magnifierConfiguration: nativeIosTextMagnifierConfiguration,
-                  key: const ValueKey<String>('folder-edit-name-field'),
-                  controller: _nameController,
-                  textInputAction: TextInputAction.next,
-                  onChanged: (_) {
-                    if (_taken != null) setState(() => _taken = null);
-                  },
-                  decoration: _buildFolderFieldDecoration(
-                    context: context,
-                    label: l10n.folderName,
-                    hint: l10n.folderName,
-                  ).copyWith(
-                    errorText: _taken == null
-                        ? null
-                        : l10n.folderNameTaken(_taken!),
-                    errorMaxLines: 3,
+                child: LabelOver(
+                  label: l10n.folderName,
+                  builder: (label) => TextField(
+                    magnifierConfiguration: nativeIosTextMagnifierConfiguration,
+                    key: const ValueKey<String>('folder-edit-name-field'),
+                    controller: _nameController,
+                    maxLines: nameLines.maxLines,
+                    minLines: nameLines.minLines,
+                    keyboardType: nameLines.keyboardType,
+                    inputFormatters: nameLines.inputFormatters,
+                    textInputAction: TextInputAction.next,
+                    onChanged: (_) {
+                      if (_taken != null) setState(() => _taken = null);
+                    },
+                    decoration: _buildFolderFieldDecoration(
+                      context: context,
+                      label: label,
+                      hint: l10n.folderName,
+                    ).copyWith(
+                      errorText: _taken == null
+                          ? null
+                          : l10n.folderNameTaken(_taken!),
+                      errorMaxLines: 3,
+                      maintainHintSize: nameLines.maintainHintSize,
+                    ),
                   ),
                 ),
               ),
@@ -2097,7 +2062,13 @@ class _FolderEditSheetState extends ConsumerState<_FolderEditSheet> {
                       color: theme.textPrimary,
                     ),
                     const SizedBox(width: Spacing.xs),
-                    Text(l10n.defaultLabel),
+                    Flexible(
+                      child: Text(
+                        l10n.defaultLabel,
+                        maxLines: 3,
+                        softWrap: true,
+                      ),
+                    ),
                   ],
                 ),
                 selected: _selectedIconAlias == null,
@@ -2122,7 +2093,14 @@ class _FolderEditSheetState extends ConsumerState<_FolderEditSheet> {
                         color: theme.textPrimary,
                       ),
                       const SizedBox(width: Spacing.xs),
-                      Text(localizedFolderIconLabel(l10n, option)),
+                      // Longer than the sheet is wide at a large text size.
+                      Flexible(
+                        child: Text(
+                          localizedFolderIconLabel(l10n, option),
+                          maxLines: 3,
+                          softWrap: true,
+                        ),
+                      ),
                     ],
                   ),
                   selected: _selectedIconAlias == option.alias,
@@ -2139,7 +2117,7 @@ class _FolderEditSheetState extends ConsumerState<_FolderEditSheet> {
           ConduitButtonRow(
             children: [
               ConduitTextButton(
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: () => Navigator.of(context).maybePop(),
                 text: l10n.cancel,
               ),
               ConduitButton(
@@ -2202,11 +2180,13 @@ class _FolderSystemPromptSheetState
       }
 
       final latestFolder = Folder.fromJson(detail);
+      // Not over what was typed meanwhile.
+      if (_systemPromptController.text == _extractFolderSystemPrompt(_folder)) {
+        _systemPromptController.value = _atItsEnd(
+          _extractFolderSystemPrompt(latestFolder),
+        );
+      }
       _folder = latestFolder;
-      _systemPromptController.text = _extractFolderSystemPrompt(latestFolder);
-      _systemPromptController.selection = TextSelection.collapsed(
-        offset: _systemPromptController.text.length,
-      );
     } catch (_) {
       if (!mounted) {
         return;
@@ -2283,7 +2263,10 @@ class _FolderSystemPromptSheetState
       title: l10n.folderSystemPromptTitle(_folder.name),
       description: l10n.folderSystemPromptEditorDescription,
       isBusy: _isSaving,
-      onClose: () => Navigator.of(context).pop(),
+      words: _systemPromptController,
+      isEdited: () =>
+          _systemPromptController.text.trim() !=
+          _extractFolderSystemPrompt(_folder).trim(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2294,25 +2277,30 @@ class _FolderSystemPromptSheetState
             ),
             const SizedBox(height: Spacing.md),
           ],
-          TextField(
-            magnifierConfiguration: nativeIosTextMagnifierConfiguration,
-            key: const ValueKey<String>('folder-system-prompt-field'),
-            controller: _systemPromptController,
-            readOnly: _isSaving,
-            minLines: 6,
-            maxLines: 10,
-            textInputAction: TextInputAction.newline,
-            decoration: _buildFolderFieldDecoration(
-              context: context,
-              label: l10n.systemPrompt,
-              hint: l10n.enterSystemPrompt,
+          LabelOver(
+            label: l10n.systemPrompt,
+            builder: (label) => TextField(
+              magnifierConfiguration: nativeIosTextMagnifierConfiguration,
+              key: const ValueKey<String>('folder-system-prompt-field'),
+              controller: _systemPromptController,
+              readOnly: _isSaving,
+              minLines: 6,
+              maxLines: 10,
+              textInputAction: TextInputAction.newline,
+              decoration: _buildFolderFieldDecoration(
+                context: context,
+                label: label,
+                hint: l10n.enterSystemPrompt,
+              ),
             ),
           ),
           const SizedBox(height: Spacing.lg),
           ConduitButtonRow(
             children: [
               ConduitTextButton(
-                onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+                onPressed: _isSaving
+                    ? null
+                    : () => Navigator.of(context).maybePop(),
                 text: l10n.cancel,
               ),
               ConduitButton(

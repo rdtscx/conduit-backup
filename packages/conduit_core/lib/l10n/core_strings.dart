@@ -409,6 +409,11 @@ abstract base class CoreStrings {
   /// Generic error message for unexpected failures.
   String get errorMessage;
 
+  /// “{action}” didn't work. Try again.
+  ///
+  /// Something didn't work, said where it can't be seen what that was: a notice after its menu, sheet or page is gone. {action} is the name of what was pressed, as its button or row has it, such as “Group by Project” or “Delete Memory”.
+  String namedActionFailed(Object action);
+
   /// Retry
   ///
   /// Button label to try an action again.
@@ -603,26 +608,6 @@ abstract base class CoreStrings {
   ///
   /// Title of the data and connection preferences page.
   String get settingsData;
-
-  /// Accessibility
-  ///
-  /// Title of the accessibility preferences page.
-  String get settingsAccessibility;
-
-  /// Reduce Motion
-  ///
-  /// Switch for reducing motion in the interface.
-  String get settingsReduceMotion;
-
-  /// Animation Speed
-  ///
-  /// Slider for the animation speed multiplier.
-  String get settingsAnimationSpeed;
-
-  /// High Contrast
-  ///
-  /// Switch for increasing contrast in the interface.
-  String get settingsHighContrast;
 
   /// Sign in to Open WebUI to change the connection mode.
   ///
@@ -1489,6 +1474,11 @@ abstract base class CoreStrings {
   /// Under a message in another person's shared chat: the connection broke as it was sent, and the chat can't be read either, so it isn't known whether it arrived. Copying comes first: a message that did not arrive is only on this page, and gone once the chat is opened again.
   String answerErrorMaybeSent(Object name);
 
+  /// Please check the chat: there is something to approve or answer there. I will wait.
+  ///
+  /// Said aloud once by the voice of a voice call, when the answer waits in the chat for an approval or for an answer from the person. Written to be heard, not read.
+  String get voiceCallChatWaits;
+
   /// Part of the call could not be saved to the chat.
   ///
   /// Toast in a realtime call when what was said could not be saved.
@@ -1737,6 +1727,9 @@ final class _CoreStringsEn extends CoreStrings {
   String get errorMessage => 'Something went wrong. Please try again.';
 
   @override
+  String namedActionFailed(Object action) => '“$action” didn\'t work. Try again.';
+
+  @override
   String get retry => 'Retry';
 
   @override
@@ -1852,18 +1845,6 @@ final class _CoreStringsEn extends CoreStrings {
 
   @override
   String get settingsData => 'Data and Connection';
-
-  @override
-  String get settingsAccessibility => 'Accessibility';
-
-  @override
-  String get settingsReduceMotion => 'Reduce Motion';
-
-  @override
-  String get settingsAnimationSpeed => 'Animation Speed';
-
-  @override
-  String get settingsHighContrast => 'High Contrast';
 
   @override
   String get settingsTransportSignIn => 'Sign in to Open WebUI to change the connection mode.';
@@ -2385,6 +2366,9 @@ final class _CoreStringsEn extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name may have this message already. Copy it, then open the chat again to see, before you send it once more.';
 
   @override
+  String get voiceCallChatWaits => 'Please check the chat: there is something to approve or answer there. I will wait.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Part of the call could not be saved to the chat.';
 
   @override
@@ -2626,6 +2610,9 @@ final class _CoreStringsCs extends CoreStrings {
   String get errorMessage => 'Něco se pokazilo. Zkuste to prosím znovu.';
 
   @override
+  String namedActionFailed(Object action) => '„$action“ se nepovedlo. Zkuste to znovu.';
+
+  @override
   String get retry => 'Zkusit znovu';
 
   @override
@@ -2741,18 +2728,6 @@ final class _CoreStringsCs extends CoreStrings {
 
   @override
   String get settingsData => 'Data a připojení';
-
-  @override
-  String get settingsAccessibility => 'Zpřístupnění';
-
-  @override
-  String get settingsReduceMotion => 'Omezit pohyb';
-
-  @override
-  String get settingsAnimationSpeed => 'Rychlost animací';
-
-  @override
-  String get settingsHighContrast => 'Vysoký kontrast';
 
   @override
   String get settingsTransportSignIn => 'Chcete-li změnit režim připojení, přihlaste se do Open WebUI.';
@@ -3274,6 +3249,9 @@ final class _CoreStringsCs extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name už tuto zprávu možná má. Než ji pošlete znovu, zkopírujte si ji a pak otevřete chat ještě jednou a podívejte se.';
 
   @override
+  String get voiceCallChatWaits => 'Podívejte se prosím do chatu: je tam něco ke schválení nebo zodpovězení. Počkám.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Část hovoru se nepodařilo uložit do chatu.';
 
   @override
@@ -3515,6 +3493,9 @@ final class _CoreStringsDe extends CoreStrings {
   String get errorMessage => 'Etwas ist schief gelaufen. Bitte versuche es erneut.';
 
   @override
+  String namedActionFailed(Object action) => '„$action“ hat nicht geklappt. Versuche es noch einmal.';
+
+  @override
   String get retry => 'Erneut versuchen';
 
   @override
@@ -3630,18 +3611,6 @@ final class _CoreStringsDe extends CoreStrings {
 
   @override
   String get settingsData => 'Daten und Verbindung';
-
-  @override
-  String get settingsAccessibility => 'Bedienungshilfen';
-
-  @override
-  String get settingsReduceMotion => 'Bewegung reduzieren';
-
-  @override
-  String get settingsAnimationSpeed => 'Animationsgeschwindigkeit';
-
-  @override
-  String get settingsHighContrast => 'Hoher Kontrast';
 
   @override
   String get settingsTransportSignIn => 'Melde dich bei Open WebUI an, um den Verbindungsmodus zu ändern.';
@@ -4163,6 +4132,9 @@ final class _CoreStringsDe extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name hat diese Nachricht vielleicht schon. Kopiere sie, öffne dann den Chat noch einmal und sieh nach, bevor du sie erneut sendest.';
 
   @override
+  String get voiceCallChatWaits => 'Bitte sieh im Chat nach: Dort gibt es etwas zu genehmigen oder zu beantworten. Ich warte.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Ein Teil des Anrufs konnte nicht im Chat gespeichert werden.';
 
   @override
@@ -4404,6 +4376,9 @@ final class _CoreStringsEs extends CoreStrings {
   String get errorMessage => 'Algo salió mal. Por favor, inténtalo de nuevo.';
 
   @override
+  String namedActionFailed(Object action) => '«$action» no ha funcionado. Inténtalo de nuevo.';
+
+  @override
   String get retry => 'Reintentar';
 
   @override
@@ -4519,18 +4494,6 @@ final class _CoreStringsEs extends CoreStrings {
 
   @override
   String get settingsData => 'Datos y conexión';
-
-  @override
-  String get settingsAccessibility => 'Accesibilidad';
-
-  @override
-  String get settingsReduceMotion => 'Reducir movimiento';
-
-  @override
-  String get settingsAnimationSpeed => 'Velocidad de animación';
-
-  @override
-  String get settingsHighContrast => 'Alto contraste';
 
   @override
   String get settingsTransportSignIn => 'Inicia sesión en Open WebUI para cambiar el modo de conexión.';
@@ -5052,6 +5015,9 @@ final class _CoreStringsEs extends CoreStrings {
   String answerErrorMaybeSent(Object name) => 'Puede que $name ya tenga este mensaje. Cópialo y abre el chat de nuevo para comprobarlo antes de volver a enviarlo.';
 
   @override
+  String get voiceCallChatWaits => 'Mira el chat, por favor: hay algo que aprobar o responder. Espero.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'No se pudo guardar parte de la llamada en el chat.';
 
   @override
@@ -5293,6 +5259,9 @@ final class _CoreStringsFr extends CoreStrings {
   String get errorMessage => 'Une erreur s\'est produite. Veuillez réessayer.';
 
   @override
+  String namedActionFailed(Object action) => '« $action » n\'a pas fonctionné. Réessayez.';
+
+  @override
   String get retry => 'Réessayer';
 
   @override
@@ -5408,18 +5377,6 @@ final class _CoreStringsFr extends CoreStrings {
 
   @override
   String get settingsData => 'Données et connexion';
-
-  @override
-  String get settingsAccessibility => 'Accessibilité';
-
-  @override
-  String get settingsReduceMotion => 'Réduire les animations';
-
-  @override
-  String get settingsAnimationSpeed => 'Vitesse des animations';
-
-  @override
-  String get settingsHighContrast => 'Contraste élevé';
 
   @override
   String get settingsTransportSignIn => 'Connectez-vous à Open WebUI pour modifier le mode de connexion.';
@@ -5941,6 +5898,9 @@ final class _CoreStringsFr extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name a peut-être déjà ce message. Copiez-le, puis rouvrez la discussion pour vérifier avant de le renvoyer.';
 
   @override
+  String get voiceCallChatWaits => 'Veuillez regarder le chat : il y a quelque chose à approuver ou à quoi répondre. J\'attends.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Une partie de l\'appel n\'a pas pu être enregistrée dans le chat.';
 
   @override
@@ -6182,6 +6142,9 @@ final class _CoreStringsIt extends CoreStrings {
   String get errorMessage => 'Qualcosa è andato storto. Riprova.';
 
   @override
+  String namedActionFailed(Object action) => '“$action” non ha funzionato. Riprova.';
+
+  @override
   String get retry => 'Riprova';
 
   @override
@@ -6297,18 +6260,6 @@ final class _CoreStringsIt extends CoreStrings {
 
   @override
   String get settingsData => 'Dati e connessione';
-
-  @override
-  String get settingsAccessibility => 'Accessibilità';
-
-  @override
-  String get settingsReduceMotion => 'Riduci movimento';
-
-  @override
-  String get settingsAnimationSpeed => 'Velocità delle animazioni';
-
-  @override
-  String get settingsHighContrast => 'Contrasto elevato';
 
   @override
   String get settingsTransportSignIn => 'Accedi a Open WebUI per cambiare la modalità di connessione.';
@@ -6830,6 +6781,9 @@ final class _CoreStringsIt extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name potrebbe avere già questo messaggio. Copialo, poi riapri la chat per controllare prima di inviarlo di nuovo.';
 
   @override
+  String get voiceCallChatWaits => 'Guarda la chat, per favore: c\'è qualcosa da approvare o a cui rispondere. Aspetto.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Non è stato possibile salvare nella chat una parte della chiamata.';
 
   @override
@@ -7071,6 +7025,9 @@ final class _CoreStringsJa extends CoreStrings {
   String get errorMessage => '問題が発生しました。もう一度お試しください。';
 
   @override
+  String namedActionFailed(Object action) => '「$action」はうまくいきませんでした。もう一度お試しください。';
+
+  @override
   String get retry => '再試行';
 
   @override
@@ -7186,18 +7143,6 @@ final class _CoreStringsJa extends CoreStrings {
 
   @override
   String get settingsData => 'データと接続';
-
-  @override
-  String get settingsAccessibility => 'アクセシビリティ';
-
-  @override
-  String get settingsReduceMotion => '視差効果を減らす';
-
-  @override
-  String get settingsAnimationSpeed => 'アニメーション速度';
-
-  @override
-  String get settingsHighContrast => 'コントラストを上げる';
 
   @override
   String get settingsTransportSignIn => '接続モードを変更するには、Open WebUI にサインインしてください。';
@@ -7719,6 +7664,9 @@ final class _CoreStringsJa extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name はこのメッセージをすでに受け取っている可能性があります。もう一度送信する前に、メッセージをコピーしてからチャットを開き直して確認してください。';
 
   @override
+  String get voiceCallChatWaits => 'チャットを確認してください。承認または回答が必要なものがあります。お待ちしています。';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => '通話の一部をチャットに保存できませんでした。';
 
   @override
@@ -7960,6 +7908,9 @@ final class _CoreStringsKo extends CoreStrings {
   String get errorMessage => '문제가 발생했습니다. 다시 시도해주세요.';
 
   @override
+  String namedActionFailed(Object action) => '“$action” 작업을 하지 못했습니다. 다시 시도하세요.';
+
+  @override
   String get retry => '다시 시도';
 
   @override
@@ -8075,18 +8026,6 @@ final class _CoreStringsKo extends CoreStrings {
 
   @override
   String get settingsData => '데이터 및 연결';
-
-  @override
-  String get settingsAccessibility => '손쉬운 사용';
-
-  @override
-  String get settingsReduceMotion => '동작 줄이기';
-
-  @override
-  String get settingsAnimationSpeed => '애니메이션 속도';
-
-  @override
-  String get settingsHighContrast => '고대비';
 
   @override
   String get settingsTransportSignIn => '연결 모드를 변경하려면 Open WebUI에 로그인하세요.';
@@ -8608,6 +8547,9 @@ final class _CoreStringsKo extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name에 이 메시지가 이미 도착했을 수도 있습니다. 다시 보내기 전에 메시지를 복사한 다음 채팅을 다시 열어 확인하세요.';
 
   @override
+  String get voiceCallChatWaits => '채팅을 확인해 주세요. 승인하거나 답변할 내용이 있습니다. 기다리겠습니다.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => '통화 일부를 채팅에 저장하지 못했습니다.';
 
   @override
@@ -8849,6 +8791,9 @@ final class _CoreStringsNl extends CoreStrings {
   String get errorMessage => 'Er is iets misgegaan. Probeer het opnieuw.';
 
   @override
+  String namedActionFailed(Object action) => '“$action” is niet gelukt. Probeer het opnieuw.';
+
+  @override
   String get retry => 'Opnieuw proberen';
 
   @override
@@ -8964,18 +8909,6 @@ final class _CoreStringsNl extends CoreStrings {
 
   @override
   String get settingsData => 'Gegevens en verbinding';
-
-  @override
-  String get settingsAccessibility => 'Toegankelijkheid';
-
-  @override
-  String get settingsReduceMotion => 'Verminder beweging';
-
-  @override
-  String get settingsAnimationSpeed => 'Animatiesnelheid';
-
-  @override
-  String get settingsHighContrast => 'Hoog contrast';
 
   @override
   String get settingsTransportSignIn => 'Meld je aan bij Open WebUI om de verbindingsmodus te wijzigen.';
@@ -9497,6 +9430,9 @@ final class _CoreStringsNl extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name heeft dit bericht misschien al. Kopieer het en open de chat dan opnieuw om te kijken voordat je het nog eens verstuurt.';
 
   @override
+  String get voiceCallChatWaits => 'Kijk even in de chat: daar is iets om goed te keuren of te beantwoorden. Ik wacht.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Een deel van de oproep kon niet in de chat worden opgeslagen.';
 
   @override
@@ -9738,6 +9674,9 @@ final class _CoreStringsPl extends CoreStrings {
   String get errorMessage => 'Coś poszło nie tak. Spróbuj ponownie.';
 
   @override
+  String namedActionFailed(Object action) => '„$action”: nie udało się. Spróbuj ponownie.';
+
+  @override
   String get retry => 'Ponów';
 
   @override
@@ -9853,18 +9792,6 @@ final class _CoreStringsPl extends CoreStrings {
 
   @override
   String get settingsData => 'Dane i połączenie';
-
-  @override
-  String get settingsAccessibility => 'Dostępność';
-
-  @override
-  String get settingsReduceMotion => 'Ogranicz ruch';
-
-  @override
-  String get settingsAnimationSpeed => 'Szybkość animacji';
-
-  @override
-  String get settingsHighContrast => 'Wysoki kontrast';
 
   @override
   String get settingsTransportSignIn => 'Zaloguj się do Open WebUI, aby zmienić tryb połączenia.';
@@ -10386,6 +10313,9 @@ final class _CoreStringsPl extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name może już mieć tę wiadomość. Zanim wyślesz ją ponownie, skopiuj ją, a potem otwórz czat jeszcze raz i sprawdź.';
 
   @override
+  String get voiceCallChatWaits => 'Sprawdź, proszę, czat: jest tam coś do zatwierdzenia lub odpowiedzi. Poczekam.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Części rozmowy nie udało się zapisać w czacie.';
 
   @override
@@ -10627,6 +10557,9 @@ final class _CoreStringsRu extends CoreStrings {
   String get errorMessage => 'Что-то пошло не так. Пожалуйста, попробуйте еще раз.';
 
   @override
+  String namedActionFailed(Object action) => '«$action»: не получилось. Попробуйте ещё раз.';
+
+  @override
   String get retry => 'Повторить';
 
   @override
@@ -10742,18 +10675,6 @@ final class _CoreStringsRu extends CoreStrings {
 
   @override
   String get settingsData => 'Данные и подключение';
-
-  @override
-  String get settingsAccessibility => 'Универсальный доступ';
-
-  @override
-  String get settingsReduceMotion => 'Уменьшение движения';
-
-  @override
-  String get settingsAnimationSpeed => 'Скорость анимации';
-
-  @override
-  String get settingsHighContrast => 'Высокая контрастность';
 
   @override
   String get settingsTransportSignIn => 'Войдите в Open WebUI, чтобы изменить режим подключения.';
@@ -11275,6 +11196,9 @@ final class _CoreStringsRu extends CoreStrings {
   String answerErrorMaybeSent(Object name) => 'Возможно, $name уже получил это сообщение. Прежде чем отправлять его снова, скопируйте его, затем откройте чат ещё раз и проверьте.';
 
   @override
+  String get voiceCallChatWaits => 'Посмотрите, пожалуйста, в чат: там нужно что-то одобрить или на что-то ответить. Я подожду.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Часть звонка не удалось сохранить в чат.';
 
   @override
@@ -11516,6 +11440,9 @@ final class _CoreStringsSk extends CoreStrings {
   String get errorMessage => 'Niečo sa pokazilo. Skúste to, prosím, znova.';
 
   @override
+  String namedActionFailed(Object action) => '„$action“ sa nepodarilo. Skúste to znova.';
+
+  @override
   String get retry => 'Skúsiť znova';
 
   @override
@@ -11631,18 +11558,6 @@ final class _CoreStringsSk extends CoreStrings {
 
   @override
   String get settingsData => 'Dáta a pripojenie';
-
-  @override
-  String get settingsAccessibility => 'Prístupnosť';
-
-  @override
-  String get settingsReduceMotion => 'Obmedziť pohyb';
-
-  @override
-  String get settingsAnimationSpeed => 'Rýchlosť animácií';
-
-  @override
-  String get settingsHighContrast => 'Vysoký kontrast';
 
   @override
   String get settingsTransportSignIn => 'Ak chcete zmeniť režim pripojenia, prihláste sa do Open WebUI.';
@@ -12164,6 +12079,9 @@ final class _CoreStringsSk extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name už túto správu možno má. Skôr než ju pošlete znova, skopírujte si ju a potom otvorte chat ešte raz a pozrite sa.';
 
   @override
+  String get voiceCallChatWaits => 'Pozrite sa, prosím, do četu: je tam niečo na schválenie alebo zodpovedanie. Počkám.';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => 'Časť hovoru sa nepodarilo uložiť do chatu.';
 
   @override
@@ -12405,6 +12323,9 @@ final class _CoreStringsZh extends CoreStrings {
   String get errorMessage => '出了点问题。请重试。';
 
   @override
+  String namedActionFailed(Object action) => '“$action”未成功，请重试。';
+
+  @override
   String get retry => '重试';
 
   @override
@@ -12520,18 +12441,6 @@ final class _CoreStringsZh extends CoreStrings {
 
   @override
   String get settingsData => '数据与连接';
-
-  @override
-  String get settingsAccessibility => '辅助功能';
-
-  @override
-  String get settingsReduceMotion => '减弱动态效果';
-
-  @override
-  String get settingsAnimationSpeed => '动画速度';
-
-  @override
-  String get settingsHighContrast => '高对比度';
 
   @override
   String get settingsTransportSignIn => '请登录 Open WebUI 以更改连接模式。';
@@ -13053,6 +12962,9 @@ final class _CoreStringsZh extends CoreStrings {
   String answerErrorMaybeSent(Object name) => '$name 可能已经收到这条消息。再次发送前，请先复制它，再重新打开聊天查看。';
 
   @override
+  String get voiceCallChatWaits => '请查看聊天：那里有需要批准或回答的内容。我会等待。';
+
+  @override
   String get voiceCallNoticeTranscriptNotSaved => '部分通话内容未能保存到聊天中。';
 
   @override
@@ -13294,6 +13206,9 @@ final class _CoreStringsZhHant extends CoreStrings {
   String get errorMessage => '出了點問題。請重試。';
 
   @override
+  String namedActionFailed(Object action) => '「$action」未成功，請再試一次。';
+
+  @override
   String get retry => '重試';
 
   @override
@@ -13409,18 +13324,6 @@ final class _CoreStringsZhHant extends CoreStrings {
 
   @override
   String get settingsData => '資料與連線';
-
-  @override
-  String get settingsAccessibility => '輔助使用';
-
-  @override
-  String get settingsReduceMotion => '減少動態效果';
-
-  @override
-  String get settingsAnimationSpeed => '動畫速度';
-
-  @override
-  String get settingsHighContrast => '高對比度';
 
   @override
   String get settingsTransportSignIn => '請登入 Open WebUI 以更改連線模式。';
@@ -13940,6 +13843,9 @@ final class _CoreStringsZhHant extends CoreStrings {
 
   @override
   String answerErrorMaybeSent(Object name) => '$name 可能已經收到這則訊息。再次傳送前，請先複製它，再重新開啟聊天查看。';
+
+  @override
+  String get voiceCallChatWaits => '請查看聊天：那裡有需要核准或回答的內容。我會等待。';
 
   @override
   String get voiceCallNoticeTranscriptNotSaved => '部分通話內容無法儲存到聊天中。';

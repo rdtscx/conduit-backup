@@ -1,8 +1,10 @@
+import 'package:conduit/features/auth/widgets/auth_grouped_form.dart';
 import 'package:conduit/shared/theme/app_theme.dart';
 import 'package:conduit/shared/theme/theme_extensions.dart';
 import 'package:conduit/shared/theme/tweakcn_themes.dart';
 import 'package:conduit/shared/widgets/conduit_components.dart';
 import 'package:conduit/shared/widgets/platform_ui/platform_ui.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +41,94 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
+
+  for (final inRow in [false, true]) {
+    testWidgets(
+      'at a large text size a label ${inRow ? 'of a settings row' : 'over its field'} '
+      'is shown whole, above the value',
+      (tester) async {
+        const label = 'Legacy Session Token';
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(TweakcnThemes.t3Chat),
+            home: Scaffold(
+              body: MediaQuery(
+                data: const MediaQueryData(textScaler: TextScaler.linear(3.1)),
+                child: Center(
+                  child: SizedBox(
+                    width: 300,
+                    child: AccessibleFormField(
+                      label: label,
+                      iosSettingsRow: inRow,
+                      controller: TextEditingController(text: 'acorn'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final words = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(label),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(words.didExceedMaxLines, isFalse);
+        expect(words.size.height, greaterThan(2 * 16 * 3.1));
+        expect(
+          tester.getRect(find.text(label)).bottom,
+          lessThanOrEqualTo(tester.getRect(find.byType(EditableText)).top),
+        );
+        expect(tester.takeException(), isNull);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+  }
+
+  for (final auth in [false, true]) {
+    testWidgets('the keyboard stays as the text size moves the label of a '
+        '${auth ? 'sign-in' : 'settings'} row', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(TweakcnThemes.t3Chat),
+          home: Scaffold(
+            body: auth
+                ? AuthGroupedTextField(
+                    label: 'Code',
+                    placeholder: 'Six digits',
+                    semanticLabel: 'Code',
+                    controller: controller,
+                  )
+                : AccessibleFormField(
+                    label: 'Code',
+                    iosSettingsRow: true,
+                    controller: controller,
+                  ),
+          ),
+        ),
+      );
+      final field = find.byType(EditableText);
+      await tester.showKeyboard(field);
+      for (final scale in [2.0, 1.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await tester.pump();
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isTrue, reason: '$scale');
+        expect(
+          tester.getTopLeft(find.text('Code')).dy <
+              tester.getTopLeft(field).dy - 8,
+          scale > 1,
+        );
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
 
   /// Every named node of a form with one field, in order.
   Future<List<SemanticsNode>> pumpField(WidgetTester tester) async {

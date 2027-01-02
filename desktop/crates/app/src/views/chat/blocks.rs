@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use conduit_components::ActiveConduitTheme as _;
 use conduit_components::assets::{IconName, icon};
-use conduit_components::theme::{ConduitTheme, PARAGRAPH_GAP, mono_font, with_alpha};
+use conduit_components::theme::{ConduitTheme, mono_font, with_alpha};
 use conduit_components::views::focus::ControlExt as _;
 use conduit_components::views::kit::Button;
 use conduit_components::views::markdown::CodeBlock;
@@ -38,10 +38,14 @@ use gpui_kit::{
     SharedString, Stateful, Transformation, Window, div, img, percentage, px, relative,
 };
 
-use super::activity_line::{activity_line, line_mark, line_title, wrapping, wrapping_line};
+use super::activity_line::{
+    activity_line, line_mark, line_title, timeline_step, wrapping, wrapping_line,
+};
 use super::code_runs::run_part;
 pub use super::error_words::error_text;
+use super::hermes_shown::hermes_shown_lines;
 use super::lazy_chunk::LazyChunk;
+use super::markdown::edges::room_between_texts;
 use super::markdown::{
     chat_answer_text, chat_text_of, decode_data_image, stable_chunks, streaming_cut,
 };
@@ -859,7 +863,14 @@ impl AssistantRow {
                     ]
                 } else {
                     let selected = self.has_selection(cx);
-                    let views = chunks
+                    let rooms: Vec<f32> = std::iter::once(0.)
+                        .chain(
+                            chunks
+                                .windows(2)
+                                .map(|two| room_between_texts(two[0], two[1], m.body)),
+                        )
+                        .collect();
+                    let views: Vec<AnyElement> = chunks
                         .iter()
                         .enumerate()
                         .map(|(k, chunk)| {
@@ -896,13 +907,19 @@ impl AssistantRow {
                         })
                         .collect();
                     self.prune_places();
+                    // As far apart as if they were one text.
                     views
+                        .into_iter()
+                        .zip(rooms)
+                        .map(|(view, room)| {
+                            div().w_full().pt(px(room)).child(view).into_any_element()
+                        })
+                        .collect()
                 };
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(PARAGRAPH_GAP))
                     .text_size(px(m.body))
                     .line_height(relative(m.leading))
                     .text_color(r.text)
@@ -1460,26 +1477,7 @@ impl AssistantRow {
                                 .flex()
                                 .flex_col()
                                 .gap(px(3.))
-                                .when(!repeats, |d| {
-                                    d.child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(6.))
-                                            .text_size(px(m.control))
-                                            .text_color(r.text_subtle)
-                                            .child(icon(
-                                                if s.done {
-                                                    IconName::Check
-                                                } else {
-                                                    IconName::Circle
-                                                },
-                                                12.,
-                                                r.text_faint,
-                                            ))
-                                            .child(SharedString::from(said)),
-                                    )
-                                })
+                                .when(!repeats, |d| d.child(timeline_step(s, said, &t)))
                                 .when(!s.queries.is_empty(), |d| {
                                     d.child(
                                         div()
@@ -1571,11 +1569,11 @@ impl AssistantRow {
                 made_artifact_chips(&format!("{key}-{i}"), made, &self.host, &l10n, &t)
             }
             MessageBlockKind::MadeItems => made_item_chips(&key, i, block, &l10n, &t)?,
+            MessageBlockKind::HermesShown => {
+                hermes_shown_lines(&key, i, block, &l10n, &t, window, cx)?
+            }
             // Drawn by the row itself.
-            MessageBlockKind::Sources
-            | MessageBlockKind::FollowUps
-            | MessageBlockKind::HermesShown
-            | MessageBlockKind::Unknown => {
+            MessageBlockKind::Sources | MessageBlockKind::FollowUps | MessageBlockKind::Unknown => {
                 return None;
             }
         })

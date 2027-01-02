@@ -27,7 +27,9 @@ use conduit_components::announce::Says as _;
 use conduit_components::assets::{IconName, icon};
 use conduit_components::theme::{ConduitTheme, with_alpha};
 use conduit_components::views::focus::ControlExt as _;
-use conduit_components::views::kit::{IconButton, avatar, icon_tile, overlay_shadow, raised_fill};
+use conduit_components::views::kit::{
+    Button, IconButton, avatar, icon_tile, overlay_shadow, raised_fill,
+};
 use conduit_protocol::{
     ChannelAppReplyEvent, ChannelMessageDto, ChannelReaction, ChannelSenderKind, ChatFileDto,
 };
@@ -378,8 +380,12 @@ impl ChannelTimeline {
                 }
             },
         );
-        field.update(cx, |s, cx| s.focus(window, cx));
         self.edit = Some((id.to_string(), field.clone(), subscription));
+        // After this frame, in which what has the keyboard may be drawn already.
+        cx.defer_in(window, |this, window, cx| {
+            let edit = this.edit.iter();
+            edit.for_each(|(_, field, _)| field.update(cx, |s, cx| s.focus(window, cx)));
+        });
         field
     }
 
@@ -673,7 +679,9 @@ impl ChannelTimeline {
                             .child(
                                 Textarea::new(&field)
                                     .appearance(false)
-                                    .text_size(px(m.body)),
+                                    .text_size(px(m.body))
+                                    .aria_label(l.desktop_edit_message_label())
+                                    .accessibility_id("channel-edit-input"),
                             ),
                     )
                     .child(
@@ -690,30 +698,24 @@ impl ChannelTimeline {
                                     .child(SharedString::from(l.desktop_channel_edit_hint())),
                             )
                             .child(
-                                conduit_components::views::kit::Button::new(
-                                    format!("edit-cancel-{id}"),
-                                    l.cancel(),
-                                )
-                                .on_click(Rc::new(
-                                    move |_, _, cx| {
+                                Button::new(format!("edit-cancel-{id}"), l.cancel()).on_click(
+                                    Rc::new(move |_, _, cx| {
                                         let _ = cancel.update(cx, |t, cx| t.cancel_edit(cx));
-                                    },
-                                )),
+                                    }),
+                                ),
                             )
                             .child(
-                                conduit_components::views::kit::Button::new(
-                                    format!("edit-save-{id}"),
-                                    l.save(),
-                                )
-                                .primary()
-                                .on_click(Rc::new({
-                                    let field = field.clone();
-                                    move |_, _, cx| {
-                                        let text = field.read(cx).value().to_string();
-                                        let id = id_save.clone();
-                                        let _ = weak.update(cx, |t, cx| t.save_edit(&id, text, cx));
-                                    }
-                                })),
+                                Button::new(format!("edit-save-{id}"), l.save())
+                                    .primary()
+                                    .on_click(Rc::new({
+                                        let field = field.clone();
+                                        move |_, _, cx| {
+                                            let text = field.read(cx).value().to_string();
+                                            let id = id_save.clone();
+                                            let _ =
+                                                weak.update(cx, |t, cx| t.save_edit(&id, text, cx));
+                                        }
+                                    })),
                             ),
                     ),
             );
@@ -820,7 +822,7 @@ impl ChannelTimeline {
             self.hover_actions(&message, parent, in_thread, can_post, moderator, &l, &t, cx)
         });
 
-        let aria = format!("{name}, {time}: {}", message.content);
+        let aria = super::model::spoken(&name, &time, &message.content);
         let pane = self.pane.clone();
         let menu_id = message.id.clone();
         let key_pane = self.pane.clone();

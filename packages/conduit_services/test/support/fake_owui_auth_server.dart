@@ -69,6 +69,25 @@ final class FakeOwuiAuthServer {
   /// Whether that read is refused with a 500.
   bool settingsBroken = false;
   bool directConnections = false;
+
+  /// [email] keeps a Direct connection in the account, with [model].
+  void keepDirectConnection(String email, {required String model}) {
+    directConnections = true;
+    _settings[email] = {
+      'ui': {
+        'directConnections': {
+          'OPENAI_API_BASE_URLS': ['https://kept.example.test/v1'],
+          'OPENAI_API_KEYS': ['key'],
+          'OPENAI_API_CONFIGS': {
+            '0': {
+              'enable': true,
+              'model_ids': [model],
+            },
+          },
+        },
+      },
+    };
+  }
   final _settings = <String, Map<String, dynamic>>{};
   Completer<void> settingsAsked = Completer<void>();
   Completer<void> sessionChecked = Completer<void>();
@@ -86,6 +105,9 @@ final class FakeOwuiAuthServer {
 
   /// While set, a read of `/api/config` waits for it.
   Completer<void>? holdConfig;
+
+  /// Whether that read is refused with a 500.
+  bool configBroken = false;
 
   /// While set, a read of the account's machines waits for it.
   Completer<void>? holdMachines;
@@ -148,10 +170,16 @@ final class FakeOwuiAuthServer {
   /// The models the server offers (`/api/models`).
   List<String> models = const <String>[];
 
+  /// Those of them the admin set as the default.
+  List<String> defaultModels = const <String>[];
+
   /// The name a model of [models] goes by, by id; its id when none.
   Map<String, String> modelNames = const <String, String>{};
 
   List<Map<String, dynamic>> tools = const [];
+
+  /// The toggle filters of a model of [models], by id.
+  final modelFilters = <String, List<String>>{};
 
   /// What the admin set for a model of [models], by id.
   final modelCapabilities = <String, Map<String, bool>>{};
@@ -281,6 +309,12 @@ final class FakeOwuiAuthServer {
 
   /// The folders `GET /api/v1/folders/` lists.
   List<Map<String, dynamic>> folders = const <Map<String, dynamic>>[];
+
+  /// While set, a read of one of them waits for it.
+  Completer<void>? holdFolder;
+
+  /// What such a read says of it, where that is not what the list has.
+  Map<String, dynamic> Function(Map<String, dynamic> folder)? folderNow;
 
   /// `features.enable_context_compaction` in `/api/config`.
   bool contextCompaction = false;
@@ -424,11 +458,13 @@ final class FakeOwuiAuthServer {
     if (path == '/api/v1/machines/') await holdMachines?.future;
     if (path == '/api/config') {
       await holdConfig?.future;
+      if (configBroken) return json(<String, dynamic>{}, 500);
       return json(<String, dynamic>{
         'status': true,
         'name': 'Open WebUI',
         'version': version,
         'default_locale': '',
+        if (defaultModels.isNotEmpty) 'default_models': defaultModels.join(','),
         'oauth': <String, dynamic>{'providers': <String, dynamic>{}},
         'features': <String, dynamic>{
           'auth': true,
@@ -656,6 +692,13 @@ final class FakeOwuiAuthServer {
       return json(<String, dynamic>{'status': true});
     }
     if (path == '/api/v1/folders/') return json(folders);
+    final folder = request.method == 'GET'
+        ? folders.where((it) => path == '/api/v1/folders/${it['id']}').firstOrNull
+        : null;
+    if (folder != null) {
+      await holdFolder?.future;
+      return json(folderNow?.call(folder) ?? folder);
+    }
     if (path == '/api/v1/files/' && request.method == 'POST') {
       return json(<String, dynamic>{'id': 'file-${++_filesUploaded}'});
     }
@@ -681,6 +724,10 @@ final class FakeOwuiAuthServer {
                   'meta': {'capabilities': set},
                 },
               'owned_by': 'openai',
+              'filters': [
+                for (final id in modelFilters[id] ?? const <String>[])
+                  {'id': id, 'name': id},
+              ],
             },
         ],
       });

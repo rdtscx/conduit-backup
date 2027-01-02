@@ -10,6 +10,8 @@ import 'package:conduit_core/features/channels/providers/channel_changes.dart';
 // The core's notifiers share the protocol's names for these lists.
 import 'package:conduit_core/features/channels/providers/channel_providers.dart'
     hide ChannelMessages, ChannelTypingUsers;
+import 'package:conduit_core/features/channels/providers/channel_answer_gone.dart'
+    show channelAnswerGoneProvider;
 import 'package:conduit_core/features/channels/providers/channel_drafts.dart'
     show channelDraftsProvider;
 import 'package:conduit_core/features/channels/providers/channel_sends.dart';
@@ -33,6 +35,7 @@ import 'package:conduit_core/features/chat/services/openwebui_session_request.da
         openWebUiAccountGone;
 import 'package:conduit_core/features/chat/utils/file_utils.dart';
 import 'package:conduit_core/features/notifications/models/notification_scope.dart';
+import 'package:conduit_core/features/notifications/models/app_notification.dart';
 import 'package:conduit_core/features/notifications/services/notification_event_classifier.dart';
 import 'package:conduit_core/models/channel.dart';
 import 'package:conduit_core/models/channel_message.dart';
@@ -56,6 +59,8 @@ import 'settled.dart';
 import 'openwebui_answers.dart' show failedOrNotReachedCode;
 import 'tailscale_refusal_error.dart';
 
+part 'channels_answers.dart';
+part 'channels_apps.dart';
 part 'channels_changes.dart';
 part 'channels_reads.dart';
 part 'channels_sends.dart';
@@ -85,10 +90,12 @@ final class ChannelsService {
     this.keepsChannelList = true,
     this.announcesPosts = true,
   }) : _events = events {
+    _account = _container.read(settledActiveAccountIdProvider);
     _watches.add(
       _container.listen<String?>(settledActiveAccountIdProvider, (_, next) {
         // None while an account is signed in again: it keeps its channel.
         if (next != null && next != _focusedAccount) _setFocused(null);
+        if (next != null) _forgetAnswers(but: _account = next);
       }),
     );
     _watches.add(
@@ -104,6 +111,7 @@ final class ChannelsService {
     _changes.taken.add(_changeRoot);
     _sends = _container.read(channelSendsProvider.notifier);
     _sends.foundLate.add(_foundLate);
+    _sends.sentAlone.add(_sentAlone);
     _watches.add(
       _container.listen<Map<String, ChannelChange>>(
         channelChangesProvider,
@@ -161,6 +169,8 @@ final class ChannelsService {
     _disposed = true;
     _changes.taken.remove(_changeRoot);
     _sends.foundLate.remove(_foundLate);
+    _sends.sentAlone.remove(_sentAlone);
+    _forgetAnswers();
     for (final watch in _watches) {
       watch.close();
     }
@@ -190,6 +200,12 @@ final class ChannelsService {
   /// and those of them that are in a list already ([_answered]).
   final Map<String, ChannelMessage?> _answering = <String, ChannelMessage?>{};
   final EventBus? _events;
+
+  /// The account in use, also while it is signed in again.
+  String? _account;
+
+  /// The message that each window's next one answers, and the account it is in.
+  final _answers = <String, _Answer>{};
 
   /// Whether this service keeps the channel list in step with the socket:
   /// unread counts, mutes, and the reload after a reconnect. False over a
@@ -471,6 +487,7 @@ final class ChannelsService {
   /// [window] is gone, and nothing it showed is in front any more.
   void forgetWindow(String window) {
     if (_focusedWindow == window) _setFocused(null);
+    _answers.remove(window)?.watch.close();
   }
 
   void _setFocused(String? id) {
@@ -940,54 +957,6 @@ final class ChannelsService {
     );
   }
 
-  static ChannelAppReplyDto _reply(AppChannelReply reply) => ChannelAppReplyDto(
-    kind: switch (reply.type) {
-      'update' => ChannelAppReplyKind.update,
-      'download' => ChannelAppReplyKind.download,
-      'error' => ChannelAppReplyKind.error,
-      _ => ChannelAppReplyKind.message,
-    },
-    title: reply.title,
-    content: reply.content,
-    filename: reply.filename,
-    embeds: reply.embeds.map(_embed).toList(growable: false),
-    actions: reply.actions.map(_action).toList(growable: false),
-  );
-
-  static ChannelAppEmbedDto _embed(AppEmbed embed) => ChannelAppEmbedDto(
-    title: embed.title,
-    description: _display(embed.description),
-    url: _web(embed.url),
-    color: embed.color,
-    authorName: embed.authorName,
-    footerText: embed.footerText,
-    thumbnailUrl: _web(embed.thumbnailUrl),
-    fields: <ChannelAppFieldDto>[
-      for (final field in embed.fields)
-        ChannelAppFieldDto(
-          name: field.name,
-          value: _display(field.value),
-          inline: field.inline,
-        ),
-    ],
-  );
-
-  static ChannelAppActionDto _action(AppAction action) => ChannelAppActionDto(
-    label: action.label,
-    actionId: action.actionId,
-    url: _web(action.url),
-  );
-
-  /// Only http(s) links from an app reach a window.
-  static String? _web(String? url) {
-    if (url == null) return null;
-    final uri = Uri.tryParse(url);
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
-      return null;
-    }
-    return url;
-  }
-
   // ── The socket ────────────────────────────────────────────────────────
 
   void _bindSocket(SocketService? socket) {
@@ -1088,10 +1057,11 @@ final class ChannelsService {
       final author = data is Map ? data['user'] : null;
       unawaited(
         _announcePost(
-          channelId: channelId,
+          notification,
           messageId: data is Map ? '${data['id'] ?? ''}' : '',
           author: author is Map ? '${author['name'] ?? ''}' : '',
-          content: notification.body,
+          // Not the preview, which is cut and names a mention.
+          content: data is Map ? '${data['content'] ?? ''}' : '',
           me: me,
           session: _session(),
         ),
@@ -1105,14 +1075,15 @@ final class ChannelsService {
   /// it alerts. Like Open WebUI, the channel's setting comes from the list,
   /// or from the channel itself when the list does not hold it yet, and a
   /// message whose channel cannot be read does not notify.
-  Future<void> _announcePost({
-    required String channelId,
+  Future<void> _announcePost(
+    AppNotification notification, {
     required String messageId,
     required String author,
     required String content,
     required String me,
     required Object session,
   }) async {
+    final channelId = notification.sourceId;
     var channel = _listed(channelId);
     if (channel == null) {
       try {
@@ -1132,12 +1103,14 @@ final class ChannelsService {
         author: author,
         channelTitle: channel.isDm ? '' : summary.title,
         kind: summary.kind,
-        alert: shouldNotifyChannelMessage(
+        alert: channelMessageAlerts(
+          notification,
           isMuted: channel.isChannelMuted,
           content: content,
           userId: me,
         ),
-        mention: shouldNotifyChannelMessage(
+        mention: channelMessageAlerts(
+          notification,
           isMuted: true,
           content: content,
           userId: me,
@@ -1408,7 +1381,12 @@ final class ChannelsService {
             names: reaction.people,
           ),
       ],
-      mine: !app && me != null && (message.userId ?? message.user?.id) == me,
+      mine: channelMessageActions(
+        message,
+        channel: null,
+        userId: me,
+        admin: _admin,
+      ).mine,
       senderKey: model
           ? 'model:$senderId'
           : app
